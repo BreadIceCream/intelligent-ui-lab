@@ -41,7 +41,7 @@ describe('Box 和 Text', () => {
     expect(getComputedStyle(outer).gap).toBe('var(--iui-space-md)');
     expect(getComputedStyle(inner).padding).toBe('var(--iui-space-md)');
     expect(getComputedStyle(inner).gap).toBe('var(--iui-space-sm)');
-    expect(getComputedStyle(primary).color).toBe('var(--iui-text)');
+    expect(getComputedStyle(primary).color).toBe('var(--iui-surface-text, var(--iui-text))');
     expect(getComputedStyle(secondary).color).toBe('var(--iui-secondary)');
   });
 
@@ -77,7 +77,7 @@ describe('Box 和 Text', () => {
   });
 
   it.each([
-    [undefined, '1.25rem var(--iui-grid-column-gap)', '2.5rem'],
+    [undefined, 'var(--iui-grid-column-gap)', 'var(--iui-space-sm)'],
     ['sm', 'var(--iui-space-sm)', 'var(--iui-space-sm)'],
     ['md', 'var(--iui-space-md)', 'var(--iui-space-md)'],
   ] as const)('按 gap=%s 设置 Grid 间距和列宽计算', (gap, expectedGap, expectedColumnGap) => {

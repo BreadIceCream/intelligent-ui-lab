@@ -26,9 +26,10 @@ export function Switch({ label, checked, size, disabled, onChange }: SwitchProps
   );
 }
 
-type TextareaProps = ControlProps<string> & { value: string; placeholder?: string; rows?: number };
+type TextareaProps = ControlProps<string> & Pick<Extract<UINode, { type: 'Textarea' }>['props'],
+  'value' | 'placeholder' | 'rows' | 'monospace'>;
 
-export function Textarea({ label, value, size, rows, placeholder, disabled, onChange }: TextareaProps) {
+export function Textarea({ label, value, size, rows, placeholder, disabled, onChange, monospace }: TextareaProps) {
   const id = useId();
 
   return (
@@ -39,6 +40,7 @@ export function Textarea({ label, value, size, rows, placeholder, disabled, onCh
         id={id}
         rows={rows ?? 3}
         data-rows={rows}
+        data-monospace={monospace}
         value={value}
         placeholder={placeholder}
         disabled={disabled}

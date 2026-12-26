@@ -4,6 +4,8 @@ import { validateProgram } from './validate-program';
 export const replayScenarios = ['temperature', 'input', 'repair', 'interrupt'] as const;
 export const replayModes = ['unit', 'character', 'random', 'byte'] as const;
 export const modelScenarios = ['temperature', 'cart', 'prose', 'refusal', 'interrupt', 'invalid'] as const;
+export const maxModelSourceBytes = 64 * 1024;
+const sourceEncoder = new TextEncoder();
 
 export type ModelRequest = { answerId: string; question: string } & (
   | { mode: 'mock'; scenario: typeof modelScenarios[number] }
@@ -18,6 +20,7 @@ export type ReplayRequest = {
 
 export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'answer.start' }
+  | { type: 'model.delta'; delta: string }
   | { type: 'program.snapshot'; program: ProgramSnapshot }
   | { type: 'diagnostic'; stage: string; line: number; message: string }
   | { type: 'answer.paused' }
@@ -80,6 +83,12 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
     case 'answer.paused':
     case 'answer.complete':
       return fields() ? { ...base, type } : null;
+    case 'model.delta': {
+      const { delta } = input;
+      return fields('delta') && typeof delta === 'string' && delta.length > 0 &&
+        delta.length <= maxModelSourceBytes && sourceEncoder.encode(delta).byteLength <= maxModelSourceBytes
+        ? { ...base, type, delta } : null;
+    }
     case 'program.snapshot': {
       if (!fields('program')) return null;
       const result = validateProgram(input.program);

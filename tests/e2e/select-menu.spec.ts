@@ -96,11 +96,11 @@ for (const [width, colorScheme] of [[1280, 'light'], [1280, 'dark'], [375, 'ligh
     await expect(selected).toHaveAttribute('aria-selected', 'true');
     await expect(selected.locator('svg')).toBeVisible();
     const styles = await menu.evaluate(el => { const css = getComputedStyle(el); return { radius: css.borderRadius, padding: css.padding, shadow: css.boxShadow }; });
-    expect(styles.radius).toBe('12px');
+    expect(styles.radius).toBe('16px');
     expect(styles.padding).toBe('6px');
     expect(styles.shadow).not.toBe('none');
     const option = await selected.evaluate(el => { const css = getComputedStyle(el); return { font: css.fontSize, line: css.lineHeight, padding: css.padding }; });
-    expect(option).toEqual({ font: '14px', line: '20px', padding: '6px 8px' });
+    expect(option).toEqual({ font: '14px', line: '20px', padding: '4px 10px' });
     const bounds = (await menu.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);

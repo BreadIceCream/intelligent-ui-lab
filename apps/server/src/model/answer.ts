@@ -1,5 +1,5 @@
 import { SourceCompiler, type CompileResult } from '@iui/compiler';
-import type { ModelRequest } from '@iui/protocol';
+import { maxModelSourceBytes, type ModelRequest } from '@iui/protocol';
 import type { openSse } from '../sse';
 import { readModelConfig } from './config';
 import { ModelError, streamModel } from './provider';
@@ -39,6 +39,11 @@ export async function runAnswer(
     timer = setTimeout(() => stop.abort(), deadline);
     for await (const delta of streamModel(request, signal, settings)) {
       signal.throwIfAborted();
+      // Over-limit text still goes to the compiler for its input diagnostic.
+      if (request.mode === 'live' && delta && Buffer.byteLength(compiler.source + delta) <= maxModelSourceBytes) {
+        await channel.send({ ...envelope, type: 'model.delta', delta });
+        signal.throwIfAborted();
+      }
       await publish(compiler.append(delta));
     }
     signal.throwIfAborted();

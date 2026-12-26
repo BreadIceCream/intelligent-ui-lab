@@ -14,6 +14,15 @@ type NodeType = UINode['type'];
 type NodeOfType<Type extends NodeType> = Extract<UINode, { type: Type }>;
 
 const overrides = {
+  Show: { when: false },
+  DatePicker: { size: 'lg' },
+  Link: { variant: 'outline', size: 'lg' },
+  CopyButton: { variant: 'ghost', size: 'sm' },
+  Formula: { inline: true, size: 'sm' },
+  DonutChart: { size: 'lg' },
+  Diagram: { tone: 'accent' },
+  GeoMap: { tone: 'accent' },
+  Carousel: { columns: 2, gap: 'md' },
   Box: { padding: 'lg', gap: 'none', align: 'end', radius: 'sm', surface: 'subtle', border: false },
   Card: { padding: 'none', gap: 'lg', align: 'center', radius: 'lg', surface: 'default', border: true },
   Row: { padding: 'lg', gap: 'none', align: 'end', justify: 'between', wrap: false },

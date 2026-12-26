@@ -74,7 +74,7 @@ const featureSpecs: Record<string, [string, string[]][]> = {
   Avatar: [['.iui-avatar', ['width', 'height', 'borderRadius']]],
   Badge: [['.iui-badge', ['fontSize', 'padding', 'borderTopWidth', 'backgroundColor']]],
   CodeBlock: [['.iui-code-block pre', ['fontSize', 'whiteSpace']]],
-  Table: [['.iui-table td', ['padding', 'textAlign']], ['.iui-table tbody tr:nth-child(2)', ['backgroundColor']]],
+  Table: [['.iui-table td', ['padding', 'textAlign']], ['.iui-table td:nth-child(2)', ['textAlign']], ['.iui-table tbody tr:nth-child(2)', ['backgroundColor']]],
   BarChart: [['.iui-chart', ['gridCount']], ['.iui-chart-bar', ['fill']]],
   LineChart: [['.iui-chart', ['gridCount']], ['.iui-chart-line', ['stroke']]],
   Value: [['.iui-value', ['fontSize', 'fontWeight']]],
@@ -116,7 +116,10 @@ function assertFeatures(type: string, base: Record<string, any>, custom: Record<
   if (type === 'Text') expect(custom['.iui-text'].textAlign).toBe('center');
   if (type === 'Heading') expect(custom['.iui-heading']).toMatchObject({ tag: 'H1', textAlign: 'center' });
   if (type === 'CodeBlock') expect(custom['.iui-code-block pre'].whiteSpace).toBe('pre-wrap');
-  if (type === 'Table') expect(custom['.iui-table td'].textAlign).toBe('end');
+  if (type === 'Table') {
+    expect(custom['.iui-table td'].textAlign).toBe('start');
+    expect(custom['.iui-table td:nth-child(2)'].textAlign).toBe('end');
+  }
   if (type === 'BarChart' || type === 'LineChart') {
     expect(base['.iui-chart'].gridCount).toBeGreaterThan(0);
     expect(custom['.iui-chart'].gridCount).toBe(0);

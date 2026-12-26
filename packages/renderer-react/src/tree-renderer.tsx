@@ -2,6 +2,7 @@ import {
   Avatar, Badge, BarChart, Box, Button, Card, Checkbox, CodeBlock, Disclosure, Divider, Grid, Heading, Icon,
   Image, Input, LineChart, List, Markdown, Progress, RadioGroup, Row, SegmentedControl, Select, Slider,
   Stepper, Switch, Table, Text, Textarea, Value,
+  Carousel, CopyButton, DatePicker, Diagram, DonutChart, Formula, GeoMap, Link, Show,
 } from '@iui/components';
 import type { UIEvent, UINode } from '@iui/protocol';
 import { Fragment, type ReactElement } from 'react';
@@ -56,16 +57,11 @@ function textControlProps({ id, props }: NodeOfType<'Input' | 'Textarea'>, { onE
   };
 }
 
-function renderBooleanControl(View: typeof Checkbox) {
-  return ({ id, props }: NodeOfType<'Checkbox' | 'Switch'>, { onEvent }: RenderContext) => (
-    <View
-      label={props.label}
-      checked={props.checked}
-      disabled={props.disabled}
-      size={props.size}
-      onChange={(value) => onEvent({ type: 'check', nodeId: id, eventId: props.onChange, value })}
-    />
-  );
+function booleanControlProps({ id, props }: NodeOfType<'Checkbox' | 'Switch'>, { onEvent }: RenderContext) {
+  return {
+    checked: props.checked, label: props.label, disabled: props.disabled, size: props.size,
+    onChange: (value: boolean) => onEvent({ type: 'check', nodeId: id, eventId: props.onChange, value }),
+  };
 }
 
 function choiceControlProps(
@@ -83,6 +79,25 @@ function choiceControlProps(
 }
 
 export const rendererRegistry: RendererRegistry = {
+  Carousel: ({ props, children }, context) => (
+    <Carousel label={props.label} columns={props.columns} gap={props.gap}>{renderChildren(children, context)}</Carousel>
+  ),
+  Show: ({ props, children }, context) => <Show when={props.when}>{renderChildren(children, context)}</Show>,
+  CopyButton: ({ props }) => <CopyButton text={props.text} label={props.label} size={props.size}
+      variant={props.variant} disabled={props.disabled} />,
+  Link: ({ props }) => <Link href={props.href} label={props.label} size={props.size}
+      variant={props.variant} />,
+  Formula: ({ props }) => <Formula expression={props.expression} inline={props.inline} size={props.size} />,
+  DonutChart: ({ props }) => <DonutChart label={props.label} labels={props.labels} values={props.values}
+      unit={props.unit} size={props.size} />,
+  Diagram: ({ props }) => <Diagram label={props.label} levels={props.levels} edges={props.edges}
+      tone={props.tone} />,
+  GeoMap: ({ props }) => <GeoMap label={props.label} labels={props.labels} latitudes={props.latitudes}
+      longitudes={props.longitudes} tone={props.tone} />,
+  DatePicker: ({ id, props }, { onEvent }) => (
+    <DatePicker label={props.label} value={props.value} min={props.min}
+      max={props.max} size={props.size} disabled={props.disabled} onChange={(value) => onEvent({ type: 'input', nodeId: id, eventId: props.onChange, value })} />
+  ),
   Box: renderPanel(Box),
   Card: renderPanel(Card),
   Row: ({ props, children }, context) => (
@@ -111,7 +126,8 @@ export const rendererRegistry: RendererRegistry = {
   Markdown: ({ props }) => <Markdown content={props.content} density={props.density} />,
   Heading: ({ props }) => <Heading content={props.content} level={props.level} align={props.align} />,
   Divider: ({ props }) => <Divider variant={props.variant} weight={props.weight} />,
-  Progress: ({ props }) => <Progress label={props.label} value={props.value} size={props.size} tone={props.tone} />,
+  Progress: ({ props }) => <Progress label={props.label} value={props.value} size={props.size}
+      tone={props.tone} showLabel={props.showLabel} />,
   Image: ({ props }) => (
     <Image
       asset={props.asset}
@@ -122,22 +138,17 @@ export const rendererRegistry: RendererRegistry = {
       width={props.width}
     />
   ),
-  Icon: ({ props }) => <Icon name={props.name} label={props.label} size={props.size} color={props.color} />,
+  Icon: ({ props }) => <Icon name={props.name} label={props.label} color={props.color}
+      size={props.size} tile={props.tile} />,
   Avatar: ({ props }) => <Avatar name={props.name} size={props.size} shape={props.shape} />,
-  Badge: ({ props }) => <Badge content={props.content} tone={props.tone} size={props.size} variant={props.variant} />,
+  Badge: ({ props }) => <Badge content={props.content} tone={props.tone} variant={props.variant}
+      size={props.size} dot={props.dot} />,
   CodeBlock: ({ props }) => (
     <CodeBlock code={props.code} language={props.language} wrap={props.wrap} size={props.size} />
   ),
-  Table: ({ props }) => (
-    <Table
-      caption={props.caption}
-      columns={props.columns}
-      rows={props.rows}
-      density={props.density}
-      striped={props.striped}
-      align={props.align}
-    />
-  ),
+  Table: ({ props }) => <Table caption={props.caption} columns={props.columns} rows={props.rows}
+      density={props.density} striped={props.striped} align={props.align}
+      columnAligns={props.columnAligns} emphasisColumn={props.emphasisColumn} />,
   BarChart: ({ props }) => (
     <BarChart
       label={props.label}
@@ -148,16 +159,9 @@ export const rendererRegistry: RendererRegistry = {
       showGrid={props.showGrid}
     />
   ),
-  LineChart: ({ props }) => (
-    <LineChart
-      label={props.label}
-      labels={props.labels}
-      values={props.values}
-      unit={props.unit}
-      tone={props.tone}
-      showGrid={props.showGrid}
-    />
-  ),
+  LineChart: ({ props }) => <LineChart label={props.label} labels={props.labels} values={props.values}
+      unit={props.unit} tone={props.tone} showGrid={props.showGrid}
+      seriesName={props.seriesName} compareName={props.compareName} compareValues={props.compareValues} />,
   Value: ({ props }, { numericValues }) => {
     const value = props.source === undefined ? props.value : numericValues.get(props.source);
     if (value === undefined) throw new Error('Value 缺少已校验的数值来源');
@@ -167,13 +171,17 @@ export const rendererRegistry: RendererRegistry = {
         value={value * props.scale + props.offset}
         unit={props.unit}
         precision={props.precision}
+        tone={props.tone}
+        prefix={props.prefix}
+        emphasis={props.emphasis}
         size={props.size}
         weight={props.weight}
       />
     );
   },
   Slider: (node, context) => (
-    <Slider {...numericControlProps(node, context)} tone={node.props.tone} step={node.props.step} />
+    <Slider {...numericControlProps(node, context)} tone={node.props.tone} step={node.props.step}
+      prefix={node.props.prefix} unit={node.props.unit} showBounds={node.props.showBounds} />
   ),
   Stepper: (node, context) => <Stepper {...numericControlProps(node, context)} />,
   Button: ({ id, props }, { onEvent }) => (
@@ -188,9 +196,10 @@ export const rendererRegistry: RendererRegistry = {
     />
   ),
   Input: (node, context) => <Input {...textControlProps(node, context)} />,
-  Textarea: (node, context) => <Textarea {...textControlProps(node, context)} rows={node.props.rows} />,
-  Checkbox: renderBooleanControl(Checkbox),
-  Switch: renderBooleanControl(Switch),
+  Textarea: (node, context) => <Textarea {...textControlProps(node, context)} rows={node.props.rows} monospace={node.props.monospace} />,
+  Checkbox: (node, context) => <Checkbox {...booleanControlProps(node, context)}
+    description={node.props.description} strikeThrough={node.props.strikeThrough} />,
+  Switch: (node, context) => <Switch {...booleanControlProps(node, context)} />,
   Select: (node, context) => <Select {...choiceControlProps(node, context)} />,
   RadioGroup: (node, context) => <RadioGroup {...choiceControlProps(node, context)} orientation={node.props.orientation} />,
   SegmentedControl: (node, context) => (

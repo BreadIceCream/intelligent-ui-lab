@@ -22,6 +22,7 @@ describe('UI 树契约', () => {
       'Row', 'Grid', 'Heading', 'Divider', 'Progress', 'Input', 'Checkbox', 'Select', 'Value',
       'Card', 'List', 'Disclosure', 'Image', 'Icon', 'Avatar', 'Badge', 'CodeBlock', 'Table', 'BarChart', 'LineChart',
       'Switch', 'Textarea', 'RadioGroup', 'SegmentedControl', 'Stepper',
+      'DatePicker', 'CopyButton', 'Link', 'Show', 'Carousel', 'Formula', 'DonutChart', 'Diagram', 'GeoMap',
     ]);
     expectTypeOf<UINode['type']>().toEqualTypeOf<(typeof componentTypes)[number]>();
     expectTypeOf<Extract<UIEvent, { type: 'change' }>['value']>().toEqualTypeOf<number>();

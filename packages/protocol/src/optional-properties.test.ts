@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, test } from 'vitest';
-import { componentTypes, validateTree } from './index';
+import { componentMetadata, componentTypes, validateTree } from './index';
 
 type Case = {
   base: Record<string, unknown>;
@@ -16,8 +16,8 @@ const range = { ...enabled, min: 0, max: 100 };
 const chart = { label: '费用', labels: ['车费'], values: [10] };
 
 const cases: Record<(typeof componentTypes)[number], Case> = {
-  Box: { base: {}, overrides: { padding: 'none', gap: 'lg', align: 'start', radius: 'none', surface: 'subtle', border: false } },
-  Card: { base: {}, overrides: { padding: 'lg', gap: 'none', align: 'end', radius: 'lg', surface: 'default', border: true } },
+  Box: { base: {}, overrides: { padding: 'none', gap: 'lg', align: 'start', radius: 'none', surface: 'success', border: false } },
+  Card: { base: {}, overrides: { padding: 'lg', gap: 'none', align: 'end', radius: 'lg', surface: 'warning', border: true } },
   Row: { base: {}, overrides: { padding: 'lg', gap: 'none', align: 'center', justify: 'between', wrap: false } },
   Grid: { base: {}, overrides: { padding: 'none', gap: 'lg', columns: 4 } },
   Text: { base: { content: '文本', color: 'secondary' }, overrides: { size: 'lg', weight: 'semibold', align: 'end' } },
@@ -27,33 +27,52 @@ const cases: Record<(typeof componentTypes)[number], Case> = {
   List: { base: {}, defaults: { ordered: false }, overrides: { density: 'regular', marker: 'none' } },
   Disclosure: { base: { label: '展开详情' }, defaults: { defaultOpen: false }, overrides: { variant: 'card', size: 'sm' } },
   Image: { base: { asset: 'alpine', alt: '群山' }, defaults: { aspectRatio: '16:9', fit: 'cover' }, overrides: { radius: 'sm', width: 'third' } },
-  Icon: { base: { name: 'check', label: '已完成' }, overrides: { size: 'sm', color: 'primary' } },
+  Icon: { base: { name: 'check', label: '已完成' }, overrides: { size: 'sm', color: 'primary', name: 'shield', tile: true } },
   Avatar: { base: { name: '李雨' }, overrides: { size: 'lg', shape: 'square' } },
-  Badge: { base: { content: '警告' }, defaults: { tone: 'neutral' }, overrides: { size: 'md', variant: 'outline' } },
+  Badge: { base: { content: '提醒' }, defaults: { tone: 'neutral' }, overrides: { size: 'md', variant: 'outline', tone: 'info', dot: true } },
   CodeBlock: { base: { code: '<p>示例</p>' }, overrides: { wrap: true, size: 'sm' } },
   Table: {
-    base: { caption: '表格', columns: ['花费'], rows: [['车费']] }, overrides: { density: 'compact', striped: false, align: 'center' },
+    base: { caption: '表格', columns: ['花费'], rows: [['车费']] },
+    overrides: { density: 'compact', striped: false, align: 'center', columnAligns: ['end'], emphasisColumn: 0 },
   },
   BarChart: { base: chart, overrides: { tone: 'accent', showGrid: false } },
-  LineChart: { base: chart, overrides: { tone: 'neutral', showGrid: true } },
-  Value: { base: { value: 2 }, defaults: { scale: 1, offset: 0, precision: 2 }, overrides: { size: 'lg', weight: 'medium' } },
-  Progress: { base: { label: '进度', value: 50 }, overrides: { size: 'sm', tone: 'accent' } },
+  LineChart: { base: chart, overrides: { tone: 'neutral', showGrid: true, seriesName: '今年', compareName: '去年', compareValues: [8] } },
+  Value: {
+    base: { value: 2 }, defaults: { scale: 1, offset: 0, precision: 2 },
+    overrides: { size: 'lg', weight: 'medium', tone: 'success', prefix: '¥', emphasis: true },
+  },
+  Progress: { base: { label: '进度', value: 50 }, overrides: { size: 'sm', tone: 'violet', showLabel: false } },
   Button: {
     base: { label: '记录', onClick: 'event_1' }, defaults: enabled,
     overrides: { size: 'md', variant: 'ghost', icon: 'clock', fullWidth: false },
   },
-  Slider: { base: { ...control, value: 40 }, defaults: range, overrides: { size: 'lg', tone: 'accent', step: 0.25 } },
+  Slider: {
+    base: { ...control, value: 40 }, defaults: range,
+    overrides: { size: 'lg', tone: 'accent', step: 0.25, prefix: '¥', unit: '元', showBounds: true },
+  },
   Stepper: { base: { ...control, value: 40 }, defaults: range, overrides: { size: 'lg' } },
-  Checkbox: { base: { ...control, checked: false }, defaults: enabled, overrides: { size: 'sm' } },
+  Checkbox: { base: { ...control, checked: false }, defaults: enabled, overrides: { size: 'sm', description: '出发前确认', strikeThrough: true } },
   Switch: { base: { ...control, checked: true }, defaults: enabled, overrides: { size: 'md' } },
   Input: { base: { ...control, value: '中文' }, defaults: enabled, overrides: { size: 'lg' } },
   Select: { base: choiceControl, defaults: enabled, overrides: { size: 'sm' } },
-  Textarea: { base: { ...control, value: '第一行\n第二行' }, defaults: enabled, overrides: { size: 'sm', rows: 12 } },
+  Textarea: { base: { ...control, value: '第一行\n第二行' }, defaults: enabled, overrides: { size: 'sm', rows: 12, monospace: true } },
   RadioGroup: { base: choiceControl, defaults: enabled, overrides: { size: 'lg', orientation: 'horizontal' } },
   SegmentedControl: { base: choiceControl, defaults: enabled, overrides: { size: 'md', fullWidth: true } },
+  DatePicker: {
+    base: { ...control, value: '2000-02-29' }, defaults: enabled,
+    overrides: { min: '0001-01-01', max: '9999-12-31', size: 'sm', disabled: true },
+  },
+  CopyButton: { base: { text: '纯文本' }, overrides: { label: '复制结果', variant: 'secondary', size: 'sm', disabled: true } },
+  Link: { base: { label: '外部链接', href: 'https://example.org/path' }, overrides: { variant: 'outline', size: 'lg' } },
+  Show: { base: { when: true }, overrides: { when: false } },
+  Carousel: { base: { label: '轮播' }, defaults: { columns: 3 }, overrides: { columns: 1, gap: 'none' } },
+  Formula: { base: { expression: '\\frac{a_1}{b}' }, overrides: { inline: true, size: 'lg' } },
+  DonutChart: { base: chart, overrides: { values: [0], unit: '元', size: 'sm' } },
+  Diagram: { base: { label: '流程', levels: [['起点'], ['终点']], edges: [['起点', '终点']] }, overrides: { tone: 'accent' } },
+  GeoMap: { base: { label: '极点', labels: ['北极', '南极'], latitudes: [90, -90], longitudes: [-180, 180] }, overrides: { tone: 'neutral' } },
 };
 
-const containers = new Set<string>(['Box', 'Card', 'Row', 'Grid', 'List', 'Disclosure']);
+const containers = new Set<string>(['Box', 'Card', 'Row', 'Grid', 'List', 'Disclosure', 'Show', 'Carousel']);
 
 function node(type: keyof typeof cases, props: Record<string, unknown>) {
   const leaf = { id: type, type, props };
@@ -61,6 +80,16 @@ function node(type: keyof typeof cases, props: Record<string, unknown>) {
 }
 
 describe('可选语义属性', () => {
+  test.each(componentTypes)('%s 目录提供可校验的必填字段范例', (type) => {
+    const fields = componentMetadata[type].fields;
+    const props = Object.fromEntries(Object.entries(fields)
+      .filter(([, field]) => field.required)
+      .map(([key, field]) => [key, field.sample]));
+    if (type === 'Value') props.value = fields.value.sample;
+    expect(componentMetadata[type].container).toBe(containers.has(type));
+    expect(validateTree(node(type, props)).ok).toBe(true);
+  });
+
   test.each(componentTypes)('%s 保留合法覆盖，省略时不添加字段', (type) => {
     const { base, overrides, defaults } = cases[type];
     const original = node(type, base);
@@ -124,6 +153,81 @@ describe('可选语义属性', () => {
       ok: false,
       error: { path: '$.children[0].props.rows', nodeId: 'Textarea', message: '必须是 2 到 12 之间的整数' },
     });
+  });
+});
+
+describe('新增节点和数据形状', () => {
+  test.each([
+    { type: 'DatePicker', field: 'value', value: '0000-01-01' },
+    { type: 'DatePicker', field: 'value', value: '1900-02-29' },
+    { type: 'DatePicker', field: 'value', value: '2025-04-31' },
+    { type: 'DatePicker', field: 'value', value: '2025-01-00' },
+    { type: 'DatePicker', field: 'value', value: '2025-13-01' },
+    { type: 'DatePicker', field: 'value', value: '2025-1-01' },
+    { type: 'DatePicker', field: 'value', value: '2025-01-01\n' },
+    { type: 'DatePicker', field: 'value', value: '10000-01-01' },
+    { type: 'DatePicker', field: 'min', value: '2025-02-29' },
+    { type: 'DatePicker', field: 'max', value: '2025-01-01T00:00:00Z' },
+    { type: 'DatePicker', field: 'value', value: '2000-03-01', extra: { max: '2000-02-29' } },
+    { type: 'DatePicker', field: 'value', value: '2000-02-28', extra: { min: '2000-02-29' } },
+    { type: 'DatePicker', field: 'max', value: '2000-02-28', extra: { min: '2000-02-29' } },
+    { type: 'Link', field: 'href', value: 'http://example.org/' },
+    { type: 'Link', field: 'href', value: '//example.org/' },
+    { type: 'Link', field: 'href', value: 'https:example.org' },
+    { type: 'Link', field: 'href', value: 'https:///example.org' },
+    { type: 'Link', field: 'href', value: 'https://?query=example.org' },
+    { type: 'Link', field: 'href', value: 'https:///' },
+    { type: 'Link', field: 'href', value: 'https://user:pass@example.org/' },
+    { type: 'Link', field: 'href', value: 'https://@example.org/' },
+    { type: 'Link', field: 'href', value: 'https://example.org\\@elsewhere.org/' },
+    { type: 'Link', field: 'href', value: 'https://example.org/has space' },
+    { type: 'Link', field: 'href', value: 'https://example.org/\tfoo' },
+    { type: 'Link', field: 'href', value: ' https://example.org/' },
+    { type: 'Link', field: 'href', value: 'javascript:alert(1)' },
+    { type: 'DonutChart', field: 'values', value: [2, 3] },
+    { type: 'DonutChart', field: 'values', value: [-1], invalid: 'values[0]' },
+    { type: 'DonutChart', field: 'values', value: [Infinity], invalid: 'values[0]' },
+    { type: 'LineChart', field: 'compareValues', value: [4], invalid: 'compareName' },
+    { type: 'LineChart', field: 'compareName', value: '去年', invalid: 'compareValues' },
+    { type: 'LineChart', field: 'compareValues', value: [1, 2], extra: { compareName: '去年' } },
+    { type: 'Diagram', field: 'levels', value: [] },
+    { type: 'Diagram', field: 'levels', value: [['起点'], []], invalid: 'levels[1]' },
+    { type: 'Diagram', field: 'levels', value: [['起点'], ['起点']], invalid: 'levels[1][0]' },
+    { type: 'Diagram', field: 'edges', value: [['起点']], invalid: 'edges[0]' },
+    { type: 'Diagram', field: 'edges', value: [['不存在', '终点']], invalid: 'edges[0][0]' },
+    { type: 'Diagram', field: 'edges', value: [['起点', '不存在']], invalid: 'edges[0][1]' },
+    { type: 'Diagram', field: 'edges', value: [['起点', '起点']], invalid: 'edges[0][1]' },
+    { type: 'Diagram', field: 'edges', value: [['终点', '起点']], invalid: 'edges[0][1]' },
+    { type: 'GeoMap', field: 'latitudes', value: [0] },
+    { type: 'GeoMap', field: 'latitudes', value: [91, 0], invalid: 'latitudes[0]' },
+    { type: 'GeoMap', field: 'longitudes', value: [0, -181], invalid: 'longitudes[1]' },
+    { type: 'GeoMap', field: 'longitudes', value: [0, NaN], invalid: 'longitudes[1]' },
+    { type: 'Table', field: 'columnAligns', value: ['start', 'end'] },
+    { type: 'Table', field: 'columnAligns', value: ['right'], invalid: 'columnAligns[0]' },
+    { type: 'Table', field: 'emphasisColumn', value: 0.5 },
+    { type: 'Table', field: 'emphasisColumn', value: 1 },
+    { type: 'Show', field: 'when', value: 'false' },
+    { type: 'Carousel', field: 'columns', value: 5 },
+    { type: 'Formula', field: 'expression', value: 2 },
+    { type: 'CopyButton', field: 'onClick', value: 'event_1' },
+  ] as const)('$type 定位非法 $field（$#）', (example) => {
+    const { type, field, value } = example;
+    const extra = 'extra' in example ? example.extra : {};
+    const invalidField = 'invalid' in example ? example.invalid : field;
+    expect(validateTree(node(type, { ...cases[type].base, ...extra, [field]: value }))).toEqual({
+      ok: false,
+      error: { path: '$.props.' + invalidField, nodeId: type, message: expect.any(String) },
+    });
+  });
+
+  test.each(['0001-01-01', '2000-02-29', '9999-12-31'])('接受 %s 并将范围端点视为可选日期', (value) => {
+    expect(validateTree(node('DatePicker', { ...control, value, min: value, max: value })).ok).toBe(true);
+  });
+
+  test('连线可跨层，也可省略全部连线', () => {
+    const props = { label: '流程', levels: [['甲'], ['乙'], ['丙']] };
+    expect(validateTree(node('Diagram', { ...props, edges: [['甲', '丙']] })).ok).toBe(true);
+    expect(validateTree(node('Diagram', { ...props, edges: [] })).ok).toBe(true);
   });
 });
 

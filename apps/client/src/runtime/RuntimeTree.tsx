@@ -31,7 +31,7 @@ function withEdits(node: UINode, edits: ReadonlyMap<string, EditEvent>, numbers:
         ? { ...node, props: { ...node.props, value: event.value } }
         : node;
     case 'input':
-      return node.type === 'Input' || node.type === 'Textarea'
+      return node.type === 'Input' || node.type === 'Textarea' || node.type === 'DatePicker'
         ? { ...node, props: { ...node.props, value: event.value } }
         : node;
     case 'check':

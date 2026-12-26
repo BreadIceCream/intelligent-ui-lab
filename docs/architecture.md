@@ -107,14 +107,16 @@ const [c, setC] = useState(20);
 
 ### 组件默认视觉规范
 
+[逐图拆解与组件边界](visual-primitives.md) 记录了外观选择。[实验评估](../fixtures/evaluation.md) 由编译器生成固定快照，`#lab` 使用现有运行时加载。DatePicker 使用字符串 input。Show 控制子树显示，状态归回答所有。Link 仅接受静态 HTTPS，在独立标签页打开且显示目的主机。CopyButton 只在用户点击时写入文本。二者由 Client 提供受限动作，脚本无法取得宿主对象。GeoMap 使用随包的离线数据，Formula 只在客户端按需排版。
+
 默认外观优先遵循 [OpenAI UI 指南](https://developers.openai.com/plugins/concepts/ui-guidelines#visual-design-guidelines)。细节参照指南推荐的 [Apps SDK UI 组件库](https://openai.github.io/apps-sdk-ui/)，在本地设计系统中映射相应令牌。公开组件库提供了可核查的参考值，ChatGPT 内部 Intelligent UI 的实现仍未公开。
 
 | 维度 | 本项目采用的基准 | 官方依据 |
 | --- | --- | --- |
 | 字体与层级 | 继承系统无衬线字体，代码使用系统等宽字体。默认字号下正文 16/24、小号正文 14/20、辅助文字 12/18、主标题 24/28，分别表示字号和行高。标题用 600，控件用 500，正文用 400 | [字体与语义令牌](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-semantic.css) |
-| 颜色 | 浅色正文与次要文字用 `#0d0d0d`、`#5d5d5d`，深色用 `#fff`、`#afafaf`。表面与分隔线由主题决定，焦点使用系统蓝。普通文字与实际背景的对比度至少为 4.5:1 | [基础色阶](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-primitive.css)与[无障碍指南](https://developers.openai.com/plugins/concepts/ui-guidelines#accessibility) |
+| 颜色 | 浅色正文与次要文字用 `#0d0d0d`、`#5d5d5d`，深色用 `#fff`、`#afafaf`。表面与分隔线由主题决定，键盘导航使用系统蓝等可见焦点提示。点击或触摸时，Client 在文档根节点标记交互来源，统一关闭焦点外圈，覆盖同一文档的浮层。编辑文本不改变该标记，Tab 导航恢复键盘提示。普通文字与实际背景的对比度至少为 4.5:1 | [基础色阶](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-primitive.css)与[无障碍指南](https://developers.openai.com/plugins/concepts/ui-guidelines#accessibility) |
 | 布局与图标 | 以 4px 为基础间距，常用 8、12、16、20、24px。名称靠左、成列数值靠右。导航图标使用单色轮廓、统一描边并与文字居中对齐。品牌图标留在工具栏，回答不重复放置品牌 | [布局与图标指南](https://developers.openai.com/plugins/concepts/ui-guidelines#visual-design-guidelines) |
-| 控件 | 对齐公开组件的圆角、内容间距、悬停、按下、聚焦与禁用状态。桌面常规控件高度 32px，窄屏触控优先使用 44px。滑轨 4px，手柄 14px，可操作区域大于可见滑轨 | [控件令牌](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-components.css)与[滑块样式](https://github.com/openai/apps-sdk-ui/blob/main/src/components/Slider/Slider.module.css) |
+| 控件 | 对齐公开组件的圆角、内容间距、悬停、按下、聚焦与禁用状态。桌面按控件类型设置高度，窄屏触控优先使用 44px。默认滑轨和手柄按图 2 的逻辑尺寸估算，实际数值见组件样式 | [控件令牌](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-components.css)与[滑块样式](https://github.com/openai/apps-sdk-ui/blob/main/src/components/Slider/Slider.module.css) |
 
 标题按内容层级选用字号。以下是本项目对公开字体令牌的映射，数字为默认根字号下的 CSS 像素。实现使用 `rem`，随用户的字号设置缩放。
 
@@ -208,6 +210,7 @@ Renderer 将 `n2` 作为稳定的组件 key，并把数字事件交给当前回�
 | 消息或异常 | 处理原则 |
 | --- | --- |
 | `answer.start` | 为回答建立独立的状态、事件和资源作用域。区分协议格式 `schemaVersion` 与回答内的程序序号 `version` |
+| `model.delta` | 仅真实模式。将 `delta` 文本原样附加到该回答的只读原文，保持空白和不完整片段。累计不超过 64 KiB UTF-8，不进入消息日志、程序或存储。真正的求值和渲染继续使用独立的已校验快照 |
 | `answer.paused` | 固定源暂停推进，客户端可继续交互，显式续传后 Server 才编译下一段 |
 | `program.snapshot` | 仅接受兼容且更新的版本。先校验并试算，成功后一起提交程序、事件绑定与 UI。提交前若用户已修改状态，按最新状态重新求值 |
 | `resource.update` | 按回答和资源 ID 匹配仍有效的占位。忽略已失效资源，避免迟到结果覆盖其他节点 |

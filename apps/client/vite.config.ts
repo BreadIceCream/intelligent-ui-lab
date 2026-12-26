@@ -20,8 +20,9 @@ function replayApi(): Plugin {
 export default defineConfig({
   plugins: [react(), replayApi()],
   server: { fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/apps/server/**'] } },
-  // Worker 在首次回放时才加载，避免此时优化新依赖触发页面重载。
   optimizeDeps: {
+    // 明确扫描懒加载入口，防止首次打开地图或公式时临时预构建导致整页重载。
+    entries: ['index.html', '../../packages/components/src/world.ts', '../../packages/components/src/Formula.tsx'],
     exclude: ['quickjs-emscripten-core', '@jitl/quickjs-singlefile-browser-release-sync'],
   },
   worker: { format: 'es' },

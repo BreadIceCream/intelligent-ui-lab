@@ -33,6 +33,7 @@ const statusLabels: Record<AnswerPhase, string> = {
 };
 
 const messageLabels: Record<StreamMessage['type'], string> = {
+  'model.delta': '模型原文',
   'answer.start': '开始生成',
   'program.snapshot': '程序快照',
   diagnostic: '编译诊断',

@@ -73,6 +73,39 @@ describe('程序声明和节点目标', () => {
     expect(validateProgram(input).ok).toBe(true);
   });
 
+  test('日期控件绑定字符串，条件容器和复制内容复用标量目标', () => {
+    const date = node('date', 'DatePicker', { label: '日期', value: '2025-02-28', onChange: 'pick' });
+    const copy = node('copy', 'CopyButton', { text: '初始日期' });
+    const show = { ...node('show', 'Show', { when: false }), children: [copy] };
+    const input = snapshot({
+      states: { date: '2025-02-28', visible: true }, root: box('root', [date, show]),
+      source: 'return { summary: state.date };', outputs: ['summary'],
+      targets: [
+        { nodeId: 'date', prop: 'value', state: 'date' },
+        { nodeId: 'show', prop: 'when', state: 'visible' },
+        { nodeId: 'copy', prop: 'text', output: 'summary' },
+      ],
+      bindings: [{ nodeId: 'date', eventId: 'pick', state: 'date' }],
+    });
+    expect(validateProgram(input).ok).toBe(true);
+    expect(validateProgram({ ...input, states: { date: 20250228, visible: true } })).toMatchObject({
+      ok: false, error: { path: '$.targets[0].state', nodeId: 'date' },
+    });
+  });
+
+  test('链接地址和日期边界必须为静态字段', () => {
+    const root = box('root', [
+      node('link', 'Link', { label: '网站', href: 'https://example.com' }),
+      node('date', 'DatePicker', { label: '日期', value: '2025-02-28', onChange: 'pick' }),
+    ]);
+    const input = snapshot({ root, outputs: ['value'] });
+    for (const [nodeId, prop] of [['link', 'href'], ['date', 'min'], ['date', 'max']]) {
+      expect(validateProgram({ ...input, targets: [{ nodeId, prop, output: 'value' }] })).toMatchObject({
+        ok: false, error: { path: '$.targets[0].prop', nodeId },
+      });
+    }
+  });
+
   test.each([
     { input: snapshot({ schemaVersion: 2 }), path: '$.schemaVersion', message: '格式版本 1' },
     { input: snapshot({ answerId: '  ' }), path: '$.answerId', message: '非空字符串' },

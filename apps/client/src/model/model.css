@@ -2,6 +2,56 @@
   max-inline-size: 48rem;
 }
 
+.model-page[data-compare='true'] { max-inline-size: 80rem; }
+.model-page[data-compare='true'] :is(.stream-intro, .model-form) {
+  max-inline-size: 43rem;
+  margin-inline: auto;
+}
+.model-page[data-compare='true'] .model-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--iui-space-lg);
+  margin-block-start: var(--iui-space-md);
+}
+.model-pane-heading {
+  min-block-size: 2.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--iui-space-sm);
+}
+.model-pane-heading h3 {
+  margin: 0;
+  font: var(--iui-font-heading-xs);
+}
+.model-raw {
+  box-sizing: border-box;
+  margin: var(--iui-space-sm) 0 0;
+  padding: var(--iui-space-md);
+  max-block-size: 38vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+  background: var(--iui-subtle-surface);
+  border: 1px solid var(--iui-border);
+  border-radius: var(--iui-radius-md);
+  font: 0.875rem/1.55 var(--iui-font-mono);
+  color: var(--iui-text);
+}
+.model-raw code { font: inherit; }
+.model-raw:focus-visible { outline: var(--iui-focus-outline); outline-offset: 2px; }
+.model-page[data-compare='true'] .stream-preview { margin-block-start: var(--iui-space-sm); }
+@media (min-width: 55rem) {
+  .model-page[data-compare='true'] .model-panes {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+    align-items: start;
+  }
+  .model-original { position: sticky; top: 4.5rem; }
+  .model-raw { max-block-size: min(68vh, 48rem); }
+}
+
 .model-form {
   margin-block-start: clamp(1.25rem, 4vw, 2rem);
 }
@@ -21,7 +71,7 @@
   background: var(--iui-surface);
 }
 
-.model-composer:focus-within {
+:root:not([data-pointer-focus]) .model-composer:focus-within {
   border-color: var(--iui-field-border-hover);
 }
 
@@ -59,6 +109,17 @@
   resize: vertical;
 }
 
+.model-composer textarea[data-mode="live"] {
+  field-sizing: content;
+  min-block-size: 5rem;
+  max-block-size: 48rem;
+}
+
+.model-composer textarea[data-mode="live"]:placeholder-shown {
+  max-block-size: none;
+  resize: none;
+}
+
 .model-composer textarea::placeholder {
   color: var(--iui-secondary);
 }
@@ -72,6 +133,32 @@
   justify-content: end;
   margin-block-start: var(--iui-space-sm);
 }
+
+.model-example {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-block-size: var(--iui-control-size);
+  margin-inline-end: auto;
+  padding: 0 var(--iui-space-unit);
+  border: 0;
+  border-radius: var(--iui-radius-sm);
+  background: transparent;
+  color: var(--iui-secondary);
+  font: var(--iui-font-small);
+  cursor: pointer;
+}
+
+.model-example kbd {
+  padding: 0.0625rem 0.375rem;
+  border: 1px solid var(--iui-field-border);
+  border-radius: 0.375rem;
+  font: var(--iui-font-caption);
+  color: var(--iui-text);
+}
+
+.model-example:hover { color: var(--iui-text); }
+.model-example:focus-visible { outline: var(--iui-focus-outline); }
 
 .model-answer {
   min-inline-size: 0;

@@ -1,6 +1,16 @@
 import type { UINode } from '../packages/protocol/src/index';
 import markdown from './markdown.json';
 
+const readinessCard = {
+  id: 'show-readiness',
+  type: 'Card',
+  props: { gap: 'sm' },
+  children: [
+    { id: 'show-title', type: 'Heading', props: { content: '准备就绪', level: 3 } },
+    { id: 'show-description', type: 'Text', props: { content: '数据集和评估配置已就绪，可以开始实验。', color: 'secondary' } },
+  ],
+};
+
 export const primitives = {
   Box: {
     id: 'box',
@@ -20,7 +30,7 @@ export const primitives = {
   Slider: {
     id: 'slider',
     type: 'Slider',
-    props: { label: '冲煮水温', value: 92, onChange: 'event_brew_temperature' },
+    props: { label: '冲煮水温', value: 92, unit: '°C', onChange: 'event_brew_temperature' },
   },
   Button: {
     id: 'button',
@@ -84,7 +94,12 @@ export const primitives = {
   Checkbox: {
     id: 'checkbox',
     type: 'Checkbox',
-    props: { label: '预先润湿滤纸', checked: false, onChange: 'event_wet_filter' },
+    props: {
+      label: '预先润湿滤纸',
+      checked: false,
+      description: '用热水润湿滤纸，倒掉滤杯中的水。',
+      onChange: 'event_wet_filter',
+    },
   },
   Select: {
     id: 'select',
@@ -99,7 +114,7 @@ export const primitives = {
   Value: {
     id: 'value',
     type: 'Value',
-    props: { value: 240, unit: '毫升' },
+    props: { value: 16.8, precision: 2 },
   },
   Card: {
     id: 'card',
@@ -145,7 +160,7 @@ export const primitives = {
   Icon: {
     id: 'icon',
     type: 'Icon',
-    props: { name: 'coffee', label: '咖啡杯' },
+    props: { name: 'flask', label: '实验烧瓶' },
   },
   Avatar: {
     id: 'avatar',
@@ -187,7 +202,15 @@ export const primitives = {
   LineChart: {
     id: 'line-chart',
     type: 'LineChart',
-    props: { label: '本周出杯数', labels: ['周一', '周二', '周三', '周四', '周五'], values: [24, 32, 28, 36, 42], unit: '杯' },
+    props: {
+      label: '版本解决率',
+      labels: ['V1', 'V2', 'V3', 'V4', 'V5'],
+      seriesName: 'Baseline',
+      values: [42, 49, 53, 60, 64],
+      compareName: 'Memory Agent',
+      compareValues: [48, 58, 67, 73, 81],
+      unit: '%',
+    },
   },
   Switch: {
     id: 'switch',
@@ -214,10 +237,119 @@ export const primitives = {
     type: 'Stepper',
     props: { label: '冲煮杯数', value: 2, min: 1, max: 4, onChange: 'event_brew_cups' },
   },
+  DatePicker: {
+    id: 'date-picker',
+    type: 'DatePicker',
+    props: {
+      label: '计划执行日期',
+      value: '2026-12-26',
+      min: '2026-12-01',
+      max: '2027-01-31',
+      onChange: 'event_execution_date',
+    },
+  },
+  CopyButton: {
+    id: 'copy-button',
+    type: 'CopyButton',
+    props: {
+      label: '复制实验配置',
+      text: '{\n  "dataset": "SWE-bench Verified",\n  "tasks": 100,\n  "workers": 4\n}',
+    },
+  },
+  Link: {
+    id: 'link',
+    type: 'Link',
+    props: { label: '查看评估项目', href: 'https://github.com/SWE-bench/SWE-bench' },
+  },
+  Show: {
+    id: 'show',
+    type: 'Show',
+    props: { when: true },
+    children: [readinessCard],
+  },
+  Carousel: {
+    id: 'carousel',
+    type: 'Carousel',
+    props: { label: '周末路线导览' },
+    children: [
+      {
+        id: 'carousel-alpine',
+        type: 'Box',
+        props: { gap: 'sm' },
+        children: [
+          { id: 'carousel-alpine-image', type: 'Image', props: { asset: 'alpine', alt: '晨光照亮雪山，倒映在平静的湖面上' } },
+          { id: 'carousel-alpine-title', type: 'Heading', props: { content: '山湖晨间步道', level: 3 } },
+          { id: 'carousel-alpine-description', type: 'Text', props: { content: '从湖畔出发，沿途看雪山倒影。', color: 'secondary' } },
+        ],
+      },
+      {
+        id: 'carousel-coast',
+        type: 'Box',
+        props: { gap: 'sm' },
+        children: [
+          { id: 'carousel-coast-image', type: 'Image', props: { asset: 'coast', alt: '红白灯塔立在伸向海面的岩岬上' } },
+          { id: 'carousel-coast-title', type: 'Heading', props: { content: '海岬灯塔步道', level: 3 } },
+          { id: 'carousel-coast-description', type: 'Text', props: { content: '傍晚沿海岬走到灯塔，俯瞰海湾。', color: 'secondary' } },
+        ],
+      },
+      {
+        id: 'carousel-checklist',
+        type: 'Card',
+        props: { surface: 'subtle', gap: 'sm', border: false },
+        children: [
+          { id: 'carousel-checklist-icon', type: 'Icon', props: { name: 'check', label: '清单', tile: true } },
+          { id: 'carousel-checklist-title', type: 'Heading', props: { content: '出发前检查', level: 3 } },
+          { id: 'carousel-checklist-description', type: 'Text', props: { content: '带上饮用水、防风外套和离线地图。', color: 'secondary' } },
+        ],
+      },
+    ],
+  },
+  Formula: {
+    id: 'formula',
+    type: 'Formula',
+    props: { expression: String.raw`\operatorname{Recall@}k = \frac{\lvert R \cap S_k \rvert}{\lvert R \rvert}` },
+  },
+  DonutChart: {
+    id: 'donut-chart',
+    type: 'DonutChart',
+    props: {
+      label: '实验成本构成',
+      labels: ['Agent 基础成本', 'Repository Memory', 'Reranking', 'Verification'],
+      values: [45.6, 3.44, 5.68, 0],
+      unit: '美元',
+    },
+  },
+  Diagram: {
+    id: 'diagram',
+    type: 'Diagram',
+    props: {
+      label: '实验执行架构',
+      levels: [['任务描述'], ['评估 Agent'], ['检索记忆', '搜索代码', '重排结果'], ['输出报告']],
+      edges: [
+        ['任务描述', '评估 Agent'],
+        ['评估 Agent', '检索记忆'],
+        ['评估 Agent', '搜索代码'],
+        ['评估 Agent', '重排结果'],
+        ['检索记忆', '输出报告'],
+        ['搜索代码', '输出报告'],
+        ['重排结果', '输出报告'],
+      ],
+    },
+  },
+  GeoMap: {
+    id: 'geo-map',
+    type: 'GeoMap',
+    props: {
+      label: '跨洲评估节点',
+      labels: ['旧金山', '东京'],
+      latitudes: [37.77, 35.68],
+      longitudes: [-122.42, 139.69],
+    },
+  },
 } satisfies Record<UINode['type'], unknown>;
 
 export const customPrimitiveProps = {
-  Box: { padding: 'lg', gap: 'lg', align: 'center', radius: 'lg', surface: 'subtle', border: true },
+  Box: { padding: 'lg', gap: 'lg', align: 'center', radius: 'lg', surface: 'warning', border: true },
   Row: { padding: 'lg', gap: 'lg', align: 'center', justify: 'center', wrap: true },
   Grid: { padding: 'lg', gap: 'lg', columns: 1 },
   Card: { padding: 'lg', gap: 'lg', align: 'center', radius: 'sm', surface: 'subtle', border: false },
@@ -228,28 +360,43 @@ export const customPrimitiveProps = {
   Text: { size: 'lg', weight: 'semibold', align: 'center', color: 'secondary' },
   Markdown: { density: 'compact' },
   Image: { radius: 'lg', width: 'half' },
-  Icon: { size: 'lg', color: 'secondary' },
+  Icon: { size: 'lg', color: 'secondary', tile: true },
   Avatar: { size: 'lg', shape: 'square' },
-  Badge: { tone: 'success', size: 'lg', variant: 'outline' },
+  Badge: { tone: 'info', size: 'lg', variant: 'outline', dot: true },
   CodeBlock: { wrap: true, size: 'lg' },
-  Value: { size: 'lg', weight: 'normal' },
-  Progress: { size: 'lg', tone: 'accent' },
-  Table: { density: 'compact', striped: true, align: 'end' },
+  Value: { size: 'lg', weight: 'normal', prefix: '$', tone: 'success', emphasis: true },
+  Progress: { size: 'lg', tone: 'success', showLabel: false },
+  Table: { density: 'compact', striped: true, columnAligns: ['start', 'end', 'end'], emphasisColumn: 2 },
   BarChart: { tone: 'neutral', showGrid: false },
   LineChart: { tone: 'neutral', showGrid: false },
   Button: { size: 'lg', variant: 'secondary', icon: 'check', fullWidth: true },
-  Slider: { size: 'lg', tone: 'accent', step: 4 },
+  Slider: { size: 'lg', tone: 'accent', step: 4, showBounds: false },
   Stepper: { size: 'lg' },
   Input: { size: 'lg' },
-  Textarea: { size: 'lg', rows: 6 },
-  Checkbox: { size: 'lg' },
+  Textarea: { size: 'lg', rows: 6, monospace: true },
+  Checkbox: { size: 'lg', strikeThrough: true },
   Switch: { size: 'lg' },
   Select: { size: 'lg' },
   RadioGroup: { size: 'lg', orientation: 'horizontal' },
   SegmentedControl: { size: 'lg', fullWidth: true },
+  DatePicker: { size: 'lg' },
+  CopyButton: { size: 'lg', variant: 'primary' },
+  Link: { size: 'lg', variant: 'outline' },
+  Show: {},
+  Carousel: { columns: 2, gap: 'lg' },
+  Formula: { inline: true, size: 'lg' },
+  DonutChart: { size: 'lg' },
+  Diagram: { tone: 'neutral' },
+  GeoMap: { tone: 'neutral' },
 } as const satisfies Record<UINode['type'], Record<string, unknown>>;
 
 export function customPrimitive(type: UINode['type']) {
+  if (type === 'Show') {
+    return {
+      ...primitives.Show,
+      children: [{ ...readinessCard, props: { ...readinessCard.props, surface: 'success' } }],
+    };
+  }
   const tree = primitives[type];
   return { ...tree, props: { ...tree.props, ...customPrimitiveProps[type] } };
 }

@@ -3,23 +3,31 @@ import {
   AlignLeft,
   Box,
   BrainCircuit,
+  CalendarDays,
   ChartColumn,
   ChartLine,
+  ChartPie,
   ChefHat,
   ChevronDown,
   CircleDot,
   CircleUserRound,
   Columns2,
+  Copy,
+  ExternalLink,
+  Eye,
   FileCode2,
   FileText,
+  FlaskConical,
   GalleryHorizontal,
   Gauge,
   Grid2X2,
   Hash,
   Heading,
   ImageIcon,
+  Images,
   LayoutTemplate,
   ListOrdered,
+  MapPinned,
   Pilcrow,
   Plane,
   PlayCircle,
@@ -28,6 +36,7 @@ import {
   Search,
   SeparatorHorizontal,
   Shapes,
+  Sigma,
   SlidersHorizontal,
   SquareCheck,
   SquareChevronDown,
@@ -37,6 +46,7 @@ import {
   TextCursorInput,
   Thermometer,
   ToggleLeft,
+  Workflow,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -91,26 +101,35 @@ const componentDetails = {
   Card: { icon: LayoutTemplate, title: '卡片', description: '用边框归纳一组相关内容，可用 padding 与 gap 调整间距。' },
   List: { icon: ListOrdered, title: '列表', description: '将每个子节点作为一项，使用 ordered 切换编号。' },
   Disclosure: { icon: SquareChevronDown, title: '折叠面板', description: '展开标题以查看内容，可用 defaultOpen 设置默认状态。' },
+  Show: { icon: Eye, title: '条件显示', description: '将 when 设为 false 可隐藏下方卡片，设回 true 可再次显示。' },
+  Carousel: { icon: Images, title: '横向轮播', description: '横向浏览图文卡片，可用 columns 和 gap 调整可见项数量与间距。' },
   Image: { icon: ImageIcon, title: '图片', description: '选用已注册的本地图片并提供替代文本，可调整宽高比。' },
-  Icon: { icon: Shapes, title: '图标', description: '通过 name 选择内置图标，用 label 提供可访问名称。' },
+  Icon: { icon: Shapes, title: '图标', description: '用 name 选择内置图标，label 提供可访问名称，tile 添加底板。' },
   Avatar: { icon: CircleUserRound, title: '头像', description: '用 name 指定人员名称，头像显示对应的姓名缩写。' },
   Badge: { icon: Tag, title: '徽标', description: '用简短文本标示状态，可编辑 tone 切换语义色。' },
   CodeBlock: { icon: FileCode2, title: '代码块', description: '按原样显示 code 中的文字，可通过 language 标注语言。' },
-  Table: { icon: Table2, title: '表格', description: '用 caption、columns 和 rows 设置标题、列与数据。' },
+  Formula: { icon: Sigma, title: '数学公式', description: '用 expression 编写 LaTeX 公式，可通过 inline 切换行内样式。' },
+  Table: { icon: Table2, title: '表格', description: '可分别设置列对齐方式，并强调一列重要数据。' },
   BarChart: { icon: ChartColumn, title: '柱状图', description: '比较各类别的数值，可编辑标签、数值和单位。' },
-  LineChart: { icon: ChartLine, title: '折线图', description: '按标签顺序展示数值趋势，可编辑每个数据点。' },
+  LineChart: { icon: ChartLine, title: '折线图', description: '悬停或用键盘聚焦数据点，同时查看两个系列的读数。' },
+  DonutChart: { icon: ChartPie, title: '环形图', description: '比较各类成本和合计。为零的类别仍保留在图例中。' },
+  Diagram: { icon: Workflow, title: '流程图', description: '用 levels 分层排列节点，用 edges 连接各执行步骤。' },
+  GeoMap: { icon: MapPinned, title: '地理点位', description: '用经纬度标记地点，并在地图下方查看坐标。' },
   Switch: { icon: ToggleLeft, title: '开关', description: '开启或关闭功能时产生布尔事件。' },
   Textarea: { icon: Pilcrow, title: '多行文本框', description: '输入多行文字，事件会携带当前完整文本。' },
   RadioGroup: { icon: CircleDot, title: '单选组', description: '在 options 中选择一项，选择后产生字符串事件。' },
   SegmentedControl: { icon: GalleryHorizontal, title: '分段控件', description: '并排展示少量选项，用于切换当前选择。' },
   Stepper: { icon: SquarePlus, title: '步进器', description: '点击加减按钮逐步改变数值，到达边界后无法继续操作。' },
+  DatePicker: { icon: CalendarDays, title: '日期选择器', description: '选择范围内的一天，检查器会记录 YYYY-MM-DD 格式的输入事件。' },
+  CopyButton: { icon: Copy, title: '复制按钮', description: '点击按钮将 text 复制到剪贴板，可在源码中修改待复制的文本。' },
+  Link: { icon: ExternalLink, title: '外部链接', description: '链接展示目标主机，激活后在新窗口打开 HTTPS 页面。' },
 } satisfies Record<NodeType, { icon: LucideIcon; title: string; description: string }>;
 
 const componentGroups = {
-  布局与容器: ['Box', 'Row', 'Grid', 'Card', 'List', 'Disclosure', 'Divider'],
-  内容与媒体: ['Heading', 'Text', 'Markdown', 'Image', 'Icon', 'Avatar', 'Badge', 'CodeBlock'],
-  数据展示: ['Value', 'Progress', 'Table', 'BarChart', 'LineChart'],
-  输入与操作: ['Button', 'Slider', 'Stepper', 'Input', 'Textarea', 'Checkbox', 'Switch', 'Select', 'RadioGroup', 'SegmentedControl'],
+  布局与容器: ['Box', 'Row', 'Grid', 'Card', 'List', 'Disclosure', 'Show', 'Carousel', 'Divider'],
+  内容与媒体: ['Heading', 'Text', 'Markdown', 'Image', 'Icon', 'Avatar', 'Badge', 'CodeBlock', 'Formula'],
+  数据展示: ['Value', 'Progress', 'Table', 'BarChart', 'LineChart', 'DonutChart', 'Diagram', 'GeoMap'],
+  输入与操作: ['Button', 'Slider', 'Stepper', 'Input', 'Textarea', 'Checkbox', 'Switch', 'Select', 'RadioGroup', 'SegmentedControl', 'DatePicker', 'CopyButton', 'Link'],
 } satisfies Record<string, NodeType[]>;
 
 const groups = [
@@ -155,11 +174,12 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
   const showRuntime = ['程序回放', 'runtime'].some((name) => name.includes(text));
   const showStream = ['流式回放', 'stream', 'sse'].some((name) => name.includes(text));
   const showModel = ['模型实验', 'model'].some((name) => name.includes(text));
+  const showLab = ['实验评估', 'lab'].some((name) => name.includes(text));
   const matches = groups.map((group) => ({
     ...group,
     samples: group.samples.filter((item) => [item.label, item.intro?.title]
       .some((name) => name?.toLowerCase().includes(text))),
-  })).filter((group) => group.samples.length > 0);
+  })).filter((group) => group.samples.length > 0 || (showLab && group.label === exampleGroup));
 
   function clearSearch() {
     setQuery('');
@@ -229,6 +249,14 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
                   </li>
                 );
               })}
+              {showLab && group.label === exampleGroup && (
+                <li>
+                  <a className="catalog__entry" href="#lab" onClick={onClose}>
+                    <FlaskConical size={16} strokeWidth={1.75} aria-hidden="true" />
+                    实验评估
+                  </a>
+                </li>
+              )}
             </ul>
           </section>
         ))}

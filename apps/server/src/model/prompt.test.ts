@@ -5,6 +5,15 @@ import { buildInstructions } from './prompt';
 
 const fence = '```';
 const components = {
+  DatePicker: '<DatePicker label="计划执行日期" min="2026-01-01" value={day} onChange={setDay} />',
+  Show: '<Show when={flag}><Text content={day} /></Show>',
+  CopyButton: '<CopyButton text={day} label="复制日期" />',
+  Link: '<Link label="资料" href="https://example.org/" />',
+  Formula: '<Formula expression="x^2" inline />',
+  Diagram: '<Diagram label="处理" levels={[["开始"],["结束"]]} edges={[["开始","结束"]]} />',
+  DonutChart: '<DonutChart label="构成" labels={["图","文"]} values={[1,2]} />',
+  GeoMap: '<GeoMap label="位置" labels={["巴黎"]} latitudes={[48.86]} longitudes={[2.35]} />',
+  Carousel: '<Carousel label="图集"><Text>第一项</Text></Carousel>',
   Box: '<Box gap="sm" />',
   Text: '<Text content={flag ? "已开启" : "已关闭"} color={flag ? "primary" : "secondary"} />',
   Markdown: '<Markdown content={"正文\\n\\n- 条目"} density="compact" />',
@@ -29,7 +38,7 @@ const components = {
   CodeBlock: '<CodeBlock code="echo hello" language="shell" wrap={true} />',
   Table: '<Table caption="对照" columns={["方向"]} rows={[["左"],["右"]]} striped={true} />',
   BarChart: '<BarChart label="数量" labels={["甲","乙"]} values={[1,2]} showGrid={false} />',
-  LineChart: '<LineChart label="变化" labels={["甲","乙"]} values={[1,2]} unit="点" />',
+  LineChart: '<LineChart label="变化" labels={["甲","乙"]} values={[1,2]} unit="点" compareName="对照" compareValues={[2,3]} />',
   Switch: '<Switch label="开关" checked={flag} onChange={setFlag} />',
   Textarea: '<Textarea label="备注" value={text} onChange={setText} rows={5} />',
   RadioGroup: '<RadioGroup label="方向" options={["左","右"]} value={selection} onChange={setSelection} orientation="horizontal" />',
@@ -48,13 +57,14 @@ it('lists the full shared registry exactly once and documents compilable propert
     'const [selection, setSelection] = useState("左");',
     'const [flag, setFlag] = useState(false);',
     'const [quantity, setQuantity] = useState(2);',
+    'const [day, setDay] = useState("2026-12-26");',
     'const total = [1, 2].filter(item => item <= n).map(item => item * 2).reduce((sum, item) => sum + item, 0);',
     fence,
     ...componentTypes.map(name => components[name]),
   ].join('\n');
   const snapshot = compileSource(source, 'prompt-contract');
   expect(snapshot.root.children?.map(node => node.type)).toEqual(componentTypes);
-  expect(snapshot.bindings).toHaveLength(10);
+  expect(snapshot.bindings).toHaveLength(11);
   const text = snapshot.root.children?.find(node => node.type === 'Text');
   expect(snapshot.targets.filter(target => target.nodeId === text?.id).map(target => target.prop))
     .toEqual(['content', 'color']);
@@ -71,7 +81,7 @@ it('includes shared defaults, allowed values and the distinction between event a
   const prompt = buildInstructions();
   expect(prompt).toMatch(/^Slider .*value\* 数值，min\? 数值（默认 0），max\? 数值（默认 100）/mu);
   expect(prompt).toMatch(/^Image .*aspectRatio\?\* 16:9\/4:3\/1:1（默认 "16:9"），fit\?\* cover\/contain（默认 "cover"）/mu);
-  expect(prompt).toMatch(/^Badge .*tone\?\* neutral\/success\/warning（默认 "neutral"）/mu);
+  expect(prompt).toMatch(/^Badge .*tone\?\* neutral\/success\/warning\/info（默认 "neutral"）/mu);
   expect(prompt).toMatch(/^Button .*onClick setter 回调，disabled\?\* 布尔（默认 false）/mu);
   expect(prompt).toMatch(/^Checkbox .*onChange 与 checked 对应的 setter/mu);
   expect(prompt).toMatch(/^Value .*scale\? 数值（默认 1），offset\? 数值（默认 0），precision\?\* .*默认 2/mu);
@@ -120,7 +130,7 @@ it('builds versioned instructions without SDK settings, secrets or evaluation to
     vi.stubEnv('OPENAI_BASE_URL', 'https://example.test/prompt-marker');
     const prompt = buildInstructions();
     expect(prompt).toBe(baseline);
-    expect(prompt).toMatch(/^Intelligent UI 输出指令 v2\n/u);
+    expect(prompt).toMatch(/^Intelligent UI 输出指令 v3\n/u);
     expect(prompt).not.toMatch(/OPENAI_|test-model-|https?:\/\/|温度|摄氏|华氏|松饼|食谱|配料|阶梯|计价|留出题/u);
   } finally {
     vi.unstubAllEnvs();

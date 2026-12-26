@@ -75,6 +75,47 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('offers the evaluation prompt only in a blank live draft and submits only the edited text', async () => {
+  const { fetch, connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
+  const tab = { key: 'Tab' };
+  expect(fireEvent.keyDown(field, tab)).toBe(true);
+  expect(field.placeholder).not.toContain('Agent Evaluation Lab');
+  enterQuestion('离线草稿');
+  select('回答来源', '真实模式');
+  const example = field.placeholder;
+  expect(example.length).toBeLessThanOrEqual(500);
+  for (const term of ['Agent Evaluation Lab', 'Slider', 'Checkbox', 'SegmentedControl', 'DonutChart', 'Diagram', 'CopyButton']) {
+    expect(example).toContain(term);
+  }
+  expect(field.value).toBe('');
+  for (const modifier of ['shiftKey', 'ctrlKey', 'altKey', 'metaKey', 'isComposing']) {
+    expect(fireEvent.keyDown(field, { ...tab, [modifier]: true })).toBe(true);
+    expect(field.value).toBe('');
+  }
+  click('提交问题');
+  expect(screen.getByRole('alert')).toBeDefined();
+  field.focus();
+  expect(fireEvent.keyDown(field, tab)).toBe(false);
+  expect(field.value).toBe(example);
+  expect(document.activeElement).toBe(field);
+  expect(screen.queryByRole('alert')).toBeNull();
+  const edited = example.replace('$30', '$45');
+  enterQuestion(edited);
+  expect(fireEvent.keyDown(field, tab)).toBe(true);
+  select('回答来源', '离线模拟');
+  expect(field.value).toBe('离线草稿');
+  select('回答来源', '真实模式');
+  expect(field.value).toBe(edited);
+  expect(fetch).not.toHaveBeenCalled();
+  click('提交问题');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(connections[0].request).toMatchObject({ mode: 'live', question: edited });
+  connections[0].send({ type: 'answer.start' }, { type: 'answer.complete' });
+  await status('已完成');
+});
+
 it('validates the trimmed question and requires a separate, explicit live submission', async () => {
   const { fetch, connections } = mockAnswerTransport();
   render(<ModelPage />);
@@ -166,6 +207,48 @@ it('cancels the connection, retains the mounted slider, and drops late errors', 
   await status('已取消');
   expect(screen.getByRole('slider')).toBe(slider);
   expect(screen.queryByTestId('model-error')).toBeNull();
+});
+
+it('keeps the live output verbatim and isolated from the interactive preview across cancellation and retry', async () => {
+  const { connections, fetch } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示温度');
+  click('提交问题');
+  const [first] = connections;
+  const prefix = '# 温度\r\n\n```js live\n';
+  const markup = '<img src="https://example.invalid/test" />\n<Slider';
+  first.send({ type: 'answer.start' }, { type: 'model.delta', delta: prefix },
+    { type: 'model.delta', delta: '  ' }, first.snapshot(2));
+  const raw = await screen.findByTestId('model-raw');
+  const slider = await screen.findByRole('slider');
+  expect(raw.textContent).toBe(prefix + '  ');
+  fireEvent.change(slider, { target: { value: '30' } });
+  first.send({ type: 'model.delta', delta: markup }, first.snapshot(4));
+  await waitFor(() => expect(screen.getByTestId('model-preview').textContent).toContain('86'));
+  expect(raw.textContent).toBe(prefix + '  ' + markup);
+  expect(raw.querySelector('img')).toBeNull();
+  expect(screen.getByRole('slider')).toBe(slider);
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  click('取消');
+  await status('已取消');
+  expect(raw.textContent).toBe(prefix + '  ' + markup);
+  click('提交问题');
+  expect(screen.queryByTestId('model-raw')).toBeNull();
+  expect(screen.queryByRole('slider')).toBeNull();
+  await act(async () => first.send({ type: 'model.delta', delta: '迟到的内容' }));
+  connections[1].send({ type: 'answer.start' }, { type: 'model.delta', delta: '另一份原文' },
+    { type: 'answer.error', message: '模型输出未通过编译。' });
+  await status('生成失败');
+  expect(screen.getByTestId('model-raw').textContent).toBe('另一份原文');
+  select('回答来源', '离线模拟');
+  expect(screen.getByTestId('model-raw').textContent).toBe('另一份原文');
+  enterQuestion('离线问题');
+  click('提交问题');
+  connections[2].send({ type: 'answer.start' }, { type: 'model.delta', delta: '禁止混入' });
+  await status('已中断');
+  expect(screen.queryByTestId('model-raw')).toBeNull();
 });
 
 it('reports a final runtime rejection without showing generated identifiers in the error', async () => {

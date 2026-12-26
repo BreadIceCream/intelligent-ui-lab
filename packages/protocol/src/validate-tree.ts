@@ -1,8 +1,10 @@
+import { isCalendarDate } from './calendar-date';
 import { componentMetadata } from './component-metadata';
 import {
   alignments, avatarShapes, badgeTones, badgeVariants, buttonVariants, componentTypes, densities, disclosureVariants,
   dividerVariants, dividerWeights, gridColumns, headingLevels, iconNames, imageAspectRatios, imageAssets, imageFits,
-  imageWidths, justifications, listMarkers, orientations, radii, sizes, spacing, surfaces, textColors, tones, weights,
+  imageWidths, justifications, linkVariants, listMarkers, orientations, progressTones, radii, sizes, spacing,
+  surfaces, textColors, tones, valueTones, weights,
   type UINode, type ValidationResult,
 } from './types';
 import { sliderStepAlignment } from './slider-step';
@@ -160,6 +162,79 @@ function readLabels(value: unknown, site: Site): string[] {
   return labels.map((label, index) => readNonEmptyString(label, atIndex(site, index)));
 }
 
+function readDate(value: unknown, site: Site): string {
+  if (!isCalendarDate(value)) {
+    fail(site, '必须是 0001–9999 年内格式为 YYYY-MM-DD 的有效公历日期');
+  }
+  return value;
+}
+
+function readHttpsLink(value: unknown, site: Site): string {
+  const href = readString(value, site);
+  const authority = /^https:\/\/([^/?#]+)/i.exec(href)?.[1];
+  if (!authority || authority.includes('@') || /[\s\\\u0000-\u001f\u007f]/u.test(href)) {
+    fail(site, '必须是显式指定主机、无凭据的 HTTPS 链接，不能含空白或反斜杠');
+  }
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    fail(site, '必须是有效的 HTTPS 链接');
+  }
+  if (!url.hostname) fail(site, 'HTTPS 链接必须有主机名');
+  return href;
+}
+
+function readSeries(input: unknown, site: Site, length: number, bounds?: [number, number]): number[] {
+  const items = readArray(input, site);
+  if (items.length !== length) {
+    fail(site, '数值的数量必须与数据标签一致');
+  }
+  const [min, max] = bounds ?? [0, Infinity];
+  return items.map((item, index) => {
+    const itemSite = atIndex(site, index);
+    const value = readFiniteNumber(item, itemSite);
+    if (value < min || value > max) {
+      fail(itemSite, bounds ? `必须是 ${min} 到 ${max} 之间的数值` : '必须是非负数值');
+    }
+    return value;
+  });
+}
+
+function readDiagram(props: DataObject, site: Site) {
+  const levelsSite = atField(site, 'levels');
+  const rows = readArray(props.levels, levelsSite);
+  if (rows.length === 0) fail(levelsSite, '至少要有一层节点');
+  const nodeLevels = new Map<string, number>();
+  const levels = rows.map((row, index) => {
+    const rowSite = atIndex(levelsSite, index);
+    const names = readLabels(row, rowSite);
+    for (const [position, name] of names.entries()) {
+      if (nodeLevels.has(name)) fail(atIndex(rowSite, position), '图中节点名不能重复');
+      nodeLevels.set(name, index);
+    }
+    return names;
+  });
+
+  const edgesSite = atField(site, 'edges');
+  const edges = readArray(props.edges, edgesSite).map((item, index) => {
+    const edgeSite = atIndex(edgesSite, index);
+    const edge = readArray(item, edgeSite);
+    if (edge.length !== 2) fail(edgeSite, '每条边必须包含来源和目标两个节点名');
+    const fromSite = atIndex(edgeSite, 0);
+    const toSite = atIndex(edgeSite, 1);
+    const from = readNonEmptyString(edge[0], fromSite);
+    const to = readNonEmptyString(edge[1], toSite);
+    const fromLevel = nodeLevels.get(from);
+    const toLevel = nodeLevels.get(to);
+    if (fromLevel === undefined) fail(fromSite, '来源节点不存在');
+    if (toLevel === undefined) fail(toSite, '目标节点不存在');
+    if (fromLevel >= toLevel) fail(toSite, '目标节点必须在来源节点下方');
+    return [from, to];
+  });
+  return { levels, edges };
+}
+
 function readNode(input: unknown, path: string, context: TreeContext, depth: number): UINode {
   if (depth > maxDepth) {
     fail({ path }, `节点层级不能超过 ${maxDepth} 层`);
@@ -215,6 +290,17 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       const children = readChildren(data.children, site, context, depth);
       return { id, type, props: { label, defaultOpen, ...style }, children };
     }
+    case 'Show': {
+      const when = readBoolean(props.when, atField(propSite, 'when'));
+      const children = readChildren(data.children, site, context, depth);
+      return { id, type, props: { when }, children };
+    }
+    case 'Carousel': {
+      const style = readOptionalProps(props, propSite, { columns: choice(gridColumns), gap: spacingChoice });
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      const children = readChildren(data.children, site, context, depth);
+      return { id, type, props: { label, ...style }, children };
+    }
     case 'Text': {
       const style = readOptionalProps(props, propSite, { color: choice(textColors), size, weight, align });
       const content = readString(props.content, atField(propSite, 'content'));
@@ -231,7 +317,9 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     case 'Slider':
     case 'Stepper': {
       const extras = type === 'Slider'
-        ? readOptionalProps(props, propSite, { size, tone, step: readStep })
+        ? readOptionalProps(props, propSite, {
+          size, tone, step: readStep, prefix: readString, unit: readString, showBounds: readBoolean,
+        })
         : readOptionalProps(props, propSite, { size });
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
       const readRangeNumber = type === 'Stepper' ? readSafeInteger : readNumber;
@@ -268,12 +356,25 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       const onClick = readEventId(props.onClick, atField(propSite, 'onClick'));
       return { id, type, props: { label, disabled, onClick, ...style } };
     }
+    case 'CopyButton': {
+      const style = readOptionalProps(props, propSite, {
+        label: readNonEmptyString, size, variant: choice(buttonVariants), disabled: readBoolean,
+      });
+      const text = readString(props.text, atField(propSite, 'text'));
+      return { id, type, props: { text, ...style } };
+    }
+    case 'Link': {
+      const style = readOptionalProps(props, propSite, { size, variant: choice(linkVariants) });
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      const href = readHttpsLink(props.href, atField(propSite, 'href'));
+      return { id, type, props: { label, href, ...style } };
+    }
     case 'Divider': {
       const style = readOptionalProps(props, propSite, { variant: choice(dividerVariants), weight: choice(dividerWeights) });
       return { id, type, props: style };
     }
     case 'Progress': {
-      const style = readOptionalProps(props, propSite, { size, tone });
+      const style = readOptionalProps(props, propSite, { size, tone: choice(progressTones), showLabel: readBoolean });
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
       const value = readNumber(props, 'value', propSite);
       if (value < 0 || value > 100) {
@@ -284,7 +385,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     case 'Input':
     case 'Textarea': {
       const style = type === 'Textarea'
-        ? readOptionalProps(props, propSite, { size, rows: readTextareaRows })
+        ? readOptionalProps(props, propSite, { size, rows: readTextareaRows, monospace: readBoolean })
         : readOptionalProps(props, propSite, { size });
       const common = readChangeProps(props, propSite);
       const value = readString(props.value, atField(propSite, 'value'));
@@ -293,7 +394,9 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     }
     case 'Checkbox':
     case 'Switch': {
-      const style = readOptionalProps(props, propSite, { size });
+      const style = type === 'Checkbox'
+        ? readOptionalProps(props, propSite, { size, description: readString, strikeThrough: readBoolean })
+        : readOptionalProps(props, propSite, { size });
       const common = readChangeProps(props, propSite);
       const checked = readBoolean(props.checked, atField(propSite, 'checked'));
       return { id, type, props: { ...common, checked, ...style } };
@@ -315,6 +418,19 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       }
       return { id, type, props: { ...common, value, options, ...style } };
     }
+    case 'DatePicker': {
+      const style = readOptionalProps(props, propSite, { size, min: readDate, max: readDate });
+      const common = readChangeProps(props, propSite);
+      const valueSite = atField(propSite, 'value');
+      const value = readDate(props.value, valueSite);
+      const { min, max } = style;
+      if (min !== undefined && max !== undefined && min > max) {
+        fail(atField(propSite, 'max'), '最大日期不能早于最小日期');
+      }
+      if (min !== undefined && value < min) fail(valueSite, `当前日期不能早于最小日期 ${min}`);
+      if (max !== undefined && value > max) fail(valueSite, `当前日期不能晚于最大日期 ${max}`);
+      return { id, type, props: { ...common, value, ...style } };
+    }
     case 'Image': {
       const style = readOptionalProps(props, propSite, { radius, width: choice(imageWidths) });
       const asset = readChoice(props.asset, imageAssets, atField(propSite, 'asset'));
@@ -324,7 +440,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       return { id, type, props: { asset, alt, aspectRatio, fit, ...style } };
     }
     case 'Icon': {
-      const style = readOptionalProps(props, propSite, { size, color: choice(textColors) });
+      const style = readOptionalProps(props, propSite, { size, color: choice(textColors), tile: readBoolean });
       const name = readChoice(props.name, iconNames, atField(propSite, 'name'));
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
       return { id, type, props: { name, label, ...style } };
@@ -335,7 +451,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       return { id, type, props: { name, ...style } };
     }
     case 'Badge': {
-      const style = readOptionalProps(props, propSite, { size, variant: choice(badgeVariants) });
+      const style = readOptionalProps(props, propSite, { size, variant: choice(badgeVariants), dot: readBoolean });
       const content = readString(props.content, atField(propSite, 'content'));
       const tone = readChoice(props.tone, badgeTones, atField(propSite, 'tone'));
       return { id, type, props: { content, tone, ...style } };
@@ -345,6 +461,11 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       const code = readString(props.code, atField(propSite, 'code'));
       const language = readOptionalString(props, 'language', propSite);
       return { id, type, props: { code, ...style, ...(language === undefined ? {} : { language }) } };
+    }
+    case 'Formula': {
+      const style = readOptionalProps(props, propSite, { size, inline: readBoolean });
+      const expression = readString(props.expression, atField(propSite, 'expression'));
+      return { id, type, props: { expression, ...style } };
     }
     case 'Table': {
       const style = readOptionalProps(props, propSite, { density, striped: readBoolean, align });
@@ -359,39 +480,67 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
         }
         return cells.map((cell, index) => readString(cell, atIndex(rowSite, index)));
       });
-      return { id, type, props: { caption, columns, rows, ...style } };
+      const columnStyle = readOptionalProps(props, propSite, {
+        columnAligns(value, site) {
+          const items = readArray(value, site);
+          if (items.length !== columns.length) fail(site, '对齐方式数量必须与列标题数量一致');
+          return items.map((item, index) => align(item, atIndex(site, index)));
+        },
+        emphasisColumn(value, site) {
+          const index = readFiniteNumber(value, site);
+          if (!Number.isInteger(index) || index < 0 || index >= columns.length) fail(site, '必须是从 0 起的有效列索引');
+          return index;
+        },
+      });
+      return { id, type, props: { caption, columns, rows, ...style, ...columnStyle } };
     }
     case 'BarChart':
+    case 'DonutChart':
     case 'LineChart': {
-      const style = readOptionalProps(props, propSite, { tone, showGrid: readBoolean });
+      const style = type === 'DonutChart'
+        ? readOptionalProps(props, propSite, { size, unit: readString })
+        : readOptionalProps(props, propSite, { tone, showGrid: readBoolean, unit: readString });
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
       const labels = readLabels(props.labels, atField(propSite, 'labels'));
-      const valuesSite = atField(propSite, 'values');
-      const items = readArray(props.values, valuesSite);
-      if (items.length !== labels.length) {
-        fail(valuesSite, '数值的数量必须与数据标签一致');
-      }
-      const values = items.map((item, index) => {
-        const itemSite = atIndex(valuesSite, index);
-        const value = readFiniteNumber(item, itemSite);
-        if (value < 0) {
-          fail(itemSite, '必须是非负数值');
-        }
-        return value;
+      const values = readSeries(props.values, atField(propSite, 'values'), labels.length);
+      const chart = { label, labels, values, ...style };
+      if (type !== 'LineChart') return { id, type, props: chart };
+
+      const compare = readOptionalProps(props, propSite, {
+        seriesName: readNonEmptyString,
+        compareName: readNonEmptyString,
+        compareValues: (value, site) => readSeries(value, site, labels.length),
       });
-      const unit = readOptionalString(props, 'unit', propSite);
-      return { id, type, props: { label, labels, values, ...style, ...(unit === undefined ? {} : { unit }) } };
+      if ((compare.compareName === undefined) !== (compare.compareValues === undefined)) {
+        const missing = compare.compareName === undefined ? 'compareName' : 'compareValues';
+        fail(atField(propSite, missing), 'compareName 和 compareValues 必须同时提供');
+      }
+      return { id, type, props: { ...chart, ...compare } };
+    }
+    case 'Diagram': {
+      const style = readOptionalProps(props, propSite, { tone });
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      return { id, type, props: { label, ...readDiagram(props, propSite), ...style } };
+    }
+    case 'GeoMap': {
+      const style = readOptionalProps(props, propSite, { tone });
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      const labels = readLabels(props.labels, atField(propSite, 'labels'));
+      const latitudes = readSeries(props.latitudes, atField(propSite, 'latitudes'), labels.length, [-90, 90]);
+      const longitudes = readSeries(props.longitudes, atField(propSite, 'longitudes'), labels.length, [-180, 180]);
+      return { id, type, props: { label, labels, latitudes, longitudes, ...style } };
     }
     case 'Value': {
-      const style = readOptionalProps(props, propSite, { size, weight });
+      const style = readOptionalProps(props, propSite, {
+        size, weight, prefix: readString, unit: readString, tone: choice(valueTones), emphasis: readBoolean,
+      });
       const scale = readNumber(props, 'scale', propSite);
       const offset = readNumber(props, 'offset', propSite);
       const precision = readNumber(props, 'precision', propSite);
       if (!Number.isInteger(precision) || precision < 0 || precision > 6) {
         fail(atField(propSite, 'precision'), '必须是 0 到 6 之间的整数');
       }
-      const unit = readOptionalString(props, 'unit', propSite);
-      const result = { scale, offset, precision, ...style, ...(unit === undefined ? {} : { unit }) };
+      const result = { scale, offset, precision, ...style };
       if (Object.hasOwn(props, 'source')) {
         const sourceSite = atField(propSite, 'source');
         if (Object.hasOwn(props, 'value')) {

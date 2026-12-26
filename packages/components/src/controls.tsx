@@ -3,7 +3,8 @@ import { useId, type CSSProperties } from 'react';
 import { IconGlyph } from './content';
 import './control-variants.css';
 
-type SliderAppearance = Pick<Extract<UINode, { type: 'Slider' }>['props'], 'size' | 'tone' | 'step'>;
+type SliderAppearance = Pick<Extract<UINode, { type: 'Slider' }>['props'],
+  'size' | 'tone' | 'step' | 'prefix' | 'unit' | 'showBounds'>;
 type ControlSize = SliderAppearance['size'];
 
 type SliderProps = SliderAppearance & {
@@ -15,7 +16,7 @@ type SliderProps = SliderAppearance & {
   onChange: (value: number) => void;
 };
 
-export function Slider({ label, min, max, value, size, tone, step, disabled, onChange }: SliderProps) {
+export function Slider({ label, min, max, value, size, tone, step, prefix, unit, showBounds = true, disabled, onChange }: SliderProps) {
   const id = useId();
   const span = max - min;
   const progress = Number.isFinite(span)
@@ -23,13 +24,14 @@ export function Slider({ label, min, max, value, size, tone, step, disabled, onC
     : (value / 2 - min / 2) / (max / 2 - min / 2);
   // 有小数时允许任意步长，避免原生滑块舍入已校验的值。
   const inputStep = step ?? ([min, max, value].every(Number.isInteger) ? 1 : 'any');
+  const displayValue = `${prefix ?? ''}${value}${unit ? ` ${unit}` : ''}`;
   const style = { '--iui-slider-progress': `${progress * 100}%` } as CSSProperties;
 
   return (
     <div className="iui-slider" data-size={size} data-tone={tone} data-disabled={disabled}>
       <div className="iui-slider-header">
         <label htmlFor={id}>{label}</label>
-        <output className="iui-slider-value" htmlFor={id} aria-live="off">{value}</output>
+        <output className="iui-slider-value" htmlFor={id} aria-live="off">{displayValue}</output>
       </div>
       <input
         id={id}
@@ -38,16 +40,19 @@ export function Slider({ label, min, max, value, size, tone, step, disabled, onC
         max={max}
         step={inputStep}
         value={value}
+        aria-valuetext={prefix || unit ? displayValue : undefined}
         disabled={disabled}
         style={style}
         onChange={(event) => {
           if (!disabled) onChange(event.currentTarget.valueAsNumber);
         }}
       />
-      <div className="iui-slider-range" aria-hidden="true">
-        <span>{min}</span>
-        <span>{max}</span>
-      </div>
+      {showBounds && (
+        <div className="iui-slider-range" aria-hidden="true">
+          <span>{min}</span>
+          <span>{max}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -106,7 +111,7 @@ export function Input({ label, value, size, placeholder, disabled, onChange }: I
   );
 }
 
-type CheckboxProps = {
+type CheckboxProps = Pick<Extract<UINode, { type: 'Checkbox' }>['props'], 'description' | 'strikeThrough'> & {
   label: string;
   checked: boolean;
   size?: ControlSize;
@@ -114,18 +119,30 @@ type CheckboxProps = {
   onChange: (value: boolean) => void;
 };
 
-export function Checkbox({ label, checked, size, disabled, onChange }: CheckboxProps) {
+export function Checkbox({ label, checked, size, disabled, onChange, description, strikeThrough }: CheckboxProps) {
+  const id = useId();
+  const labelId = `${id}-label`;
+  const descriptionId = `${id}-description`;
+
   return (
-    <label className="iui-checkbox" data-size={size} data-disabled={disabled}>
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => {
-          if (!disabled) onChange(event.currentTarget.checked);
-        }}
-      />
-      <span>{label}</span>
+    <label className="iui-checkbox" data-size={size} data-disabled={disabled} data-strike-through={strikeThrough}>
+      <span className="iui-checkbox-control">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          aria-labelledby={labelId}
+          aria-describedby={description ? descriptionId : undefined}
+          onChange={(event) => {
+            if (!disabled) onChange(event.currentTarget.checked);
+          }}
+        />
+        <IconGlyph name="check" />
+      </span>
+      <span className="iui-checkbox-copy">
+        <span id={labelId}>{label}</span>
+        {description && <span className="iui-checkbox-description" id={descriptionId}>{description}</span>}
+      </span>
     </label>
   );
 }

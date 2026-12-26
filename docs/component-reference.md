@@ -4,7 +4,7 @@
 
 “可绑定”表示允许把状态或计算结果用于这个属性。默认值只列协议补齐的行为值，省略的外观参数由客户端主题和组件处理。事件说明列出源文中的回调属性，编译后以事件标识传递。
 
-[Box](#box) · [Text](#text) · [Markdown](#markdown) · [Slider](#slider) · [Button](#button) · [Row](#row) · [Grid](#grid) · [Heading](#heading) · [Divider](#divider) · [Progress](#progress) · [Input](#input) · [Checkbox](#checkbox) · [Select](#select) · [Value](#value) · [Card](#card) · [List](#list) · [Disclosure](#disclosure) · [Image](#image) · [Icon](#icon) · [Avatar](#avatar) · [Badge](#badge) · [CodeBlock](#codeblock) · [Table](#table) · [BarChart](#barchart) · [LineChart](#linechart) · [Switch](#switch) · [Textarea](#textarea) · [RadioGroup](#radiogroup) · [SegmentedControl](#segmentedcontrol) · [Stepper](#stepper)
+[Box](#box) · [Text](#text) · [Markdown](#markdown) · [Slider](#slider) · [Button](#button) · [Row](#row) · [Grid](#grid) · [Heading](#heading) · [Divider](#divider) · [Progress](#progress) · [Input](#input) · [Checkbox](#checkbox) · [Select](#select) · [Value](#value) · [Card](#card) · [List](#list) · [Disclosure](#disclosure) · [Image](#image) · [Icon](#icon) · [Avatar](#avatar) · [Badge](#badge) · [CodeBlock](#codeblock) · [Table](#table) · [BarChart](#barchart) · [LineChart](#linechart) · [Switch](#switch) · [Textarea](#textarea) · [RadioGroup](#radiogroup) · [SegmentedControl](#segmentedcontrol) · [Stepper](#stepper) · [DatePicker](#datepicker) · [CopyButton](#copybutton) · [Link](#link) · [Show](#show) · [Carousel](#carousel) · [Formula](#formula) · [DonutChart](#donutchart) · [Diagram](#diagram) · [GeoMap](#geomap)
 
 ## Box
 
@@ -16,7 +16,7 @@
 | `gap` | none / sm / md / lg | 否 | — | 是 | — |
 | `align` | start / center / end | 否 | — | 是 | — |
 | `radius` | none / sm / md / lg | 否 | — | 是 | — |
-| `surface` | default / subtle | 否 | — | 是 | — |
+| `surface` | default / subtle / success / warning | 否 | — | 是 | — |
 | `border` | boolean | 否 | — | 是 | — |
 
 ## Text
@@ -57,6 +57,9 @@
 | `max` | number | 否 | `100` | 否 | — |
 | `tone` | neutral / accent | 否 | — | 是 | — |
 | `step` | number | 否 | — | 否 | 正数，max 和 value 均须从 min 按整步到达 |
+| `prefix` | string | 否 | — | 是 | — |
+| `unit` | string | 否 | — | 是 | — |
+| `showBounds` | boolean | 否 | — | 是 | — |
 
 ## Button
 
@@ -71,7 +74,7 @@
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `variant` | primary / secondary / ghost | 否 | — | 是 | — |
-| `icon` | calendar / clock / location / mountain / star / check / coffee / heart | 否 | — | 否 | — |
+| `icon` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external | 否 | — | 否 | — |
 | `fullWidth` | boolean | 否 | — | 是 | — |
 
 ## Row
@@ -117,14 +120,15 @@
 
 ## Progress
 
-叶节点。 展示完成百分比，默认中性色。
+叶节点。 展示完成百分比，默认中性色。showLabel 为 false 时隐藏可见标签和读数，保留可访问名称。
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `label` | string | 是 | — | 否 | — |
 | `value` | number | 是 | — | 是 | 0–100 |
 | `size` | sm / md / lg | 否 | — | 是 | — |
-| `tone` | neutral / accent | 否 | — | 是 | — |
+| `tone` | neutral / accent / success / warning / violet | 否 | — | 是 | — |
+| `showLabel` | boolean | 否 | — | 是 | — |
 
 ## Input
 
@@ -143,7 +147,7 @@
 
 ## Checkbox
 
-叶节点。 复选框，状态为布尔。
+叶节点。 复选框，状态为布尔。可在勾选后划去任务文字。
 
 受控属性为 `checked`，`onChange` 接收 `boolean`。
 
@@ -154,6 +158,8 @@
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `checked` | boolean | 是 | — | 是 | — |
+| `description` | string | 否 | — | 是 | — |
+| `strikeThrough` | boolean | 否 | — | 是 | — |
 
 ## Select
 
@@ -182,6 +188,9 @@
 | `offset` | number | 否 | `0` | 否 | — |
 | `precision` | number | 否 | `2` | 是 | 0–6，最大小数位 |
 | `unit` | string | 否 | — | 是 | — |
+| `prefix` | string | 否 | — | 是 | — |
+| `tone` | neutral / success / warning | 否 | — | 是 | — |
+| `emphasis` | boolean | 否 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `weight` | normal / medium / semibold | 否 | — | 是 | — |
 
@@ -195,7 +204,7 @@
 | `gap` | none / sm / md / lg | 否 | — | 是 | — |
 | `align` | start / center / end | 否 | — | 是 | — |
 | `radius` | none / sm / md / lg | 否 | — | 是 | — |
-| `surface` | default / subtle | 否 | — | 是 | — |
+| `surface` | default / subtle / success / warning | 否 | — | 是 | — |
 | `border` | boolean | 否 | — | 是 | — |
 
 ## List
@@ -238,10 +247,11 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `name` | calendar / clock / location / mountain / star / check / coffee / heart | 是 | — | 否 | — |
+| `name` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external | 是 | — | 否 | — |
 | `label` | string | 是 | — | 否 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `color` | primary / secondary | 否 | — | 是 | — |
+| `tile` | boolean | 否 | — | 是 | — |
 
 ## Avatar
 
@@ -255,14 +265,15 @@
 
 ## Badge
 
-叶节点。 状态徽标，默认浅底。
+叶节点。 状态徽标，默认浅底。可加状态点。
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `content` | string | 是 | — | 是 | — |
-| `tone` | neutral / success / warning | 否 | `"neutral"` | 是 | — |
+| `tone` | neutral / success / warning / info | 否 | `"neutral"` | 是 | — |
 | `variant` | soft / outline | 否 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
+| `dot` | boolean | 否 | — | 是 | — |
 
 ## CodeBlock
 
@@ -287,6 +298,8 @@
 | `density` | compact / regular | 否 | — | 是 | — |
 | `striped` | boolean | 否 | — | 是 | — |
 | `align` | start / center / end | 否 | — | 是 | — |
+| `columnAligns` | string[] | 否 | — | 否 | 与 columns 等长，每项为 start、center 或 end |
+| `emphasisColumn` | number | 否 | — | 是 | 从 0 起算，须为现有列索引 |
 
 ## BarChart
 
@@ -303,7 +316,7 @@
 
 ## LineChart
 
-叶节点。 展示单组数据趋势，默认强调色、有网格。
+叶节点。 展示一组或两组数据趋势，默认强调色、有网格。
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
@@ -313,6 +326,9 @@
 | `unit` | string | 否 | — | 是 | — |
 | `tone` | neutral / accent | 否 | — | 是 | — |
 | `showGrid` | boolean | 否 | — | 是 | — |
+| `seriesName` | string | 否 | — | 是 | — |
+| `compareName` | string | 否 | — | 是 | 与 compareValues 同时提供 |
+| `compareValues` | number[] | 否 | — | 否 | 与 compareName 同时提供，与 labels 等长且均非负 |
 
 ## Switch
 
@@ -330,7 +346,7 @@
 
 ## Textarea
 
-叶节点。 多行文本，默认显示三行。
+叶节点。 多行文本，默认显示三行。可用等宽字体编辑代码。
 
 受控属性为 `value`，`onChange` 接收 `string`。
 
@@ -343,6 +359,7 @@
 | `value` | string | 是 | — | 是 | — |
 | `placeholder` | string | 否 | — | 否 | — |
 | `rows` | number | 否 | — | 是 | 2–12 |
+| `monospace` | boolean | 否 | — | 是 | — |
 
 ## RadioGroup
 
@@ -391,3 +408,105 @@
 | `value` | number | 是 | — | 是 | — |
 | `min` | number | 否 | `0` | 否 | — |
 | `max` | number | 否 | `100` | 否 | — |
+
+## DatePicker
+
+叶节点。 选择单个日历日并发出字符串 input 事件。value 必须在提供的 min 和 max 范围内，包含端点。
+
+受控属性为 `value`，`onChange` 接收 `string`。
+
+| 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `label` | string | 是 | — | 否 | — |
+| `onChange` | string | 是 | — | 否 | — |
+| `disabled` | boolean | 否 | `false` | 是 | — |
+| `size` | sm / md / lg | 否 | — | 是 | — |
+| `value` | string | 是 | — | 是 | 0001–9999 年的有效公历日期，格式为 YYYY-MM-DD |
+| `min` | string | 否 | — | 否 | 0001–9999 年的有效公历日期，格式为 YYYY-MM-DD |
+| `max` | string | 否 | — | 否 | 0001–9999 年的有效公历日期，格式为 YYYY-MM-DD |
+
+## CopyButton
+
+叶节点。 用户主动点击时复制 text，默认标签为“复制”。
+
+| 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `text` | string | 是 | — | 是 | — |
+| `label` | string | 否 | — | 是 | — |
+| `size` | sm / md / lg | 否 | — | 是 | — |
+| `variant` | primary / secondary / ghost | 否 | — | 是 | — |
+| `disabled` | boolean | 否 | — | 是 | — |
+
+## Link
+
+叶节点。 显示目标主机名，用户主动点击时在隔离窗口打开。默认普通链接。
+
+| 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `label` | string | 是 | — | 否 | — |
+| `href` | string | 是 | — | 否 | 显式 HTTPS、有主机名且无凭据、空白或反斜杠 |
+| `size` | sm / md / lg | 否 | — | 是 | — |
+| `variant` | plain / outline | 否 | — | 是 | — |
+
+## Show
+
+容器。 当 when 为 true 时显示子节点。
+
+| 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `when` | boolean | 是 | — | 是 | — |
+
+## Carousel
+
+容器。 横向浏览子节点，默认显示最多三列。
+
+| 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `label` | string | 是 | — | 否 | — |
+| `columns` | 1 / 2 / 3 / 4 | 否 | `3` | 是 | — |
+| `gap` | none / sm / md / lg | 否 | — | 是 | — |
+
+## Formula
+
+叶节点。 排版数学表达式，默认独立显示。无效表达式回退为字面文本。
+
+| 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `expression` | string | 是 | — | 是 | — |
+| `inline` | boolean | 否 | — | 是 | — |
+| `size` | sm / md / lg | 否 | — | 是 | — |
+
+## DonutChart
+
+叶节点。 显示分类占比和合计，允许所有值为零。
+
+| 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `label` | string | 是 | — | 否 | — |
+| `labels` | string[] | 是 | — | 否 | 非空且每项非空 |
+| `values` | number[] | 是 | — | 否 | 与 labels 等长且均非负 |
+| `unit` | string | 否 | — | 是 | — |
+| `size` | sm / md / lg | 否 | — | 是 | — |
+
+## Diagram
+
+叶节点。 显示分层节点和向下的连线。
+
+| 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `label` | string | 是 | — | 否 | — |
+| `levels` | string[][] | 是 | — | 否 | 非空且各层非空，节点名均非空且全局唯一 |
+| `edges` | string[][] | 是 | — | 否 | 每项为 [来源名, 目标名]，只可连向更靠下的层 |
+| `tone` | neutral / accent | 否 | — | 是 | — |
+
+## GeoMap
+
+叶节点。 在离线示意地图上标注地点。
+
+| 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `label` | string | 是 | — | 否 | — |
+| `labels` | string[] | 是 | — | 否 | 非空且每项非空 |
+| `latitudes` | number[] | 是 | — | 否 | 与 labels 等长，纬度范围为 −90 到 90 |
+| `longitudes` | number[] | 是 | — | 否 | 与 labels 等长，经度范围为 −180 到 180 |
+| `tone` | neutral / accent | 否 | — | 是 | — |

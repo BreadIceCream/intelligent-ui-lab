@@ -1,4 +1,4 @@
-import type { StreamMessage } from '@iui/protocol';
+import { maxModelSourceBytes, type StreamMessage } from '@iui/protocol';
 import type { RuntimeResult } from '@iui/runtime';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
@@ -17,6 +17,7 @@ interface MessageEntry {
 
 interface AnswerView {
   phase: AnswerPhase;
+  rawText: string;
   controller: RuntimeController | null;
   entries: readonly MessageEntry[];
   error: string | null;
@@ -35,7 +36,7 @@ interface StreamOptions {
   interruptedMessage: string;
 }
 
-const emptyView: AnswerView = { phase: 'idle', controller: null, entries: [], error: null };
+const emptyView: AnswerView = { phase: 'idle', controller: null, rawText: '', entries: [], error: null };
 const initialSnapshot = { version: 0 };
 const getInitialSnapshot = () => initialSnapshot;
 const idleSubscription = () => () => {};
@@ -72,8 +73,8 @@ export function useAnswerStream<Request extends { answerId: string }>({
   function update(session: Session, entry?: MessageEntry, error: string | null = null) {
     const { phase, controller } = session;
     setView((current) => current.controller === controller ? {
+      ...current,
       phase,
-      controller,
       entries: entry ? [...current.entries, entry] : current.entries,
       error,
     } : current);
@@ -93,6 +94,10 @@ export function useAnswerStream<Request extends { answerId: string }>({
   async function consume(session: Session, request: RequestOptions<Request>) {
     const { controller, transport: { signal } } = session;
     const { answerId } = controller;
+    const live = 'mode' in request && request.mode === 'live';
+    const encoder = new TextEncoder();
+    let sourceBytes = 0;
+    let endsWithHighSurrogate = false;
     let started = false;
     let phaseOnError: AnswerPhase = 'interrupted';
 
@@ -108,6 +113,20 @@ export function useAnswerStream<Request extends { answerId: string }>({
             started = true;
             update(session, { type: message.type });
             break;
+          case 'model.delta': {
+            if (!live) throw new StreamReadError('当前来源不接受模型原文。');
+            const { delta } = message;
+            sourceBytes += encoder.encode(delta).length;
+            // 两段各自编码的替换字符占 6 字节，拼合后是 4 字节的一个码点。
+            if (endsWithHighSurrogate && /^[\uDC00-\uDFFF]/u.test(delta)) sourceBytes -= 2;
+            endsWithHighSurrogate = /[\uD800-\uDBFF]$/u.test(delta);
+            if (sourceBytes > maxModelSourceBytes) throw new StreamReadError('模型原文超过大小限制。');
+            // 原文只属于当前用户提交的这次回答，不复制到消息日志。
+            setView(current => current.controller === controller
+              ? { ...current, rawText: current.rawText + delta }
+              : current);
+            break;
+          }
           case 'program.snapshot': {
             const result = await controller.apply(message.program, signal);
             if (!listening(session)) return;

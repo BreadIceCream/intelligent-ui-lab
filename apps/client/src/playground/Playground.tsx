@@ -26,6 +26,7 @@ const labPages: Partial<Record<string, typeof ReplayPage>> = {
   '#runtime': ReplayPage,
   '#stream': StreamReplayPage,
   '#model': ModelPage,
+  '#lab': lazy(async () => ({ default: (await import('../runtime/VisualLabPage')).VisualLabPage })),
 };
 type Theme = 'light' | 'dark';
 const presets = { default: '默认', custom: '自定义' } as const;
@@ -98,7 +99,7 @@ function updateControl(node: UINode, event: Exclude<UIEvent, { type: 'click' }>)
         ? { ...node, props: { ...node.props, value: event.value } }
         : node;
     case 'input':
-      return node.type === 'Input' || node.type === 'Textarea'
+      return node.type === 'Input' || node.type === 'Textarea' || node.type === 'DatePicker'
         ? { ...node, props: { ...node.props, value: event.value } }
         : node;
     case 'check':

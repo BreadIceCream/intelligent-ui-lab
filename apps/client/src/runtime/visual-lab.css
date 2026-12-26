@@ -1,0 +1,19 @@
+.visual-lab {
+  width: min(46rem, calc(100% - 2rem));
+  margin: clamp(1rem, 4vw, 3rem) auto;
+  font: var(--iui-font-body);
+  color: var(--iui-text);
+}
+.visual-lab > details {
+  margin-block: var(--iui-space-md);
+  color: var(--iui-secondary);
+  font: var(--iui-font-small);
+}
+.visual-lab > details summary { width: fit-content; cursor: pointer; }
+.visual-lab > details pre {
+  overflow: auto;
+  border-radius: var(--iui-radius-md);
+  padding: var(--iui-space-md);
+  background: var(--iui-subtle-surface);
+  color: var(--iui-text);
+}

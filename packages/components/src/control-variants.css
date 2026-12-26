@@ -6,32 +6,32 @@
   --iui-control-glyph-size: 0.875rem;
   --iui-control-inline-padding: 0.5rem;
   --iui-textarea-block-padding: 0.25rem;
-  --iui-range-track-size: 0.1875rem;
-  --iui-range-thumb-size: 0.75rem;
+  --iui-range-track-size: 1.125rem;
+  --iui-range-thumb-size: 0.9375rem;
 }
 
 :where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size='md'] {
-  --iui-control-size: 2rem;
+  --iui-control-size: 2.25rem;
   --iui-touch-control-size: 3rem;
   --iui-control-font-size: 0.875rem;
   --iui-control-line-height: 1.25rem;
   --iui-control-glyph-size: 1rem;
   --iui-control-inline-padding: 0.75rem;
   --iui-textarea-block-padding: 0.5rem;
-  --iui-range-track-size: 0.25rem;
-  --iui-range-thumb-size: 0.875rem;
+  --iui-range-track-size: 1.5rem;
+  --iui-range-thumb-size: 1.25rem;
 }
 
 :where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size='lg'] {
-  --iui-control-size: 2.5rem;
+  --iui-control-size: 2.75rem;
   --iui-touch-control-size: 3.25rem;
   --iui-control-font-size: 1rem;
   --iui-control-line-height: 1.5rem;
   --iui-control-glyph-size: 1.125rem;
   --iui-control-inline-padding: 1rem;
   --iui-textarea-block-padding: 0.75rem;
-  --iui-range-track-size: 0.3125rem;
-  --iui-range-thumb-size: 1.125rem;
+  --iui-range-track-size: 1.75rem;
+  --iui-range-thumb-size: 1.5rem;
 }
 
 :is(.iui-button, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size],
@@ -47,7 +47,6 @@
   padding-inline: var(--iui-control-inline-padding);
 }
 
-.iui-checkbox[data-size] input,
 .iui-choice[data-segmented='false'][data-size] input,
 .iui-stepper[data-size] button svg,
 .iui-field[data-size] .iui-select-chevron,
@@ -55,6 +54,9 @@
   inline-size: var(--iui-control-glyph-size);
   block-size: var(--iui-control-glyph-size);
 }
+
+.iui-checkbox[data-size='sm'] { --iui-checkbox-size: 1rem; }
+.iui-checkbox[data-size='lg'] { --iui-checkbox-size: 1.5rem; }
 
 .iui-button[data-icon] {
   display: inline-flex;
@@ -105,9 +107,7 @@
 }
 
 .iui-slider[data-tone='accent'] {
-  --iui-track-fill: var(--iui-accent);
-  --iui-track-fill-hover: color-mix(in srgb, var(--iui-accent) 88%, var(--iui-text));
-  --iui-track-fill-active: color-mix(in srgb, var(--iui-accent) 75%, var(--iui-text));
+  --iui-slider-fill-color: var(--iui-accent);
 }
 
 .iui-switch[data-size] .iui-switch-track {

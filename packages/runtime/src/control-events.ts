@@ -94,6 +94,11 @@ export function resolveControlEvent(program: ProgramSnapshot, tree: UINode, even
       if (violation !== undefined) return invalid('$.event.value', violation, nodeId);
       return accepted;
     }
+    case 'DatePicker': {
+      if (type !== 'input') break;
+      const result = validateTree({ ...node, props: { ...node.props, value: event.value } });
+      return result.ok ? accepted : invalid('$.event.value', result.error.message, nodeId);
+    }
     case 'Input':
     case 'Textarea':
       if (type === 'input') return accepted;

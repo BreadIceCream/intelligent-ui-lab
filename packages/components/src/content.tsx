@@ -1,5 +1,9 @@
 import type { IconName, ImageAsset, UINode } from '@iui/protocol';
-import { Calendar, Check, ChevronDown, Clock, Coffee, Heart, MapPin, Mountain, Star } from 'lucide-react';
+import {
+  Calendar, ChartNoAxesCombined, Check, ChevronDown, Clock, CodeXml, Coffee, Copy, ExternalLink,
+  FlaskConical, Heart, Info, MapPin, Mountain, Play, RotateCcw, ShieldCheck, SlidersHorizontal, Star, Target, Wallet,
+  type LucideIcon,
+} from 'lucide-react';
 import { Children, type ReactNode } from 'react';
 import './content.css';
 
@@ -73,16 +77,28 @@ const icons = {
   check: Check,
   coffee: Coffee,
   heart: Heart,
-} satisfies Record<IconName, typeof Calendar>;
+  flask: FlaskConical,
+  target: Target,
+  wallet: Wallet,
+  settings: SlidersHorizontal,
+  info: Info,
+  chart: ChartNoAxesCombined,
+  shield: ShieldCheck,
+  copy: Copy,
+  reset: RotateCcw,
+  play: Play,
+  code: CodeXml,
+  external: ExternalLink,
+} satisfies Record<IconName, LucideIcon>;
 
 export function IconGlyph({ name }: { name: IconName }) {
   const Glyph = icons[name];
-  return <Glyph aria-hidden="true" focusable="false" />;
+  return <Glyph aria-hidden="true" focusable="false" strokeWidth={1.75} />;
 }
 
-export function Icon({ name, label, size, color }: NodeProps<'Icon'>) {
+export function Icon({ name, label, size, color, tile }: NodeProps<'Icon'>) {
   return (
-    <span className="iui-icon" role="img" aria-label={label} data-size={size} data-color={color}>
+    <span className="iui-icon" role="img" aria-label={label} data-size={size} data-color={color} data-tile={tile}>
       <IconGlyph name={name} />
     </span>
   );
@@ -112,14 +128,18 @@ export function Avatar({ name, size, shape }: NodeProps<'Avatar'>) {
   );
 }
 
-export function Badge({ content, tone, size, variant }: NodeProps<'Badge'>) {
-  return <span className="iui-badge" data-tone={tone} data-size={size} data-variant={variant}>{content}</span>;
+export function Badge({ content, tone, size, variant, dot }: NodeProps<'Badge'>) {
+  return (
+    <span className="iui-badge" data-tone={tone} data-size={size} data-variant={variant} data-dot={dot}>
+      {content}
+    </span>
+  );
 }
 
 export function CodeBlock({ code, language, size, wrap }: NodeProps<'CodeBlock'>) {
   return (
     <div className="iui-code-block" data-size={size} data-wrap={wrap}>
-      {language && <span className="iui-code-language">{language}</span>}
+      {language && <span className="iui-code-language"><IconGlyph name="code" />{language}</span>}
       <pre role="region" aria-label={language ? `${language} 代码` : '代码'} tabIndex={0}>
         <code>{code}</code>
       </pre>
@@ -127,22 +147,35 @@ export function CodeBlock({ code, language, size, wrap }: NodeProps<'CodeBlock'>
   );
 }
 
-type TableProps = Omit<NodeProps<'Table'>, 'columns' | 'rows'> & {
+type TableProps = Omit<NodeProps<'Table'>, 'columns' | 'rows' | 'columnAligns'> & {
   columns: readonly string[];
   rows: readonly (readonly string[])[];
+  columnAligns?: Readonly<NonNullable<NodeProps<'Table'>['columnAligns']>>;
 };
 
-export function Table({ caption, columns, rows, density, striped, align }: TableProps) {
+export function Table({ caption, columns, rows, density, striped, align, columnAligns, emphasisColumn }: TableProps) {
   return (
     <div className="iui-table-scroll" role="region" aria-label={caption} tabIndex={0}>
       <table className="iui-table" data-density={density} data-striped={striped} data-align={align}>
         <caption>{caption}</caption>
         <thead>
-          <tr>{columns.map((column, index) => <th key={index} scope="col">{column}</th>)}</tr>
+          <tr>
+            {columns.map((column, index) => (
+              <th key={index} scope="col" data-align={columnAligns?.[index] ?? align} data-emphasis={index === emphasisColumn}>
+                {column}
+              </th>
+            ))}
+          </tr>
         </thead>
         <tbody>
           {rows.map((row, index) => (
-            <tr key={index}>{row.map((cell, column) => <td key={column}>{cell}</td>)}</tr>
+            <tr key={index}>
+              {row.map((cell, column) => (
+                <td key={column} data-align={columnAligns?.[column] ?? align} data-emphasis={column === emphasisColumn}>
+                  {cell}
+                </td>
+              ))}
+            </tr>
           ))}
         </tbody>
       </table>

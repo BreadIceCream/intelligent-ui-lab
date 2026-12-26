@@ -5,6 +5,8 @@ import { createServer } from 'vite';
 export default async function startTestServer() {
   const server = await createServer({
     root: import.meta.dirname,
+    // 与用户正在运行的开发服务器隔离预构建缓存。
+    cacheDir: 'node_modules/.vite-playwright',
     server: { host: '127.0.0.1', port: 4173, strictPort: true },
   });
   try {

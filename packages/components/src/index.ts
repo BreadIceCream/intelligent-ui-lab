@@ -4,5 +4,7 @@ export { Box, Row, Grid, Text, Heading, Divider, Value, Progress } from './layou
 export { Markdown } from './markdown';
 export { Slider, Button, Input, Checkbox, Select } from './controls';
 export { Card, List, Disclosure, Image, Icon, Avatar, Badge, CodeBlock, Table } from './content';
-export { BarChart, LineChart } from './charts';
+export { BarChart, LineChart, DonutChart, Diagram, GeoMap } from './charts';
+export { DatePicker } from './DatePicker';
+export { Carousel, CopyButton, Formula, Link, Show } from './primitives';
 export { Switch, Textarea, RadioGroup, SegmentedControl, Stepper } from './form-controls';

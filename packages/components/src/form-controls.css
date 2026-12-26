@@ -56,18 +56,30 @@
   background: var(--iui-on-action);
 }
 
+.iui-field:has(> .iui-textarea) {
+  gap: var(--iui-space-md);
+}
+
 .iui-field .iui-textarea {
   box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 0;
-  min-block-size: 4.75rem;
-  padding: var(--iui-space-sm) 0.75rem;
-  resize: vertical;
+  min-block-size: 5rem;
+  padding: 0.5625rem 0.8125rem;
+  resize: none;
   border: 1px solid var(--iui-field-border);
-  border-radius: 0.5rem;
+  border-radius: var(--iui-radius-field);
   background: var(--iui-surface);
   color: var(--iui-text);
   font: var(--iui-font-small);
+}
+
+.iui-field .iui-textarea[data-monospace='true'] {
+  resize: vertical;
+  border-radius: var(--iui-radius-md);
+  background: var(--iui-code-surface);
+  font-family: var(--iui-font-mono);
+  tab-size: 4;
 }
 
 .iui-textarea::placeholder {
@@ -88,6 +100,7 @@
   max-inline-size: 100%;
   padding: 0;
   margin-block-end: var(--iui-space-unit);
+  color: var(--iui-secondary);
   font-weight: 500;
 }
 
@@ -122,12 +135,8 @@
   display: inline-flex;
   flex-wrap: wrap;
   box-sizing: border-box;
-  gap: 0.125rem;
+  gap: var(--iui-space-unit);
   max-inline-size: 100%;
-  padding: 0.125rem;
-  border: 1px solid var(--iui-border);
-  border-radius: 0.75rem;
-  background: var(--iui-subtle-surface);
 }
 
 .iui-choice[data-segmented='true'] label {
@@ -143,17 +152,16 @@
   box-sizing: border-box;
   min-inline-size: 0;
   min-block-size: var(--iui-control-size);
-  padding: var(--iui-space-unit) 0.75rem;
+  padding: var(--iui-space-unit) 1rem;
   border: 1px solid transparent;
-  border-radius: 0.5rem;
+  border-radius: 9999px;
   color: var(--iui-secondary);
   text-align: center;
   overflow-wrap: anywhere;
 }
 
 .iui-choice[data-segmented='true'] input:checked + span {
-  border-color: var(--iui-border);
-  background: var(--iui-surface);
+  background: var(--iui-selected);
   color: var(--iui-text);
   font-weight: 500;
 }
@@ -179,7 +187,7 @@
   max-inline-size: 100%;
   padding: 0.125rem;
   border: 1px solid var(--iui-border);
-  border-radius: 0.625rem;
+  border-radius: 9999px;
   background: var(--iui-subtle-surface);
 }
 
@@ -189,7 +197,7 @@
   min-block-size: var(--iui-control-size);
   padding: 0;
   border: 0;
-  border-radius: 0.5rem;
+  border-radius: 9999px;
   background: transparent;
   color: var(--iui-text);
   cursor: pointer;

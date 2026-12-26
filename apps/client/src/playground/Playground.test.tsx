@@ -10,11 +10,14 @@ afterEach(cleanup);
 
 function selectSample(name: string) {
   const directory = within(screen.getByRole('navigation', { name: '组件目录' }));
-  fireEvent.click(directory.getByRole('button', { name }));
+  // 在不断扩展的目录中先定位名称，再在对应条目内核对按钮语义。
+  const entry = directory.getByText(name, { exact: true }).closest('li');
+  if (!entry) throw new Error(`找不到样本 ${name}`);
+  fireEvent.click(within(entry).getByRole('button', { name }));
 }
 
 function openInspector() {
-  fireEvent.click(screen.getByRole('button', { name: '打开检查器' }));
+  fireEvent.click(screen.getByLabelText('打开检查器', { selector: 'button' }));
 }
 
 function editor() {
@@ -27,7 +30,7 @@ function preset(name: '默认' | '自定义') {
 
 function apply(source: string) {
   fireEvent.change(editor(), { target: { value: source } });
-  fireEvent.click(screen.getByRole('button', { name: '应用到预览' }));
+  fireEvent.click(within(screen.getByLabelText('检查器')).getByRole('button', { name: '应用到预览' }));
 }
 
 function latestEvent() {
@@ -101,7 +104,7 @@ describe('Playground', () => {
     fireEvent.change(screen.getByRole('slider', { name: '份数' }), { target: { value: '6' } });
     selectSample('Button');
     expect(screen.queryByTestId('latest-event')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '添加到清单' }));
+    fireEvent.click(within(screen.getByTestId('tree-preview')).getByRole('button', { name: '添加到清单' }));
     expect(latestEvent()).toEqual({ type: 'click', nodeId: 'button', eventId: 'event_add_item' });
     expect(screen.getByTestId('event-count').textContent).toBe('1');
 
@@ -122,8 +125,8 @@ describe('Playground', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '节点树 JSON' }), { target: { value: '{}' } });
     expect(screen.getByRole('alert').textContent).toContain('上次提交失败');
 
-    fireEvent.click(screen.getByRole('button', { name: '还原样本' }));
-    fireEvent.click(screen.getByRole('button', { name: '放弃草稿并还原' }));
+    fireEvent.click(within(screen.getByLabelText('检查器')).getByRole('button', { name: '还原样本' }));
+    fireEvent.click(within(screen.getByLabelText('确认还原样本')).getByRole('button', { name: '放弃草稿并还原' }));
     expect(screen.queryByRole('alert')).toBeNull();
     expect(JSON.parse(editor().value).id).toBe('recipe');
   });

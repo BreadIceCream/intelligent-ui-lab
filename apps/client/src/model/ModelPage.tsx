@@ -1,7 +1,7 @@
-import { Select } from '@iui/components';
+import { CopyButton, Select } from '@iui/components';
 import type { ModelRequest } from '@iui/protocol';
 import { ArrowUp, Square } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { RuntimeTree } from '../runtime/RuntimeTree';
 import { useAnswerStream, type AnswerPhase } from '../stream/use-answer-stream';
 import '../stream/stream.css';
@@ -31,6 +31,38 @@ const statuses: Record<AnswerPhase, string> = {
 
 const questionMaxLength = 500;
 
+const evaluationPrompt = [
+  '用内置 UI 搭建中文交互式 Agent Evaluation Lab。用 js live 管理状态和计算，围栏外写 JSX。',
+  'Card 顶部放 flask 图标（tile）、标题和绿色状态 Badge。两列 Grid 用 Value 展示解决率、成功数、成本和耗时。',
+  '可编辑实验名，选择 Agent、基准集和策略。Slider 调任务数（100）、并发（4）和预算（$30）。Checkbox 切换记忆、重排、验证，默认开启前两项。',
+  '基线解决率64%，每任务12美分。三模块分别增加8、5、3个百分点和3、1.8、2美分。极速、均衡、质量每任务耗时2、3、5分钟，默认均衡。按并发折算总耗时，实时重算指标和预算提示。',
+  '用 SegmentedControl 和 Show 切换性能对比（Progress）、成本构成（DonutChart）、执行架构（Diagram）。静态图表标明初始数据。加对照表、四项勾选清单及联动进度条。',
+  '底部放日期、备注和重置按钮，用 CopyButton 复制最新配置与结果。',
+].join('\n');
+
+function ModelSource({ text, running }: { text: string; running: boolean }) {
+  const pre = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    const element = pre.current;
+    if (element && follow.current) element.scrollTop = element.scrollHeight;
+  }, [text]);
+  return (
+    <section className="model-original" aria-labelledby="model-raw-title">
+      <div className="model-pane-heading">
+        <h3 id="model-raw-title">原始模型响应</h3>
+        <CopyButton size="sm" variant="ghost" label="复制原文" text={text} disabled={!text} />
+      </div>
+      {text ? (
+        <pre className="model-raw" ref={pre} data-testid="model-raw" tabIndex={0} aria-label="模型输出原文"
+          onScroll={({ currentTarget: el }) => {
+            follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 16;
+          }}><code>{text}</code></pre>
+      ) : <p className="stream-empty">{running ? '等待模型输出…' : '未收到模型输出文本。'}</p>}
+    </section>
+  );
+}
+
 export function ModelPage() {
   const [source, setSource] = useState<keyof typeof sources>('离线模拟');
   const [answerSource, setAnswerSource] = useState<keyof typeof sources | null>(null);
@@ -46,13 +78,23 @@ export function ModelPage() {
   const running = phase === 'running';
   const mode = sources[source];
   const mock = mode === 'mock';
+  const compare = answerSource === '真实模式';
   const question = drafts[mode];
+  const questionField = useRef<HTMLTextAreaElement>(null);
+  const canComplete = !mock && !running && question === '';
   const lastSnapshot = entries.filter(({ result }) => result === 'committed' || result === 'rejected').at(-1);
   const runtimeError = lastSnapshot?.result === 'rejected' ? '最新版本未通过本地运行校验。' : null;
   const displayPhase = phase === 'complete' && runtimeError ? 'failed' : phase;
   const displayError = error ?? (phase === 'complete' ? runtimeError : null);
   const compilerDiagnostic = entries.filter(({ type }) => type === 'diagnostic').at(-1)?.detail;
   const diagnostic = compilerDiagnostic ?? (phase === 'complete' ? null : runtimeError);
+
+  function fillExample() {
+    if (!canComplete) return;
+    setDrafts(previous => ({ ...previous, live: evaluationPrompt }));
+    setFormError(null);
+    questionField.current?.focus();
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -73,7 +115,7 @@ export function ModelPage() {
   }
 
   return (
-    <main className="stream-page model-page">
+    <main className="stream-page model-page" data-compare={compare}>
       <header className="stream-intro">
         <h1>模型实验</h1>
         <p>提交问题，查看流式回答中的文字和可交互控件。</p>
@@ -99,16 +141,29 @@ export function ModelPage() {
         <div className="model-composer">
           <div className="model-question-label">
             <label htmlFor="model-question">问题</label>
+            {canComplete && (
+              <button type="button" id="model-example" className="model-example" onClick={fillExample}>
+                <kbd>Tab</kbd> 填入示例
+              </button>
+            )}
             <span id="model-question-length">1–{questionMaxLength} 个字符</span>
           </div>
           <textarea
             id="model-question"
-            aria-describedby={`model-question-length${formError ? ' model-question-error' : ''}`}
+            data-mode={mode}
+            ref={questionField}
+            aria-describedby={`model-question-length${canComplete ? ' model-example' : ''}${formError ? ' model-question-error' : ''}`}
             aria-invalid={formError ? true : undefined}
-            rows={3}
+            rows={mock ? 3 : 8}
             readOnly={running}
             value={question}
-            placeholder="例如，用滑块把摄氏温度换算成华氏温度。"
+            placeholder={mock ? '例如，用滑块把摄氏温度换算成华氏温度。' : evaluationPrompt}
+            onKeyDown={(event) => {
+              if (!canComplete || event.key !== 'Tab' || event.shiftKey || event.ctrlKey ||
+                event.altKey || event.metaKey || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              fillExample();
+            }}
             onChange={(event) => {
               const value = event.currentTarget.value;
               setDrafts((previous) => ({ ...previous, [mode]: value }));
@@ -137,11 +192,22 @@ export function ModelPage() {
           </div>
           <p className="stream-status" data-testid="model-status" data-phase={displayPhase} role="status">{statuses[displayPhase]}</p>
         </div>
-        <div className="stream-preview" data-testid="model-preview">
-          {controller && <RuntimeTree key={controller.answerId} controller={controller} />}
-          {version === 0 && !displayError && (
-            <p className="stream-empty">{phase === 'idle' ? '提交问题后，回答会显示在这里。' : '尚未收到可显示的内容。'}</p>
-          )}
+        <div className="model-panes">
+          {compare && <ModelSource key={controller?.answerId} text={answer.rawText} running={running} />}
+          <div className="model-rendered">
+            {compare && (
+              <div className="model-pane-heading">
+                <h3>渲染结果</h3>
+                {version > 0 && <span className="stream-version">V{version}</span>}
+              </div>
+            )}
+            <div className="stream-preview" data-testid="model-preview">
+              {controller && <RuntimeTree key={controller.answerId} controller={controller} />}
+              {version === 0 && (!displayError || compare) && (
+                <p className="stream-empty">{phase === 'idle' ? '提交问题后，回答会显示在这里。' : '尚未收到可显示的内容。'}</p>
+              )}
+            </div>
+          </div>
         </div>
         {displayError && <p className="stream-error" data-testid="model-error" role="alert">{displayError}</p>}
         {diagnostic && <p className="stream-error" data-testid="model-diagnostic">{diagnostic}</p>}

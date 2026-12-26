@@ -1,6 +1,6 @@
 # UI 树样本
 
-每个 JSON 文件提供一棵树，直接传给 `@iui/protocol` 的 `validateTree`。节点包含树内唯一的非空 `id`、`type` 和 `props`。`Box`、`Row`、`Grid`、`Card`、`List` 和 `Disclosure` 必须提供 `children`，数组顺序就是展示顺序，也可以放空数组。校验最多接受 256 层，根节点计为第一层。
+`evaluation.json` 是[实验评估源文](evaluation.md)的完整程序快照，供 [#lab](http://localhost:5173/#lab) 使用。其余静态 UI 样本各提供一棵树，直接传给 `@iui/protocol` 的 `validateTree`。节点包含树内唯一的非空 `id`、`type` 和 `props`。`Box`、`Row`、`Grid`、`Card`、`List`、`Disclosure`、`Show` 和 `Carousel` 必须提供 `children`，数组顺序就是展示顺序，也可以放空数组。校验最多接受 256 层，根节点计为第一层。
 
 | 节点 | 属性 |
 | --- | --- |
@@ -18,9 +18,9 @@
 | `Select`、`RadioGroup`、`SegmentedControl` | 非空 `label`、字符串 `value`、`onChange`。`options` 至少有一个选项，每个选项是唯一的非空字符串，`value` 必须与某个选项匹配 |
 | `Value` | 有限数值 `value` 或同一树中 `Slider`、`Stepper` 节点的 ID `source`，二选一。可选 `scale`、`offset`、`precision` 和字符串 `unit` |
 | `Image` | `asset` 取本地资源 `alpine` 或 `coast`，`alt` 为字符串。`aspectRatio` 支持 `16:9`（默认）、`4:3`、`1:1`，`fit` 支持 `cover`（默认）、`contain` |
-| `Icon` | 非空 `label`，`name` 取注册图标 `calendar`、`clock`、`location`、`mountain`、`star`、`check`、`coffee` 或 `heart` |
+| `Icon` | 非空 `label`，`name` 取[注册图标](../docs/component-reference.md#icon)，`tile` 可提供强调色底 |
 | `Avatar` | 非空 `name` |
-| `Badge` | 字符串 `content`，`tone` 取 `neutral`（默认）、`success` 或 `warning` |
+| `Badge` | 字符串 `content`，`tone` 取 `neutral`（默认）、`success`、`warning` 或 `info`，`dot` 可带状态点 |
 | `CodeBlock` | 字符串 `code`、可选字符串 `language` |
 | `Table` | 非空 `caption`、非空列标题数组 `columns`、二维字符串数组 `rows`。每一行与 `columns` 等长 |
 | `BarChart`、`LineChart` | 非空 `label`、至少一项的标签数组 `labels`、等长的数值数组 `values`。每个数值有限且非负。可选字符串 `unit` |
@@ -32,7 +32,7 @@
 | 组件 | `type` | 载荷 |
 | --- | --- | --- |
 | `Slider`、`Stepper` | `change` | 数字 `value` |
-| `Input`、`Textarea` | `input` | 字符串 `value` |
+| `Input`、`Textarea`、`DatePicker` | `input` | 字符串 `value` |
 | `Checkbox`、`Switch` | `check` | 布尔值 `value` |
 | `Select`、`RadioGroup`、`SegmentedControl` | `select` | 选项字符串 `value` |
 | `Button` | `click` | 无 |
@@ -44,7 +44,9 @@
 
 ## 自定义属性
 
-在单项预览中切换“默认”和“自定义”，通过检查器查看实际 JSON。[预设定义](primitives.ts)只改变根节点的属性，保留同一份内容、事件与数据。旧树不需要迁移。以下字段均可省略。省略时组件保留上下文对应的原有样式，显式传 `false`、`0` 和不提供字段是不同输入。`null` 不表示清除属性，请直接删除该字段。
+对照[全部组件契约](../docs/component-reference.md)和[逐图说明](../docs/visual-primitives.md)查看字段范围。日期使用 YYYY-MM-DD。Show 控制子树是否出现，Carousel 支持任意子节点。CopyButton 和 Link 的用户操作在客户端处理，不派发程序事件。Formula、DonutChart、Diagram、GeoMap 分别展示数学式、占比、分层连线和离线位置。
+
+在单项预览中切换“默认”和“自定义”，通过检查器查看实际 JSON。[预设定义](primitives.ts)保留相同内容、事件与数据。大部分组件调整根节点属性，Show 只控制是否显示，自定义预设通过内部卡片展示状态色。旧树不需要迁移。以下字段均可省略。省略时组件保留上下文对应的原有样式，显式传 `false`、`0` 和不提供字段是不同输入。`null` 不表示清除属性，请直接删除该字段。
 
 | 通用字段 | 允许值与含义 |
 | --- | --- |
@@ -54,16 +56,16 @@
 | `align` | `start`、`center`、`end`，按组件作用于子项、交叉轴或文本 |
 | 文本 `weight` | `normal`、`medium`、`semibold`，对应 400、500、600 |
 | `density` | `regular`、`compact`，保留常规间距或压缩空白 |
-| `tone` | 图表和进度类为 `neutral` 或 `accent`。徽标使用上表单列的状态枚举 |
+| `tone` | 采用 `tone` 的图表和滑块支持 `neutral` 和 `accent`。Progress 另支持 `success`、`warning` 和 `violet`，Value 支持 `neutral`、`success` 和 `warning`。徽标使用上表单列的状态枚举 |
 
 ### 布局与容器
 
 | 组件 | 支持的覆盖 | 省略时的表现 |
 | --- | --- | --- |
-| Box | `padding`、`gap`、`align`、`radius`、`surface`（default/subtle）、`border`（布尔） | 透明、无边框和内边距，间距 16px |
+| Box | `padding`、`gap`、`align`、`radius`、`surface`（default/subtle/success/warning）、`border`（布尔） | 透明、无边框和内边距，间距 16px |
 | Card | 同 Box | 主题表面、细边框、16px 圆角、内边距与间距 |
 | Row | `padding`、`gap`、`align`、`justify`（start/center/end/between）、`wrap`（布尔） | 按基线对齐，两端分布，间距 16px，不换行 |
-| Grid | `padding`、`gap`、`columns`（整数 1–4） | 最多两列，行距 20px、列距 40px。列数为上限，空间不足会换行 |
+| Grid | `padding`、`gap`、`columns`（整数 1–4） | 最多两列，行列间距均为 8px。列数为上限，空间不足会换行 |
 | List | `density`、`marker`（default/none） | 按 `ordered` 显示编号或项目符号。隐藏标记仍保留列表语义 |
 | Disclosure | `size`、`variant`（plain/card） | 上下分隔线，外层标题 20px，默认收起。嵌套时约束标题增量 |
 | Divider | `variant`（solid/dashed）、`weight`（thin/thick） | 1px 实线，可切为 2px 或虚线 |
@@ -78,30 +80,30 @@
 | Image | `radius`、`width`（full/half/third），以及原有比例和裁剪 | 全宽，圆角 12px，不能传外部地址 |
 | Icon | `size`、`color`（primary/secondary） | 20px 单色图标 |
 | Avatar | `size`、`shape`（circle/square） | 40px 圆形，方形样式保留小圆角 |
-| Badge | `size`、`variant`（soft/outline）、`tone` | 中性浅底、胶囊形 |
+| Badge | `size`、`variant`（soft/outline）、`tone`、`dot` | 中性浅底、胶囊形 |
 | CodeBlock | `size`、`wrap`（布尔） | 等宽 14px，长行在代码区域内滚动 |
 
 ### 数据展示
 
 | 组件 | 支持的覆盖 | 省略时的表现 |
 | --- | --- | --- |
-| Value | `size`、`weight` | 16px 半粗体，单位使用辅助文字。外观不参与计算 |
-| Progress | `size`、`tone` | 4px 中性进度条 |
-| Table | `density`、`striped`（布尔）、`align` | 常规间距，无斑马纹，表头和单元格起始对齐 |
-| BarChart、LineChart | `tone`、`showGrid`（布尔） | 强调色，显示网格。隐藏网格仍保留基线、数值和单位 |
+| Value | `size`、`weight`、`prefix`、`emphasis`、`tone` | 16px 半粗体，单位使用辅助文字。外观不参与计算 |
+| Progress | `size`、`tone`、`showLabel` | 中性进度条，显示标签和进度 |
+| Table | `density`、`striped`（布尔）、`align`、`columnAligns`、`emphasisColumn` | 常规间距，无斑马纹，表头和单元格起始对齐 |
+| BarChart、LineChart | `tone`、`showGrid`（布尔），折线可指定 `seriesName` 和成对的 `compareName`、`compareValues` | 强调色，显示网格。隐藏网格仍保留基线、数值和单位 |
 
 ### 输入与操作
 
-下列控件都接受 `size`。默认桌面命中高度基准 32px，窄屏 44px。指定尺寸时根据触控条件调整。原来的标签、禁用状态与事件 ID 继续生效。
+下列控件都接受 `size`。桌面命中高度随控件类型变化，窄屏优先使用 44px。指定尺寸时根据触控条件调整。原来的标签、禁用状态与事件 ID 继续生效。
 
 | 组件 | 除尺寸外的可选字段 | 省略时的表现 |
 | --- | --- | --- |
 | Button | `variant`（primary/secondary/ghost）、`icon`（同 Icon.name）、`fullWidth`（布尔） | 主按钮，无装饰图标，按内容定宽 |
-| Slider | `tone`、`step`（有限正数） | 中性滑轨。范围和值都是整数时步长为 1，否则沿用原生任意步长 |
+| Slider | `tone`、`prefix`、`unit`、`showBounds`、`step`（有限正数） | 中性滑轨。范围和值都是整数时步长为 1，否则沿用原生任意步长 |
 | Stepper | 沿用范围与禁用设置 | 每次增减 1，到达边界禁用对应按钮 |
 | Input | 沿用 `placeholder` | 单行输入 |
-| Textarea | `rows`（整数 2–12）、`placeholder` | 显示 3 行 |
-| Checkbox、Switch | 沿用 `checked` 与 `disabled` | 保留复选框或开关语义 |
+| Textarea | `monospace`、`rows`（整数 2–12）、`placeholder` | 显示 3 行，普通模式圆角 10px，超长内容内部滚动，等宽模式可手动拉高 |
+| Checkbox、Switch | 沿用 `checked` 与 `disabled`，复选框可加 `description` 和 `strikeThrough` | 保留复选框或开关语义 |
 | Select | 尺寸同时作用于触发器和弹层 | 保持悬停、勾选和键盘提交行为 |
 | RadioGroup | `orientation`（horizontal/vertical） | 纵向排列，横排时允许换行 |
 | SegmentedControl | `fullWidth`（布尔） | 按内容定宽 |

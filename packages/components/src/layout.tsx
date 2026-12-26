@@ -43,33 +43,33 @@ export function Divider({ variant, weight }: Props<'Divider'>) {
   return <hr className="iui-divider" data-variant={variant} data-weight={weight} />;
 }
 
-type ValueProps = Pick<Props<'Value'>, 'size' | 'weight'> & {
+type ValueProps = Pick<Props<'Value'>, 'size' | 'weight' | 'unit' | 'prefix' | 'tone' | 'emphasis' | 'precision'> & {
   value: number;
-  unit?: string;
-  precision: number;
 };
 
-export function Value({ value, unit, precision, size, weight }: ValueProps) {
+export function Value({ value, unit, precision, size, weight, prefix, tone, emphasis }: ValueProps) {
   const formatted = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: precision }).format(value);
   const numberText = formatted === '-0' ? '0' : formatted;
 
   return (
-    <span className="iui-value" data-size={size} data-weight={weight}>
-      {numberText}{unit && <span className="iui-value-unit"> {unit}</span>}
+    <span className="iui-value" data-size={size} data-weight={weight} data-tone={tone} data-emphasis={emphasis}>
+        {prefix}{numberText}{unit === '%' && emphasis ? unit : unit && <span className="iui-value-unit"> {unit}</span>}
     </span>
   );
 }
 
-export function Progress({ label, value, size, tone }: Props<'Progress'>) {
+export function Progress({ label, value, size, tone, showLabel = true }: Props<'Progress'>) {
   const id = useId();
 
   return (
     <div className="iui-progress" data-size={size} data-tone={tone}>
-      <div className="iui-progress-header">
-        <label htmlFor={id}>{label}</label>
-        <span aria-hidden="true">{value}%</span>
-      </div>
-      <progress id={id} max={100} value={value} />
+      {showLabel && (
+        <div className="iui-progress-header">
+          <label htmlFor={id}>{label}</label>
+          <span aria-hidden="true">{value}%</span>
+        </div>
+      )}
+      <progress id={id} aria-label={showLabel ? undefined : label} max={100} value={value} />
     </div>
   );
 }

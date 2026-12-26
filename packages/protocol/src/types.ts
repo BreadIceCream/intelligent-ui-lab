@@ -3,6 +3,7 @@ export const componentTypes = Object.freeze([
   'Row', 'Grid', 'Heading', 'Divider', 'Progress', 'Input', 'Checkbox', 'Select', 'Value',
   'Card', 'List', 'Disclosure', 'Image', 'Icon', 'Avatar', 'Badge', 'CodeBlock', 'Table', 'BarChart', 'LineChart',
   'Switch', 'Textarea', 'RadioGroup', 'SegmentedControl', 'Stepper',
+  'DatePicker', 'CopyButton', 'Link', 'Show', 'Carousel', 'Formula', 'DonutChart', 'Diagram', 'GeoMap',
 ] as const);
 
 export const sizes = ['sm', 'md', 'lg'] as const;
@@ -11,8 +12,10 @@ export const alignments = ['start', 'center', 'end'] as const;
 export const weights = ['normal', 'medium', 'semibold'] as const;
 export const radii = ['none', ...sizes] as const;
 export const tones = ['neutral', 'accent'] as const;
+export const progressTones = [...tones, 'success', 'warning', 'violet'] as const;
+export const valueTones = ['neutral', 'success', 'warning'] as const;
 export const densities = ['compact', 'regular'] as const;
-export const surfaces = ['default', 'subtle'] as const;
+export const surfaces = ['default', 'subtle', 'success', 'warning'] as const;
 export const justifications = [...alignments, 'between'] as const;
 export const gridColumns = [1, 2, 3, 4] as const;
 export const headingLevels = [1, 2, 3] as const;
@@ -24,13 +27,18 @@ export const imageWidths = ['full', 'half', 'third'] as const;
 export const avatarShapes = ['circle', 'square'] as const;
 export const badgeVariants = ['soft', 'outline'] as const;
 export const buttonVariants = ['primary', 'secondary', 'ghost'] as const;
+export const linkVariants = ['plain', 'outline'] as const;
 export const orientations = ['horizontal', 'vertical'] as const;
 export const textColors = ['primary', 'secondary'] as const;
 export const imageAssets = Object.freeze(['alpine', 'coast'] as const);
 export const imageAspectRatios = Object.freeze(['16:9', '4:3', '1:1'] as const);
 export const imageFits = Object.freeze(['cover', 'contain'] as const);
-export const iconNames = Object.freeze(['calendar', 'clock', 'location', 'mountain', 'star', 'check', 'coffee', 'heart'] as const);
-export const badgeTones = Object.freeze(['neutral', 'success', 'warning'] as const);
+export const iconNames = Object.freeze([
+  'calendar', 'clock', 'location', 'mountain', 'star', 'check', 'coffee', 'heart',
+  'flask', 'target', 'wallet', 'settings', 'info', 'chart', 'shield', 'copy', 'reset',
+  'play', 'code', 'external',
+] as const);
+export const badgeTones = Object.freeze(['neutral', 'success', 'warning', 'info'] as const);
 export type Spacing = (typeof spacing)[number];
 export type TextColor = (typeof textColors)[number];
 export type ImageAsset = (typeof imageAssets)[number];
@@ -77,30 +85,39 @@ export type UINode =
   | ContainerNode<'Card', BoxProps>
   | ContainerNode<'List', DensityProps & { ordered: boolean; marker?: (typeof listMarkers)[number] }>
   | ContainerNode<'Disclosure', SizeProps & { label: string; defaultOpen: boolean; variant?: (typeof disclosureVariants)[number] }>
+  | ContainerNode<'Show', { when: boolean }>
+  | ContainerNode<'Carousel', { label: string; columns?: (typeof gridColumns)[number]; gap?: Spacing }>
   | LeafNode<'Text', TypeStyleProps & AlignmentProps & { content: string; color?: TextColor }>
   | LeafNode<'Markdown', DensityProps & { content: string }>
-  | LeafNode<'Slider', NumberControlProps & ToneProps & { step?: number }>
+  | LeafNode<'Slider', NumberControlProps & ToneProps & { step?: number; prefix?: string; unit?: string; showBounds?: boolean }>
   | LeafNode<'Stepper', NumberControlProps>
   | LeafNode<'Button', SizeProps & { label: string; disabled: boolean; onClick: string; variant?: (typeof buttonVariants)[number]; icon?: IconName; fullWidth?: boolean }>
+  | LeafNode<'CopyButton', SizeProps & { text: string; label?: string; variant?: (typeof buttonVariants)[number]; disabled?: boolean }>
+  | LeafNode<'Link', SizeProps & { label: string; href: string; variant?: (typeof linkVariants)[number] }>
   | LeafNode<'Heading', AlignmentProps & { content: string; level?: (typeof headingLevels)[number] }>
   | LeafNode<'Divider', { variant?: (typeof dividerVariants)[number]; weight?: (typeof dividerWeights)[number] }>
-  | LeafNode<'Progress', SizeProps & ToneProps & { label: string; value: number }>
+  | LeafNode<'Progress', SizeProps & { label: string; value: number; tone?: (typeof progressTones)[number]; showLabel?: boolean }>
   | LeafNode<'Input', TextControlProps>
-  | LeafNode<'Textarea', TextControlProps & { rows?: number }>
-  | LeafNode<'Checkbox', BooleanControlProps>
+  | LeafNode<'Textarea', TextControlProps & { rows?: number; monospace?: boolean }>
+  | LeafNode<'Checkbox', BooleanControlProps & { description?: string; strikeThrough?: boolean }>
   | LeafNode<'Switch', BooleanControlProps>
   | LeafNode<'Select', ChoiceControlProps>
   | LeafNode<'RadioGroup', ChoiceControlProps & { orientation?: (typeof orientations)[number] }>
   | LeafNode<'SegmentedControl', ChoiceControlProps & { fullWidth?: boolean }>
+  | LeafNode<'DatePicker', ChangeProps & { value: string; min?: string; max?: string }>
   | LeafNode<'Image', RadiusProps & { asset: ImageAsset; alt: string; aspectRatio: ImageAspectRatio; fit: ImageFit; width?: (typeof imageWidths)[number] }>
-  | LeafNode<'Icon', SizeProps & { name: IconName; label: string; color?: TextColor }>
+  | LeafNode<'Icon', SizeProps & { name: IconName; label: string; color?: TextColor; tile?: boolean }>
   | LeafNode<'Avatar', SizeProps & { name: string; shape?: (typeof avatarShapes)[number] }>
-  | LeafNode<'Badge', SizeProps & { content: string; tone: BadgeTone; variant?: (typeof badgeVariants)[number] }>
+  | LeafNode<'Badge', SizeProps & { content: string; tone: BadgeTone; variant?: (typeof badgeVariants)[number]; dot?: boolean }>
   | LeafNode<'CodeBlock', SizeProps & { code: string; language?: string; wrap?: boolean }>
-  | LeafNode<'Table', DensityProps & AlignmentProps & { caption: string; columns: string[]; rows: string[][]; striped?: boolean }>
+  | LeafNode<'Formula', SizeProps & { expression: string; inline?: boolean }>
+  | LeafNode<'Table', DensityProps & AlignmentProps & { caption: string; columns: string[]; rows: string[][]; striped?: boolean; columnAligns?: (typeof alignments)[number][]; emphasisColumn?: number }>
   | LeafNode<'BarChart', ChartProps>
-  | LeafNode<'LineChart', ChartProps>
-  | LeafNode<'Value', TypeStyleProps & { value?: number; source?: string; scale: number; offset: number; unit?: string; precision: number }>;
+  | LeafNode<'LineChart', ChartProps & { seriesName?: string; compareName?: string; compareValues?: number[] }>
+  | LeafNode<'DonutChart', SizeProps & { label: string; labels: string[]; values: number[]; unit?: string }>
+  | LeafNode<'Diagram', ToneProps & { label: string; levels: string[][]; edges: string[][] }>
+  | LeafNode<'GeoMap', ToneProps & { label: string; labels: string[]; latitudes: number[]; longitudes: number[] }>
+  | LeafNode<'Value', TypeStyleProps & { value?: number; source?: string; scale: number; offset: number; unit?: string; precision: number; prefix?: string; tone?: (typeof valueTones)[number]; emphasis?: boolean }>;
 
 export type UIEvent =
   | { type: 'change'; nodeId: string; eventId: string; value: number }

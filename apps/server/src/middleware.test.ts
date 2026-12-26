@@ -4,8 +4,9 @@ import type { AddressInfo } from 'node:net';
 import { parseStreamMessage, replayModes, type ReplayRequest, type StreamMessage } from '@iui/protocol';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createReplayMiddleware } from './middleware';
+import { readModelConfig } from './model/config';
 
-vi.mock('./model/config', () => ({ readModelConfig: async () => ({ enabled: false }) }));
+vi.mock('./model/config', () => ({ readModelConfig: vi.fn(async () => ({ enabled: false })) }));
 
 let server: Server | undefined;
 
@@ -253,10 +254,65 @@ it('routes local SDK output through the compiler and refuses client routing over
   expect(events[0].type).toBe('answer.start');
   expect(events.at(-1)?.type).toBe('answer.complete');
   expect(versions(events).length).toBeGreaterThan(0);
+  expect(events.some(event => event.type === 'model.delta')).toBe(false);
   const live = await rest(stream(await send({ answerId: 'off', mode: 'live', question: mock.question }), 'off'));
   expect(live.map(event => event.type)).toEqual(['answer.start', 'answer.error']);
   expect(JSON.stringify([events, live])).not.toMatch(/private-question|test-key-must-stay-on-server/);
   expect(outbound).toEqual([]);
+});
+
+it.each(['completed', 'failed'])('relays only live output text over SSE when the upstream stream %s', async outcome => {
+  const origin = await listen();
+  const model = 'configured-model-canary';
+  const apiKey = 'configured-key-canary';
+  const question = 'input-question-canary';
+  const upstream = 'unrelated-upstream-event-canary';
+  vi.mocked(readModelConfig).mockResolvedValueOnce({ enabled: true, model, apiKey });
+  const chunks = [
+    '# 原文对照 📖\r\n',
+    ' \t\r\n',
+    '畅读示例\n\n```js live\nconst [count, setCount] = useState(2);\n```\n',
+    '<Slider label="数量" value={count} onChange={setCount} />\n',
+  ];
+  const upstreamMessages = [
+    { type: 'response.created', response: { instructions: upstream } },
+    { type: 'response.output_text.delta', delta: '' },
+    ...chunks.map(delta => ({ type: 'response.output_text.delta', delta })),
+    { type: 'response.reasoning_summary_text.delta', delta: upstream },
+    { type: 'response.output_text.done', text: upstream },
+    ...(outcome === 'completed'
+      ? [{ type: 'response.completed', response: { output: [], status: 'completed', output_text: upstream } }]
+      : [{ type: 'response.failed', response: { error: { message: upstream } } }]),
+  ];
+  const frames = upstreamMessages.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  const local = globalThis.fetch;
+  const respond = vi.fn(async (input: Request) => {
+    expect(input.url).toBe('https://api.openai.com/v1/responses');
+    expect(input.headers.get('Authorization')).toBe(`Bearer ${apiKey}`);
+    expect(await input.json()).toMatchObject({ model, input: question, instructions: expect.any(String) });
+    return new Response(frames.join(''), { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+    const outbound = new Request(input, init);
+    return new URL(outbound.url).origin === origin ? local(input, init) : respond(outbound);
+  });
+
+  const answerId = 'live-source';
+  const response = await post(origin, '/api/answer', { answerId, mode: 'live', question });
+  const messages = await rest(stream(response, answerId));
+  expect(messages.filter(event => event.type === 'model.delta').map(event => event.delta)).toEqual(chunks);
+  expect(messages.findIndex(event => event.type === 'program.snapshot')).toBeGreaterThan(
+    messages.findIndex(event => event.type === 'model.delta'),
+  );
+  expect(messages.some(event => event.type === 'program.snapshot' && event.program.bindings.length > 0)).toBe(true);
+  expect(messages.at(-1)).toMatchObject(outcome === 'completed'
+    ? { type: 'answer.complete' }
+    : { type: 'answer.error', message: '模型生成失败。' });
+  const wire = JSON.stringify(messages);
+  for (const canary of [model, apiKey, question, upstream, 'response.output_text.delta']) {
+    expect(wire).not.toContain(canary);
+  }
+  expect(respond).toHaveBeenCalledOnce();
 });
 
 it('keeps the slider before an invalid model candidate and sanitizes diagnostics', async () => {

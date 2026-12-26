@@ -1,6 +1,9 @@
 # Workspace-managed agent skills
 /.agents/skills/
 
+# Local design references
+/attachments/
+
 # Dependencies and build output
 node_modules/
 .pnpm-store/

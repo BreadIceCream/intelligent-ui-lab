@@ -21,8 +21,28 @@
   max-inline-size: 100%;
   box-sizing: border-box;
 }
+.iui-box:is([data-surface='default'], [data-surface='subtle']) {
+  --iui-surface-text: var(--iui-text);
+  color: var(--iui-text);
+}
 .iui-box[data-surface='default'] { background: var(--iui-surface); }
 .iui-box[data-surface='subtle'] { background: var(--iui-subtle-surface); }
+.iui-box[data-surface='success'] {
+  --iui-surface-text: var(--iui-success);
+  background: var(--iui-success-soft);
+  color: var(--iui-surface-text);
+}
+.iui-box[data-surface='warning'] {
+  --iui-surface-text: var(--iui-warning);
+  background: var(--iui-warning-soft);
+  color: var(--iui-surface-text);
+}
+.iui-box:is([data-surface='success'], [data-surface='warning']):not([data-radius]) {
+  border-radius: var(--iui-radius-sm);
+}
+.iui-box:is([data-surface='success'], [data-surface='warning']):not([data-padding]) {
+  padding: var(--iui-space-md);
+}
 .iui-box[data-border='true'] { border: 1px solid var(--iui-border); }
 .iui-box[data-border='false'] { border: 0; }
 .iui-box[data-radius='none'] { border-radius: 0; }
@@ -60,10 +80,10 @@
 }
 
 .iui-grid {
-  --iui-grid-column-gap: 2.5rem;
+  --iui-grid-column-gap: var(--iui-space-sm);
   --iui-grid-columns: 2;
   --iui-grid-min: 12rem;
-  gap: 1.25rem var(--iui-grid-column-gap);
+  gap: var(--iui-grid-column-gap);
   /* 指定的是列数上限。列宽不足时让整列换行。 */
   grid-template-columns: repeat(
     auto-fill,
@@ -109,7 +129,7 @@
 
 .iui-text {
   margin: 0;
-  color: var(--iui-text);
+  color: var(--iui-surface-text, var(--iui-text));
   font: var(--iui-font-body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -121,7 +141,7 @@
 
 .iui-heading {
   margin: 0;
-  color: var(--iui-text);
+  color: var(--iui-surface-text, var(--iui-text));
   font: var(--iui-font-section-heading, var(--iui-font-heading-lg));
   overflow-wrap: anywhere;
 }
@@ -131,8 +151,8 @@
   font: var(--iui-font-section-heading, var(--iui-font-heading-sm));
 }
 
-.iui-heading[data-level='1'] { font: var(--iui-font-section-heading, var(--iui-font-heading-lg)); }
-.iui-heading[data-level='2'] { font: var(--iui-font-section-heading, var(--iui-font-heading-md)); }
+.iui-heading[data-level='1'] { font: var(--iui-font-section-heading, var(--iui-font-heading-xl)); }
+.iui-heading[data-level='2'] { font: var(--iui-font-section-heading, var(--iui-font-heading-lg)); }
 .iui-heading[data-level='3'] { font: var(--iui-font-section-heading, var(--iui-font-heading-sm)); }
 /* 折叠内容中的显式标题也要低于面板标题，并高于正文。 */
 .iui-disclosure-content .iui-heading[data-level='2'] { font-size: calc(1rem + var(--iui-heading-step) / 2); }
@@ -153,7 +173,7 @@
 .iui-divider[data-weight='thick'] { border-block-start-width: 0.125rem; }
 
 .iui-value {
-  color: var(--iui-text);
+  color: var(--iui-surface-text, var(--iui-text));
   font: var(--iui-font-body);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -162,7 +182,9 @@
 
 .iui-value-unit {
   color: var(--iui-secondary);
-  font: var(--iui-font-caption);
+  font-family: var(--iui-font-sans);
+  font-size: 0.75em;
+  font-weight: 500;
 }
 
 :is(.iui-value, .iui-text)[data-size='sm'] { font-size: 0.875rem; line-height: 1.25rem; }
@@ -170,6 +192,16 @@
 .iui-disclosure-content :is(.iui-value, .iui-text)[data-size='lg'] {
   font-size: min(1.125rem, calc(1rem + var(--iui-heading-step) / 2));
 }
+.iui-value[data-emphasis='true'] {
+  font-size: 2rem;
+  line-height: 1.15;
+}
+.iui-value[data-emphasis='true'][data-size='sm'] { font-size: 1.5rem; }
+.iui-value[data-emphasis='true'][data-size='lg'] { font-size: 2.25rem; }
+.iui-value[data-emphasis='true'] .iui-value-unit { font-size: 0.875rem; }
+.iui-value[data-tone='neutral'] { color: var(--iui-text); }
+.iui-value[data-tone='success'] { color: var(--iui-success); }
+.iui-value[data-tone='warning'] { color: var(--iui-warning); }
 :is(.iui-value, .iui-text)[data-weight='normal'] { font-weight: 400; }
 :is(.iui-value, .iui-text)[data-weight='medium'] { font-weight: 500; }
 :is(.iui-value, .iui-text)[data-weight='semibold'] { font-weight: 600; }
@@ -247,7 +279,7 @@
 .iui-markdown code {
   border-radius: var(--iui-space-unit);
   padding: 0.125rem var(--iui-space-unit);
-  background-color: var(--iui-subtle-surface);
+  background-color: var(--iui-code-surface);
   font: 400 0.875rem / 1.25rem var(--iui-font-mono);
 }
 
@@ -257,8 +289,8 @@
   padding: var(--iui-space-md);
   overflow-x: auto;
   border: 1px solid var(--iui-border);
-  border-radius: 0.5rem;
-  background-color: var(--iui-subtle-surface);
+  border-radius: var(--iui-radius-md);
+  background-color: var(--iui-code-surface);
   overflow-wrap: normal;
   white-space: pre;
 }
@@ -301,15 +333,17 @@
   text-align: end;
 }
 
+.iui-slider-header label { font-weight: 600; }
+
 .iui-slider input[type='range'] {
-  --iui-slider-fill-color: var(--iui-track-fill);
+  --iui-slider-direction: to right;
   --iui-slider-track-fill: linear-gradient(
-    to right,
-    var(--iui-slider-fill-color) 0 var(--iui-slider-progress),
-    var(--iui-track) var(--iui-slider-progress) 100%
+    var(--iui-slider-direction),
+    var(--iui-slider-fill-color, var(--iui-quiet-track)) 0 var(--iui-slider-progress),
+    var(--iui-quiet-track) var(--iui-slider-progress) 100%
   );
-  --iui-slider-track-size: 0.25rem;
-  --iui-slider-thumb-size: 0.875rem;
+  --iui-slider-track-size: 1.5rem;
+  --iui-slider-thumb-size: 1.25rem;
   display: block;
   box-sizing: border-box;
   inline-size: 100%;
@@ -318,24 +352,22 @@
   padding: 0;
   appearance: none;
   background: transparent;
-  border-radius: var(--iui-space-unit);
+  border-radius: 9999px;
   cursor: grab;
 }
 
-.iui-slider input[type='range']:enabled:active {
-  --iui-slider-fill-color: var(--iui-track-fill-active);
-  cursor: grabbing;
-}
+.iui-slider input[type='range']:dir(rtl) { --iui-slider-direction: to left; }
+.iui-slider input[type='range']:enabled:active { cursor: grabbing; }
 
 .iui-slider input[type='range']::-webkit-slider-runnable-track {
   block-size: var(--iui-slider-track-size);
-  border-radius: 0.125rem;
+  border-radius: 9999px;
   background: var(--iui-slider-track-fill);
 }
 
 .iui-slider input[type='range']::-moz-range-track {
   block-size: var(--iui-slider-track-size);
-  border-radius: 0.125rem;
+  border-radius: 9999px;
   background: var(--iui-slider-track-fill);
 }
 
@@ -345,18 +377,20 @@
   block-size: var(--iui-slider-thumb-size);
   margin-block-start: calc((var(--iui-slider-track-size) - var(--iui-slider-thumb-size)) / 2);
   appearance: none;
-  border: 0.125rem solid var(--iui-slider-fill-color);
+  border: 1px solid var(--iui-indicator-border);
   border-radius: 50%;
-  background: var(--iui-surface);
+  background: light-dark(#fff, #e6e6e6);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
 }
 
 .iui-slider input[type='range']::-moz-range-thumb {
   box-sizing: border-box;
   inline-size: var(--iui-slider-thumb-size);
   block-size: var(--iui-slider-thumb-size);
-  border: 0.125rem solid var(--iui-slider-fill-color);
+  border: 1px solid var(--iui-indicator-border);
   border-radius: 50%;
-  background: var(--iui-surface);
+  background: light-dark(#fff, #e6e6e6);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
 }
 
 .iui-slider-range {
@@ -372,38 +406,43 @@
 .iui-progress progress {
   display: block;
   inline-size: 100%;
-  block-size: var(--iui-space-unit);
-  margin-block-start: var(--iui-space-sm);
+  block-size: 0.625rem;
   appearance: none;
   overflow: hidden;
   border: 0;
-  border-radius: 0.125rem;
-  background: var(--iui-track);
+  border-radius: var(--iui-radius-sm);
+  background: var(--iui-quiet-track);
 }
+
+.iui-progress-header + progress { margin-block-start: var(--iui-space-sm); }
+.iui-progress-header span { font-weight: 500; }
 
 .iui-progress progress::-webkit-progress-bar {
-  background: var(--iui-track);
+  background: var(--iui-quiet-track);
 }
 
-.iui-progress[data-size='sm'] progress { block-size: 0.125rem; }
-.iui-progress[data-size='lg'] progress { block-size: var(--iui-space-sm); }
+.iui-progress[data-size='sm'] progress { block-size: 0.375rem; }
+.iui-progress[data-size='lg'] progress { block-size: 1.25rem; }
 .iui-progress[data-tone='accent'] { --iui-progress-color: var(--iui-accent); }
+.iui-progress[data-tone='success'] { --iui-progress-color: var(--iui-progress-success); }
+.iui-progress[data-tone='warning'] { --iui-progress-color: var(--iui-progress-warning); }
+.iui-progress[data-tone='violet'] { --iui-progress-color: var(--iui-progress-violet); }
 
 .iui-progress progress::-webkit-progress-value {
-  border-radius: 0.125rem;
-  background: var(--iui-progress-color, var(--iui-action));
+  border-radius: var(--iui-radius-sm);
+  background: var(--iui-progress-color, var(--iui-progress-neutral));
 }
 
 .iui-progress progress::-moz-progress-bar {
-  border-radius: 0.125rem;
-  background: var(--iui-progress-color, var(--iui-action));
+  border-radius: var(--iui-radius-sm);
+  background: var(--iui-progress-color, var(--iui-progress-neutral));
 }
 
 .iui-button {
   justify-self: start;
   max-inline-size: 100%;
   min-block-size: var(--iui-control-size);
-  padding: var(--iui-space-unit) 0.75rem;
+  padding: var(--iui-space-unit) 1rem;
   border: 1px solid transparent;
   border-radius: 9999px;
   background: var(--iui-action);
@@ -428,6 +467,7 @@
 }
 
 .iui-field label {
+  color: var(--iui-secondary);
   font: var(--iui-font-small);
   font-weight: 500;
 }
@@ -437,12 +477,16 @@
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: var(--iui-control-size);
-  padding: var(--iui-space-unit) 0.75rem;
+  padding: var(--iui-space-unit) 1rem;
   border: 1px solid var(--iui-field-border);
-  border-radius: 0.5rem;
+  border-radius: 9999px;
   background: var(--iui-surface);
   color: var(--iui-text);
   font: var(--iui-font-small);
+}
+
+.iui-field:not([data-size]) :is(input, .iui-select-trigger) {
+  min-block-size: max(var(--iui-control-size), 2.5rem);
 }
 
 .iui-field input::placeholder {
@@ -451,28 +495,73 @@
 
 .iui-checkbox {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-self: start;
   box-sizing: border-box;
-  gap: var(--iui-space-sm);
+  gap: 0.625rem;
   min-inline-size: 0;
   min-block-size: var(--iui-control-size);
   padding-block: var(--iui-space-unit);
   font: var(--iui-font-small);
   overflow-wrap: anywhere;
-}
-
-.iui-checkbox input {
-  flex: none;
-  inline-size: 1rem;
-  block-size: 1rem;
-  margin: 0;
-  accent-color: var(--iui-action);
   cursor: pointer;
 }
 
+.iui-checkbox-control {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.iui-checkbox input {
+  box-sizing: border-box;
+  inline-size: var(--iui-checkbox-size, 1.25rem);
+  block-size: var(--iui-checkbox-size, 1.25rem);
+  margin: 0;
+  appearance: none;
+  border: 1px solid var(--iui-indicator-border);
+  border-radius: 50%;
+  background: var(--iui-surface);
+  accent-color: var(--iui-action);
+  cursor: inherit;
+}
+
+.iui-checkbox input:checked {
+  border-color: var(--iui-action);
+  background: var(--iui-action);
+}
+
+.iui-checkbox-control svg {
+  position: absolute;
+  display: none;
+  inline-size: 75%;
+  block-size: 75%;
+  color: var(--iui-on-action);
+  stroke-width: 2.5;
+  pointer-events: none;
+}
+
+.iui-checkbox input:checked + svg { display: block; }
+
+.iui-checkbox-copy {
+  display: grid;
+  gap: 0.125rem;
+  min-inline-size: 0;
+  font-weight: 500;
+}
+
+.iui-checkbox-description {
+  color: var(--iui-secondary);
+  font-weight: 400;
+}
+
+.iui-checkbox[data-strike-through='true']:has(input:checked) .iui-checkbox-copy > :first-child {
+  color: var(--iui-secondary);
+  text-decoration: line-through;
+}
+
 .iui-button:focus-visible,
-.iui-slider input[type='range']:focus-visible,
 .iui-field input:focus-visible,
 .iui-checkbox input:focus-visible,
 .iui-markdown pre:focus-visible {
@@ -480,8 +569,16 @@
   outline-offset: var(--iui-focus-offset);
 }
 
-.iui-slider input[type='range']:focus-visible {
-  outline-offset: -0.125rem;
+.iui-slider input[type='range']:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+/* 焦点提示留在读数上，滑轨边缘在点击、拖动和按键时都保持不变。 */
+:root:not([data-pointer-focus]) .iui-slider:has(input[type='range']:focus-visible) .iui-slider-value {
+  font-weight: 600;
+  text-decoration: underline 2px;
+  text-underline-offset: 0.2em;
 }
 
 .iui-button:disabled,
@@ -492,21 +589,22 @@
 .iui-button:disabled,
 .iui-slider input:disabled,
 .iui-field input:disabled,
+.iui-checkbox[data-disabled='true'],
 .iui-checkbox input:disabled {
   cursor: not-allowed;
 }
 
 @media (hover: hover) {
-  .iui-slider input[type='range']:enabled:hover:not(:active) {
-    --iui-slider-fill-color: var(--iui-track-fill-hover);
-  }
-
   .iui-button:enabled:hover:not(:active) {
     background: var(--iui-action-hover);
   }
 
   .iui-field input:enabled:hover {
     border-color: var(--iui-field-border-hover);
+  }
+
+  .iui-checkbox:hover input:enabled:not(:checked) {
+    border-color: var(--iui-secondary);
   }
 }
 
@@ -519,7 +617,10 @@
 
 @media (forced-colors: active) {
   .iui-slider input[type='range'],
-  .iui-progress progress {
+  .iui-progress progress,
+  .iui-checkbox input {
     appearance: auto;
   }
+
+  .iui-checkbox input:checked + svg { display: none; }
 }

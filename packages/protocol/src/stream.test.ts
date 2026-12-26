@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { temperatureReplay } from '../../../fixtures/runtime';
-import { isAnswerId, modelScenarios, parseModelRequest, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
+import { isAnswerId, maxModelSourceBytes, modelScenarios, parseModelRequest, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
 
 it('requires an explicit model source and rejects credentials and routing overrides', () => {
   const request = { answerId: 'one', question: '问题', mode: 'live' };
@@ -34,6 +34,7 @@ it('accepts the finite replay matrix and rejects arbitrary source', () => {
 
 it.each([
   { type: 'answer.start' }, { type: 'answer.paused' }, { type: 'answer.complete' },
+  { type: 'model.delta', delta: '  \r\n标题 📖\n' },
   { type: 'program.snapshot', program }, { type: 'answer.error', message: '中断' },
   { type: 'diagnostic', stage: 'compile', line: 1, message: '未知组件' },
 ])('validates $type and its envelope', payload => {
@@ -46,6 +47,18 @@ it.each([
   expect(parse({ ...message, schemaVersion: 2 })).toBeNull();
   expect(parse({ ...message, answerId: 'another' })).toBeNull();
   expect(parse({ ...message, extra: 1 })).toBeNull();
+});
+
+it('preserves model deltas as text and enforces the per-message UTF-8 limit', () => {
+  const message = { ...base, type: 'model.delta' };
+  const ideographs = '中'.repeat(Math.floor(maxModelSourceBytes / 3));
+  for (const delta of [' \r\n\t', ideographs + 'a', '🙂'.repeat(maxModelSourceBytes / 4)]) {
+    expect(parse({ ...message, delta })).toEqual({ ...message, delta });
+  }
+  for (const delta of ['', undefined, null, { text: 'raw' }, ideographs + '中', ' '.repeat(maxModelSourceBytes + 1)]) {
+    expect(parse({ ...message, delta })).toBeNull();
+  }
+  expect(parse({ ...message, get delta() { throw Error('getter'); } })).toBeNull();
 });
 
 it('validates inner ownership and complete program before routing', () => {
