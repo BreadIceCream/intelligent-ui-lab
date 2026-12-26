@@ -4,6 +4,7 @@ packages:
   - packages/design-system
   - packages/components
   - packages/renderer-react
+  - packages/runtime
 
 allowBuilds:
   esbuild: true

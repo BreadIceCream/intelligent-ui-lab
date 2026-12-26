@@ -1,0 +1,267 @@
+import { validateProgram, type Diagnostic, type ProgramSnapshot, type Scalar, type UIEvent, type UINode } from '@iui/protocol';
+import { readControlEvent, resolveControlEvent, type EventInput } from './control-events';
+import type { ExecutionEngine, Values } from './engine';
+import { isScalar, materialize, type Materialization, type MaterializedTree } from './materialize';
+
+export type RuntimeDiagnostic = Readonly<Diagnostic & {
+  answerId: string;
+  version: number | null;
+  phase: 'program' | 'state' | 'event' | 'evaluation' | 'output' | 'tree';
+  stateId?: string;
+}>;
+
+export type RuntimeSnapshot = Readonly<{
+  answerId: string;
+  version: number;
+  stateRevision: number;
+  eventCount: number;
+  lastEvent: UIEvent | null;
+  state: Readonly<Values>;
+  outputs: Readonly<Values>;
+  program: ProgramSnapshot | null;
+  tree: UINode | null;
+  diagnostic: RuntimeDiagnostic | null;
+}>;
+
+export type RuntimeResult =
+  | { status: 'committed' }
+  | { status: 'ignored' }
+  | { status: 'rejected'; diagnostic: RuntimeDiagnostic };
+
+type StateDiagnostic = Diagnostic & { stateId?: string };
+
+function ownValue(input: object, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(input, key);
+  return descriptor?.enumerable && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+}
+
+function readEnvelope(input: unknown) {
+  if (typeof input === 'object' && input !== null) {
+    try {
+      const version = ownValue(input, 'version');
+      if (typeof version === 'number' && Number.isSafeInteger(version) && version > 0) {
+        return { version, schemaVersion: ownValue(input, 'schemaVersion'), answerId: ownValue(input, 'answerId') };
+      }
+    } catch {
+      // 由完整校验报告无法读取的输入。
+    }
+  }
+  return { version: null };
+}
+
+function freezeData<Data>(data: Data): Data {
+  if (typeof data === 'object' && data !== null && !Object.isFrozen(data)) {
+    for (const value of Object.values(data)) freezeData(value);
+    Object.freeze(data);
+  }
+  return data;
+}
+
+function emptySnapshot(answerId: string): RuntimeSnapshot {
+  return freezeData({
+    answerId, version: 0, stateRevision: 0, eventCount: 0, lastEvent: null,
+    state: {}, outputs: {}, program: null, tree: null, diagnostic: null,
+  });
+}
+
+function mergeState(initial: Readonly<Values>, current: Readonly<Values>) {
+  const state: Values = Object.create(null);
+  for (const [id, initialValue] of Object.entries(initial)) {
+    if (!Object.hasOwn(current, id)) {
+      state[id] = initialValue;
+      continue;
+    }
+
+    const retained = current[id];
+    if (typeof retained !== typeof initialValue) return { ok: false, stateId: id } as const;
+    state[id] = retained;
+  }
+  return { ok: true, state } as const;
+}
+
+export class RuntimeController {
+  private snapshot: RuntimeSnapshot;
+  private disposed = false;
+  private writeTail = Promise.resolve();
+  private readonly listeners = new Set<() => void>();
+  private readonly cancellations = new Set<() => void>();
+
+  constructor(readonly answerId: string, private readonly engine: ExecutionEngine) {
+    this.snapshot = emptySnapshot(answerId);
+  }
+
+  getSnapshot = (): RuntimeSnapshot => this.snapshot;
+
+  subscribe = (listener: () => void): (() => void) => {
+    if (this.disposed) return () => {};
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  async apply(input: unknown): Promise<RuntimeResult> {
+    if (this.disposed) return { status: 'ignored' };
+
+    const envelope = readEnvelope(input);
+    if (envelope.schemaVersion === 1 && envelope.version !== null && typeof envelope.answerId === 'string') {
+      if (envelope.answerId !== this.answerId) return this.rejectAnswer(envelope.version);
+      if (envelope.version <= this.snapshot.version) return { status: 'ignored' };
+    }
+
+    const validated = validateProgram(input);
+    if (!validated.ok) return this.reject('program', envelope.version, validated.error);
+    const { program } = validated;
+    if (program.answerId !== this.answerId) return this.rejectAnswer(program.version);
+
+    for (;;) {
+      // 用户输入先于候选发布。期间发生的写入会使试算基线失效。
+      const writes = this.writeTail;
+      await writes;
+      if (this.disposed || program.version <= this.snapshot.version) return { status: 'ignored' };
+      if (this.writeTail !== writes) continue;
+
+      const baseline = this.snapshot;
+      const merged = mergeState(program.states, baseline.state);
+      if (!merged.ok) {
+        return this.reject('state', program.version, {
+          path: `$.states[${JSON.stringify(merged.stateId)}]`,
+          stateId: merged.stateId,
+          message: '已存在的状态不能更改类型',
+        });
+      }
+
+      const trial = await this.evaluate(program, merged.state);
+      if (this.disposed || program.version <= this.snapshot.version || trial === undefined) return { status: 'ignored' };
+      if (this.writeTail !== writes || !this.isCurrent(baseline)) continue;
+      if (!trial.ok) return this.reject(trial.phase, program.version, trial.diagnostic);
+
+      return this.commit(program, merged.state, baseline.stateRevision, trial);
+    }
+  }
+
+  setState(stateId: string, value: Scalar): Promise<RuntimeResult> {
+    if (this.disposed) return Promise.resolve({ status: 'ignored' });
+    return this.enqueueWrite(() => this.writeState(stateId, value));
+  }
+
+  dispatch(event: UIEvent, version: number): Promise<RuntimeResult> {
+    if (this.disposed || version !== this.snapshot.version || this.snapshot.program === null) {
+      return Promise.resolve({ status: 'ignored' });
+    }
+
+    const input = readControlEvent(event);
+    return this.enqueueWrite(() => this.writeEvent(input, version));
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.listeners.clear();
+    this.snapshot = emptySnapshot(this.answerId);
+    for (const cancel of this.cancellations) cancel();
+    this.cancellations.clear();
+    this.engine.dispose();
+  }
+
+  private enqueueWrite(write: () => Promise<RuntimeResult>): Promise<RuntimeResult> {
+    const operation = this.writeTail.then(write);
+    this.writeTail = operation.then(() => {}, () => {});
+    return operation;
+  }
+
+  private async writeEvent(input: EventInput, version: number): Promise<RuntimeResult> {
+    const { program, tree } = this.snapshot;
+    if (this.disposed || version !== this.snapshot.version || program === null || tree === null) {
+      return { status: 'ignored' };
+    }
+    if (!input.ok) return this.reject('event', version, input.diagnostic);
+
+    const write = resolveControlEvent(program, tree, input.event);
+    if (!write.ok) return this.reject('event', version, write.diagnostic);
+    return this.writeState(write.stateId, write.value, input.event);
+  }
+
+  private async writeState(stateId: string, value: Scalar, event?: UIEvent): Promise<RuntimeResult> {
+    if (this.disposed) return { status: 'ignored' };
+    const baseline = this.snapshot;
+    const { program, version, state, stateRevision } = baseline;
+    if (program === null || typeof stateId !== 'string') {
+      return this.reject('state', program?.version ?? null, { path: '$.states', message: '状态未声明' });
+    }
+    const site = { path: `$.states[${JSON.stringify(stateId)}]`, stateId };
+    if (!Object.hasOwn(state, stateId)) {
+      return this.reject('state', version, { ...site, message: '状态未声明' });
+    }
+    if (!isScalar(value) || typeof value !== typeof state[stateId]) {
+      return this.reject('state', version, {
+        ...site, message: '写入值必须符合声明的标量类型',
+      });
+    }
+
+    const nextState = { ...state, [stateId]: value };
+    const trial = await this.evaluate(program, nextState);
+    if (this.disposed || !this.isCurrent(baseline) || trial === undefined) return { status: 'ignored' };
+    if (!trial.ok) {
+      const diagnostic = { ...trial.diagnostic, stateId };
+      if (event !== undefined && diagnostic.nodeId === undefined) diagnostic.nodeId = event.nodeId;
+      return this.reject(trial.phase, version, diagnostic);
+    }
+
+    return this.commit(program, nextState, stateRevision + 1, trial, event);
+  }
+
+  private isCurrent(baseline: RuntimeSnapshot): boolean {
+    return baseline.version === this.snapshot.version && baseline.stateRevision === this.snapshot.stateRevision;
+  }
+
+  private async evaluate(program: ProgramSnapshot, state: Readonly<Values>): Promise<Materialization | undefined> {
+    let cancel = () => {};
+    const cancellation = new Promise<undefined>((resolve) => {
+      cancel = () => resolve(undefined);
+      this.cancellations.add(cancel);
+    });
+
+    try {
+      return await Promise.race([materialize(this.engine, program, state), cancellation]);
+    } finally {
+      this.cancellations.delete(cancel);
+    }
+  }
+
+  private commit(
+    program: ProgramSnapshot,
+    state: Values,
+    stateRevision: number,
+    { outputs, tree }: MaterializedTree,
+    event?: UIEvent,
+  ): RuntimeResult {
+    const { eventCount, lastEvent } = this.snapshot;
+    this.publish(freezeData({
+      answerId: this.answerId, version: program.version, stateRevision,
+      eventCount: event === undefined ? eventCount : eventCount + 1, lastEvent: event ?? lastEvent,
+      state, outputs, program, tree, diagnostic: null,
+    }));
+    return { status: 'committed' };
+  }
+
+  private rejectAnswer(version: number): RuntimeResult {
+    return this.reject('program', version, { path: '$.answerId', message: '程序不属于当前回答' });
+  }
+
+  private reject(phase: RuntimeDiagnostic['phase'], version: number | null, error: StateDiagnostic): RuntimeResult {
+    const diagnostic = Object.freeze({ ...error, answerId: this.answerId, version, phase });
+    this.publish(Object.freeze({ ...this.snapshot, diagnostic }));
+    return { status: 'rejected', diagnostic };
+  }
+
+  private publish(snapshot: RuntimeSnapshot): void {
+    this.snapshot = snapshot;
+    for (const listener of [...this.listeners]) {
+      if (!this.listeners.has(listener)) continue;
+      try {
+        listener();
+      } catch {
+        // 一个订阅者的异常不影响已提交状态或其他订阅者。
+      }
+    }
+  }
+}

@@ -1,0 +1,227 @@
+// @vitest-environment node
+
+import { describe, expect, test, vi } from 'vitest';
+import { validateProgram } from './index';
+
+function node(id: string, type: string, props: Record<string, unknown>) {
+  return { id, type, props };
+}
+
+function box(id: string, children: unknown[]) {
+  return { ...node(id, 'Box', {}), children };
+}
+
+function snapshot(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1, answerId: 'answer-a', version: 1, states: {}, source: 'return {};', outputs: [],
+    root: node('message', 'Text', { content: '准备计算' }), targets: [], bindings: [], ...overrides,
+  };
+}
+
+const slider = node('temp', 'Slider', { label: '摄氏温度', value: 20, onChange: 'change_temp' });
+const sliderTarget = { nodeId: 'temp', prop: 'value', state: 'temperature' };
+const sliderBinding = { nodeId: 'temp', eventId: 'change_temp', state: 'temperature' };
+
+function temperature(overrides: Record<string, unknown> = {}) {
+  return snapshot({
+    states: { temperature: 20 }, root: slider, targets: [sliderTarget], bindings: [sliderBinding], ...overrides,
+  });
+}
+
+describe('程序声明和节点目标', () => {
+  test('接受无控件快照、未展示的输出和普通源码字符串', () => {
+    const input = snapshot({ source: 'throw new Error("测试执行器");', outputs: ['预留的输出'] });
+    expect(validateProgram(input)).toStrictEqual({ ok: true, program: input });
+  });
+
+  test('规范化根树并保留程序标识、状态、输出和绑定', () => {
+    const root = box('root', [slider, node('reading', 'Value', { value: 68, unit: '°F' })]);
+    const input = temperature({
+      version: 4, root, source: 'return { fahrenheit: state.temperature * 1.8 + 32 };', outputs: ['fahrenheit'],
+      targets: [sliderTarget, { nodeId: 'reading', prop: 'value', output: 'fahrenheit' }],
+    });
+    const result = validateProgram(input);
+    expect(result).toStrictEqual({
+      ok: true,
+      program: {
+        ...input, root: box('root', [
+          { ...slider, props: { ...slider.props, min: 0, max: 100, disabled: false } },
+          node('reading', 'Value', { value: 68, unit: '°F', scale: 1, offset: 0, precision: 2 }),
+        ]),
+      },
+    });
+    expect(slider.props).not.toHaveProperty('min');
+    if (result.ok) {
+      expect(validateProgram(JSON.parse(JSON.stringify(result.program)))).toStrictEqual(result);
+    }
+  });
+
+  test('接受合法的内容、禁用和语义目标，最终属性值留给求值阶段验证', () => {
+    const root = box('root', [
+      node('message', 'Text', { content: '摘要' }),
+      node('reset', 'Button', { label: '重置', onClick: 'reset_temp' }),
+      slider,
+    ]);
+    const input = temperature({
+      states: { temperature: 125, disabled: false, color: 'secondary' }, root, outputs: ['summary'],
+      targets: [
+        sliderTarget, { nodeId: 'message', prop: 'content', output: 'summary' },
+        { nodeId: 'message', prop: 'color', state: 'color' }, { nodeId: 'reset', prop: 'disabled', state: 'disabled' },
+      ],
+      bindings: [sliderBinding, { nodeId: 'reset', eventId: 'reset_temp', state: 'temperature', value: 20 }],
+    });
+    expect(validateProgram(input).ok).toBe(true);
+  });
+
+  test.each([
+    { input: snapshot({ schemaVersion: 2 }), path: '$.schemaVersion', message: '格式版本 1' },
+    { input: snapshot({ answerId: '  ' }), path: '$.answerId', message: '非空字符串' },
+    { input: snapshot({ version: 0 }), path: '$.version', message: '正安全整数' },
+    { input: snapshot({ version: 1.5 }), path: '$.version', message: '正安全整数' },
+    { input: snapshot({ version: Number.MAX_SAFE_INTEGER + 1 }), path: '$.version', message: '正安全整数' },
+    { input: snapshot({ source: 12 }), path: '$.source', message: '必须是字符串' },
+    { input: snapshot({ extra: true }), path: '$.extra', message: '未声明的字段' },
+    { input: snapshot({ states: [] }), path: '$.states', message: '普通对象' },
+    { input: snapshot({ states: { n: Infinity } }), path: '$.states.n', message: '有限数值' },
+    { input: snapshot({ states: { n: null } }), path: '$.states.n', message: '有限数值' },
+    { input: snapshot({ states: { n: { initial: 1 } } }), path: '$.states.n', message: '有限数值' },
+    { input: snapshot({ states: JSON.parse('{"__proto__": 1}') }), path: '$.states.__proto__', message: '保留' },
+    { input: snapshot({ outputs: ['listed', 'listed'] }), path: '$.outputs[1]', message: '不能重复' },
+    { input: snapshot({ outputs: ['constructor'] }), path: '$.outputs[0]', message: '保留' },
+    { input: snapshot({ outputs: [''] }), path: '$.outputs[0]', message: '非空字符串' },
+    { input: snapshot({ root: node('photo', 'Image', { asset: 'remote', alt: '' }) }), path: '$.root.props.asset', message: 'alpine 或 coast' },
+    { input: temperature({ targets: [{ nodeId: 'temp', prop: 'value' }] }), path: '$.targets[0].state', message: '必须声明' },
+    { input: temperature({ targets: [{ ...sliderTarget, state: 'missing' }] }), path: '$.targets[0].state', message: '状态未声明' },
+    { input: temperature({ targets: [{ ...sliderTarget, nodeId: 'missing' }] }), path: '$.targets[0].nodeId', message: '节点不存在' },
+    { input: temperature({ targets: [{ ...sliderTarget, output: 'published' }] }), path: '$.targets[0].output', message: '其中之一' },
+    { input: temperature({ targets: [{ nodeId: 'temp', prop: 'tone', output: 'missing' }] }), path: '$.targets[0].output', message: '输出未声明' },
+    { input: temperature({ targets: [sliderTarget, sliderTarget] }), path: '$.targets[1].prop', message: '多个目标' },
+    { input: temperature({ targets: [{ ...sliderTarget, prop: 'onChange' }] }), path: '$.targets[0].prop', message: '不支持' },
+    { input: temperature({ targets: [{ ...sliderTarget, prop: 'step' }] }), path: '$.targets[0].prop', message: '不支持' },
+    { input: temperature({ targets: [{ ...sliderTarget, prop: '__proto__' }] }), path: '$.targets[0].prop', message: '不支持' },
+    { input: temperature({ states: { temperature: '20' } }), path: '$.targets[0].state', message: '类型与节点属性不兼容' },
+    {
+      input: temperature({ root: box('root', [slider, node('value', 'Value', { source: 'temp' })]),
+        targets: [sliderTarget, { ...sliderTarget, nodeId: 'value' }] }),
+      path: '$.targets[1].prop', message: '不支持',
+    },
+  ])('在 $path 诊断非法程序', ({ input, path, message }) => {
+    expect(validateProgram(input)).toMatchObject({ ok: false, error: { path, message: expect.stringContaining(message) } });
+  });
+});
+
+describe('控件绑定', () => {
+  test('按节点区分同名事件，覆盖五类载荷并允许禁用控件声明绑定', () => {
+    const states = { amount: 2, text: '备注', checked: true, mode: '浅色' };
+    const root = box('root', [
+      node('slider', 'Slider', { label: '数量', onChange: 'event_1', value: 2 }),
+      node('stepper', 'Stepper', { label: '步进', onChange: 'event_1', value: 2 }),
+      node('input', 'Input', { label: '输入', onChange: 'event_1', value: '备注' }),
+      node('textarea', 'Textarea', { label: '多行', onChange: 'event_1', value: '备注' }),
+      node('checkbox', 'Checkbox', { label: '勾选', onChange: 'event_1', checked: true }),
+      node('switch', 'Switch', { label: '开关', onChange: 'event_1', checked: true }),
+      node('select', 'Select', { label: '选择', onChange: 'event_1', value: '浅色', options: ['浅色', '深色'] }),
+      node('radio', 'RadioGroup', { label: '单选', onChange: 'event_1', value: '浅色', options: ['浅色', '深色'] }),
+      node('segmented', 'SegmentedControl', { label: '分段', onChange: 'event_1', value: '浅色', options: ['浅色', '深色'] }),
+      node('button', 'Button', { label: '按钮', onClick: 'event_1', disabled: true }),
+    ]);
+    const targets = [
+      { nodeId: 'slider', prop: 'value', state: 'amount' }, { nodeId: 'stepper', prop: 'value', state: 'amount' },
+      { nodeId: 'input', prop: 'value', state: 'text' }, { nodeId: 'textarea', prop: 'value', state: 'text' },
+      { nodeId: 'checkbox', prop: 'checked', state: 'checked' }, { nodeId: 'switch', prop: 'checked', state: 'checked' },
+      { nodeId: 'select', prop: 'value', state: 'mode' }, { nodeId: 'radio', prop: 'value', state: 'mode' },
+      { nodeId: 'segmented', prop: 'value', state: 'mode' },
+    ];
+    const bindings = targets.map(({ nodeId, state }) => ({ nodeId, eventId: 'event_1', state }));
+    const input = snapshot({ states, root, targets, bindings: [...bindings, { nodeId: 'button', eventId: 'event_1', state: 'checked', value: false }] });
+    expect(validateProgram(input)).toMatchObject({ ok: true, program: { targets, bindings: input.bindings } });
+  });
+
+  test.each([
+    { overrides: { bindings: [] }, path: '$.root.props.onChange', message: '缺少对应' },
+    { overrides: { bindings: [{ ...sliderBinding, nodeId: 'missing' }] }, path: '$.bindings[0].nodeId', message: '节点不存在' },
+    { overrides: { bindings: [{ ...sliderBinding, eventId: 'missing' }] }, path: '$.bindings[0].eventId', message: '事件未' },
+    { overrides: { bindings: [{ ...sliderBinding, eventId: '1invalid' }] }, path: '$.bindings[0].eventId', message: '英文字母开头' },
+    { overrides: { bindings: [{ ...sliderBinding, state: 'missing' }] }, path: '$.bindings[0].state', message: '状态未声明' },
+    { overrides: { bindings: [sliderBinding, sliderBinding] }, path: '$.bindings[1].eventId', message: '不能重复' },
+    { overrides: { bindings: [{ ...sliderBinding, value: 0 }] }, path: '$.bindings[0].value', message: '只有点击' },
+    { overrides: { bindings: [{ ...sliderBinding, source: 'raw' }] }, path: '$.bindings[0].source', message: '未声明' },
+    { overrides: { targets: [] }, path: '$.bindings[0].state', message: '直接读取同一状态' },
+    { overrides: { outputs: ['other'], targets: [{ nodeId: 'temp', prop: 'value', output: 'other' }] }, path: '$.bindings[0].state', message: '直接读取同一状态' },
+    { overrides: { states: { temperature: 20, unrelated: 1 }, bindings: [{ ...sliderBinding, state: 'unrelated' }] }, path: '$.bindings[0].state', message: '直接读取同一状态' },
+    { overrides: { states: { temperature: 20, text: '20' }, bindings: [{ ...sliderBinding, state: 'text' }] }, path: '$.bindings[0].state', message: '载荷的类型' },
+  ])('在 $path 诊断错误绑定', ({ overrides, path, message }) => {
+    expect(validateProgram(temperature(overrides))).toMatchObject({ ok: false, error: { path, message: expect.stringContaining(message) } });
+  });
+
+  test.each([{ props: {}, message: '有限数值' }, { props: { value: '20' }, message: '点击常量' }])(
+    '点击绑定需要兼容状态的常量', ({ props, message }) => {
+      const input = snapshot({
+        states: { temperature: 20 }, root: node('reset', 'Button', { label: '重置', onClick: 'reset' }),
+        bindings: [{ nodeId: 'reset', eventId: 'reset', state: 'temperature', ...props }],
+      });
+      expect(validateProgram(input)).toMatchObject({
+        ok: false, error: { path: '$.bindings[0].value', nodeId: 'reset', message: expect.stringContaining(message) },
+      });
+    },
+  );
+});
+
+describe('程序数据和预算', () => {
+  test('接受没有原型的数据对象', () => {
+    const states = Object.assign(Object.create(null), { temperature: 20 });
+    expect(validateProgram(Object.assign(Object.create(null), temperature({ states }))).ok).toBe(true);
+  });
+
+  test('拒绝访问器、非数据字段和继承属性', () => {
+    const read = vi.fn(() => 'test-marker');
+    const getter = Object.defineProperty(snapshot(), 'source', { get: read });
+    const sparse = snapshot({ bindings: Array(1) });
+    const states = Object.create({ temperature: 20 });
+    const symbol = snapshot({ states: { [Symbol('hidden')]: 1 } });
+    const functionValue = snapshot({ states: { n: () => 20 } });
+    expect(validateProgram(getter)).toMatchObject({ ok: false, error: { path: '$.source' } });
+    expect(read).not.toHaveBeenCalled();
+    expect(validateProgram(sparse)).toMatchObject({ ok: false, error: { path: '$.bindings[0]' } });
+    expect(validateProgram(temperature({ states }))).toMatchObject({ ok: false, error: { path: '$.states' } });
+    expect(validateProgram(symbol)).toMatchObject({ ok: false, error: { path: '$.states[Symbol(hidden)]' } });
+    expect(validateProgram(functionValue)).toMatchObject({ ok: false, error: { path: '$.states.n' } });
+  });
+
+  test('循环模板被拒绝并提供路径', () => {
+    const root = box('cyclic', []);
+    root.children.push(root);
+    expect(validateProgram(snapshot({ root }))).toMatchObject({
+      ok: false, error: { path: '$.root.children[0]', message: expect.stringContaining('循环引用') },
+    });
+  });
+
+  test('按序列化后的 UTF-8 字节审查快照大小，包括中文和转义字符', () => {
+    const base = snapshot({ source: '', root: node('message', 'Text', { content: 'ready' }) });
+    const remainder = 256 * 1024 - JSON.stringify(base).length;
+    expect(validateProgram({ ...base, source: 'a'.repeat(remainder) }).ok).toBe(true);
+    for (const source of ['a'.repeat(remainder + 1), '界'.repeat(Math.floor(remainder / 3) + 1), '"'.repeat(Math.floor(remainder / 2) + 1)]) {
+      const result = validateProgram({ ...base, source });
+      expect(result).toMatchObject({ ok: false, error: { message: expect.stringContaining('256 KiB') } });
+    }
+  });
+
+  test('模板最多 1,024 个节点', () => {
+    const children = Array.from({ length: 1023 }, (_, index) => node(`n${index}`, 'Text', { content: '' }));
+    expect(validateProgram(snapshot({ root: box('root', children) })).ok).toBe(true);
+    expect(validateProgram(snapshot({ root: box('root', [...children, node('too-many', 'Text', { content: '' })]) }))).toMatchObject({
+      ok: false, error: { path: '$.root.children[1023]', nodeId: 'too-many', message: expect.stringContaining('1024') },
+    });
+  });
+
+  test('模板最多 64 层', () => {
+    let root: unknown = node('leaf', 'Text', { content: '深层文本' });
+    for (let level = 2; level <= 64; level++) {
+      root = box(`depth-${level}`, [root]);
+    }
+    expect(validateProgram(snapshot({ root })).ok).toBe(true);
+    expect(validateProgram(snapshot({ root: box('too-deep', [root]) }))).toMatchObject({
+      ok: false, error: { path: `$.root${'.children[0]'.repeat(64)}`, nodeId: 'leaf', message: expect.stringContaining('64 层') },
+    });
+  });
+});

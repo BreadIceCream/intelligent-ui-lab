@@ -2,7 +2,7 @@
 
 **自定义组件及其默认视觉样式由 Client 实现。** Shared 定义组件允许哪些属性、缺省行为和事件。Server 用这份契约指导模型生成内容，并校验、编译和分发程序。用户拖动滑块时，Client 直接更新本地状态并重新计算结果。
 
-本文描述 L3 Web 原型的目标架构。Phase 1 实现共享节点契约和 Web 端本地预览，后文的服务端、流式消息与程序运行时仍是设计示例。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
+本文描述 L3 Web 原型的目标架构。Phase 1 实现共享节点契约和 Web 端本地预览，Phase 2 通过[客户端运行时](../packages/runtime/README.md)回放完整程序快照。服务端编译、流式消息与模型接入仍是设计示例。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
 
 ## 1. 总体架构
 
@@ -35,7 +35,7 @@ flowchart TB
     Contract -.-> Renderer
 ```
 
-实线表示运行时的数据流，虚线表示对契约的依赖。固定样本回放时，由回放源替换模型输出，从 Streaming Parser 开始走相同的路径。
+实线表示运行时的数据流，虚线表示对契约的依赖。Phase 2 直接回放完整程序快照，Phase 4 再用固定源文本替换模型输出，从 Streaming Parser 开始贯通链路。
 
 ## 2. 职责与依赖
 
@@ -57,7 +57,7 @@ Server 可以检查 `value={c}` 中的引用是否存在。用户当前选定的
 | 契约 | 约定内容 | 使用方 |
 | --- | --- | --- |
 | 组件 | 名称、用途、属性类型、必填项、行为默认值、允许的语义样式及事件签名 | 提示词构造、编译校验、客户端校验与组件绑定 |
-| 程序与 UI 树 | 受限操作、状态标识、节点标识、绑定表达式，以及求值后的节点结构 | Compiler、Runtime、Renderer |
+| 程序与 UI 树 | 状态初值、同步计算函数体、输出名、节点标识、属性映射与事件绑定，以及求值后的节点结构 | Compiler、Runtime、Renderer |
 | 本地事件 | 事件标识、载荷类型与作用域 | 组件、事件分发器、Runtime |
 | 传输消息 | 回答 ID、协议版本、程序版本、资源标识和消息类型 | Server 分发器、Client 接收器 |
 
@@ -68,7 +68,7 @@ Shared 只放跨端定义、可序列化数据结构及平台无关的校验逻�
 | 模块 | 职责 |
 | --- | --- |
 | Stream Receiver | 校验回答归属、协议版本和消息结构，过滤过期或重复的程序快照 |
-| Runtime、Sandbox | 在受限环境中解释程序，执行允许的计算和回调，限制时间和资源消耗，输出经过校验的 UI 树 |
+| Runtime、Sandbox | TypeScript 控制器经 ExecutionEngine 接口将计算交给专用 Worker 内的 QuickJS WASM，验证结果后发布 UI 树 |
 | State Store、Event Dispatcher | 按回答隔离状态与事件。将组件事件转换成类型明确的载荷，更新状态后重新求值 |
 | Renderer、Reconciler | 把节点映射为已注册的组件，保持稳定的类型、父级位置和 key。首版复用 React 的协调能力，避免无关控件重新挂载 |
 | Component Library | 实现具体视图、键盘与手势交互、可访问名称、焦点和禁用状态 |
@@ -181,7 +181,9 @@ V1 至 V4 对应[温度转换器验收场景](acceptance-criteria.md#2-核心端
   "props": {
     "min": 0,
     "max": 100,
+    "label": "摄氏温度",
     "value": 30,
+    "disabled": false,
     "onChange": "event_1"
   }
 }
@@ -199,7 +201,16 @@ Renderer 将 `n2` 作为稳定的组件 key，并把数字事件交给当前回�
 | `diagnostic`、编译失败或运行异常 | 保留最后一个有效版本与用户状态，报告阶段和位置，允许后续有效版本恢复 |
 | `answer.complete`、`answer.error` 或取消 | 结束生成时保留本地交互。失败或中断时标记状态，丢弃残缺片段。回答销毁时再释放状态、事件和资源 |
 
-模型输出始终视为不可信输入。首版拟解释受限的 JavaScript 子集。宿主页面不直接执行模型源码，Runtime 不提供 DOM、浏览器存储或任意网络访问能力。组件和 Markdown 路径均需约束资源地址，外部资源统一经受限接口处理。超出预算时终止本次求值，保持聊天界面可用。对应验证见 S01–S08。
+### 客户端执行边界
+
+项目以可扩展的教学 Demo 为目标。TypeScript 控制器持有每条回答的程序、状态、绑定和最后有效树。ExecutionEngine 接口只交换计算文本、状态副本、允许的输出名与标量结果。替换引擎应复用状态和版本测试。扩展组件通常只需在 Shared 声明属性和事件，在 Client 注册视图和样本，不给脚本增加宿主 API。
+
+1. 控制器核对回答、版本、输入规模、静态树和绑定，在候选状态上试算。
+2. Worker 内的 QuickJS WASM 使用独立上下文运行同步 JavaScript。局部函数和数组可用于计算。程序没有 DOM、存储、网络和模块加载能力。Worker 负责将工作移出主线程并提供终止途径，宿主和 Worker 自身均不直接执行程序源码。
+3. 引擎限制内存、栈和运行时间。宿主限制消息与结果，检查请求标识和状态修订号，重新校验输出树，再一次提交。超时或异常保留旧树，必要时丢弃执行端并按需重建，禁止失败时退回宿主执行。
+4. React 复用现有按节点标识协调的渲染器。只有重置回答才更换实例，同一回答内版本推进不重挂载根。已提交版本接收有类型事件后重新计算。
+
+各阶段用模拟输入核对实际副作用及失败恢复。组件和 Markdown 路径仍约束资源地址。异步资源由后续受限接口处理。对应验证见 S01–S08。
 
 ## 6. 目标目录结构
 
@@ -227,7 +238,7 @@ intelligence-ui-lab/
 │   │   └── types/                # 程序、节点与绑定类型
 │   ├── parser/                   # Server，流式语法解析
 │   ├── compiler/                 # Server，校验、稳定标识与编译
-│   ├── runtime/                  # Client，隔离执行、状态与事件
+│   ├── runtime/                  # Client，控制器、引擎接口、QuickJS 与 Worker
 │   ├── renderer-react/           # Client，组件注册、映射与协调
 │   ├── reconciler/               # Client，可选，首版复用 React
 │   ├── components/               # Client，具体组件实现

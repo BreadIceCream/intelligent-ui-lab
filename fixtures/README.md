@@ -120,3 +120,16 @@
 ```
 
 显式步长要求当前值和最大值均可从最小值按整步到达，允许浮点舍入误差。预览仅接收所属组件声明的字段，不支持任意 `style`、`className`、函数或远程资源。
+
+## Runtime 固定快照
+
+[Runtime 样本](runtime.ts)提供格式号为 `1` 的完整程序快照。`root` 是静态树模板，`states` 声明初值。`bindings` 将控件事件绑定到状态，`targets` 将一个状态或具名输出映射到一个节点属性。`source` 是供隔离引擎处理的同步函数体文本，合法样本只读取 `state`，返回与 `outputs` 对应的标量对象。`validateProgram` 检查静态结构与引用，样本测试不会执行 `source`。
+
+| 导出 | 回放步骤和预期结果 |
+| --- | --- |
+| `temperatureReplay` | V1 只有说明。V2 初次显示 20°C，此时用 `n2` 的 `event_1` 将 `s1` 调到 30。V3 将初值改为 5 并声明 `fahrenheit`，保留已有的 30°C，结果容器仍为空。V4 首次显示 86°F，原滑块继续可用。结束后调整到 0°C、100°C，预期分别显示 32°F、212°F。 |
+| `multiControlReplay` | V1 包含数字、文字、布尔、选项和点击五类操作。默认两份手冲套装共 96 元。将份数设为 3，输入中文备注、开启配件并选择冷萃套装，金额变为 198 元。V2 在备注框之前插入说明，三份起每份减 3 元，金额变为 189 元且备注与选区可保留。“重置份数”仅将份数改回 2，其他输入继续生效。 |
+| `dualAnswerReplay` | A 与 B 的 `answerId` 分别为 `temperature-a`、`temperature-b`，其余声明相同。分别推进到 V2，只在 A 调到 30°C，B 应保留 20°C。 |
+| `failureReplay` | 从 `initial` 的 V2 调到 30°C，再提交 `failure` 的 V3。计算返回非有限数，仍应使用 V2 的状态与 `event_1`。把原滑块调到 35°C 后提交 `recovered`，首次结果应为 95°F。修复版继续使用序号 3，提交成功后才启用 `event_refined` 和新增开关。 |
+
+`runtimeFailureCases` 提供可单独提交的快照。静态错误 `wrongSchema`、`missingState`、`externalAsset` 分别定位到 `$.schemaVersion`、`$.targets[0].state`、`$.root.children[1].props.asset`。`foreignAnswer` 的结构有效，需由宿主核对所属回答。`throws`、`promise`、`nonFinite`、`missingOutput`、`extraOutput`、`invalidTree`、`hostAccess` 和 `executionLimit` 留给隔离引擎及提交阶段验收。`eventResult` 可先成功提交，只在温度调到 40°C 时产生非有限输出。该次事件应回滚，随后合法输入可继续写入。

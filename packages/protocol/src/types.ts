@@ -112,3 +112,20 @@ export type UIEvent =
 export type Diagnostic = { path: string; message: string; nodeId?: string };
 
 export type ValidationResult = { ok: true; tree: UINode } | { ok: false; error: Diagnostic };
+
+export type Scalar = string | number | boolean;
+
+export type ProgramSnapshot = {
+  schemaVersion: 1;
+  answerId: string;
+  version: number;
+  states: Record<string, Scalar>;
+  source: string;
+  outputs: string[];
+  root: UINode;
+  targets: Array<
+    | { nodeId: string; prop: string; state: string; output?: never }
+    | { nodeId: string; prop: string; output: string; state?: never }
+  >;
+  bindings: Array<{ nodeId: string; eventId: string; state: string; value?: Scalar }>;
+};

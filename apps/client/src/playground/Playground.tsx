@@ -2,6 +2,7 @@ import type { Diagnostic, UIEvent, UINode } from '@iui/protocol';
 import { prepareTree, TreeRenderer } from '@iui/renderer-react';
 import {
   Activity,
+  ArrowLeft,
   Check,
   ChevronRight,
   CodeXml,
@@ -12,12 +13,13 @@ import {
   Sun,
   TriangleAlert,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import labMark from '../lab-mark.svg';
 import { defaultSample, SampleDirectory, type Sample } from './SampleDirectory';
 import { JsonText, SourceEditor } from './SourceEditor';
 
 const defaultSource = JSON.stringify(defaultSample.tree, null, 2);
+const ReplayPage = lazy(async () => ({ default: (await import('../runtime/ReplayPage')).ReplayPage }));
 type Theme = 'light' | 'dark';
 const presets = { default: '默认', custom: '自定义' } as const;
 type Preset = keyof typeof presets;
@@ -103,7 +105,7 @@ function updateControl(node: UINode, event: Exclude<UIEvent, { type: 'click' }>)
   }
 }
 
-function ThemeToggle() {
+function useThemeToggle() {
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false,
   );
@@ -145,6 +147,17 @@ function ThemeToggle() {
 }
 
 export function Playground({ initialSource = defaultSource }: { initialSource?: string }) {
+  const themeToggle = useThemeToggle();
+  const [replaying, setReplaying] = useState(() => window.location.hash === '#runtime');
+  useEffect(() => {
+    function navigate() {
+      setReplaying(window.location.hash === '#runtime');
+      window.scrollTo({ top: 0 });
+    }
+    window.addEventListener('hashchange', navigate);
+    return () => window.removeEventListener('hashchange', navigate);
+  }, []);
+
   const [selection, setSelection] = useState<Selection>({ sample: defaultSample, preset: 'default' });
   const [pending, setPending] = useState<PendingSelection | null>(null);
   const [{ draft, revision }, setEditor] = useState({ draft: initialSource, revision: 0 });
@@ -210,6 +223,27 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     }));
   }
 
+  if (replaying) {
+    return (
+      <div className="runtime-shell">
+        <header className="runtime-bar">
+          <a href="#components" className="toolbar-button" aria-label="返回组件库">
+            <ArrowLeft size={18} strokeWidth={1.75} aria-hidden="true" />
+            组件库
+          </a>
+          <div className="runtime-brand">
+            <img src={labMark} width={26} height={26} alt="" />
+            <span>Intelligence UI Lab</span>
+          </div>
+          {themeToggle}
+        </header>
+        <Suspense fallback={<p role="status" className="runtime-loading">正在加载回放…</p>}>
+          <ReplayPage />
+        </Suspense>
+      </div>
+    );
+  }
+
   const pendingAction = pending?.action === 'restore' ? '还原' : '切换';
   const diagnostic = error && (
     <div className="diagnostic" role="alert">
@@ -250,7 +284,7 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
             <h1>{sample.label}</h1>
           </div>
           <div className="toolbar__actions">
-            <ThemeToggle />
+            {themeToggle}
             <button
               className="toolbar-button inspector-toggle"
               type="button"

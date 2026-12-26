@@ -1,0 +1,174 @@
+import { EngineError, type EngineErrorCode, type ExecutionEngine, type Values } from './engine';
+import { matchesOutputs, readReply, readRequest, type WorkerRequest } from './worker-messages';
+
+export type WorkerTransport = {
+  onmessage: ((event: MessageEvent<unknown>) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
+  onmessageerror: ((event: MessageEvent<unknown>) => void) | null;
+  postMessage(message: WorkerRequest): void;
+  terminate(): void;
+};
+
+export type WorkerEngineOptions = {
+  workerFactory?: () => WorkerTransport;
+  startupTimeoutMs?: number;
+  requestTimeoutMs?: number;
+};
+
+type Timer = ReturnType<typeof setTimeout>;
+type Request = {
+  message: WorkerRequest;
+  resolve: (values: Values) => void;
+  reject: (error: EngineError) => void;
+};
+type Session = {
+  worker: WorkerTransport;
+  ready: boolean;
+  startupTimer?: Timer;
+  active?: Request & { timer: Timer };
+  queue: Request[];
+  lastSentId: number;
+};
+
+function createWorker(): WorkerTransport {
+  return new Worker(new URL('./worker-entry.ts', import.meta.url), { type: 'module' });
+}
+
+export class WorkerEngine implements ExecutionEngine {
+  private readonly makeWorker: () => WorkerTransport;
+  private readonly startupTimeoutMs: number;
+  private readonly requestTimeoutMs: number;
+  private session?: Session;
+  private disposed = false;
+  private lastRequestId = 0;
+
+  constructor({ workerFactory = createWorker, startupTimeoutMs = 5000, requestTimeoutMs = 1000 }: WorkerEngineOptions = {}) {
+    this.makeWorker = workerFactory;
+    this.startupTimeoutMs = startupTimeoutMs;
+    this.requestTimeoutMs = requestTimeoutMs;
+  }
+
+  evaluate(source: string, state: Readonly<Values>, outputs: readonly string[]): Promise<Values> {
+    if (this.disposed) return Promise.reject(new EngineError('disposed'));
+    const message = readRequest({ type: 'evaluate', id: this.lastRequestId + 1, source, state, outputs });
+    if (message === undefined) return Promise.reject(new EngineError('worker'));
+    this.lastRequestId = message.id;
+
+    let session: Session;
+    try {
+      session = this.session ?? this.start();
+    } catch {
+      return Promise.reject(new EngineError('startup'));
+    }
+    return new Promise((resolve, reject) => {
+      session.queue.push({ message, resolve, reject });
+      this.sendNext(session);
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.session !== undefined) this.retire(this.session, 'disposed');
+  }
+
+  private start(): Session {
+    const worker = this.makeWorker();
+    const session: Session = { worker, ready: false, queue: [], lastSentId: 0 };
+    this.session = session;
+    worker.onmessage = ({ data }) => this.receive(session, data);
+    worker.onerror = (event) => {
+      event.preventDefault();
+      this.retire(session, session.ready ? 'worker' : 'startup');
+    };
+    worker.onmessageerror = () => this.retire(session, 'worker');
+    session.startupTimer = setTimeout(() => {
+      if (!session.ready) this.retire(session, 'startup');
+    }, this.startupTimeoutMs);
+    return session;
+  }
+
+  private sendNext(session: Session): void {
+    if (this.session !== session || !session.ready || session.active !== undefined) return;
+    const request = session.queue.shift();
+    if (request === undefined) return;
+
+    const timer = setTimeout(() => {
+      if (session.active?.message.id === request.message.id) this.retire(session, 'timeout');
+    }, this.requestTimeoutMs);
+    session.active = { ...request, timer };
+    session.lastSentId = request.message.id;
+    try {
+      session.worker.postMessage(request.message);
+    } catch {
+      this.retire(session, 'worker');
+    }
+  }
+
+  private receive(session: Session, data: unknown): void {
+    if (this.session !== session) return;
+    const reply = readReply(data);
+    if (reply === undefined) {
+      this.retire(session, 'worker');
+      return;
+    }
+    if (reply.type === 'ready' && !session.ready) {
+      clearTimeout(session.startupTimer);
+      session.startupTimer = undefined;
+      session.ready = true;
+      this.sendNext(session);
+      return;
+    }
+    if (reply.type === 'fault') {
+      this.retire(session, session.ready ? 'worker' : reply.code);
+      return;
+    }
+    if (!session.ready || reply.type === 'ready') {
+      this.retire(session, 'worker');
+      return;
+    }
+
+    const { active } = session;
+    if (active?.message.id !== reply.id) {
+      // 已处理请求的重复回复不应影响当前请求。
+      if (reply.id > session.lastSentId) this.retire(session, 'worker');
+      return;
+    }
+
+    if (reply.type === 'result' && !matchesOutputs(reply.values, active.message.outputs)) {
+      this.retire(session, 'worker');
+      return;
+    }
+    if (reply.type === 'error' && (
+      reply.code === 'timeout' || reply.code === 'worker' || reply.code === 'startup' || reply.code === 'disposed'
+    )) {
+      this.retire(session, reply.code);
+      return;
+    }
+
+    clearTimeout(active.timer);
+    session.active = undefined;
+    if (reply.type === 'error') active.reject(new EngineError(reply.code));
+    else active.resolve(reply.values);
+    this.sendNext(session);
+  }
+
+  private retire(session: Session, code: EngineErrorCode): void {
+    if (this.session !== session) return;
+    this.session = undefined;
+    clearTimeout(session.startupTimer);
+    clearTimeout(session.active?.timer);
+    session.worker.onmessage = null;
+    session.worker.onerror = null;
+    session.worker.onmessageerror = null;
+    try {
+      session.worker.terminate();
+    } catch {
+      // 即使传输层终止失败，仍要结清该会话的请求。
+    }
+
+    const error = new EngineError(code);
+    session.active?.reject(error);
+    session.active = undefined;
+    for (const request of session.queue.splice(0)) request.reject(error);
+  }
+}

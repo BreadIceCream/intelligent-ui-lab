@@ -1,0 +1,85 @@
+import type { UIEvent, UINode } from '@iui/protocol';
+import { TreeRenderer } from '@iui/renderer-react';
+import type { RuntimeController } from '@iui/runtime';
+import { useState, useSyncExternalStore } from 'react';
+
+type EditEvent = Exclude<UIEvent, { type: 'click' }>;
+type PendingEdit = { controller: RuntimeController; version: number; event: EditEvent };
+
+function collectEditedNumbers(node: UINode, edits: ReadonlyMap<string, EditEvent>, numbers: Map<string, number>) {
+  if ((node.type === 'Slider' || node.type === 'Stepper') && edits.has(node.id)) {
+    numbers.set(node.id, node.props.value);
+  }
+  node.children?.forEach((child) => collectEditedNumbers(child, edits, numbers));
+}
+
+function withEdits(node: UINode, edits: ReadonlyMap<string, EditEvent>, numbers: ReadonlyMap<string, number>): UINode {
+  if (node.children) return { ...node, children: node.children.map((child) => withEdits(child, edits, numbers)) };
+
+  // Value.source 继续读取已提交的数值，只有来源控件临时回显输入。
+  if (node.type === 'Value' && node.props.source !== undefined) {
+    const committed = numbers.get(node.props.source);
+    return committed === undefined ? node : { ...node, props: { ...node.props, source: undefined, value: committed } };
+  }
+
+  const event = edits.get(node.id);
+  if (!event || !('onChange' in node.props) || node.props.disabled || node.props.onChange !== event.eventId) return node;
+
+  switch (event.type) {
+    case 'change':
+      return node.type === 'Slider' || node.type === 'Stepper'
+        ? { ...node, props: { ...node.props, value: event.value } }
+        : node;
+    case 'input':
+      return node.type === 'Input' || node.type === 'Textarea'
+        ? { ...node, props: { ...node.props, value: event.value } }
+        : node;
+    case 'check':
+      return node.type === 'Checkbox' || node.type === 'Switch'
+        ? { ...node, props: { ...node.props, checked: event.value } }
+        : node;
+    case 'select':
+      return node.type === 'Select' || node.type === 'RadioGroup' || node.type === 'SegmentedControl'
+        ? { ...node, props: { ...node.props, value: event.value } }
+        : node;
+  }
+}
+
+export function RuntimeTree({ controller }: { controller: RuntimeController }) {
+  const { tree, version } = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  const [pending, setPending] = useState<ReadonlyMap<string, PendingEdit>>(() => new Map());
+
+  function receiveEvent(event: UIEvent) {
+    if (controller.getSnapshot().version !== version) return;
+    if (event.type === 'click') {
+      void controller.dispatch(event, version);
+      return;
+    }
+
+    const edit = { controller, version, event };
+    setPending((current) => new Map(current).set(event.nodeId, edit));
+
+    function settle() {
+      setPending((current) => {
+        if (current.get(event.nodeId) !== edit) return current;
+        const next = new Map(current);
+        next.delete(event.nodeId);
+        return next;
+      });
+    }
+
+    void controller.dispatch(event, version).then(settle, settle);
+  }
+
+  if (!tree) return null;
+
+  const edits = new Map<string, EditEvent>();
+  for (const [nodeId, entry] of pending) {
+    if (entry.controller === controller && entry.version === version) edits.set(nodeId, entry.event);
+  }
+  if (edits.size === 0) return <TreeRenderer tree={tree} onEvent={receiveEvent} />;
+
+  const numbers = new Map<string, number>();
+  collectEditedNumbers(tree, edits, numbers);
+  return <TreeRenderer tree={withEdits(tree, edits, numbers)} onEvent={receiveEvent} />;
+}

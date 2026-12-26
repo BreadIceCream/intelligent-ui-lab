@@ -1,0 +1,226 @@
+import variant from '@jitl/quickjs-singlefile-browser-release-sync';
+import {
+  DefaultIntrinsics, Scope, newQuickJSWASMModuleFromVariant,
+  type QuickJSContext, type QuickJSHandle, type QuickJSWASMModule,
+} from 'quickjs-emscripten-core';
+import { EngineError, type ExecutionEngine, type Values } from './engine';
+
+const memoryLimit = 16 * 1024 * 1024;
+// 512 KiB 会先触及 V8 的 Wasm 调用栈。256 KiB 让 QuickJS 能主动报错并释放运行时。
+const stackLimit = 256 * 1024;
+const executionLimit = 100;
+const outputLimit = 64 * 1024;
+const encoder = new TextEncoder();
+
+// 先在客体内捕获校验所需的内建函数，再执行程序。源码只作为客体函数体传入。
+const guestTools = `
+(() => {
+  "use strict";
+  const compile = Function;
+  const { parse, stringify } = JSON;
+  const { create, getPrototypeOf, getOwnPropertyDescriptor, hasOwn, is } = Object;
+  const { apply, ownKeys } = Reflect;
+  const { isFinite } = Number;
+  const objectPrototype = Object.prototype;
+  const objectTag = objectPrototype.toString;
+  const stringTag = Symbol.toStringTag;
+  const isView = ArrayBuffer.isView;
+  const internalErrorPrototype = InternalError.prototype;
+  const globals = globalThis;
+  const brandChecks = [
+    Map.prototype.has, Set.prototype.has, WeakMap.prototype.has, WeakSet.prototype.has,
+    getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get,
+  ];
+  if (typeof SharedArrayBuffer === "function") {
+    brandChecks.push(getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength").get);
+  }
+  const brandArguments = [create(null)];
+
+  return {
+    run(source, state) {
+      return compile("state", '"use strict";\\n' + parse(source))(parse(state));
+    },
+    pack(result, declared, limit) {
+      if (typeof result !== "object" || result === null || result === globals) return undefined;
+      const prototype = getPrototypeOf(result);
+      if (prototype !== objectPrototype && prototype !== null) return undefined;
+      if (isView(result) || hasOwn(result, stringTag) ||
+          (prototype && hasOwn(prototype, stringTag))) return undefined;
+      if (apply(objectTag, result, []) !== "[object Object]") return undefined;
+      for (let index = 0; index < brandChecks.length; index++) {
+        try {
+          apply(brandChecks[index], result, brandArguments);
+          return undefined;
+        } catch {
+          // 无对应内部槽的普通对象会被这些内建方法拒绝。
+        }
+      }
+
+      const expected = parse(declared);
+      if (ownKeys(result).length !== expected.length) return undefined;
+      const seen = create(null);
+      let json = "{";
+      for (let index = 0; index < expected.length; index++) {
+        const key = expected[index];
+        if (typeof key !== "string" || hasOwn(seen, key)) return undefined;
+        const descriptor = getOwnPropertyDescriptor(result, key);
+        if (!descriptor || !descriptor.enumerable || !hasOwn(descriptor, "value")) return undefined;
+        const value = descriptor.value;
+        const type = typeof value;
+        if (type !== "string" && type !== "boolean" && (type !== "number" || !isFinite(value))) {
+          return undefined;
+        }
+        if (type === "string" && value.length > limit) return false;
+        seen[key] = true;
+        if (index > 0) json += ",";
+        json += stringify(key) + ":" + (is(value, -0) ? "-0" : stringify(value));
+        if (json.length + 1 > limit) return false;
+      }
+      return json + "}";
+    },
+    errorKind(error) {
+      if (typeof error !== "object" || error === null || getPrototypeOf(error) !== internalErrorPrototype) return 0;
+      const message = getOwnPropertyDescriptor(error, "message");
+      if (!message || !hasOwn(message, "value")) return 0;
+      if (message.value === "out of memory") return 1;
+      if (message.value === "stack overflow") return 2;
+      return 0;
+    },
+  };
+})()
+`;
+
+function serializeState(state: Readonly<Values>): string {
+  const entries = Object.entries(state).map(([name, value]) =>
+    JSON.stringify(name) + ':' + (Object.is(value, -0) ? '-0' : JSON.stringify(value)));
+  return '{' + entries.join(',') + '}';
+}
+
+function evaluate(
+  wasm: QuickJSWASMModule,
+  source: string,
+  state: Readonly<Values>,
+  outputs: readonly string[],
+  discardModule: () => void,
+): Values {
+  const scope = new Scope();
+  let trapped = false;
+  try {
+    const runtime = scope.manage(wasm.newRuntime());
+    runtime.setMemoryLimit(memoryLimit);
+    runtime.setMaxStackSize(stackLimit);
+    // Proxy 的反射操作可能触发客体代码，枚举返回值时不允许这类对象。
+    const context = scope.manage(runtime.newContext({ intrinsics: { ...DefaultIntrinsics, Proxy: false } }));
+    const setup = context.evalCode(guestTools, 'runtime-bootstrap.js');
+    if (setup.error) {
+      scope.manage(setup.error);
+      throw new EngineError('startup');
+    }
+    const tools = scope.manage(setup.value);
+    const run = scope.manage(context.getProp(tools, 'run'));
+    const pack = scope.manage(context.getProp(tools, 'pack'));
+    const errorKind = scope.manage(context.getProp(tools, 'errorKind'));
+    const guestSource = scope.manage(context.newString(JSON.stringify(source)));
+    const guestState = scope.manage(context.newString(serializeState(state)));
+    const guestOutputs = scope.manage(context.newString(JSON.stringify(outputs)));
+    const guestLimit = scope.manage(context.newNumber(outputLimit));
+    const deadline = performance.now() + executionLimit;
+    const expired = () => performance.now() >= deadline;
+    runtime.setInterruptHandler(expired);
+
+    function read(result: ReturnType<QuickJSContext['callFunction']>): QuickJSHandle {
+      if (result.error) {
+        const error = scope.manage(result.error);
+        if (expired()) throw new EngineError('timeout');
+        const classified = context.callFunction(errorKind, context.undefined, error);
+        if (classified.error) {
+          scope.manage(classified.error);
+          throw new EngineError(expired() ? 'timeout' : 'execution');
+        }
+        const category = context.getNumber(scope.manage(classified.value));
+        if (category === 1) throw new EngineError('memory');
+        if (category === 2) throw new EngineError('stack');
+        throw new EngineError('execution');
+      }
+      const value = scope.manage(result.value);
+      if (expired()) throw new EngineError('timeout');
+      return value;
+    }
+
+    const result = read(context.callFunction(run, context.undefined, guestSource, guestState));
+    const promise = context.getPromiseState(result);
+    if (promise.type === 'fulfilled' && !promise.notAPromise) scope.manage(promise.value);
+    if (promise.type === 'rejected') scope.manage(promise.error);
+    if (promise.type !== 'fulfilled' || !promise.notAPromise) throw new EngineError('output');
+    if (runtime.hasPendingJob()) throw new EngineError('execution');
+
+    const packed = read(context.callFunction(pack, context.undefined, result, guestOutputs, guestLimit));
+    const type = context.typeof(packed);
+    if (type === 'boolean') throw new EngineError('limit');
+    if (type !== 'string') throw new EngineError('output');
+    const json = context.getString(packed);
+    if (encoder.encode(json).byteLength > outputLimit) throw new EngineError('limit');
+    return JSON.parse(json) as Values;
+  } catch (error) {
+    const stackTrap = error instanceof Error &&
+      (error.message === 'Maximum call stack size exceeded' || error.message === 'too much recursion');
+    if (stackTrap || error instanceof WebAssembly.RuntimeError) {
+      // 宿主陷阱打断了 C 调用的清理过程。此处只能丢弃完整的 Wasm 实例。
+      trapped = true;
+      discardModule();
+      throw new EngineError(stackTrap ? 'stack' : 'execution');
+    }
+    throw error;
+  } finally {
+    if (!trapped) {
+      try {
+        scope.dispose();
+      } catch {
+        discardModule();
+        throw new EngineError('execution');
+      }
+    }
+  }
+}
+
+async function loadModule(): Promise<QuickJSWASMModule> {
+  try {
+    return await newQuickJSWASMModuleFromVariant(variant);
+  } catch {
+    throw new EngineError('startup');
+  }
+}
+
+export async function createQuickJSEngine(): Promise<ExecutionEngine> {
+  let current: Promise<QuickJSWASMModule> | undefined = loadModule();
+  await current;
+  let disposed = false;
+
+  return {
+    async evaluate(source, state, outputs) {
+      try {
+        let loading: Promise<QuickJSWASMModule>;
+        let wasm: QuickJSWASMModule;
+        do {
+          if (disposed) throw new EngineError('startup');
+          loading = current ??= loadModule();
+          try {
+            wasm = await loading;
+          } catch (error) {
+            if (loading === current) current = undefined;
+            throw error;
+          }
+        } while (loading !== current);
+
+        return evaluate(wasm, source, state, outputs, () => { current = undefined; });
+      } catch (error) {
+        if (error instanceof EngineError) throw error;
+        throw new EngineError('execution');
+      }
+    },
+    dispose() {
+      disposed = true;
+      current = undefined;
+    },
+  };
+}

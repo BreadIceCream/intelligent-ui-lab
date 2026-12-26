@@ -306,6 +306,53 @@ body {
   background: var(--iui-active);
 }
 
+.catalog__runtime,
+.runtime-bar a {
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.catalog__runtime {
+  min-block-size: var(--lab-control-size);
+  margin-block-end: 1rem;
+}
+
+.catalog__runtime:focus-visible {
+  outline: var(--iui-focus-outline);
+  outline-offset: 2px;
+}
+
+.runtime-bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  min-block-size: var(--lab-bar-height);
+  padding-inline: clamp(0.5rem, 2vw, 2rem);
+  border-block-end: 1px solid var(--iui-border);
+  background: var(--iui-surface);
+}
+
+.runtime-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--iui-space-sm);
+  font: var(--iui-font-small);
+  font-weight: 600;
+}
+
+.runtime-bar a { justify-self: start; padding-inline: 0.5rem; }
+.runtime-bar button { justify-self: end; }
+.runtime-loading { margin: 3rem auto; color: var(--iui-secondary); text-align: center; }
+
+@media (max-width: 32rem) {
+  .runtime-brand span { display: none; }
+}
+
+@media (max-width: 20rem) {
+  .runtime-bar { grid-template-columns: 1fr auto; }
+  .runtime-brand { display: none; }
+}
+
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
