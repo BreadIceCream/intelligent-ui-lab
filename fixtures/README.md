@@ -133,3 +133,7 @@
 | `failureReplay` | 从 `initial` 的 V2 调到 30°C，再提交 `failure` 的 V3。计算返回非有限数，仍应使用 V2 的状态与 `event_1`。把原滑块调到 35°C 后提交 `recovered`，首次结果应为 95°F。修复版继续使用序号 3，提交成功后才启用 `event_refined` 和新增开关。 |
 
 `runtimeFailureCases` 提供可单独提交的快照。静态错误 `wrongSchema`、`missingState`、`externalAsset` 分别定位到 `$.schemaVersion`、`$.targets[0].state`、`$.root.children[1].props.asset`。`foreignAnswer` 的结构有效，需由宿主核对所属回答。`throws`、`promise`、`nonFinite`、`missingOutput`、`extraOutput`、`invalidTree`、`hostAccess` 和 `executionLimit` 留给隔离引擎及提交阶段验收。`eventResult` 可先成功提交，只在温度调到 40°C 时产生非有限输出。该次事件应回滚，随后合法输入可继续写入。
+
+## 源文回放
+
+[source.ts](source.ts) 保存三份原始回答。温度样本的四段分别停在未完成声明、可操作滑块、已到达公式和完整结果。字符、固定种子 42 的随机块和逐字节 UTF-8 解码均保留相同暂停点。配料示例只比较面粉和牛奶，完整七种配料回归沿用组件库样本。纯文字含普通 JSX 围栏，示例标签不可交互。

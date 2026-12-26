@@ -2,7 +2,7 @@
 
 **自定义组件及其默认视觉样式由 Client 实现。** Shared 定义组件允许哪些属性、缺省行为和事件。Server 用这份契约指导模型生成内容，并校验、编译和分发程序。用户拖动滑块时，Client 直接更新本地状态并重新计算结果。
 
-本文描述 L3 Web 原型的目标架构。Phase 1 实现共享节点契约和 Web 端本地预览，Phase 2 通过[客户端运行时](../packages/runtime/README.md)回放完整程序快照。服务端编译、流式消息与模型接入仍是设计示例。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
+本文描述 L3 Web 原型的目标架构。Phase 1 实现共享节点契约和 Web 端本地预览，Phase 2 通过[客户端运行时](../packages/runtime/README.md)回放完整程序快照。Phase 3 引入[语法解析](../packages/parser/README.md)和[服务端编译](../packages/compiler/README.md)。网络流和模型接入按后续阶段交付。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
 
 ## 1. 总体架构
 
@@ -80,10 +80,10 @@ Runtime 不依赖 DOM。只有 Renderer 和具体视图接触平台 UI。未来�
 
 以模型生成的滑块为例，省略的范围和布局参数有不同的归属。
 
-```jsx
+```iui
+state c = 20
 <Box padding="md" gap="sm">
-  <Text color="secondary">摄氏温度</Text>
-  <Slider value={c} onChange={setC} />
+  <Slider label="摄氏温度" value={c} onChange={c} />
 </Box>
 ```
 
@@ -146,6 +146,8 @@ Runtime 不依赖 DOM。只有 Renderer 和具体视图接触平台 UI。未来�
 
 ## 4. 从源文本到用户操作
 
+[固定源文](../fixtures/source.ts)按回答传给 `SourceCompiler`。普通段落成为 Markdown，专用 iui 围栏按行声明状态、派生式、组件和绑定。完整容器可先以空节点出现。Server 只做静态检查和代码生成，客户端仍用最新输入求值。流式前缀的末行可能未完成，结束时必须再检查一次。诊断携带阶段和行号，调用方可替换修正后的源文，旧界面继续接受操作。
+
 首版拟用 SSE 下发完整程序快照。**程序快照保存声明与计算逻辑，Client 在求值时读取当前状态，得到用于渲染的 UI 树。** 两者分开后，即使每次收到完整程序，也能复用已挂载的控件。
 
 ```mermaid
@@ -184,12 +186,12 @@ V1 至 V4 对应[温度转换器验收场景](acceptance-criteria.md#2-核心端
     "label": "摄氏温度",
     "value": 30,
     "disabled": false,
-    "onChange": "event_1"
+    "onChange": "e1"
   }
 }
 ```
 
-Renderer 将 `n2` 作为稳定的组件 key，并把数字事件交给当前回答的 `event_1` 处理器。Runtime 按 `(answerId, stateId)` 查找已有状态。程序版本号只决定更新顺序，不能用作组件 key 或状态键，否则每次更新都可能重置滑块。普通拖动不发起网络请求或模型调用。
+Renderer 将 `n2` 作为稳定的组件 key，并把数字事件交给当前回答的 `e1` 处理器。Runtime 按 `(answerId, stateId)` 查找已有状态。程序版本号只决定更新顺序，不能用作组件 key 或状态键，否则每次更新都可能重置滑块。普通拖动不发起网络请求或模型调用。
 
 ## 5. 版本、安全与恢复
 

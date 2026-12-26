@@ -5,6 +5,8 @@ packages:
   - packages/components
   - packages/renderer-react
   - packages/runtime
+  - packages/parser
+  - packages/compiler
 
 allowBuilds:
   esbuild: true

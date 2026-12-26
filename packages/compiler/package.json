@@ -1,0 +1,10 @@
+{
+  "name": "@iui/compiler",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@iui/parser": "workspace:*",
+    "@iui/protocol": "workspace:*"
+  }
+}

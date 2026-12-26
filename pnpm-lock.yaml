@@ -76,6 +76,15 @@ importers:
         specifier: ^7.3.1
         version: 7.3.8(@types/node@24.19.5)
 
+  packages/compiler:
+    dependencies:
+      '@iui/parser':
+        specifier: workspace:*
+        version: link:../parser
+      '@iui/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/components:
     dependencies:
       '@iui/design-system':
@@ -98,6 +107,8 @@ importers:
         version: 10.1.0(@types/react@19.3.4)(react@19.3.1)
 
   packages/design-system: {}
+
+  packages/parser: {}
 
   packages/protocol: {}
 

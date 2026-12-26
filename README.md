@@ -26,6 +26,10 @@ pnpm dev
 
 节点字段与事件约定见[样本说明](fixtures/README.md)。共享校验入口在 `packages/protocol`，React 注册表在 `packages/renderer-react`，组件及视觉样式在 `packages/components` 和 `packages/design-system`。
 
+## Phase 3 源文编译
+
+从 [温度与配料源文](fixtures/source.ts) 开始，按[语法说明](packages/parser/README.md)修改样本。运行 `pnpm test fixtures/source.test.ts` 核对四种切分、真实 QuickJS 联动与修复，再用 `pnpm test fixtures/compile-benchmark.test.ts --reporter=verbose --silent=false` 单独测量编译 P95。接口和限制见[编译器说明](packages/compiler/README.md)。
+
 ## Phase 2 程序回放
 
 从组件目录点击「程序回放」，或直接打开 [/#runtime](http://localhost:5173/#runtime)。切换场景会重新开始，回到组件库仍可继续编辑原来的草稿。回放只在当前页面内保存状态。

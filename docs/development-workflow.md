@@ -30,7 +30,7 @@
 
 ## 2. 每次变更如何推进
 
-从项目根目录运行命令。当前使用 OpenSpec CLI 2.4.2、`spec-driven` 工作流和项目级 Codex 技能。已有工作副本直接检查项目状态即可。
+从项目根目录运行命令。当前使用 OpenSpec CLI 2.4.2、`spec-driven` 工作流和工作区提供的 Codex 技能。已有工作副本直接检查项目状态即可。
 
 ```powershell
 openspec --version
@@ -97,6 +97,7 @@ OpenSpec 校验检查规格和变更结构。程序正确性要通过实际测�
 1. 对照增量规格逐项核查测试证据，检查 `git status --short`、`git diff` 和新增文件内容。如果职责边界、跨端契约或目录布局发生变化，同步更新[架构设计](architecture.md)及受影响的流程和配置。记录未解决的问题。
 2. 运行 `openspec validate $change --type change --strict`。确认任务完成且相关场景已经验证，再用 `$openspec-archive-change` 指定变更名，核对主规格同步结果。手工使用 CLI 时可运行 `openspec archive $change`，同一变更只归档一次。
 3. 检查 `openspec/changes/archive/` 和 `openspec/specs/`，运行 `openspec validate --all --strict` 与 `openspec list`，核实归档结果及剩余变更。
+4. 每个阶段在 change 下单独维护 `acceptance-checklist.md` 和 `verification.md`。通过该阶段验收并完成同步归档后，检查暂存内容、提交 Git、核对提交记录及剩余改动，再创建下一阶段的提案。Phase 5 先按离线范围验收，真实模型评测等提供凭据后单独记录。
 
 单个变更归档只代表该范围完成。仅在[总体验收条件](acceptance-criteria.md#1-如何判定通过)全部满足后标记 L3 通过。
 

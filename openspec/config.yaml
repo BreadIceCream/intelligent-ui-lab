@@ -6,6 +6,7 @@ context: |
   All artifacts must be written in 简体中文.
   Keep OpenSpec structural headings, SHALL/MUST, WHEN/THEN and code identifiers in English.
   Intelligence UI Lab 是可扩展的教学 Demo，以 L3 Web 流式交互为整体验收目标。按 docs/architecture.md 划分职责和依赖。
+  Phase 3 由 packages/parser 与 packages/compiler 将 Markdown 和 iui 围栏中的完整语句静态编译为 v1 程序。Server 不执行生成的代码。
   Phase 2 由 TypeScript 控制器管理回答级状态、版本和绑定。通过可替换的 ExecutionEngine 将同步 JavaScript 交给专用 Worker 内的 QuickJS WASM。
   程序仅接收状态副本，返回声明的标量结果。宿主复核输出和 UI 树，限制资源并处理超时恢复。禁止在页面或 Worker 宿主直接求值程序源码。
   复用 React 协调和现有组件注册表。扩展普通组件不应引入额外脚本权限。
@@ -36,6 +37,7 @@ rules:
 operations:
   apply:
     guidance:
+      - 各阶段单独维护验收清单和证据。完成本阶段测试验收、规格同步、归档与 Git 提交后，再进入下一阶段。
       - Phase 2 按 2.1 控制器、2.2 引擎、2.3 交互、2.4 综合验收逐段推进。先完成当前段并记录通过证据，再实施下一段。区分替身、真实 QuickJS 与浏览器验证。
       - 代码实现和测试验收均可按需委派给子代理（subagent），也可由主代理直接完成。委派时明确模块边界、共享接口、验收场景和交付证据，避免并行修改同一文件。
       - 主代理负责集成和最终验收。核对实现差异、测试结果、浏览器操作记录与未覆盖项，依据验证结果更新任务状态。
