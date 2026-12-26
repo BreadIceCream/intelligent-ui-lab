@@ -5,6 +5,16 @@ import { RuntimeController, type RuntimeSnapshot } from './controller';
 import type { ExecutionEngine, Values } from './engine';
 
 const [v1, v2, v3, v4] = temperatureReplay;
+const actionSource = 'return { s1: state.$event, count: state.count + 1 };';
+const actionProgram = {
+  ...v2,
+  states: { ...v2.states, count: 0, unrelated: 0 },
+  bindings: [{ nodeId: 'n2', eventId: 'event_1', state: 's1', action: { source: actionSource, writes: ['s1', 'count'] } }],
+};
+
+function change(value: number) {
+  return { type: 'change', nodeId: 'n2', eventId: 'event_1', value } as const;
+}
 
 async function temperatureOutputs(
   _source: string,
@@ -371,5 +381,94 @@ describe('RuntimeController', () => {
     expect(engine.evaluate).toHaveBeenCalledTimes(2);
     late.resolve({});
     expect(controller.getSnapshot()).toBe(afterDisposal);
+  });
+});
+
+describe('事件计算', () => {
+  it('按顺序读取最新状态，原子提交每个动作并以新值试算后续版本', async () => {
+    const calculating = deferred<void>();
+    const release = deferred<void>();
+    const engine = fakeEngine(async (source, state, outputs) => {
+      if (source !== actionSource) return temperatureOutputs(source, state, outputs);
+      if (state.$event === 30) {
+        calculating.resolve(undefined);
+        await release.promise;
+      }
+      return { s1: state.$event, count: Number(state.count) + 1 };
+    });
+    const controller = new RuntimeController(v2.answerId, engine);
+    expect(await controller.apply(actionProgram)).toEqual({ status: 'committed' });
+    const observed: RuntimeSnapshot[] = [];
+    controller.subscribe(() => observed.push(controller.getSnapshot()));
+
+    const first = controller.dispatch(change(30), 2);
+    await calculating.promise;
+    const laterProgram = controller.apply({ ...v4, states: { ...v4.states, count: 0 } });
+    const second = controller.dispatch(change(35), 2);
+    expect(observed).toHaveLength(0);
+    expect(controller.getSnapshot().state).toEqual({ s1: 20, count: 0, unrelated: 0 });
+    release.resolve(undefined);
+
+    expect(await Promise.all([first, second, laterProgram])).toEqual(Array(3).fill({ status: 'committed' }));
+    expect(observed.map(({ version, eventCount, stateRevision, state, outputs }) => [
+      version, eventCount, stateRevision, state.s1, state.count, outputs.fahrenheit,
+    ])).toEqual([
+      [2, 1, 1, 30, 1, undefined], [2, 2, 2, 35, 2, undefined], [4, 2, 2, 35, 2, 95],
+    ]);
+    expect(engine.evaluate).toHaveBeenCalledWith(
+      actionSource, { s1: 30, count: 1, unrelated: 0, $event: 35 }, ['s1', 'count'],
+    );
+    expect(controller.getSnapshot().state).not.toHaveProperty('$event');
+    expect(await controller.dispatch(change(40), 2)).toEqual({ status: 'ignored' });
+  });
+
+  it.each<{ values: Values; phase: string }>([
+    { values: { s1: 30 }, phase: 'output' },
+    { values: { s1: 30, count: 1, unrelated: 1 }, phase: 'output' },
+    { values: { s1: 30, count: 1, $event: 30 }, phase: 'output' },
+    { values: { s1: 30, count: Infinity }, phase: 'output' },
+    { values: { s1: 30, count: '1' }, phase: 'state' },
+    { values: { s1: 101, count: 1 }, phase: 'tree' },
+  ])('拒绝 $phase 错误并保留整份已提交界面', async ({ values, phase }) => {
+    const engine = fakeEngine(async (source, state, outputs) => {
+      if (source !== actionSource) return temperatureOutputs(source, state, outputs);
+      return state.$event === 30 ? values : { s1: state.$event, count: 1 };
+    });
+    const controller = new RuntimeController(v2.answerId, engine);
+    await controller.apply(actionProgram);
+    const before = controller.getSnapshot();
+
+    expect(await controller.dispatch(change(30), 2)).toMatchObject({ status: 'rejected', diagnostic: { phase, nodeId: 'n2' } });
+    expect(controller.getSnapshot().tree).toBe(before.tree);
+    expect(controller.getSnapshot().state).toBe(before.state);
+    expect(controller.getSnapshot()).toMatchObject({ eventCount: 0, stateRevision: 0, lastEvent: null });
+    expect(await controller.dispatch(change(35), 2)).toEqual({ status: 'committed' });
+    expect(controller.getSnapshot()).toMatchObject({ state: { s1: 35, count: 1 }, eventCount: 1, stateRevision: 1 });
+  });
+
+  it('忽略输入校验未通过的动作并在销毁时释放等待中的计算', async () => {
+    const calculating = deferred<void>();
+    const result = deferred<Values>();
+    const engine = fakeEngine(async (source, state, outputs) => {
+      if (source !== actionSource) return temperatureOutputs(source, state, outputs);
+      calculating.resolve(undefined);
+      return result.promise;
+    });
+    const controller = new RuntimeController(v2.answerId, engine);
+    await controller.apply(actionProgram);
+    expect(await controller.dispatch(change(101), 2)).toMatchObject({ status: 'rejected', diagnostic: { phase: 'event' } });
+    expect(engine.evaluate).toHaveBeenCalledTimes(1);
+    const action = controller.dispatch(change(30), 2);
+    await calculating.promise;
+    const queued = controller.dispatch(change(35), 2);
+    const observer = vi.fn();
+    controller.subscribe(observer);
+    controller.dispose();
+    expect(await action).toEqual({ status: 'ignored' });
+    expect(await queued).toEqual({ status: 'ignored' });
+    result.resolve({ s1: 30, count: 1 });
+    expect(controller.getSnapshot()).toMatchObject({ version: 0, eventCount: 0, tree: null });
+    expect(observer).not.toHaveBeenCalled();
+    expect(engine.dispose).toHaveBeenCalledOnce();
   });
 });

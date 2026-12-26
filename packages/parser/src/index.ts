@@ -1,11 +1,11 @@
-type Scalar = string | number | boolean;
+import { parse, parseExpression, type ParseError, type ParserOptions } from '@babel/parser';
+import type { JSXElement, Statement } from '@babel/types';
+import { componentMetadata, type UINode } from '@iui/protocol';
 
 export type SourceItem = { line: number } & (
   | { kind: 'markdown'; content: string }
-  | { kind: 'state'; name: string; value: Scalar }
-  | { kind: 'derive'; name: string; expression: string }
-  | { kind: 'open'; name: string; props: Record<string, unknown>; refs: Record<string, string>; selfClosing: boolean }
-  | { kind: 'close'; name: string }
+  | { kind: 'script'; body: Statement[] }
+  | { kind: 'jsx'; node: JSXElement }
 );
 
 export class SourceError extends Error {
@@ -16,172 +16,245 @@ export class SourceError extends Error {
   }
 }
 
-const reservedKeys = new Set(['__proto__', 'constructor', 'prototype']);
-const literalNames = new Set(['true', 'false', 'null']);
-const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-const iuiInfo = /^[ \t]*iui[ \t]*$/u;
-const iuiCloser = /^ {0,3}```[ \t]*$/u;
-const possibleIuiOpener = /^ {0,3}(?:`{1,2}|```[ \t]*(?:i(?:u(?:i[ \t]*)?)?)?)?$/u;
+const jsxOptions: ParserOptions = { plugins: ['jsx'], attachComment: false };
+const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
+const liveInfo = /^[ \t]*js[ \t]+live[ \t]*$/u;
+const whitespace = /^[ \t]*$/u;
+const jsxStart = /^ {0,3}<(?:\/?[\p{ID_Start}_$]|\/?[ \t]*>)/u;
+const possibleJsxStart = /^ {0,3}<\/?[ \t]*$/u;
+const possibleIndent = /^ {0,3}$/u;
+const uriAutolink = /^ {0,3}<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\u0000-\u0020]*>/u;
+const emailAutolink = /^ {0,3}<[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*>/u;
+const maxJsxDepth = 64;
+const maxJsxProbeUnits = 512 * 1024;
 
-function assertKey(key: string, line: number): void {
-  if (reservedKeys.has(key)) throw new SourceError(line, `不能使用保留的名称 ${key}`);
+function possibleLiveOpener(text: string): boolean {
+  const match = /^ {0,3}(`{1,3})([^`]*)$/u.exec(text);
+  if (!match) return false;
+  const [, marker, info] = match;
+  return marker.length === 3 ? 'js live'.startsWith(info.trim().replace(/[ \t]+/gu, ' ')) : info === '';
 }
 
-function parseJson(text: string, line: number): unknown {
+function syntaxError(error: unknown, line: number): never {
+  if (error instanceof SyntaxError) {
+    const { loc, message } = error as ParseError;
+    throw new SourceError(loc?.line ?? line, message.replace(/ \(\d+:\d+\)$/u, ''));
+  }
+  if (error instanceof RangeError) throw new SourceError(line, '语法嵌套过深');
+  throw error;
+}
+
+function parseScript(source: string, start: number, end: number, line: number): Statement[] {
   try {
-    return JSON.parse(text, (key, value: unknown) => {
-      assertKey(key, line);
-      if (typeof value === 'number' && !Number.isFinite(value)) {
-        throw new SourceError(line, 'JSON 数值必须为有限值');
-      }
-      return value;
+    const { program } = parse(source.slice(start, end), {
+      sourceType: 'module', attachComment: false, startLine: line, startIndex: start, startColumn: 0,
     });
+    const preamble = program.interpreter ?? program.directives[0];
+    if (preamble) throw new SourceError(preamble.loc?.start.line ?? line, '执行块不支持解释器指令或 JavaScript 指令序言');
+    return program.body;
   } catch (error) {
-    if (error instanceof SourceError) throw error;
-    throw new SourceError(line, '需要合法的 JSON 字面量');
+    return syntaxError(error, line);
   }
 }
 
-function closingBrace(text: string, start: number, line: number): number {
-  let depth = 1;
-  let quoted = false;
-  for (let index = start + 1; index < text.length; index++) {
-    const character = text[index];
-    if (quoted) {
-      if (character === '\\') index++;
-      if (character === '"') quoted = false;
-    } else if (character === '"') {
-      quoted = true;
-    } else if (character === '{') {
-      depth++;
-    } else if (character === '}') {
-      depth--;
-      if (depth === 0) return index;
-    }
+function parseJsx(text: string, start: number, line: number, column: number): JSXElement {
+  try {
+    const expression = parseExpression(text, {
+      ...jsxOptions, startLine: line, startIndex: start, startColumn: column,
+    });
+    if (expression.type !== 'JSXElement') throw new SourceError(line, '需要独立的 JSX 组件元素');
+    return expression;
+  } catch (error) {
+    return syntaxError(error, line);
   }
-  throw new SourceError(line, '属性值缺少结束花括号');
 }
 
-function parseOpeningTag(text: string, name: string, start: number, line: number): SourceItem {
-  const props: Record<string, unknown> = {};
-  const refs: Record<string, string> = {};
-  const attribute = /[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*/uy;
-  const quotedString = /"(?:[^"\\]|\\[\s\S])*"/uy;
-  const tagEnd = /[ \t]*(\/?>)$/uy;
-  let position = start;
+function probeJsx(text: string) {
+  try {
+    return parseExpression(text, jsxOptions);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return undefined;
+  }
+}
 
-  while (position < text.length) {
-    tagEnd.lastIndex = position;
-    const end = tagEnd.exec(text);
-    if (end) return { kind: 'open', line, name, props, refs, selfClosing: end[1] === '/>' };
+// 只寻找混合文档的边界。引用、字面量及表达式的语法由 Babel 识别。
+function openingTag(source: string, start: number, probe: typeof probeJsx) {
+  for (let end = source.indexOf('>', start); end !== -1; end = source.indexOf('>', end + 1)) {
+    const tag = source.slice(start, end);
+    if (/^<\s*$/u.test(tag)) return { end: end + 1, name: '', selfClosing: false };
+    const selfClosing = tag.endsWith('/');
+    const node = probe(tag + (selfClosing ? '>' : '/>'));
+    if (node?.type !== 'JSXElement') continue;
 
-    attribute.lastIndex = position;
-    const match = attribute.exec(text);
-    if (!match) throw new SourceError(line, '需要属性赋值或标签结束符');
-    const key = match[1];
-    assertKey(key, line);
-    if (Object.hasOwn(props, key) || Object.hasOwn(refs, key)) {
-      throw new SourceError(line, `属性 ${key} 重复`);
-    }
-    position = attribute.lastIndex;
+    const name = node.openingElement.name;
+    return {
+      end: end + 1,
+      name: tag.slice(name.start!, name.end!).replace(/\s+/gu, ''),
+      selfClosing,
+    };
+  }
+  return undefined;
+}
 
-    if (text[position] === '{') {
-      const end = closingBrace(text, position, line);
-      const value = text.slice(position + 1, end).trim();
-      if (identifier.test(value) && !literalNames.has(value)) {
-        assertKey(value, line);
-        refs[key] = value;
+function expressionEnd(source: string, start: number, probe: typeof probeJsx): number {
+  for (let end = source.indexOf('}', start); end !== -1; end = source.indexOf('}', end + 1)) {
+    if (probe('<>' + source.slice(start, end + 1) + '</>')?.type === 'JSXFragment') return end + 1;
+  }
+  return -1;
+}
+
+type OpenTag = { name: string; container: boolean; depth: number; parent?: OpenTag };
+
+function scanJsx(source: string, start: number, line: number, column: number, final: boolean) {
+  let cursor = start;
+  let open: OpenTag | undefined;
+  let checkpoint: { end: number; open: OpenTag } | undefined;
+  let probeUnits = 0;
+
+  function lineAtCursor() {
+    return line + (source.slice(start, cursor).match(/\r\n|[\r\n\u2028\u2029]/gu)?.length ?? 0);
+  }
+
+  function probe(text: string) {
+    probeUnits += text.length;
+    if (probeUnits > maxJsxProbeUnits) throw new SourceError(lineAtCursor(), 'JSX 语法扫描超过预算');
+    return probeJsx(text);
+  }
+
+  try {
+    while (cursor < source.length) {
+      if (source.startsWith('</', cursor)) {
+        const close = source.indexOf('>', cursor);
+        if (close === -1) break;
+        const name = source.slice(cursor + 2, close).replace(/\s+/gu, '');
+        if (!open || open.name !== name) {
+          // Babel 在不匹配的结束标签上提供准确的位置。
+          parseJsx(source.slice(start, close + 1), start, line, column);
+        }
+        cursor = close + 1;
+        open = open?.parent;
+      } else if (source[cursor] === '<') {
+        const depth = (open?.depth ?? 0) + 1;
+        if (depth > maxJsxDepth) throw new SourceError(lineAtCursor(), 'JSX 最多允许 64 层嵌套');
+        const tag = openingTag(source, cursor, probe);
+        if (!tag) break;
+        cursor = tag.end;
+        if (!tag.selfClosing) {
+          const container = Object.hasOwn(componentMetadata, tag.name)
+            && componentMetadata[tag.name as UINode['type']].container;
+          open = { name: tag.name, depth, container: container && (open?.container ?? true), parent: open };
+        }
+      } else if (source[cursor] === '{') {
+        const end = expressionEnd(source, cursor, probe);
+        if (end === -1) break;
+        cursor = end;
       } else {
-        props[key] = parseJson(value, line);
+        if (!open) break;
+        cursor++;
+        continue;
       }
-      position = end + 1;
-    } else {
-      quotedString.lastIndex = position;
-      const value = quotedString.exec(text);
-      if (!value) throw new SourceError(line, '属性值需要双引号或花括号');
-      props[key] = parseJson(value[0], line);
-      position = quotedString.lastIndex;
+
+      if (!open) {
+        return { node: parseJsx(source.slice(start, cursor), start, line, column), end: cursor };
+      }
+      if (open.container) checkpoint = { end: cursor, open };
     }
-  }
 
-  throw new SourceError(line, '缺少标签结束符');
-}
-
-function parseStatement(text: string, line: number): SourceItem {
-  const declaration = /^(state|derive)[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(.+)$/su.exec(text);
-  if (declaration) {
-    const [, kind, name, expression] = declaration;
-    assertKey(name, line);
-    if (literalNames.has(name)) throw new SourceError(line, `不能使用字面量名称 ${name}`);
-    if (kind === 'derive') return { kind: 'derive', line, name, expression };
-
-    const value = parseJson(expression, line);
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-      return { kind: 'state', line, name, value };
+    if (final) {
+      parseJsx(source.slice(start), start, line, column);
+      throw new SourceError(line, 'JSX 组件未闭合');
     }
-    throw new SourceError(line, '状态初值必须是字符串、布尔值或有限数值');
+    if (!checkpoint) return undefined;
+
+    let suffix = '';
+    for (let tag: OpenTag | undefined = checkpoint.open; tag; tag = tag.parent) suffix += `</${tag.name}>`;
+    const node = parseJsx(source.slice(start, checkpoint.end) + suffix, start, line, column);
+
+    // 临时结束标签只用于获得 AST。实际节点范围止于源文边界。
+    const synthetic = [];
+    let tail = node;
+    while (tail.closingElement && tail.closingElement.start! >= checkpoint.end) {
+      synthetic.push(tail);
+      const child = tail.children.at(-1);
+      if (child?.type !== 'JSXElement') break;
+      tail = child;
+    }
+    const end = synthetic.at(-1)?.closingElement?.loc?.start;
+    for (const element of synthetic) {
+      element.closingElement = null;
+      element.end = checkpoint.end;
+      if (element.loc && end) element.loc.end = end;
+    }
+    return { node };
+  } catch (error) {
+    return syntaxError(error, line);
   }
-
-  const closing = /^<\/([A-Za-z][A-Za-z0-9_]*)[ \t]*>$/u.exec(text);
-  if (closing) return { kind: 'close', line, name: closing[1] };
-
-  const opening = /^<([A-Za-z][A-Za-z0-9_]*)/u.exec(text);
-  if (opening) return parseOpeningTag(text, opening[1], opening[0].length, line);
-  throw new SourceError(line, '需要状态声明、派生声明或组件标签');
 }
 
 function appendMarkdown(items: SourceItem[], content: string, line: number): void {
   const tail = items.at(-1);
-  if (tail?.kind === 'markdown') {
-    tail.content += content;
-  } else {
-    items.push({ kind: 'markdown', line, content });
+  if (tail?.kind === 'markdown') tail.content += content;
+  else items.push({ kind: 'markdown', line, content });
+}
+
+function sourceLines(source: string) {
+  const lines: { start: number; text: string; end: number; terminated: boolean }[] = [];
+  let start = 0;
+  for (const match of source.matchAll(/\r\n|[\r\n\u2028\u2029]/gu)) {
+    const end = match.index + match[0].length;
+    lines.push({ start, text: source.slice(start, match.index), end, terminated: true });
+    start = end;
   }
+  if (start < source.length) lines.push({ start, text: source.slice(start), end: source.length, terminated: false });
+  return lines;
 }
 
 export function parseSource(source: string, final: boolean): SourceItem[] {
   const items: SourceItem[] = [];
-  let iuiStart: number | undefined;
-  let codeFence: string | undefined;
+  const lines = sourceLines(source);
+  let live: { line: number; start: number } | undefined;
+  let example: string | undefined;
 
-  for (let line = 1, offset = 0; offset < source.length; line++) {
-    const newline = source.indexOf('\n', offset);
-    const end = newline === -1 ? source.length : newline + 1;
-    const raw = source.slice(offset, end);
-    const text = raw.replace(/\r?\n$/u, '');
-    offset = end;
-
-    if (newline === -1 && !final) {
-      if (iuiStart === undefined && (codeFence || !possibleIuiOpener.test(text.replace(/\r$/u, '')))) {
-        appendMarkdown(items, raw, line);
-      }
-      break;
-    }
-
-    if (iuiStart !== undefined) {
-      if (iuiCloser.test(text)) {
-        iuiStart = undefined;
-      } else if (text.trim()) {
-        items.push(parseStatement(text.trim(), line));
+  for (let index = 0; index < lines.length; index++) {
+    const { start, text, end, terminated } = lines[index];
+    const line = index + 1;
+    const fence = fenceLine.exec(text);
+    if (live) {
+      if ((terminated || final) && fence?.[1] === '```' && whitespace.test(fence[2])) {
+        items.push({ kind: 'script', line: live.line, body: parseScript(source, live.start, start, live.line + 1) });
+        live = undefined;
       }
       continue;
     }
 
-    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/su.exec(text);
-    if (fence) {
-      const [, marker, info] = fence;
-      if (codeFence) {
-        if (marker.startsWith(codeFence) && /^[ \t]*$/u.test(info)) codeFence = undefined;
-      } else if (marker === '```' && iuiInfo.test(info)) {
-        iuiStart = line;
+    if (example) {
+      if (fence?.[1].startsWith(example) && whitespace.test(fence[2])) example = undefined;
+    } else if (fence) {
+      if (fence[1] === '```' && liveInfo.test(fence[2])) {
+        if (terminated || final) live = { line, start: end };
         continue;
-      } else if (marker[0] === '~' || !info.includes('`')) {
-        codeFence = marker;
       }
+      if (!final && !terminated && possibleLiveOpener(text)) break;
+      if (fence[1][0] === '~' || !fence[2].includes('`')) example = fence[1];
+    } else if ((jsxStart.test(text) || possibleJsxStart.test(text))
+      && !uriAutolink.test(text) && !emailAutolink.test(text)) {
+      const column = text.indexOf('<');
+      const jsx = scanJsx(source, start + column, line, column, final);
+      if (!jsx) break;
+      items.push({ kind: 'jsx', line, node: jsx.node });
+      if (jsx.end === undefined) break;
+      while (lines[index].end < jsx.end) index++;
+      const last = lines[index];
+      if (!whitespace.test(last.text.slice(jsx.end - last.start))) {
+        throw new SourceError(index + 1, 'JSX 组件结束后请另起一行');
+      }
+      continue;
+    } else if (!final && !terminated && (possibleLiveOpener(text) || possibleIndent.test(text))) {
+      break;
     }
-    appendMarkdown(items, raw, line);
+    appendMarkdown(items, source.slice(start, end), line);
   }
-
-  if (final && iuiStart !== undefined) throw new SourceError(iuiStart, 'iui 围栏缺少结束行');
+  if (final && live) throw new SourceError(live.line, 'js live 围栏缺少结束行');
   return items;
 }

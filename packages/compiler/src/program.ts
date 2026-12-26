@@ -1,27 +1,15 @@
+import type { Expression, JSXElement, Node } from '@babel/types';
 import { parseSource, SourceError, type SourceItem } from '@iui/parser';
-import { componentTypes, validateProgram, type Diagnostic, type ProgramSnapshot, type Scalar } from '@iui/protocol';
+import { componentMetadata, validateProgram, type Diagnostic, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import { CompileError } from './diagnostic';
-import { compileExpression } from './expression';
+import { ScriptScope } from './expression';
 
 const maxSourceBytes = 64 * 1024;
 const maxTemplateDepth = 64;
 const encoder = new TextEncoder();
-const components: ReadonlySet<string> = new Set(componentTypes);
-const containers = new Set(['Box', 'Row', 'Grid', 'Card', 'List', 'Disclosure']);
-const reservedNames = new Set(['__proto__', 'constructor', 'prototype']);
-const changeProps = new Map<string, string>([
-  ['Slider', 'value'], ['Stepper', 'value'], ['Input', 'value'], ['Textarea', 'value'],
-  ['Select', 'value'], ['RadioGroup', 'value'], ['SegmentedControl', 'value'],
-  ['Checkbox', 'checked'], ['Switch', 'checked'],
-]);
 
 type DraftNode = { id: string; type: string; props: Record<string, unknown>; children?: DraftNode[] };
-type Container = { type: string; line: number; children: DraftNode[] };
-type OpenTag = Extract<SourceItem, { kind: 'open' }>;
-type DraftProgram = Pick<ProgramSnapshot, 'targets' | 'bindings'> & {
-  states: Map<string, Scalar>;
-  derived: Map<string, ReturnType<typeof compileExpression>>;
-};
+type DraftProgram = Pick<ProgramSnapshot, 'targets' | 'bindings'>;
 
 export function checkSourceSize(source: string): void {
   if (source.length <= maxSourceBytes && encoder.encode(source).byteLength <= maxSourceBytes) return;
@@ -51,62 +39,28 @@ function fail(line: number, message: string): never {
   throw new CompileError('compile', line, message);
 }
 
-function isScalar(value: unknown): value is Scalar {
-  return typeof value === 'string' || typeof value === 'boolean' ||
-    (typeof value === 'number' && Number.isFinite(value));
+function at(node: Node) {
+  return node.loc?.start.line ?? 1;
 }
 
-function tagProps(item: OpenTag, nodeId: string, draft: DraftProgram): Record<string, unknown> {
-  const { name, line, refs } = item;
-  const props: Record<string, unknown> = Object.assign(Object.create(null), item.props);
-  if (Object.hasOwn(props, 'onChange') || Object.hasOwn(props, 'onClick')) {
-    fail(line, '事件处理必须引用一个状态');
+// Only literal data goes straight into the UI template. Expressions run in QuickJS.
+function literal(node: Expression): unknown {
+  switch (node.type) {
+    case 'StringLiteral':
+    case 'BooleanLiteral':
+    case 'NumericLiteral': return node.value;
+    case 'UnaryExpression':
+      if (node.operator === '-' && node.argument.type === 'NumericLiteral') return -node.argument.value;
+      break;
+    case 'ArrayExpression':
+      return node.elements.map(item => {
+        if (!item || item.type === 'SpreadElement') fail(at(node), '静态数组不能有空项或展开操作');
+        const value = literal(item);
+        if (value === undefined) fail(at(item), '组件的数组属性仅支持字面量');
+        return value;
+      });
   }
-
-  const changeProp = changeProps.get(name);
-  if (changeProp !== undefined) {
-    const state = refs.onChange;
-    if (state === undefined || refs[changeProp] !== state || !draft.states.has(state)) {
-      fail(line, `${name} 的 ${changeProp} 和 onChange 必须引用同一个已声明状态`);
-    }
-    const eventId = `e${draft.bindings.length + 1}`;
-    props.onChange = eventId;
-    draft.bindings.push({ nodeId, eventId, state });
-  } else if (refs.onChange !== undefined) {
-    fail(line, `${name} 不支持 onChange`);
-  }
-
-  if (name === 'Button') {
-    const state = refs.onClick;
-    const value = props.setTo;
-    if (state === undefined || !draft.states.has(state) || !isScalar(value)) {
-      fail(line, 'Button 的 onClick 必须引用已声明状态，setTo 必须提供 JSON 标量');
-    }
-    delete props.setTo;
-    const eventId = `e${draft.bindings.length + 1}`;
-    props.onClick = eventId;
-    draft.bindings.push({ nodeId, eventId, state, value });
-  } else if (refs.onClick !== undefined) {
-    fail(line, `${name} 不支持 onClick`);
-  }
-
-  for (const [prop, ref] of Object.entries(refs)) {
-    if (prop === 'onChange' || prop === 'onClick') continue;
-    const state = draft.states.get(ref);
-    if (state !== undefined) {
-      props[prop] = state;
-      draft.targets.push({ nodeId, prop, state: ref });
-      continue;
-    }
-    const output = draft.derived.get(ref) ?? fail(line, `引用 ${ref} 尚未声明`);
-    if (typeof props.fallback !== output.kind) {
-      fail(line, '组件的派生属性必须提供一个类型匹配的 fallback 字面量');
-    }
-    props[prop] = props.fallback;
-    delete props.fallback;
-    draft.targets.push({ nodeId, prop, output: ref });
-  }
-  return props;
+  return undefined;
 }
 
 function validationLine(
@@ -136,75 +90,125 @@ function validationLine(
   return error.path === '$.answerId' ? 1 : lastLine;
 }
 
-export function compileItems(items: SourceItem[], answerId: string, final: boolean): ProgramSnapshot {
-  const root: DraftNode & { children: DraftNode[] } = { id: 'root', type: 'Box', props: {}, children: [] };
-  const stack: Container[] = [{ type: root.type, line: 1, children: root.children }];
+export function compileItems(items: SourceItem[], answerId: string): ProgramSnapshot {
+  const root = { id: 'root', type: 'Box', props: {}, children: [] as DraftNode[] };
   const lines = new Map([[root.id, 1]]);
-  const draft: DraftProgram = { states: new Map(), derived: new Map(), targets: [], bindings: [] };
+  const scope = new ScriptScope();
+  const draft: DraftProgram = { targets: [], bindings: [] };
+  const outputs = new Map<string, string>();
 
-  function add(node: DraftNode, line: number): void {
-    if (stack.length >= maxTemplateDepth) fail(line, `模板最多 ${maxTemplateDepth} 层`);
-    stack[stack.length - 1].children.push(node);
-    lines.set(node.id, line);
+  function makeNode(type: string, line: number): DraftNode {
+    if (lines.size >= 1024) fail(line, '模板最多 1024 个节点');
+    const id = `n${lines.size}`;
+    lines.set(id, line);
+    return { id, type, props: Object.create(null) };
+  }
+
+  function bind(node: DraftNode, prop: string, code: string, name?: string) {
+    let key = name ?? `$out${outputs.size}`;
+    if (outputs.has(key) && outputs.get(key) !== code) key = `$out${outputs.size}`;
+    while (outputs.has(key) && outputs.get(key) !== code) key += '_';
+    outputs.set(key, code);
+    draft.targets.push({ nodeId: node.id, prop, output: key });
+  }
+
+  function element(jsx: JSXElement, depth: number): DraftNode {
+    const start = jsx.openingElement;
+    if (depth > maxTemplateDepth) fail(at(start), '模板最多 64 层');
+    if (start.name.type !== 'JSXIdentifier') fail(at(start), '只能使用注册的组件名');
+    const type = start.name.name;
+    if (!Object.hasOwn(componentMetadata, type)) fail(at(start), `未知组件 ${type}`);
+    const { fields, container, control } = componentMetadata[type as UINode['type']];
+    const node = makeNode(type, at(start));
+    const { props, id: nodeId } = node;
+    let handler: Expression | undefined;
+    let controlState: string | undefined;
+    const seen = new Set<string>();
+    for (const attribute of start.attributes) {
+      if (attribute.type !== 'JSXAttribute' || attribute.name.type !== 'JSXIdentifier') {
+        fail(at(attribute), '不支持展开或命名空间属性');
+      }
+      const key = attribute.name.name;
+      if (seen.has(key)) fail(at(attribute), `重复属性 ${key}`);
+      seen.add(key);
+      if (!Object.hasOwn(fields, key) || key === 'source') fail(at(attribute), `不支持的属性 ${key}`);
+      const field = fields[key];
+      if (attribute.value == null) {
+        if (field.kind !== 'boolean') fail(at(attribute), '该属性需要显式赋值');
+        props[key] = true;
+        continue;
+      }
+      const expr = attribute.value.type === 'JSXExpressionContainer' ? attribute.value.expression : attribute.value;
+      if (expr.type === 'JSXEmptyExpression') fail(at(attribute), '属性表达式不能为空');
+      if (key === control?.event) {
+        handler = expr;
+        continue;
+      }
+      const value = literal(expr);
+      if (value !== undefined) {
+        props[key] = value;
+        continue;
+      }
+      if (!field.target) fail(at(attribute), `${key} 不允许动态绑定`);
+      if (expr.type === 'Identifier' && scope.states.has(expr.name)) {
+        props[key] = scope.states.get(expr.name);
+        draft.targets.push({ nodeId, prop: key, state: expr.name });
+        if (control?.event === 'onChange' && key === control.prop) controlState = expr.name;
+      } else {
+        const code = scope.expression(expr);
+        props[key] = field.sample;
+        bind(node, key, code, expr.type === 'Identifier' ? expr.name : undefined);
+      }
+    }
+
+    if (control) {
+      if (!handler) fail(at(start), `缺少 ${control.event}`);
+      if (control.event === 'onChange' && !controlState) fail(at(start), `${control.prop} 必须绑定已声明状态`);
+      const eventId = `e${draft.bindings.length + 1}`;
+      props[control.event] = eventId;
+      draft.bindings.push({ nodeId, eventId, ...scope.action(handler, controlState) });
+    }
+
+    if (container) {
+      node.children = [];
+      for (const child of jsx.children) {
+        if (child.type === 'JSXElement') node.children.push(element(child, depth + 1));
+        else if (child.type !== 'JSXText' || child.value.trim()) fail(at(child), '容器中的文本请使用 Text 组件');
+      }
+    } else if (!start.selfClosing) {
+      const key = type === 'Button' ? 'label' : 'content';
+      if (!Object.hasOwn(fields, key) || seen.has(key)) fail(at(start), '此组件不能再添加子内容');
+      const parts: string[] = [];
+      let dynamic = false;
+      for (const child of jsx.children) {
+        if (child.type === 'JSXText') parts.push(JSON.stringify(child.value));
+        else if (child.type === 'JSXExpressionContainer' && child.expression.type !== 'JSXEmptyExpression') {
+          dynamic = true;
+          parts.push(`(${scope.expression(child.expression)})`);
+        } else fail(at(child), '文本子内容只允许文字和表达式');
+      }
+      if (dynamic) {
+        if (!fields[key].target) fail(at(start), '此组件只支持静态子内容');
+        props[key] = fields[key].sample;
+        bind(node, key, ['""', ...parts].join(' + '));
+      } else props[key] = jsx.children.map(child => child.type === 'JSXText' ? child.value : '').join('');
+    }
+    return node;
   }
 
   for (const item of items) {
-    if (item.kind === 'state' || item.kind === 'derive') {
-      const { name, line } = item;
-      if (reservedNames.has(name) || draft.states.has(name) || draft.derived.has(name)) {
-        fail(line, `状态与派生输出的名称不能保留或重复 ${name}`);
-      }
-      if (item.kind === 'state') {
-        if (!isScalar(item.value)) fail(line, '状态初值必须是 JSON 标量');
-        draft.states.set(name, item.value);
-      } else {
-        draft.derived.set(name, compileExpression(item.expression, line, draft.states));
-      }
-      continue;
-    }
-
-    if (item.kind === 'close') {
-      const parent = stack[stack.length - 1];
-      if (stack.length === 1 || parent.type !== item.name) fail(item.line, `没有匹配的起始标签 </${item.name}>`);
-      stack.pop();
-      continue;
-    }
-
-    const id = `n${lines.size}`;
-    if (item.kind === 'markdown') {
-      add({ id, type: 'Markdown', props: { content: item.content } }, item.line);
-      continue;
-    }
-
-    const { name, line, selfClosing } = item;
-    if (!components.has(name)) fail(line, `未知组件 ${name}`);
-    const props = tagProps(item, id, draft);
-    if (containers.has(name)) {
-      const children: DraftNode[] = [];
-      add({ id, type: name, props, children }, line);
-      if (!selfClosing) stack.push({ type: name, line, children });
-    } else {
-      if (!selfClosing) fail(line, `${name} 必须使用自闭合标签`);
-      add({ id, type: name, props }, line);
+    if (item.kind === 'script') scope.add(item.body);
+    else if (item.kind === 'jsx') root.children.push(element(item.node, 2));
+    else {
+      const node = makeNode('Markdown', item.line);
+      node.props.content = item.content;
+      root.children.push(node);
     }
   }
 
-  if (final && stack.length > 1) {
-    const { type, line } = stack[stack.length - 1];
-    fail(line, `容器 <${type}> 缺少闭合标签`);
-  }
-
-  const fields = Array.from(draft.derived, ([name, output]) => `${JSON.stringify(name)}: ${output.code}`);
   const result = validateProgram({
-    schemaVersion: 1,
-    answerId,
-    version: 1,
-    states: Object.fromEntries(draft.states),
-    source: `return {${fields.join(', ')}};`,
-    outputs: [...draft.derived.keys()],
-    root,
-    targets: draft.targets,
-    bindings: draft.bindings,
+    schemaVersion: 1, answerId, version: 1, root, ...draft,
+    states: Object.fromEntries(scope.states), source: scope.source(outputs), outputs: [...outputs.keys()],
   });
   if (!result.ok) {
     const line = validationLine(result.error, lines, root, draft, items.at(-1)?.line ?? 1);

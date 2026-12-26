@@ -1,6 +1,7 @@
 import { SourceCompiler, type CompileResult } from '@iui/compiler';
 import type { ModelRequest } from '@iui/protocol';
 import type { openSse } from '../sse';
+import { readModelConfig } from './config';
 import { ModelError, streamModel } from './provider';
 
 class OutputError extends Error {}
@@ -15,7 +16,7 @@ export async function runAnswer(
   const compiler = new SourceCompiler(answerId);
   const stop = new AbortController();
   const signal = AbortSignal.any([channel.signal, stop.signal]);
-  const timer = setTimeout(() => stop.abort(), timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let hasContent = false;
 
   async function publish(result: CompileResult) {
@@ -33,7 +34,10 @@ export async function runAnswer(
 
   try {
     await channel.send({ ...envelope, type: 'answer.start' });
-    for await (const delta of streamModel(request, signal)) {
+    const settings = request.mode === 'live' ? await readModelConfig() : undefined;
+    const deadline = settings?.enabled ? settings.timeoutMs ?? timeoutMs : timeoutMs;
+    timer = setTimeout(() => stop.abort(), deadline);
+    for await (const delta of streamModel(request, signal, settings)) {
       signal.throwIfAborted();
       await publish(compiler.append(delta));
     }

@@ -127,5 +127,8 @@ export type ProgramSnapshot = {
     | { nodeId: string; prop: string; state: string; output?: never }
     | { nodeId: string; prop: string; output: string; state?: never }
   >;
-  bindings: Array<{ nodeId: string; eventId: string; state: string; value?: Scalar }>;
+  bindings: Array<{ nodeId: string; eventId: string; state: string } & (
+    | { value?: Scalar; action?: never }
+    | { value?: never; action: { source: string; writes: string[] } }
+  )>;
 };

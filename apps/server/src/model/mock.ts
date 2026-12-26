@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ModelRequest } from '@iui/protocol';
 import type OpenAI from 'openai';
 import type { ClientOptions } from 'openai';
-import { proseSource, splitSource, temperatureParts } from '../../../../fixtures/source';
+import { cartSource, proseSource, splitSource, temperatureParts } from '../../../../fixtures/source';
 
 type Scenario = Extract<ModelRequest, { mode: 'mock' }>['scenario'];
 type Fetch = NonNullable<ClientOptions['fetch']>;
@@ -25,10 +25,11 @@ function response(status: 'in_progress' | 'completed', output: OpenAI.Responses.
 function scenarioParts(scenario: Scenario): readonly string[] {
   switch (scenario) {
     case 'temperature': return temperatureParts;
+    case 'cart': return [cartSource.slice(0, cartSource.indexOf('<Card>')), cartSource.slice(cartSource.indexOf('<Card>'))];
     case 'prose': return [...splitSource(proseSource, 'random')];
     case 'refusal': return ['模拟拒答。'];
-    case 'interrupt': return [...temperatureParts.slice(0, 2), 'derive fahrenheit = state.s1 *'];
-    case 'invalid': return [...temperatureParts.slice(0, 2), '<Unsupported />\n```\n'];
+    case 'interrupt': return [...temperatureParts.slice(0, 2), '```js live\nconst fahrenheit = s1 *'];
+    case 'invalid': return [...temperatureParts.slice(0, 2), '<Unsupported />\n'];
   }
 }
 

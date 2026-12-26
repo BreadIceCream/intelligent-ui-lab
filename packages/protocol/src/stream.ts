@@ -3,7 +3,7 @@ import { validateProgram } from './validate-program';
 
 export const replayScenarios = ['temperature', 'input', 'repair', 'interrupt'] as const;
 export const replayModes = ['unit', 'character', 'random', 'byte'] as const;
-export const modelScenarios = ['temperature', 'prose', 'refusal', 'interrupt', 'invalid'] as const;
+export const modelScenarios = ['temperature', 'cart', 'prose', 'refusal', 'interrupt', 'invalid'] as const;
 
 export type ModelRequest = { answerId: string; question: string } & (
   | { mode: 'mock'; scenario: typeof modelScenarios[number] }

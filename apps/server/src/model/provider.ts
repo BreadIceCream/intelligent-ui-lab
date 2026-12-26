@@ -1,5 +1,6 @@
 import type { ModelRequest } from '@iui/protocol';
 import OpenAI from 'openai';
+import { readModelConfig, type ModelConfig } from './config';
 import { createMockFetch } from './mock';
 import { buildInstructions } from './prompt';
 
@@ -9,6 +10,8 @@ const mockModel = 'iui-offline';
 const messages = {
   disabled: '真实模型尚未启用。',
   configuration: '真实模型配置不完整。',
+  invalidLimit: 'OPENAI_MAX_OUTPUT_TOKENS 请填写正整数或留空。',
+  invalidTimeout: 'OPENAI_TIMEOUT_MS 请填写 1 到 2147483647 的整数或留空。',
   refusal: '模型拒绝回答。',
   failed: '模型生成失败。',
   incomplete: '模型未完成回答。',
@@ -23,17 +26,16 @@ export class ModelError extends Error {
   constructor(readonly kind: keyof typeof messages) { super(messages[kind]); }
 }
 
-export async function* streamModel(request: ModelRequest, signal: AbortSignal): AsyncGenerator<string> {
+export async function* streamModel(
+  request: ModelRequest, signal: AbortSignal, settings?: ModelConfig,
+): AsyncGenerator<string> {
   try {
     signal.throwIfAborted();
-    let apiKey = mockApiKey;
-    let model = mockModel;
-    if (request.mode === 'live') {
-      if (process.env.IUI_ENABLE_LIVE !== '1') throw new ModelError('disabled');
-      apiKey = process.env.OPENAI_API_KEY?.trim() ?? '';
-      model = process.env.OPENAI_MODEL?.trim() ?? '';
-      if (!apiKey || !model) throw new ModelError('configuration');
-    }
+    const config = request.mode === 'live' ? settings ?? await readModelConfig() : undefined;
+    if (config && !config.enabled) throw new ModelError(config.reason ?? 'disabled');
+    const apiKey = config?.apiKey ?? mockApiKey;
+    const model = config?.model ?? mockModel;
+    if (!apiKey || !model) throw new ModelError('configuration');
 
     const client = new OpenAI({
       apiKey,
@@ -44,7 +46,7 @@ export async function* streamModel(request: ModelRequest, signal: AbortSignal): 
       baseURL,
       defaultHeaders: { Authorization: `Bearer ${apiKey}` },
       maxRetries: 0,
-      timeout: 30_000,
+      ...(config?.timeoutMs !== undefined ? { timeout: config.timeoutMs } : {}),
       logLevel: 'off',
       fetchOptions: { redirect: 'error' },
       fetch: request.mode === 'mock' ? createMockFetch(request.scenario) : undefined,
@@ -55,7 +57,7 @@ export async function* streamModel(request: ModelRequest, signal: AbortSignal): 
       input: request.question,
       store: false,
       stream: true,
-      max_output_tokens: 4096,
+      ...(config?.maxOutputTokens !== undefined ? { max_output_tokens: config.maxOutputTokens } : {}),
     }, { signal });
 
     for await (const event of stream) {

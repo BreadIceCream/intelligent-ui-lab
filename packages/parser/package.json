@@ -2,5 +2,10 @@
   "name": "@iui/parser",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts"
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@iui/protocol": "workspace:*",
+    "@babel/parser": "7.29.21",
+    "@babel/types": "7.29.20"
+  }
 }

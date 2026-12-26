@@ -4,6 +4,8 @@
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
+    "@babel/parser": "7.29.21",
+    "@babel/types": "7.29.20",
     "@iui/parser": "workspace:*",
     "@iui/protocol": "workspace:*"
   }

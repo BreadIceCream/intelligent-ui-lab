@@ -1,3 +1,4 @@
+export { componentMetadata, type ComponentField, type ComponentDefinition } from './component-metadata';
 export { modelScenarios, parseModelRequest } from './stream';
 export type { ModelRequest } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';

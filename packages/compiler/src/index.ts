@@ -7,7 +7,7 @@ export { CompileError, type CompileDiagnostic } from './diagnostic';
 
 export function compileSource(source: string, answerId: string): ProgramSnapshot {
   checkSourceSize(source);
-  return compileItems(parse(source, true), answerId, true);
+  return compileItems(parse(source, true), answerId);
 }
 
 export type CompileResult = { snapshot?: ProgramSnapshot; diagnostic?: CompileDiagnostic };
@@ -39,7 +39,7 @@ export class SourceCompiler {
       const items = parse(fullText, final);
       if (!final && items.length === 0 && this.#version === 0) return {};
 
-      const program = compileItems(items, this.answerId, final);
+      const program = compileItems(items, this.answerId);
       if (isDeepStrictEqual(program, this.#lastPublished)) return {};
 
       this.#lastPublished = structuredClone(program);

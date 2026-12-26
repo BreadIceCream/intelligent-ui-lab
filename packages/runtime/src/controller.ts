@@ -1,7 +1,7 @@
 import { validateProgram, type Diagnostic, type ProgramSnapshot, type Scalar, type UIEvent, type UINode } from '@iui/protocol';
 import { readControlEvent, resolveControlEvent, type EventInput } from './control-events';
 import type { ExecutionEngine, Values } from './engine';
-import { isScalar, materialize, type Materialization, type MaterializedTree } from './materialize';
+import { evaluateOutputs, isScalar, materialize, type MaterializedTree } from './materialize';
 
 export type RuntimeDiagnostic = Readonly<Diagnostic & {
   answerId: string;
@@ -29,6 +29,7 @@ export type RuntimeResult =
   | { status: 'rejected'; diagnostic: RuntimeDiagnostic };
 
 type StateDiagnostic = Diagnostic & { stateId?: string };
+type EventAction = NonNullable<ProgramSnapshot['bindings'][number]['action']>;
 
 function ownValue(input: object, key: string): unknown {
   const descriptor = Object.getOwnPropertyDescriptor(input, key);
@@ -129,7 +130,7 @@ export class RuntimeController {
         });
       }
 
-      const trial = await this.evaluate(program, merged.state, signal);
+      const trial = await this.runEvaluation(() => materialize(this.engine, program, merged.state), signal);
       if (this.disposed || signal?.aborted || program.version <= this.snapshot.version || trial === undefined) return { status: 'ignored' };
       if (this.writeTail !== writes || !this.isCurrent(baseline)) continue;
       if (!trial.ok) return this.reject(trial.phase, program.version, trial.diagnostic);
@@ -169,21 +170,46 @@ export class RuntimeController {
   }
 
   private async writeEvent(input: EventInput, version: number): Promise<RuntimeResult> {
-    const { program, tree } = this.snapshot;
-    if (this.disposed || version !== this.snapshot.version || program === null || tree === null) {
+    const baseline = this.snapshot;
+    const { program, tree } = baseline;
+    if (this.disposed || version !== baseline.version || program === null || tree === null) {
       return { status: 'ignored' };
     }
     if (!input.ok) return this.reject('event', version, input.diagnostic);
 
-    const write = resolveControlEvent(program, tree, input.event);
+    const { event } = input;
+    const write = resolveControlEvent(program, tree, event);
     if (!write.ok) return this.reject('event', version, write.diagnostic);
-    return this.writeState(write.stateId, write.value, input.event);
+    const { action, state, value } = write.binding;
+    if (action !== undefined) return this.writeAction(baseline, action, state, event);
+    return this.writeState(state, event.type === 'click' ? value : event.value, event);
   }
 
-  private async writeState(stateId: string, value: Scalar, event?: UIEvent): Promise<RuntimeResult> {
+  private async writeAction(baseline: RuntimeSnapshot, action: EventAction, stateId: string, event: UIEvent): Promise<RuntimeResult> {
+    const { state, version } = baseline;
+    const input = event.type === 'click' ? state : { ...state, $event: event.value };
+    const result = await this.runEvaluation(() => evaluateOutputs(this.engine, action.source, input, action.writes));
+    if (this.disposed || !this.isCurrent(baseline) || result === undefined) return { status: 'ignored' };
+
+    const site = { path: '$.event.action', nodeId: event.nodeId, stateId };
+    if (!result.ok) return this.reject(result.phase, version, { ...site, message: result.diagnostic.message });
+
+    for (const [id, value] of Object.entries(result.outputs)) {
+      if (id === '$event' || !Object.hasOwn(state, id)) {
+        return this.reject('state', version, { ...site, message: '动作只能写入已声明的状态' });
+      }
+      if (typeof value !== typeof state[id]) {
+        return this.reject('state', version, { ...site, stateId: id, message: '写入值必须符合声明的标量类型' });
+      }
+    }
+
+    return this.commitWrite(baseline, { ...state, ...result.outputs }, stateId, event);
+  }
+
+  private async writeState(stateId: string, value: Scalar | undefined, event?: UIEvent): Promise<RuntimeResult> {
     if (this.disposed) return { status: 'ignored' };
     const baseline = this.snapshot;
-    const { program, version, state, stateRevision } = baseline;
+    const { program, version, state } = baseline;
     if (program === null || typeof stateId !== 'string') {
       return this.reject('state', program?.version ?? null, { path: '$.states', message: '状态未声明' });
     }
@@ -197,8 +223,13 @@ export class RuntimeController {
       });
     }
 
-    const nextState = { ...state, [stateId]: value };
-    const trial = await this.evaluate(program, nextState);
+    return this.commitWrite(baseline, { ...state, [stateId]: value }, stateId, event);
+  }
+
+  private async commitWrite(baseline: RuntimeSnapshot, nextState: Values, stateId: string, event?: UIEvent): Promise<RuntimeResult> {
+    const { program, version, stateRevision } = baseline;
+    if (program === null) return { status: 'ignored' };
+    const trial = await this.runEvaluation(() => materialize(this.engine, program, nextState));
     if (this.disposed || !this.isCurrent(baseline) || trial === undefined) return { status: 'ignored' };
     if (!trial.ok) {
       const diagnostic = { ...trial.diagnostic, stateId };
@@ -213,7 +244,7 @@ export class RuntimeController {
     return baseline.version === this.snapshot.version && baseline.stateRevision === this.snapshot.stateRevision;
   }
 
-  private async evaluate(program: ProgramSnapshot, state: Readonly<Values>, signal?: AbortSignal): Promise<Materialization | undefined> {
+  private async runEvaluation<Result>(evaluate: () => Promise<Result>, signal?: AbortSignal): Promise<Result | undefined> {
     let cancel = () => {};
     const cancellation = new Promise<undefined>((resolve) => {
       cancel = () => resolve(undefined);
@@ -222,7 +253,7 @@ export class RuntimeController {
 
     signal?.addEventListener('abort', cancel, { once: true });
     try {
-      return await Promise.race([materialize(this.engine, program, state), cancellation]);
+      return await Promise.race([evaluate(), cancellation]);
     } finally {
       signal?.removeEventListener('abort', cancel);
       this.cancellations.delete(cancel);

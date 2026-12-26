@@ -46,6 +46,8 @@ git status --short
 
 选定一个可复现的场景，写明输入、操作、可观察结果和对应验收编号。遇到多个模块一起变化时，先沿一次请求梳理数据流。需要探索方案时使用 `$openspec-explore`。
 
+组件目录由 Shared 的 [组件元数据](../packages/protocol/src/component-metadata.ts) 提供。改动时核对属性、默认值、事件、校验和渲染映射。运行 `pnpm test fixtures/component-reference.test.ts -u` 刷新[组件参考](component-reference.md)，检查差异再运行常规测试。
+
 每种注册类型都要有独立样本。自 `extend-component-properties` 起，每类提供默认和自定义两份预设，保持可比较的内容、数据和可用宽度。逐类检查语义属性对应的实际计算样式、几何或图形变化，交互节点还要分别检查操作、禁用状态和事件载荷。再用相同节点构建组合示例，核对用户操作产生的最终结果。
 
 例如，食谱从 3 份调到 6 份时，除了核对滑块事件，还要逐项核对七种配料是否翻倍。继续切换到 1、12、3 份，检查分数显示及往返误差。如果滑块变化而食材用量不变，组合用例判为失败。跨版本状态保留与真实生成分别留到后续阶段。
@@ -116,7 +118,7 @@ OpenSpec 校验检查规格和变更结构。程序正确性要通过实际测�
 
 ### 模型实验
 
-离线运行 `pnpm test apps/server`，再用 `pnpm test:e2e tests/e2e/model-source.spec.ts --workers=2` 验证问题、消息、真实控件与错误恢复。修改组件契约时同步核对 `apps/server/src/model/prompt.ts` 的类型约束及示例编译结果。提示词版本、留出题和脱敏复现按[模型评测](model-evaluation.md)管理。真实请求需要另行配置，测试不得依赖个人凭据。
+离线运行 `pnpm test apps/server`，再用 `pnpm test:e2e tests/e2e/model-source.spec.ts --workers=2` 验证问题、消息、真实控件与错误恢复。修改组件契约时更新 Shared 元数据，核对 `apps/server/src/model/prompt.ts` 生成的指令及示例编译结果。对新语法要分别验证普通代码围栏、`js live` 逻辑块、跨块 JSX 和回调失败回滚。提示词版本、留出题和脱敏复现按[模型评测](model-evaluation.md)管理。真实请求需要另行配置，测试不得依赖个人凭据。
 
 ## 4. 如何记录结果
 

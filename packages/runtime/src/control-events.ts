@@ -1,8 +1,8 @@
-import { validateTree, type Diagnostic, type ProgramSnapshot, type Scalar, type UIEvent, type UINode } from '@iui/protocol';
+import { validateTree, type Diagnostic, type ProgramSnapshot, type UIEvent, type UINode } from '@iui/protocol';
 
 type EventFailure = { ok: false; diagnostic: Diagnostic };
 export type EventInput = { ok: true; event: UIEvent } | EventFailure;
-type EventWrite = { ok: true; stateId: string; value: Scalar } | EventFailure;
+type EventWrite = { ok: true; binding: ProgramSnapshot['bindings'][number] } | EventFailure;
 
 function invalid(path: string, message: string, nodeId?: string): EventFailure {
   return { ok: false, diagnostic: nodeId === undefined ? { path, message } : { path, message, nodeId } };
@@ -84,6 +84,7 @@ export function resolveControlEvent(program: ProgramSnapshot, tree: UINode, even
   const binding = program.bindings.find((item) => item.nodeId === nodeId && item.eventId === eventId);
   if (binding === undefined) return invalid('$.event.eventId', '事件与当前节点的绑定不匹配', nodeId);
   if ('disabled' in node.props && node.props.disabled) return invalid('$.event.nodeId', '控件已禁用', nodeId);
+  const accepted = { ok: true, binding } as const;
 
   switch (node.type) {
     case 'Slider':
@@ -91,24 +92,24 @@ export function resolveControlEvent(program: ProgramSnapshot, tree: UINode, even
       if (type !== 'change') break;
       const violation = numericViolation(node, event.value);
       if (violation !== undefined) return invalid('$.event.value', violation, nodeId);
-      return { ok: true, stateId: binding.state, value: event.value };
+      return accepted;
     }
     case 'Input':
     case 'Textarea':
-      if (type === 'input') return { ok: true, stateId: binding.state, value: event.value };
+      if (type === 'input') return accepted;
       break;
     case 'Switch':
     case 'Checkbox':
-      if (type === 'check') return { ok: true, stateId: binding.state, value: event.value };
+      if (type === 'check') return accepted;
       break;
     case 'Select':
     case 'RadioGroup':
     case 'SegmentedControl':
       if (type !== 'select') break;
       if (!node.props.options.includes(event.value)) return invalid('$.event.value', '值不在当前控件的选项中', nodeId);
-      return { ok: true, stateId: binding.state, value: event.value };
+      return accepted;
     case 'Button':
-      if (type === 'click' && binding.value !== undefined) return { ok: true, stateId: binding.state, value: binding.value };
+      if (type === 'click' && (binding.action !== undefined || binding.value !== undefined)) return accepted;
       break;
   }
   return invalid('$.event.type', '事件类型与当前控件不匹配', nodeId);

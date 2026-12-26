@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
 import * as components from '@iui/components';
-import { componentTypes, type UIEvent, type UINode } from '@iui/protocol';
+import { componentMetadata, componentTypes, type UIEvent, type UINode } from '@iui/protocol';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { primitives } from '../../../fixtures/primitives';
+import { customPrimitive, primitives } from '../../../fixtures/primitives';
 import { prepareTree, TreeRenderer } from './index';
 import { rendererRegistry } from './tree-renderer';
 
@@ -57,6 +57,33 @@ function registryElement<Type extends NodeType>(node: NodeOfType<Type> & { type:
 }
 
 describe('Component property mappings', () => {
+  it('keeps the renderer, shared catalog and both sample variants in sync', () => {
+    expect(Object.keys(rendererRegistry).sort()).toEqual(Object.keys(componentMetadata).sort());
+    for (const type of componentTypes) {
+      const definition = componentMetadata[type];
+      const sample = primitives[type];
+      for (const variant of [sample, customPrimitive(type)]) {
+        const node = prepareValidTree(variant);
+        expect(Boolean(node.children), type).toBe(definition.container);
+        const events = Object.keys(node.props).filter(key => key === 'onChange' || key === 'onClick');
+        expect(events, type).toEqual(definition.control ? [definition.control.event] : []);
+        for (const key of Object.keys(node.props)) {
+          expect(Object.hasOwn(definition.fields, key), `${type}.${key}`).toBe(true);
+        }
+        for (const [key, field] of Object.entries(definition.fields)) {
+          const path = `${type}.${key}`;
+          if (field.required) expect(Object.hasOwn(variant.props, key), path).toBe(true);
+          if (field.defaultValue !== undefined && !Object.hasOwn(variant.props, key)) {
+            expect(Reflect.get(node.props, key), path).toEqual(field.defaultValue);
+          }
+          if (field.values && Object.hasOwn(node.props, key)) {
+            expect(field.values, path).toContain(Reflect.get(node.props, key));
+          }
+        }
+      }
+    }
+  });
+
   it.each(componentTypes)('passes every %s override to its own view', (type) => {
     const sample = primitives[type];
     const raw = { ...sample, props: { ...sample.props, ...overrides[type] } };

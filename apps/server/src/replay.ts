@@ -5,13 +5,13 @@ import { splitSource, temperatureParts } from '../../../fixtures/source';
 import type { openSse } from './sse';
 
 const inputParts = [
-  '# 录入备注\n\n```iui\nstate note = ',
-  '"温度回放笔记"\n<Input label="备注" value={note} onChange={note} />\n',
-  '<Text content="已追加说明" />\n```\n',
+  '# 录入备注\n\n```js live\nconst [note, setNote] = useState(',
+  '"温度回放笔记");\n```\n<Input label="备注" value={note} onChange={setNote} />\n',
+  '<Text>已追加说明</Text>\n',
 ] as const;
-const brokenDerive = 'derive fahrenheit = state.s1 + )\n';
-const nonfiniteDerive = 'derive fahrenheit = state.s1 / 0\n';
-const incompleteDerive = 'derive fahrenheit = state.s1 *';
+const brokenDerive = '```js live\nconst fahrenheit = s1 + missing;\n```\n';
+const nonfiniteDerive = '```js live\nconst fahrenheit = s1 / 0;\n```\n<Value value={fahrenheit} />\n';
+const incompleteDerive = '```js live\nconst fahrenheit = s1 *';
 const stageDelayMs = 350;
 
 export type ReplaySession = { resume?: () => void };

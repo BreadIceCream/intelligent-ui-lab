@@ -63,14 +63,15 @@ function applyTargets(program: ProgramSnapshot, state: Readonly<Values>, outputs
   return visit(program.root);
 }
 
-export async function materialize(
+export async function evaluateOutputs(
   engine: ExecutionEngine,
-  program: ProgramSnapshot,
+  source: string,
   state: Readonly<Values>,
-): Promise<Materialization> {
+  outputs: readonly string[],
+): Promise<ReturnType<typeof readOutputs>> {
   let raw: unknown;
   try {
-    raw = await engine.evaluate(program.source, { ...state }, [...program.outputs]);
+    raw = await engine.evaluate(source, { ...state }, [...outputs]);
   } catch (error) {
     if (error instanceof EngineError) {
       const message = new EngineError(error.code).message;
@@ -80,7 +81,15 @@ export async function materialize(
     return { ok: false, phase: 'evaluation', diagnostic: { path: '$.source', message: '程序求值失败' } };
   }
 
-  const result = readOutputs(raw, program.outputs);
+  return readOutputs(raw, outputs);
+}
+
+export async function materialize(
+  engine: ExecutionEngine,
+  program: ProgramSnapshot,
+  state: Readonly<Values>,
+): Promise<Materialization> {
+  const result = await evaluateOutputs(engine, program.source, state, program.outputs);
   if (!result.ok) return result;
 
   const rendered = validateTree(applyTargets(program, state, result.outputs));

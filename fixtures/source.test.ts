@@ -3,7 +3,7 @@ import { compileSource, SourceCompiler } from '../packages/compiler/src';
 import { RuntimeController } from '../packages/runtime/src/controller';
 import { createQuickJSEngine } from '../packages/runtime/src/quickjs';
 import type { ProgramSnapshot, UINode } from '../packages/protocol/src';
-import { proseSource, recipeSource, splitSource, temperatureParts } from './source';
+import { cartSource, proseSource, recipeSource, splitSource, temperatureParts } from './source';
 
 function nodes(root: UINode | null): UINode[] {
   return root ? [root, ...('children' in root ? root.children ?? [] : []).flatMap(nodes)] : [];
@@ -18,17 +18,59 @@ async function slide(client: RuntimeController, value: number) {
 
 const temperature = temperatureParts.join('');
 
+it('evaluates local functions, arrays, JSX interpolation and an atomic multi-setter action in QuickJS', async () => {
+  const source = cartSource;
+  const program = compileSource(source, 'cart');
+  const client = new RuntimeController('cart', await createQuickJSEngine());
+  const { nodeId, eventId } = program.bindings[1];
+  const add = () => client.dispatch({ type: 'click', nodeId, eventId }, 1);
+  try {
+    expect((await client.apply(program)).status).toBe('committed');
+    expect(client.getSnapshot().outputs.total).toBe(30);
+    await slide(client, 4);
+    expect((await add()).status).toBe('committed');
+    expect(client.getSnapshot()).toMatchObject({
+      eventCount: 2, state: { count: 5, changed: true }, outputs: { total: 75 },
+    });
+    expect(nodes(client.getSnapshot().tree).find(n => n.type === 'Text')?.props)
+      .toMatchObject({ content: '数量 5', color: 'primary' });
+    await slide(client, 100);
+    const before = client.getSnapshot();
+    expect((await add()).status).toBe('rejected');
+    expect(client.getSnapshot().tree).toBe(before.tree);
+    expect(client.getSnapshot().eventCount).toBe(before.eventCount);
+  } finally { client.dispose(); }
+});
+
+it('uses the validated event payload inside a JavaScript change callback', async () => {
+  const program = compileSource([
+    '```js live',
+    'const [n, setN] = useState(0);',
+    'const [edits, setEdits] = useState(0);',
+    '```',
+    '<Slider label="数量" value={n} onChange={v => { setN(v); setEdits(edits + 1); }} />',
+    '<Value value={n * 2} />',
+  ].join('\n'), 'input');
+  const client = new RuntimeController('input', await createQuickJSEngine());
+  try {
+    expect((await client.apply(program)).status).toBe('committed');
+    await slide(client, 12);
+    expect(client.getSnapshot().state).toEqual({ n: 12, edits: 1 });
+    expect(nodes(client.getSnapshot().tree).find(n => n.type === 'Value')?.props.value).toBe(24);
+  } finally { client.dispose(); }
+});
+
 it('binds independent controls, a conditional output and a constant reset', async () => {
   const source = [
-    '```iui',
-    'state count = 2',
-    'state extra = false',
-    '<Slider label="数量" value={count} onChange={count} />',
-    '<Switch label="加料" checked={extra} onChange={extra} />',
-    '<Button label="重置" onClick={count} setTo={2} />',
-    'derive price = state.count * (state.extra ? 12 : 10)',
-    '<Value value={price} fallback={20} unit="元" />',
+    '```js live',
+    'const [count, setCount] = useState(2);',
+    'const [extra, setExtra] = useState(false);',
+    'const price = count * (extra ? 12 : 10);',
     '```',
+    '<Slider label="数量" value={count} onChange={setCount} />',
+    '<Switch label="加料" checked={extra} onChange={setExtra} />',
+    '<Button label="重置" onClick={() => setCount(2)} />',
+    '<Value value={price} unit="元" />',
   ].join('\n');
   const program = compileSource(source, 'bill');
   const [, toggle, reset] = program.bindings;
@@ -61,7 +103,7 @@ it.each(['unit', 'character', 'random', 'byte'] as const)('source → QuickJS (%
     if (edited) expect(current().state.s1).toBe(30);
     if (readings().length) expect(readings()).toEqual([86]);
     for (const node of nodes(current().tree)) {
-      if (node.type === 'Markdown') expect(node.props.content).not.toMatch(/iui|state s1|<Slider/);
+      if (node.type === 'Markdown') expect(node.props.content).not.toMatch(/js live|useState|<Slider/);
     }
   };
   try {
@@ -73,7 +115,7 @@ it.each(['unit', 'character', 'random', 'byte'] as const)('source → QuickJS (%
         await slide(client, 30);
         edited = true;
       }
-      if (i === 2) expect(current().outputs.fahrenheit).toBe(86);
+      if (i === 2) expect(current().program?.source).toContain('* 1.8');
       if (i < 3) expect(readings()).toEqual([]);
     }
     await publish(compiler.finish());
@@ -94,7 +136,7 @@ it('retains the current input through a rejected candidate and repair', async ()
     const initial = compiler.append(temperatureParts.slice(0, 2).join('')).snapshot!;
     await client.apply(initial);
     await slide(client, 30);
-    const broken = compiler.append('derive fahrenheit = state.s1 + )\n');
+    const broken = compiler.append('```js live\nconst fahrenheit = s1 + );\n```\n');
     expect(broken.diagnostic?.line).toBeGreaterThan(1);
     expect(broken.snapshot).toBeUndefined();
     await slide(client, 35);

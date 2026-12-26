@@ -32,6 +32,7 @@ function readScalar(value: unknown, site: Site): Scalar {
 function readStates(input: unknown, site: Site): Record<string, Scalar> {
   return Object.fromEntries(Object.entries(readObject(input, site)).map(([name, value]) => {
     const field = atField(site, name);
+    if (name === '$event') fail(field, '不能使用保留的状态名');
     return [readName(name, field), readScalar(value, field)];
   }));
 }
@@ -130,6 +131,24 @@ function readTargets(
   return { targets, targetIndex };
 }
 
+function readAction(input: unknown, state: string, states: Record<string, Scalar>, site: Site) {
+  const data = readObject(input, site);
+  checkFields(data, ['source', 'writes'], site);
+  const source = readString(data.source, atField(site, 'source'));
+  const writesSite = atField(site, 'writes');
+  const writes = new Set<string>();
+  for (const [index, item] of readArray(data.writes, writesSite).entries()) {
+    const itemSite = atIndex(writesSite, index);
+    const name = readName(item, itemSite);
+    lookupState(name, states, itemSite);
+    if (writes.has(name)) fail(itemSite, '写入状态不能重复');
+    writes.add(name);
+  }
+  if (writes.size === 0) fail(writesSite, '必须声明至少一个写入状态');
+  if (!writes.has(state)) fail(writesSite, '写入状态必须包含当前控件绑定的状态');
+  return { source, writes: [...writes] };
+}
+
 function readBindings(
   input: unknown, site: Site, nodes: Map<string, IndexedNode>, states: Record<string, Scalar>, targets: TargetIndex,
 ): ProgramBinding[] {
@@ -139,7 +158,7 @@ function readBindings(
     const data = readObject(item, itemSite);
     const nodeId = readNonEmptyString(data.nodeId, atField(itemSite, 'nodeId'));
     const bindingSite = { ...itemSite, nodeId };
-    checkFields(data, ['nodeId', 'eventId', 'state', 'value'], bindingSite);
+    checkFields(data, ['nodeId', 'eventId', 'state', 'value', 'action'], bindingSite);
     const control = controlTarget(lookupNode(nodeId, nodes, bindingSite));
     const eventSite = atField(bindingSite, 'eventId');
     const eventId = readEventId(data.eventId, eventSite);
@@ -155,12 +174,17 @@ function readBindings(
     const state = readName(data.state, stateSite);
     const initial = lookupState(state, states, stateSite);
     const valueSite = atField(bindingSite, 'value');
+    const actionSite = atField(bindingSite, 'action');
+    const base = { nodeId, eventId, state };
+    const hasAction = Object.hasOwn(data, 'action');
+    if (hasAction && Object.hasOwn(data, 'value')) fail(actionSite, 'action 和 value 只能声明其中之一');
     if (control.prop === undefined) {
+      if (hasAction) return { ...base, action: readAction(data.action, state, states, actionSite) };
       const value = readScalar(data.value, valueSite);
       if (typeof value !== typeof initial) {
         fail(valueSite, '点击常量的类型与状态初值不兼容');
       }
-      return { nodeId, eventId, state, value };
+      return { ...base, value };
     }
     if (Object.hasOwn(data, 'value')) {
       fail(valueSite, '只有点击事件可以声明写入常量');
@@ -171,7 +195,7 @@ function readBindings(
     if (targets.get(nodeId)?.get(control.prop)?.state !== state) {
       fail(stateSite, `控件的 ${control.prop} 必须直接读取同一状态`);
     }
-    return { nodeId, eventId, state };
+    return hasAction ? { ...base, action: readAction(data.action, state, states, actionSite) } : base;
   });
   for (const { node, site: nodeSite } of nodes.values()) {
     const control = controlTarget(node);

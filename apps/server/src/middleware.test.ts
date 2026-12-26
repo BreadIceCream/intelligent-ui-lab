@@ -5,6 +5,8 @@ import { parseStreamMessage, replayModes, type ReplayRequest, type StreamMessage
 import { afterEach, expect, it, vi } from 'vitest';
 import { createReplayMiddleware } from './middleware';
 
+vi.mock('./model/config', () => ({ readModelConfig: async () => ({ enabled: false }) }));
+
 let server: Server | undefined;
 
 async function listen(options?: Parameters<typeof createReplayMiddleware>[0]) {
@@ -97,7 +99,7 @@ it.each(replayModes)('serves staged snapshots and ignores premature resume (%s)'
   const resumed = await rest(messages);
   expect(versions(resumed)).toEqual([2, 1, 3, 4]);
   expect(resumed.slice(0, 2)).toEqual([paused[1], paused[0]]);
-  expect(resumed[2]).toMatchObject({ program: { outputs: ['fahrenheit'], root: { children: [
+  expect(resumed[2]).toMatchObject({ program: { source: expect.stringContaining('* 1.8'), root: { children: [
     { type: 'Markdown' }, { type: 'Slider' }, { type: 'Box', children: [] },
   ] } } });
   expect(resumed[3]).toMatchObject({ program: { root: { children: [
@@ -135,7 +137,7 @@ it('sets a compile diagnostic at the second pause and delivers a runtime candida
   expect((await post(origin, '/api/resume', { answerId })).status).toBe(204);
   const broken = await readPause(messages);
   expect(versions(broken)).toEqual([]);
-  expect(broken[0]).toMatchObject({ type: 'diagnostic', stage: 'compile', line: 8 });
+  expect(broken[0]).toMatchObject({ type: 'diagnostic', stage: 'compile', line: 10 });
   expect((await post(origin, '/api/resume', { answerId })).status).toBe(204);
   const repaired = await rest(messages);
   expect(versions(repaired)).toEqual([3, 4]);

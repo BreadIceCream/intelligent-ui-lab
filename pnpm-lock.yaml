@@ -90,6 +90,12 @@ importers:
 
   packages/compiler:
     dependencies:
+      '@babel/parser':
+        specifier: 7.29.21
+        version: 7.29.21
+      '@babel/types':
+        specifier: 7.29.20
+        version: 7.29.20
       '@iui/parser':
         specifier: workspace:*
         version: link:../parser
@@ -120,7 +126,17 @@ importers:
 
   packages/design-system: {}
 
-  packages/parser: {}
+  packages/parser:
+    dependencies:
+      '@babel/parser':
+        specifier: 7.29.21
+        version: 7.29.21
+      '@babel/types':
+        specifier: 7.29.20
+        version: 7.29.20
+      '@iui/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   packages/protocol: {}
 

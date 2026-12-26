@@ -6,19 +6,19 @@ import { buildInstructions } from './prompt';
 const fence = '```';
 const components = {
   Box: '<Box gap="sm" />',
-  Text: '<Text content="说明" color="secondary" />',
-  Markdown: '<Markdown content="正文\\n\\n- 条目" density="compact" />',
-  Slider: '<Slider label="比例" value={n} onChange={n} step={2} />',
-  Button: '<Button label="重置" onClick={n} setTo={2} variant="secondary" />',
+  Text: '<Text content={flag ? "已开启" : "已关闭"} color={flag ? "primary" : "secondary"} />',
+  Markdown: '<Markdown content={"正文\\n\\n- 条目"} density="compact" />',
+  Slider: '<Slider label="比例" value={n} onChange={setN} step={2} />',
+  Button: '<Button label="重置" onClick={() => setN(2)} variant="secondary" />',
   Row: '<Row justify="between" wrap={true} />',
   Grid: '<Grid columns={2} />',
   Heading: '<Heading content="标题" level={2} />',
   Divider: '<Divider variant="dashed" />',
   Progress: '<Progress label="进展" value={n} tone="accent" />',
-  Input: '<Input label="名称" value={text} onChange={text} />',
-  Checkbox: '<Checkbox label="预览" checked={flag} onChange={flag} />',
-  Select: '<Select label="方向" options={["左","右"]} value={text} onChange={text} />',
-  Value: '<Value value={total} fallback={4} precision={0} />',
+  Input: '<Input label="名称" value={text} onChange={setText} />',
+  Checkbox: '<Checkbox label="预览" checked={flag} onChange={setFlag} />',
+  Select: '<Select label="方向" options={["左","右"]} value={selection} onChange={setSelection} />',
+  Value: '<Value value={total} precision={0} />',
   Card: '<Card surface="subtle" />',
   List: '<List ordered={true} marker="none" />',
   Disclosure: '<Disclosure label="更多" variant="card" />',
@@ -30,11 +30,11 @@ const components = {
   Table: '<Table caption="对照" columns={["方向"]} rows={[["左"],["右"]]} striped={true} />',
   BarChart: '<BarChart label="数量" labels={["甲","乙"]} values={[1,2]} showGrid={false} />',
   LineChart: '<LineChart label="变化" labels={["甲","乙"]} values={[1,2]} unit="点" />',
-  Switch: '<Switch label="开关" checked={flag} onChange={flag} />',
-  Textarea: '<Textarea label="备注" value={text} onChange={text} rows={5} />',
-  RadioGroup: '<RadioGroup label="方向" options={["左","右"]} value={text} onChange={text} orientation="horizontal" />',
-  SegmentedControl: '<SegmentedControl label="方向" options={["左","右"]} value={text} onChange={text} fullWidth={true} />',
-  Stepper: '<Stepper label="数量" value={n} onChange={n} />',
+  Switch: '<Switch label="开关" checked={flag} onChange={setFlag} />',
+  Textarea: '<Textarea label="备注" value={text} onChange={setText} rows={5} />',
+  RadioGroup: '<RadioGroup label="方向" options={["左","右"]} value={selection} onChange={setSelection} orientation="horizontal" />',
+  SegmentedControl: '<SegmentedControl label="方向" options={["左","右"]} value={selection} onChange={setSelection} fullWidth={true} />',
+  Stepper: '<Stepper label="数量" value={quantity} onChange={setQuantity} />',
 } satisfies Record<UINode['type'], string>;
 
 it('lists the full shared registry exactly once and documents compilable properties', () => {
@@ -42,17 +42,22 @@ it('lists the full shared registry exactly once and documents compilable propert
   const entries = Array.from(prompt.matchAll(/^(\w+) \[(容器|叶节点)\] (.*)$/gmu));
   expect(entries.map(([, name]) => name)).toEqual(componentTypes);
   const source = [
-    fence + 'iui',
-    'state n = 2',
-    'state text = "左"',
-    'state flag = false',
-    'derive total = state.n * 2',
-    ...componentTypes.map(name => components[name]),
+    fence + 'js live',
+    'const [n, setN] = useState(2);',
+    'const [text, setText] = useState("");',
+    'const [selection, setSelection] = useState("左");',
+    'const [flag, setFlag] = useState(false);',
+    'const [quantity, setQuantity] = useState(2);',
+    'const total = [1, 2].filter(item => item <= n).map(item => item * 2).reduce((sum, item) => sum + item, 0);',
     fence,
+    ...componentTypes.map(name => components[name]),
   ].join('\n');
   const snapshot = compileSource(source, 'prompt-contract');
   expect(snapshot.root.children?.map(node => node.type)).toEqual(componentTypes);
   expect(snapshot.bindings).toHaveLength(10);
+  const text = snapshot.root.children?.find(node => node.type === 'Text');
+  expect(snapshot.targets.filter(target => target.nodeId === text?.id).map(target => target.prop))
+    .toEqual(['content', 'color']);
   for (const [index, node] of (snapshot.root.children ?? []).entries()) {
     const [, , shape, description] = entries[index];
     expect(shape).toBe(node.children ? '容器' : '叶节点');
@@ -67,27 +72,44 @@ it('includes shared defaults, allowed values and the distinction between event a
   expect(prompt).toMatch(/^Slider .*value\* 数值，min\? 数值（默认 0），max\? 数值（默认 100）/mu);
   expect(prompt).toMatch(/^Image .*aspectRatio\?\* 16:9\/4:3\/1:1（默认 "16:9"），fit\?\* cover\/contain（默认 "cover"）/mu);
   expect(prompt).toMatch(/^Badge .*tone\?\* neutral\/success\/warning（默认 "neutral"）/mu);
-  expect(prompt).toMatch(/^Button .*onClick 状态引用，disabled\?\* 布尔（默认 false）/mu);
+  expect(prompt).toMatch(/^Button .*onClick setter 回调，disabled\?\* 布尔（默认 false）/mu);
+  expect(prompt).toMatch(/^Checkbox .*onChange 与 checked 对应的 setter/mu);
   expect(prompt).toMatch(/^Value .*scale\? 数值（默认 1），offset\? 数值（默认 0），precision\?\* .*默认 2/mu);
-  expect(prompt).toContain('和 onChange 引用同一已声明状态');
-  expect(prompt).toContain('onClick={状态名} setTo={同类型 JSON 标量}');
+  expect(prompt).toContain('value={n} onChange={setN} 绑定同一已声明状态');
+  expect(prompt).toContain('onClick={() => setN(n + 1)}');
+  expect(prompt).not.toMatch(/\bfallback\b|\bsetTo\b/u);
 });
 
-it('compiles the actual example in the SDK instructions and keeps ordinary fenced code as prose', () => {
+it('compiles the actual mixed-source example in the SDK instructions', () => {
   const prompt = buildInstructions();
-  const [example] = prompt.match(/^```iui\n[\s\S]*?^```$/gmu) ?? [];
+  const [, example] = prompt.split('\n通用交互示例\n');
   expect(example).toBeDefined();
-  const snapshot = compileSource('勾选后显示状态。\n' + example, 'prompt-example');
-  expect(snapshot.root.children?.map(node => node.type)).toEqual(['Markdown', 'Checkbox', 'Text', 'Button']);
-  expect(snapshot.outputs).toEqual(['status']);
-  expect(snapshot.targets).toContainEqual({ nodeId: 'n3', prop: 'content', output: 'status' });
-  expect(snapshot.bindings[1]).toMatchObject({ state: 'show', value: false });
+  const snapshot = compileSource(example, 'prompt-example');
+  expect(snapshot.root.children?.map(node => node.type)).toEqual(['Markdown', 'Checkbox', 'Box']);
+  const children = snapshot.root.children?.[2].children;
+  expect(children?.map(node => node.type)).toEqual(['Text', 'Text', 'Button']);
+  expect(children?.[0].props).toMatchObject({ content: '预览状态' });
+  expect(snapshot.states).toEqual({ show: false });
+  expect(snapshot.outputs).toHaveLength(1);
+  expect(snapshot.targets).toContainEqual({ nodeId: children?.[1].id, prop: 'content', output: snapshot.outputs[0] });
+  expect(snapshot.bindings).toMatchObject([
+    { nodeId: snapshot.root.children?.[1].id, state: 'show' },
+    { nodeId: children?.[2].id, state: 'show' },
+  ]);
+});
 
-  const prose = [fence + 'text', 'state show = false', '<Checkbox label="仅示例" />', fence].join('\n');
-  expect(compileSource(prose, 'prompt-prose')).toMatchObject({
-    root: { children: [{ type: 'Markdown', props: { content: prose } }] },
-    bindings: [], outputs: [],
-  });
+it.each(['js', 'jsx', 'JSX', 'iui', 'text'])('keeps ordinary %s fenced code as prose', language => {
+  const prose = [
+    fence + language,
+    'const [show, setShow] = useState(false);',
+    '<Checkbox label="仅示例" checked={show} onChange={setShow} />',
+    fence,
+  ].join('\n');
+  const snapshot = compileSource(prose, 'prompt-prose');
+  expect(snapshot.root.children).toMatchObject([{ type: 'Markdown', props: { content: prose } }]);
+  expect(snapshot.states).toEqual({});
+  expect(snapshot.bindings).toEqual([]);
+  expect(snapshot.outputs).toEqual([]);
 });
 
 it('builds versioned instructions without SDK settings, secrets or evaluation topics', () => {
@@ -98,7 +120,7 @@ it('builds versioned instructions without SDK settings, secrets or evaluation to
     vi.stubEnv('OPENAI_BASE_URL', 'https://example.test/prompt-marker');
     const prompt = buildInstructions();
     expect(prompt).toBe(baseline);
-    expect(prompt).toMatch(/^Intelligent UI 输出指令 v1\n/u);
+    expect(prompt).toMatch(/^Intelligent UI 输出指令 v2\n/u);
     expect(prompt).not.toMatch(/OPENAI_|test-model-|https?:\/\/|温度|摄氏|华氏|松饼|食谱|配料|阶梯|计价|留出题/u);
   } finally {
     vi.unstubAllEnvs();

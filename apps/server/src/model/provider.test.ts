@@ -2,6 +2,11 @@ import type { ModelRequest } from '@iui/protocol';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { proseSource, temperatureParts } from '../../../../fixtures/source';
 import { createMockFetch } from './mock';
+import { readModelConfig } from './config';
+import { appendFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { buildInstructions } from './prompt';
 import { ModelError, streamModel } from './provider';
 
@@ -11,6 +16,11 @@ vi.mock('./mock', async importOriginal => {
 });
 
 const actualMock = await vi.importActual<typeof import('./mock')>('./mock');
+vi.mock('./config', () => ({ readModelConfig: vi.fn() }));
+const actualConfig = await vi.importActual<typeof import('./config')>('./config');
+const config = vi.mocked(readModelConfig);
+let tempDir: string;
+let localFile: URL;
 const network = vi.fn<typeof fetch>();
 const mockFetch = vi.mocked(createMockFetch);
 const base = { answerId: 'offline-test', question: '   保留问题原文和字距？ 📖\n' };
@@ -19,9 +29,12 @@ const keyCanary = 'fake-api-key-test-canary';
 const upstreamCanary = 'private upstream detail';
 
 beforeEach(() => {
-  vi.stubEnv('IUI_ENABLE_LIVE', undefined);
-  vi.stubEnv('OPENAI_API_KEY', undefined);
-  vi.stubEnv('OPENAI_MODEL', undefined);
+  tempDir = mkdtempSync(join(tmpdir(), 'iui-config-'));
+  localFile = pathToFileURL(join(tempDir, '.env'));
+  config.mockReset().mockImplementation(() => actualConfig.readModelConfig(localFile));
+  vi.stubEnv('IUI_ENABLE_LIVE', '1');
+  vi.stubEnv('OPENAI_API_KEY', 'unused-env-key');
+  vi.stubEnv('OPENAI_MODEL', 'unused-env-model');
   vi.stubEnv('OPENAI_BASE_URL', 'https://unexpected.invalid/v1');
   vi.stubEnv('OPENAI_LOG', 'debug');
   network.mockReset().mockRejectedValue(new Error(upstreamCanary));
@@ -30,6 +43,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  rmSync(tempDir, { recursive: true, force: true });
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -40,10 +54,8 @@ async function collect(request: ModelRequest, signal = new AbortController().sig
   return chunks;
 }
 
-function enableLive() {
-  vi.stubEnv('IUI_ENABLE_LIVE', '1');
-  vi.stubEnv('OPENAI_API_KEY', keyCanary);
-  vi.stubEnv('OPENAI_MODEL', 'offline-test-model');
+function enableLive(model = 'offline-test-model', key = keyCanary) {
+  writeFileSync(localFile, `IUI_ENABLE_LIVE=1\nOPENAI_MODEL="${model}"\nOPENAI_API_KEY="${key}"\n`);
 }
 
 function event(type: string, fields: Record<string, unknown> = {}) {
@@ -64,6 +76,7 @@ it('uses the official SDK once with independent input and instructions in offlin
     };
   });
   expect(await collect({ ...base, mode: 'mock', scenario: 'temperature' })).toEqual(temperatureParts);
+  expect(config).not.toHaveBeenCalled();
   expect(requests).toHaveLength(1);
   const [request] = requests;
   expect(request.url).toBe('https://api.openai.com/v1/responses');
@@ -71,7 +84,7 @@ it('uses the official SDK once with independent input and instructions in offlin
   expect(request.headers.get('Authorization')).toBe('Bearer iui-offline-placeholder');
   expect(await request.json()).toEqual({
     input: base.question, instructions: buildInstructions(), model: 'iui-offline',
-    stream: true, store: false, max_output_tokens: 4096,
+    stream: true, store: false,
   });
   expect(network).not.toHaveBeenCalled();
 });
@@ -113,7 +126,7 @@ it('preserves the fixed valid prefix when the offline stream ends without a term
   const iterator = streamModel({ ...base, mode: 'mock', scenario: 'interrupt' }, new AbortController().signal);
   expect(await iterator.next()).toEqual({ value: temperatureParts[0], done: false });
   expect(await iterator.next()).toEqual({ value: temperatureParts[1], done: false });
-  expect(await iterator.next()).toEqual({ value: expect.stringContaining('derive fahrenheit'), done: false });
+  expect(await iterator.next()).toEqual({ value: expect.stringContaining('const fahrenheit'), done: false });
   await expect(iterator.next()).rejects.toMatchObject({ kind: 'interrupted' });
   expect(network).not.toHaveBeenCalled();
 });
@@ -121,7 +134,7 @@ it('preserves the fixed valid prefix when the offline stream ends without a term
 it('passes fixed invalid text to the compiler and rejects a simulated refusal', async () => {
   const input = { ...base, mode: 'mock' } as const;
   expect(await collect({ ...input, scenario: 'invalid' })).toEqual([
-    ...temperatureParts.slice(0, 2), '<Unsupported />\n```\n',
+    ...temperatureParts.slice(0, 2), '<Unsupported />\n',
   ]);
   await expect(collect({ ...input, scenario: 'refusal' })).rejects.toMatchObject({ kind: 'refusal' });
   expect(network).not.toHaveBeenCalled();
@@ -149,14 +162,57 @@ it('cancels the simulated upstream during the gap before calculation', async () 
 
 it('blocks live mode by default and requires both configured values when enabled', async () => {
   await expect(collect(live)).rejects.toMatchObject({ kind: 'disabled' });
-  enableLive();
-  vi.stubEnv('OPENAI_MODEL', '  ');
+  writeFileSync(localFile, 'IUI_ENABLE_LIVE=0\nOPENAI_MODEL=mock\nOPENAI_API_KEY=mock');
+  await expect(collect(live)).rejects.toMatchObject({ kind: 'disabled' });
+  enableLive('  ');
   await expect(collect(live)).rejects.toMatchObject({ kind: 'configuration', message: '真实模型配置不完整。' });
-  vi.stubEnv('OPENAI_MODEL', 'offline-test-model');
-  vi.stubEnv('OPENAI_API_KEY', undefined);
+  enableLive('offline-test-model', '');
   await expect(collect(live)).rejects.toMatchObject({ kind: 'configuration' });
   expect(network).not.toHaveBeenCalled();
   expect(mockFetch).not.toHaveBeenCalled();
+});
+
+it('reads updated .env settings on each live request without modifying the shell', async () => {
+  network.mockImplementation(async () => sse(event('response.completed', { response: { status: 'completed', output: [] } })));
+  for (const model of ['first', 'second']) {
+    enableLive(model);
+    await collect(live);
+    const request = new Request(...network.mock.calls.at(-1)!);
+    expect(await request.json()).toMatchObject({ model });
+  }
+  expect(process.env.OPENAI_MODEL).toBe('unused-env-model');
+});
+
+it('omits a blank output limit and serializes only the current numeric override', async () => {
+  vi.stubEnv('OPENAI_MAX_OUTPUT_TOKENS', '777');
+  network.mockImplementation(async () => sse(event('response.completed', { response: { status: 'completed', output: [] } })));
+  for (const value of [undefined, '', '"  "', '8192', '1024', '']) {
+    enableLive();
+    if (value !== undefined) appendFileSync(localFile, `OPENAI_MAX_OUTPUT_TOKENS=${value}\nOPENAI_TIMEOUT_MS=60000\n`);
+    await collect(live);
+    const body = await new Request(...network.mock.calls.at(-1)!).json();
+    expect(body).toEqual({
+      model: 'offline-test-model', input: base.question, instructions: buildInstructions(),
+      stream: true, store: false,
+      ...(value === '8192' || value === '1024' ? { max_output_tokens: Number(value) } : {}),
+    });
+  }
+  expect(network).toHaveBeenCalledTimes(6);
+});
+
+it.each([
+  ['OPENAI_MAX_OUTPUT_TOKENS', '0'], ['OPENAI_MAX_OUTPUT_TOKENS', '-5'],
+  ['OPENAI_MAX_OUTPUT_TOKENS', '12.5'], ['OPENAI_MAX_OUTPUT_TOKENS', '1000ms'],
+  ['OPENAI_MAX_OUTPUT_TOKENS', '9007199254740992'], ['OPENAI_TIMEOUT_MS', '2147483648'],
+  ['OPENAI_TIMEOUT_MS', '0'], ['OPENAI_TIMEOUT_MS', 'private-invalid-value'],
+])('rejects invalid %s before sending the request (%#)', async (key, value) => {
+  enableLive();
+  appendFileSync(localFile, `${key}=${value}\n`);
+  const error = await collect(live).catch((failure: unknown) => failure);
+  expect(error).toBeInstanceOf(ModelError);
+  expect(String(error)).toContain(key);
+  expect(String(error)).not.toContain('private-invalid-value');
+  expect(network).not.toHaveBeenCalled();
 });
 
 it('uses the fixed live endpoint with redirects disabled and ignores repeated full text', async () => {

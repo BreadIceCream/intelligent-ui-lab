@@ -11,6 +11,7 @@ const sources = { 离线模拟: 'mock', 真实模式: 'live' } satisfies Record<
 const sourceOptions = Object.keys(sources);
 const scenarios = {
   温度换算: 'temperature',
+  野餐采购: 'cart',
   纯文字: 'prose',
   拒答: 'refusal',
   中途断流: 'interrupt',

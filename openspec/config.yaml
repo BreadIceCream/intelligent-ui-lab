@@ -9,7 +9,9 @@ context: |
   Phase 5 用官方 openai Node SDK 读取 Responses 文本增量。默认离线模拟 HTTP 响应，不需要真实密钥。区分离线链路和真实生成质量。
   组件契约修改需同步 Server 的模型指令和示例编译测试。留出题保存在 docs/model-evaluation.md，不进入指令和模拟输出。
   Phase 4 使用同源 POST 和 SSE，Shared 校验消息，Server 负责暂停和继续，Client 取消未提交的工作并保留最后有效交互。
-  Phase 3 由 packages/parser 与 packages/compiler 将 Markdown 和 iui 围栏中的完整语句静态编译为 v1 程序。Server 不执行生成的代码。
+  组件元数据由 Shared 统一维护，模型指令、编译器和组件参考从同一目录读取。变更后核对默认值、事件和两端注册。
+  源文使用 Markdown、显式 js live 代码块与 JSX。普通代码围栏只用于展示。Server 只做语法树分析、校验和编译，禁止执行生成代码。
+  事件回调必须经隔离引擎计算，按声明的状态写入集合核对结果，整次操作验证后原子提交。
   Phase 2 由 TypeScript 控制器管理回答级状态、版本和绑定。通过可替换的 ExecutionEngine 将同步 JavaScript 交给专用 Worker 内的 QuickJS WASM。
   程序仅接收状态副本，返回声明的标量结果。宿主复核输出和 UI 树，限制资源并处理超时恢复。禁止在页面或 Worker 宿主直接求值程序源码。
   复用 React 协调和现有组件注册表。扩展普通组件不应引入额外脚本权限。

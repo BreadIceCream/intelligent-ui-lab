@@ -1,3 +1,4 @@
+import { componentMetadata } from './component-metadata';
 import {
   alignments, avatarShapes, badgeTones, badgeVariants, buttonVariants, componentTypes, densities, disclosureVariants,
   dividerVariants, dividerWeights, gridColumns, headingLevels, iconNames, imageAspectRatios, imageAssets, imageFits,
@@ -11,7 +12,7 @@ import {
 } from './validation-data';
 
 const maxDepth = 256;
-const containerTypes = ['Box', 'Row', 'Grid', 'Card', 'List', 'Disclosure'] as const;
+const containerTypes = componentTypes.filter(type => componentMetadata[type].container);
 
 type NumericRange = { min: number; max: number };
 type ValueSource = { source: string; scale: number; offset: number; site: Site };
@@ -32,22 +33,15 @@ function readBoolean(value: unknown, site: Site): boolean {
   return value;
 }
 
-function readBooleanDefault(props: DataObject, key: string, site: Site): boolean {
-  return Object.hasOwn(props, key) ? readBoolean(props[key], atField(site, key)) : false;
-}
-
 function readChangeProps(props: DataObject, site: Site) {
   return {
     label: readNonEmptyString(props.label, atField(site, 'label')),
-    disabled: readBooleanDefault(props, 'disabled', site),
+    disabled: readBoolean(props.disabled, atField(site, 'disabled')),
     onChange: readEventId(props.onChange, atField(site, 'onChange')),
   };
 }
 
-function readNumber(props: DataObject, key: string, site: Site, fallback?: number): number {
-  if (fallback !== undefined && !Object.hasOwn(props, key)) {
-    return fallback;
-  }
+function readNumber(props: DataObject, key: string, site: Site): number {
   return readFiniteNumber(props[key], atField(site, key));
 }
 
@@ -58,8 +52,8 @@ function readFiniteNumber(value: unknown, site: Site): number {
   return value;
 }
 
-function readSafeInteger(props: DataObject, key: string, site: Site, fallback?: number): number {
-  const value = readNumber(props, key, site, fallback);
+function readSafeInteger(props: DataObject, key: string, site: Site): number {
+  const value = readNumber(props, key, site);
   if (!Number.isSafeInteger(value)) {
     fail(atField(site, key), '必须是安全整数');
   }
@@ -81,9 +75,8 @@ function choice<Choice extends string | number>(choices: readonly Choice[]) {
 type PropertyReaders = Record<string, (value: unknown, site: Site) => unknown>;
 
 function readOptionalProps<Readers extends PropertyReaders>(
-  props: DataObject, baseFields: readonly string[], site: Site, readers: Readers,
+  props: DataObject, site: Site, readers: Readers,
 ): { [Key in keyof Readers]?: ReturnType<Readers[Key]> } {
-  checkFields(props, [...baseFields, ...Object.keys(readers)], site);
   const entries = Object.entries(readers)
     .filter(([key]) => Object.hasOwn(props, key))
     .map(([key, reader]) => [key, reader(props[key], atField(site, key))] as const);
@@ -113,12 +106,6 @@ function readStep(value: unknown, site: Site): number {
     fail(site, '步长必须大于 0');
   }
   return step;
-}
-
-function readOptionalChoice<Choice extends string>(
-  props: DataObject, key: string, choices: readonly Choice[], site: Site,
-): Choice | undefined {
-  return Object.hasOwn(props, key) ? readChoice(props[key], choices, atField(site, key)) : undefined;
 }
 
 function readOptions(value: unknown, site: Site): string[] {
@@ -195,6 +182,12 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
   checkFields(data, ['id', 'type', 'props', 'children'], site);
   const propSite = atField(site, 'props');
   const props = readObject(data.props, propSite);
+  const hasExplicitMax = Object.hasOwn(props, 'max');
+  const { fields } = componentMetadata[type];
+  checkFields(props, Object.keys(fields), propSite);
+  for (const [key, field] of Object.entries(fields)) {
+    if (!Object.hasOwn(props, key) && field.defaultValue !== undefined) props[key] = field.defaultValue;
+  }
 
   switch (type) {
     case 'Box':
@@ -202,52 +195,51 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     case 'Card':
     case 'Grid': {
       const layoutProps = type === 'Grid'
-        ? readOptionalProps(props, [], propSite, { ...layout, columns: choice(gridColumns) })
+        ? readOptionalProps(props, propSite, { ...layout, columns: choice(gridColumns) })
         : type === 'Row'
-          ? readOptionalProps(props, [], propSite, { ...layout, align, justify: choice(justifications), wrap: readBoolean })
-          : readOptionalProps(props, [], propSite, { ...layout, align, radius, surface: choice(surfaces), border: readBoolean });
+          ? readOptionalProps(props, propSite, { ...layout, align, justify: choice(justifications), wrap: readBoolean })
+          : readOptionalProps(props, propSite, { ...layout, align, radius, surface: choice(surfaces), border: readBoolean });
       const children = readChildren(data.children, site, context, depth);
       return { id, type, props: layoutProps, children };
     }
     case 'List': {
-      const style = readOptionalProps(props, ['ordered'], propSite, { density, marker: choice(listMarkers) });
-      const ordered = readBooleanDefault(props, 'ordered', propSite);
+      const style = readOptionalProps(props, propSite, { density, marker: choice(listMarkers) });
+      const ordered = readBoolean(props.ordered, atField(propSite, 'ordered'));
       const children = readChildren(data.children, site, context, depth);
       return { id, type, props: { ordered, ...style }, children };
     }
     case 'Disclosure': {
-      const style = readOptionalProps(props, ['label', 'defaultOpen'], propSite, { variant: choice(disclosureVariants), size });
+      const style = readOptionalProps(props, propSite, { variant: choice(disclosureVariants), size });
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const defaultOpen = readBooleanDefault(props, 'defaultOpen', propSite);
+      const defaultOpen = readBoolean(props.defaultOpen, atField(propSite, 'defaultOpen'));
       const children = readChildren(data.children, site, context, depth);
       return { id, type, props: { label, defaultOpen, ...style }, children };
     }
     case 'Text': {
-      const style = readOptionalProps(props, ['content'], propSite, { color: choice(textColors), size, weight, align });
+      const style = readOptionalProps(props, propSite, { color: choice(textColors), size, weight, align });
       const content = readString(props.content, atField(propSite, 'content'));
       return { id, type, props: { content, ...style } };
     }
     case 'Markdown':
     case 'Heading': {
       const style = type === 'Heading'
-        ? readOptionalProps(props, ['content'], propSite, { level: choice(headingLevels), align })
-        : readOptionalProps(props, ['content'], propSite, { density });
+        ? readOptionalProps(props, propSite, { level: choice(headingLevels), align })
+        : readOptionalProps(props, propSite, { density });
       const content = readString(props.content, atField(propSite, 'content'));
       return { id, type, props: { content, ...style } };
     }
     case 'Slider':
     case 'Stepper': {
-      const baseFields = ['label', 'value', 'min', 'max', 'disabled', 'onChange'];
       const extras = type === 'Slider'
-        ? readOptionalProps(props, baseFields, propSite, { size, tone, step: readStep })
-        : readOptionalProps(props, baseFields, propSite, { size });
+        ? readOptionalProps(props, propSite, { size, tone, step: readStep })
+        : readOptionalProps(props, propSite, { size });
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
       const readRangeNumber = type === 'Stepper' ? readSafeInteger : readNumber;
       const value = readRangeNumber(props, 'value', propSite);
-      const min = readRangeNumber(props, 'min', propSite, 0);
-      const max = readRangeNumber(props, 'max', propSite, 100);
+      const min = readRangeNumber(props, 'min', propSite);
+      const max = readRangeNumber(props, 'max', propSite);
       if (min >= max) {
-        const bound = Object.hasOwn(props, 'max') ? 'max' : 'min';
+        const bound = hasExplicitMax ? 'max' : 'min';
         fail(atField(propSite, bound), '最小值必须小于最大值');
       }
       if (value < min || value > max) {
@@ -262,26 +254,26 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
           fail(atField(propSite, 'value'), '当前值必须能从最小值按步长到达');
         }
       }
-      const disabled = readBooleanDefault(props, 'disabled', propSite);
+      const disabled = readBoolean(props.disabled, atField(propSite, 'disabled'));
       const onChange = readEventId(props.onChange, atField(propSite, 'onChange'));
       context.numericRanges.set(id, { min, max });
       return { id, type, props: { label, value, min, max, disabled, onChange, ...extras } };
     }
     case 'Button': {
-      const style = readOptionalProps(props, ['label', 'disabled', 'onClick'], propSite, {
+      const style = readOptionalProps(props, propSite, {
         size, variant: choice(buttonVariants), icon: choice(iconNames), fullWidth: readBoolean,
       });
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const disabled = readBooleanDefault(props, 'disabled', propSite);
+      const disabled = readBoolean(props.disabled, atField(propSite, 'disabled'));
       const onClick = readEventId(props.onClick, atField(propSite, 'onClick'));
       return { id, type, props: { label, disabled, onClick, ...style } };
     }
     case 'Divider': {
-      const style = readOptionalProps(props, [], propSite, { variant: choice(dividerVariants), weight: choice(dividerWeights) });
+      const style = readOptionalProps(props, propSite, { variant: choice(dividerVariants), weight: choice(dividerWeights) });
       return { id, type, props: style };
     }
     case 'Progress': {
-      const style = readOptionalProps(props, ['label', 'value'], propSite, { size, tone });
+      const style = readOptionalProps(props, propSite, { size, tone });
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
       const value = readNumber(props, 'value', propSite);
       if (value < 0 || value > 100) {
@@ -291,10 +283,9 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     }
     case 'Input':
     case 'Textarea': {
-      const baseFields = ['label', 'value', 'placeholder', 'disabled', 'onChange'];
       const style = type === 'Textarea'
-        ? readOptionalProps(props, baseFields, propSite, { size, rows: readTextareaRows })
-        : readOptionalProps(props, baseFields, propSite, { size });
+        ? readOptionalProps(props, propSite, { size, rows: readTextareaRows })
+        : readOptionalProps(props, propSite, { size });
       const common = readChangeProps(props, propSite);
       const value = readString(props.value, atField(propSite, 'value'));
       const placeholder = readOptionalString(props, 'placeholder', propSite);
@@ -302,7 +293,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     }
     case 'Checkbox':
     case 'Switch': {
-      const style = readOptionalProps(props, ['label', 'checked', 'disabled', 'onChange'], propSite, { size });
+      const style = readOptionalProps(props, propSite, { size });
       const common = readChangeProps(props, propSite);
       const checked = readBoolean(props.checked, atField(propSite, 'checked'));
       return { id, type, props: { ...common, checked, ...style } };
@@ -310,12 +301,11 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     case 'Select':
     case 'RadioGroup':
     case 'SegmentedControl': {
-      const baseFields = ['label', 'value', 'options', 'disabled', 'onChange'];
       const style = type === 'RadioGroup'
-        ? readOptionalProps(props, baseFields, propSite, { size, orientation: choice(orientations) })
+        ? readOptionalProps(props, propSite, { size, orientation: choice(orientations) })
         : type === 'SegmentedControl'
-          ? readOptionalProps(props, baseFields, propSite, { size, fullWidth: readBoolean })
-          : readOptionalProps(props, baseFields, propSite, { size });
+          ? readOptionalProps(props, propSite, { size, fullWidth: readBoolean })
+          : readOptionalProps(props, propSite, { size });
       const common = readChangeProps(props, propSite);
       const valueSite = atField(propSite, 'value');
       const value = readString(props.value, valueSite);
@@ -326,38 +316,38 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       return { id, type, props: { ...common, value, options, ...style } };
     }
     case 'Image': {
-      const style = readOptionalProps(props, ['asset', 'alt', 'aspectRatio', 'fit'], propSite, { radius, width: choice(imageWidths) });
+      const style = readOptionalProps(props, propSite, { radius, width: choice(imageWidths) });
       const asset = readChoice(props.asset, imageAssets, atField(propSite, 'asset'));
       const alt = readString(props.alt, atField(propSite, 'alt'));
-      const aspectRatio = readOptionalChoice(props, 'aspectRatio', imageAspectRatios, propSite) ?? '16:9';
-      const fit = readOptionalChoice(props, 'fit', imageFits, propSite) ?? 'cover';
+      const aspectRatio = readChoice(props.aspectRatio, imageAspectRatios, atField(propSite, 'aspectRatio'));
+      const fit = readChoice(props.fit, imageFits, atField(propSite, 'fit'));
       return { id, type, props: { asset, alt, aspectRatio, fit, ...style } };
     }
     case 'Icon': {
-      const style = readOptionalProps(props, ['name', 'label'], propSite, { size, color: choice(textColors) });
+      const style = readOptionalProps(props, propSite, { size, color: choice(textColors) });
       const name = readChoice(props.name, iconNames, atField(propSite, 'name'));
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
       return { id, type, props: { name, label, ...style } };
     }
     case 'Avatar': {
-      const style = readOptionalProps(props, ['name'], propSite, { size, shape: choice(avatarShapes) });
+      const style = readOptionalProps(props, propSite, { size, shape: choice(avatarShapes) });
       const name = readNonEmptyString(props.name, atField(propSite, 'name'));
       return { id, type, props: { name, ...style } };
     }
     case 'Badge': {
-      const style = readOptionalProps(props, ['content', 'tone'], propSite, { size, variant: choice(badgeVariants) });
+      const style = readOptionalProps(props, propSite, { size, variant: choice(badgeVariants) });
       const content = readString(props.content, atField(propSite, 'content'));
-      const tone = readOptionalChoice(props, 'tone', badgeTones, propSite) ?? 'neutral';
+      const tone = readChoice(props.tone, badgeTones, atField(propSite, 'tone'));
       return { id, type, props: { content, tone, ...style } };
     }
     case 'CodeBlock': {
-      const style = readOptionalProps(props, ['code', 'language'], propSite, { wrap: readBoolean, size });
+      const style = readOptionalProps(props, propSite, { wrap: readBoolean, size });
       const code = readString(props.code, atField(propSite, 'code'));
       const language = readOptionalString(props, 'language', propSite);
       return { id, type, props: { code, ...style, ...(language === undefined ? {} : { language }) } };
     }
     case 'Table': {
-      const style = readOptionalProps(props, ['caption', 'columns', 'rows'], propSite, { density, striped: readBoolean, align });
+      const style = readOptionalProps(props, propSite, { density, striped: readBoolean, align });
       const caption = readNonEmptyString(props.caption, atField(propSite, 'caption'));
       const columns = readLabels(props.columns, atField(propSite, 'columns'));
       const rowsSite = atField(propSite, 'rows');
@@ -373,7 +363,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     }
     case 'BarChart':
     case 'LineChart': {
-      const style = readOptionalProps(props, ['label', 'labels', 'values', 'unit'], propSite, { tone, showGrid: readBoolean });
+      const style = readOptionalProps(props, propSite, { tone, showGrid: readBoolean });
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
       const labels = readLabels(props.labels, atField(propSite, 'labels'));
       const valuesSite = atField(propSite, 'values');
@@ -393,10 +383,10 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       return { id, type, props: { label, labels, values, ...style, ...(unit === undefined ? {} : { unit }) } };
     }
     case 'Value': {
-      const style = readOptionalProps(props, ['value', 'source', 'scale', 'offset', 'unit', 'precision'], propSite, { size, weight });
-      const scale = readNumber(props, 'scale', propSite, 1);
-      const offset = readNumber(props, 'offset', propSite, 0);
-      const precision = readNumber(props, 'precision', propSite, 2);
+      const style = readOptionalProps(props, propSite, { size, weight });
+      const scale = readNumber(props, 'scale', propSite);
+      const offset = readNumber(props, 'offset', propSite);
+      const precision = readNumber(props, 'precision', propSite);
       if (!Number.isInteger(precision) || precision < 0 || precision > 6) {
         fail(atField(propSite, 'precision'), '必须是 0 到 6 之间的整数');
       }

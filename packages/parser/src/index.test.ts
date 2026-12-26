@@ -4,126 +4,144 @@ import { parseSource, SourceError } from './index';
 const mixed = [
   '# 温度 Temperature',
   '',
-  '```iui',
-  'state s1 = 20',
-  '<Slider label="摄氏温度" value={s1} onChange={s1} />',
-  'derive fahrenheit = state.s1 * 1.8 + 32',
-  '<Box>',
-  '  <Value value={fahrenheit} fallback={68} unit="°F" />',
-  '</Box>',
+  '```js live',
+  'const [value, setValue] = useState(20);',
+  'const fahrenheit = value * 1.8 + 32;',
   '```',
+  '  <Box>',
+  '    <Value',
+  '      value={fahrenheit}',
+  '      unit="°F"',
+  '    />',
+  '    <Text>摄氏温度 {value}</Text>',
+  '  </Box>',
   '换算完毕。',
-];
+].join('\r\n');
 
 describe('parseSource', () => {
-  it('保留混排内容、CRLF 和源码行号', () => {
-    expect(parseSource(mixed.join('\r\n'), true)).toEqual([
-      { kind: 'markdown', line: 1, content: '# 温度 Temperature\r\n\r\n' },
-      { kind: 'state', line: 4, name: 's1', value: 20 },
-      {
-        kind: 'open', line: 5, name: 'Slider', selfClosing: true,
-        props: { label: '摄氏温度' }, refs: { value: 's1', onChange: 's1' },
+  it('保留 Markdown 和 CRLF，并为跨行 JSX 与脚本保留原始位置', () => {
+    const [intro, script, box, outro] = parseSource(mixed, true);
+    expect(intro).toEqual({ kind: 'markdown', line: 1, content: '# 温度 Temperature\r\n\r\n' });
+    expect(script).toMatchObject({
+      kind: 'script', line: 3, body: [
+        { type: 'VariableDeclaration', loc: { start: { line: 4, column: 0 } } },
+        { type: 'VariableDeclaration', loc: { start: { line: 5, column: 0 } } },
+      ],
+    });
+    expect(box).toMatchObject({
+      kind: 'jsx', line: 7, node: {
+        loc: { start: { line: 7, column: 2, index: mixed.indexOf('<Box>') }, end: { line: 13, column: 8 } },
+        children: [
+          { type: 'JSXText' },
+          { type: 'JSXElement', openingElement: {
+            loc: { start: { line: 8, column: 4 } },
+            attributes: [
+              { loc: { start: { line: 9 } }, value: { expression: { name: 'fahrenheit' } } },
+              { loc: { start: { line: 10 } } },
+            ],
+          } },
+          { type: 'JSXText' },
+          { type: 'JSXElement', children: [
+            { type: 'JSXText', value: '摄氏温度 ' },
+            { type: 'JSXExpressionContainer', expression: { name: 'value' } },
+          ] },
+          { type: 'JSXText' },
+        ],
       },
-      { kind: 'derive', line: 6, name: 'fahrenheit', expression: 'state.s1 * 1.8 + 32' },
-      { kind: 'open', line: 7, name: 'Box', selfClosing: false, props: {}, refs: {} },
-      {
-        kind: 'open', line: 8, name: 'Value', selfClosing: true,
-        props: { fallback: 68, unit: '°F' }, refs: { value: 'fahrenheit' },
-      },
-      { kind: 'close', line: 9, name: 'Box' },
-      { kind: 'markdown', line: 11, content: '换算完毕。' },
-    ]);
+    });
+    expect(outro).toEqual({ kind: 'markdown', line: 14, content: '换算完毕。' });
   });
 
-  it('将普通围栏内的 iui、组件和状态语句保留为 Markdown', () => {
+  it('保留普通和历史围栏中的 JSX 和声明', () => {
     const markdown = [
-      '# 示例',
-      '````markdown',
-      '```iui',
-      '<Slider />',
-      '```',
-      '````',
-      '~~~text',
-      '```iui',
-      'state s1 = 0',
-      '~~~',
-      '```iui-example',
-      '<Box>',
-      '```',
-      '- 列表里的 `<Value />`',
+      '```js', 'const x = 1;', '```',
+      '```jsx', '<Box />', '```',
+      '```iui', 'state x = 1', '<Value />', '```',
+      '````markdown', '```js live', 'const x = 2;', '```', '````',
+      '~~~js live', '<Row />', '~~~',
+      '段落中的 <Text />',
       '',
     ].join('\n');
-    const items = parseSource(markdown + '```iui\nstate s1 = 1\n```', true);
-    expect(items).toEqual([
+    expect(parseSource(markdown + '<Box><Text>示例</Text></Box>', true)).toMatchObject([
       { kind: 'markdown', line: 1, content: markdown },
-      { kind: 'state', line: 16, name: 's1', value: 1 },
+      { kind: 'jsx', line: 20, node: { children: [{ type: 'JSXElement' }] } },
     ]);
   });
 
-  it('逐字符读取时暂存可能的围栏和未换行的 iui 语法', () => {
-    const source = mixed.join('\r\n');
-    const final = parseSource(source, true);
-    for (let end = 0; end <= source.length; end++) {
-      const prefix = source.slice(0, end);
-      const items = parseSource(prefix, false);
-      const completeLines = prefix.split('\n').length - 1;
-      expect(items.filter(({ kind }) => kind !== 'markdown')).toEqual(
-        final.filter(({ kind, line }) => kind !== 'markdown' && line <= completeLines),
-      );
-      for (const item of items) {
-        if (item.kind !== 'markdown') continue;
-        const expected = final.find(({ kind, line }) => kind === 'markdown' && line === item.line);
-        expect(expected?.kind === 'markdown' && expected.content.startsWith(item.content)).toBe(true);
+  it('保留 Markdown 自动链接并识别独立行的小写标签', () => {
+    const markdown = '<https://example.com>\n<MAILTO:a@example.com>\n<a@example.com> 是邮箱。\n';
+    expect(parseSource(markdown + '<custom />', true)).toMatchObject([
+      { kind: 'markdown', line: 1, content: markdown },
+      { kind: 'jsx', line: 4, node: { openingElement: { name: { name: 'custom' } } } },
+    ]);
+  });
+
+  it('逐字符暂存执行围栏和跨行 JSX，在续传时补全', () => {
+    const intro = '# 温度 Temperature\r\n\r\n';
+    const scriptEnd = mixed.indexOf('```\r\n', mixed.indexOf('const fahrenheit')) + 4;
+    const startJsx = mixed.indexOf('<Box>');
+    for (let end = 0; end <= mixed.length; end++) {
+      const items = parseSource(mixed.slice(0, end), false);
+      const example = items.find(item => item.kind === 'script');
+      expect(example !== undefined).toBe(end >= scriptEnd);
+      if (end <= startJsx + '<Box>'.length) {
+        const markdown = items.filter(item => item.kind === 'markdown');
+        expect(markdown.every(item => intro.startsWith(item.content))).toBe(true);
       }
     }
+    expect(parseSource(mixed, false)).toEqual(parseSource(mixed, true));
   });
 
-  it('解析嵌套 JSON、转义双引号和基本字面量', () => {
-    const source = [
-      '``` iui ',
-      'state selected = false',
-      'state label = "中\\\"文"',
-      '<Example text="a > b" data={ {"choices":[{"id":1}],"text":"a}\\\"b"} } flag={true} empty={null} />',
-      '```',
-    ].join('\n');
-    expect(parseSource(source, true)).toEqual([
-      { kind: 'state', line: 2, name: 'selected', value: false },
-      { kind: 'state', line: 3, name: 'label', value: '中"文' },
-      {
-        kind: 'open', line: 4, name: 'Example', selfClosing: true, refs: {},
-        props: { text: 'a > b', data: { choices: [{ id: 1 }], text: 'a}"b' }, flag: true, empty: null },
-      },
-    ]);
+  it('暂时闭合已就绪的容器并保留完整子节点', () => {
+    const complete = '<Text>前置</Text>\n<Box>\n  <Row>\n    <Text>就绪</Text>\n';
+    const pending = complete + '    <Value value={\n';
+    expect(parseSource(pending, false)).toEqual(parseSource(complete, false));
+    const [text, box] = parseSource(pending, false);
+    expect(text.kind).toBe('jsx');
+    expect(box).toMatchObject({ kind: 'jsx', node: {
+      closingElement: null,
+      end: complete.lastIndexOf('</Text>') + '</Text>'.length,
+      loc: { end: { line: 4, column: 19 } },
+      children: [
+        { type: 'JSXText' },
+        { type: 'JSXElement', closingElement: null, children: [{ type: 'JSXText' }, { type: 'JSXElement' }] },
+      ],
+    } });
+    expect(parseSource('<Box>\n', false)).toMatchObject([{ kind: 'jsx', node: { closingElement: null, children: [] } }]);
+    expect(parseSource('<Text>未闭合 {value}', false)).toEqual([]);
+  });
+
+  it('让 Babel 识别引号、箭头和表达式内的分隔符', () => {
+    const source = '<Box>\n  <Button label="a > b" onClick={() => setN(n > 1 ? 2 : 3)} />\n'
+      + '  <Text>{n > 1 ? "}" : "{"}</Text>\n</Box>';
+    for (let end = 0; end < source.length; end++) {
+      expect(() => parseSource(source.slice(0, end), false)).not.toThrow();
+    }
+    expect(parseSource(source, true)).toMatchObject([{ kind: 'jsx', node: { children: [
+      { type: 'JSXText' },
+      { openingElement: { attributes: [
+        { value: { type: 'StringLiteral', value: 'a > b' } },
+        { value: { expression: { type: 'ArrowFunctionExpression' } } },
+      ] } },
+      { type: 'JSXText' },
+      { children: [{ expression: { type: 'ConditionalExpression' } }] },
+      { type: 'JSXText' },
+    ] } }]);
   });
 
   it.each([
-    'state s1 = [1]',
-    'state s1 = 1e999',
-    'state __proto__ = 1',
-    'state false = true',
-    'derive result =',
-    '<Slider value={1} value={s1} />',
-    '<Slider value={s1} value={1} />',
-    '<Slider __proto__={1} />',
-    '<Slider value={constructor} />',
-    '<Slider config={{"prototype":1}} />',
-    '<Slider onChange={() => 1} />',
-    '<Slider label="text"value={1} />',
-    '<Slider value={2 />',
-    '<Slider label="未结束 />',
-    '<Box><Value /></Box>',
-    '没有受支持的语法',
-  ])('拒绝完整的非法行 %s，并指出位置', (line) => {
-    const source = `开头\r\n\r\n\`\`\`iui\r\n${line}`;
-    expect(parseSource(source, false)).toEqual([{ kind: 'markdown', line: 1, content: '开头\r\n\r\n' }]);
-    expect(() => parseSource(source + '\r\n', false)).toThrow(SourceError);
-    expect(() => parseSource(source, true)).toThrow(expect.objectContaining({ line: 4 }));
+    ['# 开头\n```js live\nconst value =\n', 2],
+    ['# 开头\n```js live\nconst value = );\n```', 3],
+    ['# 开头\n<Box>\n <Value value={)} />\n</Box>', 3],
+    ['# 开头\n<Box>\n</Row>', 3],
+    ['# 开头\n<Text content={', 2],
+    ['# 开头\n<', 2],
+  ] as const)('报告不完整或非法源文的准确行号', (source, line) => {
+    expect(() => parseSource(source, true)).toThrow(expect.objectContaining({ name: 'SourceError', line }));
   });
 
-  it('结束时定位缺少结束行的 iui 围栏', () => {
-    const source = '# 温度\n```iui\nstate s1 = 20\n';
-    expect(parseSource(source, false).at(-1)).toEqual({ kind: 'state', line: 3, name: 's1', value: 20 });
-    expect(() => parseSource(source, true)).toThrow(expect.objectContaining({ line: 2 }));
-    expect(parseSource(source + '```', true)).toEqual(parseSource(source, false));
+  it('限制反复试探和 JSX 嵌套深度', () => {
+    expect(() => parseSource('<Text content="' + '>'.repeat(2000), false)).toThrow(SourceError);
+    expect(() => parseSource('<Box>\n'.repeat(65), false)).toThrow(expect.objectContaining({ line: 65 }));
   });
 });

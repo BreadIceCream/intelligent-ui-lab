@@ -50,7 +50,7 @@ flowchart TB
 | Resource Manager | 在资源标签完整且请求获准后并行获取资源，按回答和资源标识返回结果，不阻塞后续正文 |
 | Stream Dispatcher | 为有效程序分配递增版本，分发快照、资源更新、诊断和生命周期事件 |
 
-[模型实验](../apps/server/src/model/README.md)与固定回放共用 Node HTTP 中间件。Client 只指定问题、回答标识和来源，模拟模式另带样本名称。Server 按[共享契约构造指令](../apps/server/src/model/prompt.md)，调用官方 Node SDK。离线传输由进程内的 fetch 提供 Responses 事件，真实模式要求显式配置。两者只把文本增量交给同一 SourceCompiler。模型完成后检查末尾语法，再结束下游事件流。拒答、缺终态、超时或编译错误保留已有控件。问题、上游响应和凭据默认不写入日志。
+[模型实验](../apps/server/src/model/README.md)与固定回放共用 Node HTTP 中间件。Client 只指定问题、回答标识和来源，模拟模式另带样本名称。Server 按[共享契约构造指令](../apps/server/src/model/prompt.md)，调用官方 Node SDK。离线传输由进程内的 fetch 提供 Responses 事件，仅当选择真实模式且项目根目录 `.env` 显式启用时才能发出真实请求。服务端每次读取配置，不把密钥注入客户端或进程环境。两者只把文本增量交给同一 SourceCompiler。模型完成后检查末尾语法，再结束下游事件流。拒答、缺终态、超时或编译错误保留已有控件。问题、上游响应和凭据默认不写入日志。
 
 Server 可以检查 `value={c}` 中的引用是否存在。用户当前选定的 `c` 值由 Client 持有，Server 无需据此重编译。Server 不依赖 React、DOM 或主题样式。
 
@@ -62,6 +62,8 @@ Server 可以检查 `value={c}` 中的引用是否存在。用户当前选定的
 | 程序与 UI 树 | 状态初值、同步计算函数体、输出名、节点标识、属性映射与事件绑定，以及求值后的节点结构 | Compiler、Runtime、Renderer |
 | 本地事件 | 事件标识、载荷类型与作用域 | 组件、事件分发器、Runtime |
 | 传输消息 | 回答 ID、协议版本、程序版本、资源标识和消息类型 | Server 分发器、Client 接收器 |
+
+[组件元数据](../packages/protocol/src/component-metadata.ts) 将组件用途、容器能力、字段、默认行为、动态绑定和事件提供给两端。Server 依此编排模型指令和编译控件，Client 注册表按类型映射 React 实现。默认与自定义预设均参加目录一致性检查。[组件参考](component-reference.md) 由目录生成。跨字段规则（例如滑块步长是否合法）仍由专用校验逻辑处理。
 
 Shared 只放跨端定义、可序列化数据结构及平台无关的校验逻辑。Server 和 Client 均可依赖 Shared，Shared 不反向引入任何一端。组件契约描述可用能力，Client 的组件注册表将名称映射到真实视图。
 
@@ -82,12 +84,14 @@ Runtime 不依赖 DOM。只有 Renderer 和具体视图接触平台 UI。未来�
 
 以模型生成的滑块为例，省略的范围和布局参数有不同的归属。
 
-```iui
-state c = 20
-<Box padding="md" gap="sm">
-  <Slider label="摄氏温度" value={c} onChange={c} />
-</Box>
+````markdown
+```js live
+const [c, setC] = useState(20);
 ```
+<Box padding="md" gap="sm">
+  <Slider label="摄氏温度" value={c} onChange={setC} />
+</Box>
+````
 
 | 设计问题 | 由谁决定 | 本例 |
 | --- | --- | --- |
@@ -148,7 +152,7 @@ state c = 20
 
 ## 4. 从源文本到用户操作
 
-[固定源文](../fixtures/source.ts)按回答传给 `SourceCompiler`。普通段落成为 Markdown，专用 iui 围栏按行声明状态、派生式、组件和绑定。完整容器可先以空节点出现。Server 只做静态检查和代码生成，客户端仍用最新输入求值。流式前缀的末行可能未完成，结束时必须再检查一次。诊断携带阶段和行号，调用方可替换修正后的源文，旧界面继续接受操作。
+[固定源文](../fixtures/source.ts)按回答传给 `SourceCompiler`。普通段落成为 Markdown。`js live` 代码块完整闭合后才参与计算，普通代码块原样展示。组件直接用 JSX 组合。Babel 将 JavaScript 和 JSX 解析为语法树，编译器对照共享字段和事件生成模板、目标和隔离执行的函数体。完整容器可先以空节点出现。Server 只做静态检查和代码生成，客户端仍用最新输入求值。流式前缀的末行可能未完成，结束时必须再检查一次。诊断携带阶段和行号，调用方可替换修正后的源文，旧界面继续接受操作。
 
 本地 Server 用 SSE 下发完整程序快照。**程序快照保存声明与计算逻辑，Client 在求值时读取当前状态，得到用于渲染的 UI 树。** 两者分开后，即使每次收到完整程序，也能复用已挂载的控件。
 
@@ -194,6 +198,8 @@ V1 至 V4 对应[温度转换器验收场景](acceptance-criteria.md#2-核心端
 ```
 
 Renderer 将 `n2` 作为稳定的组件 key，并把数字事件交给当前回答的 `e1` 处理器。Runtime 按 `(answerId, stateId)` 查找已有状态。程序版本号只决定更新顺序，不能用作组件 key 或状态键，否则每次更新都可能重置滑块。普通拖动不发起网络请求或模型调用。
+
+事件可携带 `action`，其中 `writes` 列出允许更新的状态。控制器先验证输入，再将状态副本和输入载荷交给已有执行引擎。回调产生的修改以一次操作提交，任一字段或最终树不合法则整次回滚。详见[编译与执行边界](../packages/compiler/README.md)。
 
 ## 5. 版本、安全与恢复
 

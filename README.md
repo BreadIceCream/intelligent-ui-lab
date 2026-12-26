@@ -4,11 +4,21 @@
 
 ## Phase 5 模型实验
 
-打开 [模型实验](http://localhost:5173/#model)，默认选择「离线模拟」和「温度换算」。输入「请帮我换算温度」，点击「提交问题」。滑块出现后约有 3.2 秒可以先调到 30，随后应直接出现 86°F。也可选「纯文字」「拒答」「中途断流」「语法错误」。
+打开 [模型实验](http://localhost:5173/#model)，默认选择「离线模拟」和「温度换算」。输入「请帮我换算温度」，点击「提交问题」。滑块出现后约有 3.2 秒可以先调到 30，随后应直接出现 86°F。也可选「野餐采购」验证 JavaScript 的数组筛选、求和和多状态回调。两份初始为 30 元，点击「再加一份」应为 45 元。其他场景有「纯文字」「拒答」「中途断流」「语法错误」。
 
 **离线回答由所选场景决定。** 问题进入官方 SDK 的请求体，本地传输返回预设的模型事件。测试链路包含 SDK 解析、服务端编译、SSE、浏览器 Worker 和真实控件，全程无需模型密钥。这里不能验证模型对问题的理解。
 
-未来调用真实模型时，在启动 Server 的进程环境中设置 `IUI_ENABLE_LIVE=1`、`OPENAI_MODEL` 和 `OPENAI_API_KEY`，重启后在页面选择「真实模式」。仅在本机受信环境使用，真实请求可能产生费用。不要将凭据填进问题、前端变量、文档或提交记录。详见[模型流](apps/server/src/model/README.md)、[指令维护](apps/server/src/model/prompt.md)和[评测题库](docs/model-evaluation.md)。
+### 通过 `.env` 启用真实模型
+
+1. 在项目根目录打开 `.env`。首次克隆时从 [.env.example](.env.example) 复制一份，文件名为 `.env`。保留已有配置，不要把真实凭据写进模板。
+2. 将 `IUI_ENABLE_LIVE` 改为 `1`，设置有使用权限且支持流式 Responses 的 `OPENAI_MODEL`，在 `OPENAI_API_KEY` 填入项目密钥。保存文件。
+3. 在运行 `pnpm dev` 的实验室打开「模型实验」，将「回答来源」切到「真实模式」。服务端每次提交真实问题时读取配置，改动 `.env` 无需重启。改回 `IUI_ENABLE_LIVE=0` 可关闭后续真实请求。
+
+`OPENAI_MAX_OUTPUT_TOKENS` 和 `OPENAI_TIMEOUT_MS` 可留空。留空时不向模型指定输出上限，服务端总时限默认为 45 秒。需要调整时填写正整数，超时单位为毫秒。
+
+仅在本机受信环境使用，真实请求可能产生费用。不要将凭据填进问题、前端变量、文档或提交记录。详见[模型流](apps/server/src/model/README.md)、[指令维护](apps/server/src/model/prompt.md)和[评测题库](docs/model-evaluation.md)。
+
+[基础组件参考](docs/component-reference.md) 从共享元数据生成，列出每种组件的属性、默认值、事件与可绑定范围。
 
 ## 启动预览
 
@@ -39,6 +49,10 @@ pnpm dev
 运行 `pnpm dev` 后打开 [流式回放](http://localhost:5173/#stream)。点击「开始回放」，暂停时将滑块从 20 调至 30，点击「继续」。结果首次出现应为 86°F，结束后依然可以调节。切换切分方式，观察消息版本与已有控件。固定源文通过真实的本地 HTTP 传输，开发和 preview 使用同一套 [Server](apps/server/README.md)。
 
 在错误恢复场景中，第一次继续会出现编译诊断。此时调至 35，再次继续，检查错误候选被拒绝且修复后得到 95°F。切换到中断场景可核对保留的滑块。浏览器回归运行 `pnpm test:e2e tests/e2e/stream-replay.spec.ts --workers=2`。
+
+## 编写交互回答
+
+模型源文使用 Markdown、带 `live` 标记的 JavaScript 代码块和直接书写的 JSX。[温度换算示例](packages/compiler/README.md) 展示 `useState`、受控输入和按钮回调。普通代码围栏只展示示例。旧 `iui` 源文需要迁移，原有 v1 程序快照仍可回放。
 
 ## Phase 3 源文编译
 

@@ -167,6 +167,45 @@ describe('控件绑定', () => {
   );
 });
 
+describe('控件动作', () => {
+  const action = { source: 'return { temperature: state.$event, count: state.count + 1 };', writes: ['temperature', 'count'] };
+
+  test('规范化受控变更和点击动作，两者可声明多个标量状态', () => {
+    const bindings = [
+      { ...sliderBinding, action },
+      { nodeId: 'reset', eventId: 'reset', state: 'temperature',
+        action: { source: 'return { temperature: 20, count: 0 };', writes: ['temperature', 'count'] } },
+    ];
+    const input = temperature({
+      states: { temperature: 20, count: 0 },
+      root: box('root', [slider, node('reset', 'Button', { label: '重置', onClick: 'reset' })]), bindings,
+    });
+    expect(validateProgram(input)).toMatchObject({ ok: true, program: { bindings } });
+  });
+
+  test.each([
+    { binding: { ...sliderBinding, action, value: 0 }, field: 'action' },
+    { binding: { ...sliderBinding, action: { ...action, source: 1 } }, field: 'action.source' },
+    { binding: { ...sliderBinding, action: { ...action, writes: [] } }, field: 'action.writes' },
+    { binding: { ...sliderBinding, action: { ...action, writes: ['count'] } }, field: 'action.writes' },
+    { binding: { ...sliderBinding, action: { ...action, writes: ['temperature', 'temperature'] } }, field: 'action.writes[1]' },
+    { binding: { ...sliderBinding, action: { ...action, writes: ['temperature', 'missing'] } }, field: 'action.writes[1]' },
+    { binding: { ...sliderBinding, action: { ...action, writes: ['temperature', '$event'] } }, field: 'action.writes[1]' },
+    { binding: { nodeId: 'temp', eventId: 'change_temp', action }, field: 'state' },
+    { binding: { ...sliderBinding, state: 'count', action }, field: 'state' },
+  ])('在 $field 拒绝无效动作', ({ binding, field }) => {
+    expect(validateProgram(temperature({ states: { temperature: 20, count: 0 }, bindings: [binding] }))).toMatchObject({
+      ok: false, error: { path: `$.bindings[0].${field}`, nodeId: 'temp' },
+    });
+  });
+
+  test('保留瞬时载荷名称', () => {
+    expect(validateProgram(snapshot({ states: { $event: 20 } }))).toMatchObject({
+      ok: false, error: { path: '$.states.$event' },
+    });
+  });
+});
+
 describe('程序数据和预算', () => {
   test('接受没有原型的数据对象', () => {
     const states = Object.assign(Object.create(null), { temperature: 20 });

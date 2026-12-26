@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
+import { resolve } from 'node:path';
 import { temperatureReplay } from '../../fixtures/runtime';
 
 const preview = (page: Page) => page.getByTestId('model-preview');
@@ -6,7 +7,7 @@ const status = (page: Page) => page.getByTestId('model-status');
 const slider = (page: Page) => preview(page).getByRole('slider', { name: '摄氏温度' });
 const result = (page: Page) => preview(page).locator('.iui-value');
 const question = '请展示一个可交互的温度换算示例。';
-const scenarios: Record<string, string> = { temperature: '温度换算', prose: '纯文字', refusal: '拒答', interrupt: '中途断流', invalid: '语法错误' };
+const scenarios: Record<string, string> = { temperature: '温度换算', cart: '野餐采购', prose: '纯文字', refusal: '拒答', interrupt: '中途断流', invalid: '语法错误' };
 
 test.beforeEach(async ({ page }) => {
   const external: string[] = [];
@@ -22,6 +23,12 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(async ({ page }) => {
   expect((page as Page & { externalRequests?: string[] }).externalRequests).toEqual([]);
+});
+
+test('开发服务器不暴露项目根目录环境配置', async ({ request }) => {
+  const path = resolve(process.cwd(), '.env').replace(/\\/g, '/');
+  const response = await request.get(`/@fs/${path}`);
+  expect([403, 404]).toContain(response.status());
 });
 
 async function open(page: Page, scenario = 'temperature') {
@@ -102,6 +109,36 @@ test('纯文字与代码示例按 Markdown 展示，不生成控件', async ({ p
   await expect(preview(page).locator('pre code')).toContainText('<Slider label="示例" />');
   await expect(preview(page).getByRole('slider')).toHaveCount(0);
   await expect(preview(page).getByRole('textbox')).toHaveCount(0);
+});
+
+test('野餐采购本地回调和滑块更新数量及总价', async ({ page }) => {
+  const api: string[] = [];
+  const workers: string[] = [];
+  page.on('request', req => { if (new URL(req.url()).pathname.startsWith('/api/')) api.push(new URL(req.url()).pathname); });
+  page.on('worker', worker => workers.push(worker.url()));
+  await open(page, 'cart');
+  await page.getByRole('textbox', { name: '问题' }).fill('请展示野餐采购清单。');
+  const request = await submit(page);
+  expect(request.postDataJSON()).toMatchObject({ mode: 'mock', scenario: 'cart' });
+  await expect(status(page)).toHaveText('已完成', { timeout: 30_000 });
+  const control = preview(page).getByRole('slider', { name: '数量' });
+  const total = preview(page).locator('.iui-value');
+  await expect(control).toHaveValue('2');
+  await expect(preview(page).getByText('数量 2', { exact: true })).toBeVisible();
+  await expect(total).toHaveText(/30\s*元/);
+  await control.evaluate(el => { (window as any).__cartSlider = el; });
+  await preview(page).getByRole('button', { name: '再加一份' }).click();
+  await expect(control).toHaveValue('3');
+  await expect(preview(page).getByText('数量 3', { exact: true })).toBeVisible();
+  await expect(total).toHaveText(/45\s*元/);
+  await control.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(control).toHaveValue('4');
+  await expect(preview(page).getByText('数量 4', { exact: true })).toBeVisible();
+  await expect(total).toHaveText(/60\s*元/);
+  expect(await control.evaluate(el => el === (window as any).__cartSlider)).toBe(true);
+  expect(api).toEqual(['/api/answer']);
+  expect(workers.length).toBeGreaterThan(0);
 });
 
 test('拒答显示原因而不报告完成', async ({ page }) => {
