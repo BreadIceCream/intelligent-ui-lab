@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { ModelRequest, Scalar } from '@iui/protocol';
+import { componentTypes, type ModelRequest, type Scalar } from '@iui/protocol';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { temperatureReplay } from '../../../../fixtures/runtime';
@@ -86,7 +86,9 @@ it('offers the evaluation prompt only in a blank live draft and submits only the
   select('回答来源', '真实模式');
   const example = field.placeholder;
   expect(example.length).toBeLessThanOrEqual(500);
-  for (const term of ['Agent Evaluation Lab', 'Slider', 'Checkbox', 'SegmentedControl', 'DonutChart', 'Diagram', 'CopyButton']) {
+  for (const name of componentTypes) expect(example).not.toContain(name);
+  expect(example).not.toMatch(/JSX|JavaScript|js live|组件|围栏|代码|useState/i);
+  for (const term of ['Agent Evaluation Lab', '两列', '100 项任务', '4 路并发', '30 美元', '立即更新', '费用占比', '恢复默认设置']) {
     expect(example).toContain(term);
   }
   expect(field.value).toBe('');
@@ -101,7 +103,8 @@ it('offers the evaluation prompt only in a blank live draft and submits only the
   expect(field.value).toBe(example);
   expect(document.activeElement).toBe(field);
   expect(screen.queryByRole('alert')).toBeNull();
-  const edited = example.replace('$30', '$45');
+  const edited = example.replace('30 美元', '45 美元');
+  expect(edited).not.toBe(example);
   enterQuestion(edited);
   expect(fireEvent.keyDown(field, tab)).toBe(true);
   select('回答来源', '离线模拟');
