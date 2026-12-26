@@ -16,9 +16,5 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  webServer: {
-    command: 'pnpm dev --host 127.0.0.1 --port 4173 --strictPort',
-    url: baseURL,
-    timeout: 60_000,
-  },
+  globalSetup: './apps/client/playwright-server.ts',
 });

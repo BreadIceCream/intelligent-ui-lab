@@ -2,7 +2,7 @@
 
 **自定义组件及其默认视觉样式由 Client 实现。** Shared 定义组件允许哪些属性、缺省行为和事件。Server 用这份契约指导模型生成内容，并校验、编译和分发程序。用户拖动滑块时，Client 直接更新本地状态并重新计算结果。
 
-本文描述 L3 Web 原型的目标架构。Phase 1 实现共享节点契约和 Web 端本地预览，Phase 2 通过[客户端运行时](../packages/runtime/README.md)回放完整程序快照。Phase 3 引入[语法解析](../packages/parser/README.md)和[服务端编译](../packages/compiler/README.md)。网络流和模型接入按后续阶段交付。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
+本文描述 L3 Web 原型的目标架构。Phase 1 实现共享节点契约和 Web 端本地预览，Phase 2 通过[客户端运行时](../packages/runtime/README.md)回放完整程序快照。Phase 3 引入[语法解析](../packages/parser/README.md)和[服务端编译](../packages/compiler/README.md)。Phase 4 通过同源 HTTP 回放完整链路，模型源另行接入。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
 
 ## 1. 总体架构
 
@@ -148,7 +148,7 @@ state c = 20
 
 [固定源文](../fixtures/source.ts)按回答传给 `SourceCompiler`。普通段落成为 Markdown，专用 iui 围栏按行声明状态、派生式、组件和绑定。完整容器可先以空节点出现。Server 只做静态检查和代码生成，客户端仍用最新输入求值。流式前缀的末行可能未完成，结束时必须再检查一次。诊断携带阶段和行号，调用方可替换修正后的源文，旧界面继续接受操作。
 
-首版拟用 SSE 下发完整程序快照。**程序快照保存声明与计算逻辑，Client 在求值时读取当前状态，得到用于渲染的 UI 树。** 两者分开后，即使每次收到完整程序，也能复用已挂载的控件。
+本地 Server 用 SSE 下发完整程序快照。**程序快照保存声明与计算逻辑，Client 在求值时读取当前状态，得到用于渲染的 UI 树。** 两者分开后，即使每次收到完整程序，也能复用已挂载的控件。
 
 ```mermaid
 sequenceDiagram
@@ -195,9 +195,12 @@ Renderer 将 `n2` 作为稳定的组件 key，并把数字事件交给当前回�
 
 ## 5. 版本、安全与恢复
 
+开发与预览共用 Node HTTP 处理器。`POST /api/replay` 仅接收回答 ID、固定场景、切分方式，`POST /api/resume` 只接收回答 ID。每个 SSE 事件以空行收尾，data 是带 `schemaVersion: 1`、`answerId`、`type` 的 JSON。[Shared 消息校验](../packages/protocol/src/stream.ts)要求外层和内层归属一致，嵌套快照通过原有校验。Client 串行应用，取消时放弃未提交候选，保留本地交互。
+
 | 消息或异常 | 处理原则 |
 | --- | --- |
 | `answer.start` | 为回答建立独立的状态、事件和资源作用域。区分协议格式 `schemaVersion` 与回答内的程序序号 `version` |
+| `answer.paused` | 固定源暂停推进，客户端可继续交互，显式续传后 Server 才编译下一段 |
 | `program.snapshot` | 仅接受兼容且更新的版本。先校验并试算，成功后一起提交程序、事件绑定与 UI。提交前若用户已修改状态，按最新状态重新求值 |
 | `resource.update` | 按回答和资源 ID 匹配仍有效的占位。忽略已失效资源，避免迟到结果覆盖其他节点 |
 | `diagnostic`、编译失败或运行异常 | 保留最后一个有效版本与用户状态，报告阶段和位置，允许后续有效版本恢复 |

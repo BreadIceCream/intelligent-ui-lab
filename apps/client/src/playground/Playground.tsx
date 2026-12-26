@@ -20,6 +20,7 @@ import { JsonText, SourceEditor } from './SourceEditor';
 
 const defaultSource = JSON.stringify(defaultSample.tree, null, 2);
 const ReplayPage = lazy(async () => ({ default: (await import('../runtime/ReplayPage')).ReplayPage }));
+const StreamReplayPage = lazy(async () => ({ default: (await import('../stream/StreamReplayPage')).StreamReplayPage }));
 type Theme = 'light' | 'dark';
 const presets = { default: '默认', custom: '自定义' } as const;
 type Preset = keyof typeof presets;
@@ -148,10 +149,10 @@ function useThemeToggle() {
 
 export function Playground({ initialSource = defaultSource }: { initialSource?: string }) {
   const themeToggle = useThemeToggle();
-  const [replaying, setReplaying] = useState(() => window.location.hash === '#runtime');
+  const [route, setRoute] = useState(() => window.location.hash);
   useEffect(() => {
     function navigate() {
-      setReplaying(window.location.hash === '#runtime');
+      setRoute(window.location.hash);
       window.scrollTo({ top: 0 });
     }
     window.addEventListener('hashchange', navigate);
@@ -223,7 +224,7 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     }));
   }
 
-  if (replaying) {
+  if (route === '#runtime' || route === '#stream') {
     return (
       <div className="runtime-shell">
         <header className="runtime-bar">
@@ -238,7 +239,7 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
           {themeToggle}
         </header>
         <Suspense fallback={<p role="status" className="runtime-loading">正在加载回放…</p>}>
-          <ReplayPage />
+          {route === '#runtime' ? <ReplayPage /> : <StreamReplayPage />}
         </Suspense>
       </div>
     );

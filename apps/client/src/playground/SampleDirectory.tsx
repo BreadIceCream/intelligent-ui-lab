@@ -25,6 +25,7 @@ import {
   RectangleHorizontal,
   Search,
   SeparatorHorizontal,
+  Radio,
   Shapes,
   SlidersHorizontal,
   SquareCheck,
@@ -151,6 +152,7 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
 
   const text = query.trim().toLowerCase();
   const showRuntime = ['程序回放', 'runtime'].some((name) => name.includes(text));
+  const showStream = ['流式回放', 'stream', 'sse'].some((name) => name.includes(text));
   const matches = groups.map((group) => ({
     ...group,
     samples: group.samples.filter((item) => [item.label, item.intro?.title]
@@ -190,7 +192,13 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
             程序回放
           </a>
         )}
-        {!showRuntime && matches.length === 0 && <p className="catalog__empty" role="status">未找到匹配的样本或组件。</p>}
+        {showStream && (
+          <a className="catalog__entry catalog__runtime" href="#stream" onClick={onClose}>
+            <Radio size={16} strokeWidth={1.75} aria-hidden="true" />
+            流式回放
+          </a>
+        )}
+        {!showRuntime && !showStream && matches.length === 0 && <p className="catalog__empty" role="status">未找到匹配的样本或组件。</p>}
         {matches.map((group) => (
           <section className="catalog__group" key={group.label}>
             <h2>{group.label}</h2>

@@ -26,6 +26,12 @@ pnpm dev
 
 节点字段与事件约定见[样本说明](fixtures/README.md)。共享校验入口在 `packages/protocol`，React 注册表在 `packages/renderer-react`，组件及视觉样式在 `packages/components` 和 `packages/design-system`。
 
+## Phase 4 流式回放
+
+运行 `pnpm dev` 后打开 [流式回放](http://localhost:5173/#stream)。点击「开始回放」，暂停时将滑块从 20 调至 30，点击「继续」。结果首次出现应为 86°F，结束后依然可以调节。切换切分方式，观察消息版本与已有控件。固定源文通过真实的本地 HTTP 传输，开发和 preview 使用同一套 [Server](apps/server/README.md)。
+
+在错误恢复场景中，第一次继续会出现编译诊断。此时调至 35，再次继续，检查错误候选被拒绝且修复后得到 95°F。切换到中断场景可核对保留的滑块。浏览器回归运行 `pnpm test:e2e tests/e2e/stream-replay.spec.ts --workers=2`。
+
 ## Phase 3 源文编译
 
 从 [温度与配料源文](fixtures/source.ts) 开始，按[语法说明](packages/parser/README.md)修改样本。运行 `pnpm test fixtures/source.test.ts` 核对四种切分、真实 QuickJS 联动与修复，再用 `pnpm test fixtures/compile-benchmark.test.ts --reporter=verbose --silent=false` 单独测量编译 P95。接口和限制见[编译器说明](packages/compiler/README.md)。

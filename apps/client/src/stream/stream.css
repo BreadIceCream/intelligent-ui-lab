@@ -1,0 +1,235 @@
+.stream-page {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 71rem;
+  margin-inline: auto;
+  padding: clamp(1.5rem, 5vw, 3.75rem) clamp(1rem, 4vw, 2.5rem) 3rem;
+}
+
+.stream-intro h1 {
+  margin: 0;
+  font: var(--iui-font-heading-xl);
+}
+
+.stream-intro p {
+  max-inline-size: 48ch;
+  margin: 0.5rem 0 0;
+  color: var(--iui-secondary);
+  text-wrap: pretty;
+}
+
+.stream-toolbar,
+.stream-settings,
+.stream-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  min-inline-size: 0;
+}
+
+.stream-toolbar {
+  align-items: end;
+  justify-content: space-between;
+  margin-block-start: clamp(1.25rem, 4vw, 2.25rem);
+  padding-block-end: var(--iui-space-md);
+  border-block-end: 1px solid var(--iui-border);
+}
+
+.stream-settings > .iui-field {
+  inline-size: 9rem;
+  max-inline-size: 100%;
+}
+
+.stream-button {
+  min-block-size: var(--iui-control-size);
+  max-inline-size: 100%;
+  border: 1px solid var(--iui-field-border);
+  background: var(--iui-surface);
+  color: var(--iui-text);
+  font: var(--iui-font-small);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.875rem;
+  border-radius: 9999px;
+  font-weight: 500;
+}
+
+.stream-button--primary {
+  border-color: transparent;
+  background: var(--iui-action);
+  color: var(--iui-on-action);
+}
+
+.stream-button svg {
+  flex: none;
+  stroke-width: 1.75;
+}
+
+.stream-actions {
+  gap: var(--iui-space-sm);
+}
+
+.stream-button[aria-disabled='true'] {
+  opacity: var(--iui-disabled-opacity);
+  cursor: default;
+}
+
+.stream-button:focus-visible {
+  outline: var(--iui-focus-outline);
+  outline-offset: 0.125rem;
+}
+
+@media (hover: hover) {
+  .stream-button:not([aria-disabled='true']):hover {
+    background: var(--iui-hover);
+  }
+
+  .stream-button--primary:not([aria-disabled='true']):hover {
+    background: var(--iui-action-hover);
+  }
+}
+
+.stream-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 29%);
+  align-items: start;
+  gap: clamp(1.5rem, 5vw, 3rem);
+  margin-block-start: clamp(1.25rem, 4vw, 2rem);
+}
+
+.stream-answer,
+.stream-observations {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.stream-observations {
+  padding-inline-start: var(--iui-space-lg);
+  border-inline-start: 1px solid var(--iui-border);
+}
+
+.stream-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--iui-space-sm);
+  min-block-size: 1.625rem;
+}
+
+.stream-section-head h2 {
+  margin: 0;
+  font: var(--iui-font-heading-sm);
+}
+
+.stream-status,
+.stream-version {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+  color: var(--iui-secondary);
+  font: var(--iui-font-small);
+}
+
+.stream-status::before {
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.stream-status:is([data-phase='running'], [data-phase='paused'])::before {
+  background: var(--iui-accent);
+}
+
+.stream-status:is([data-phase='interrupted'], [data-phase='failed'])::before {
+  background: var(--iui-danger);
+}
+
+.stream-preview,
+.stream-messages,
+.stream-empty {
+  margin-block-start: var(--iui-space-md);
+}
+
+.stream-preview {
+  max-inline-size: 42rem;
+}
+
+.stream-empty {
+  margin-block-end: 0;
+  color: var(--iui-secondary);
+  font: var(--iui-font-small);
+}
+
+.stream-messages {
+  margin-block-end: 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.stream-messages li {
+  padding-block: 0.5rem;
+  border-block-start: 1px solid var(--iui-border);
+  font: var(--iui-font-small);
+}
+
+.stream-message-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem var(--iui-space-sm);
+}
+
+.stream-message-head .stream-result,
+.stream-messages li:not([data-result])[data-message-type^='answer.'] {
+  color: var(--iui-secondary);
+}
+
+.stream-messages p {
+  margin: 0.125rem 0 0;
+  font: var(--iui-font-caption);
+}
+
+.stream-error,
+.stream-messages :is(li[data-message-type='diagnostic'], li[data-result='rejected']) p {
+  color: var(--iui-danger);
+}
+
+.stream-error {
+  margin: 0.5rem 0 0;
+  font: var(--iui-font-small);
+}
+
+@media (max-width: 46rem) {
+  .stream-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stream-observations {
+    padding-block-start: var(--iui-space-md);
+    padding-inline-start: 0;
+    border-block-start: 1px solid var(--iui-border);
+    border-inline-start: 0;
+  }
+}
+
+@media (max-width: 30rem) {
+  .stream-settings {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    inline-size: 100%;
+    gap: var(--iui-space-sm);
+  }
+
+  .stream-settings > .iui-field {
+    min-inline-size: 0;
+    inline-size: 100%;
+  }
+}

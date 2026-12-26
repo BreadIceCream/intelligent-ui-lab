@@ -1,0 +1,9 @@
+{
+  "name": "@iui/server",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@iui/compiler": "workspace:*",
+    "@iui/protocol": "workspace:*"
+  }
+}

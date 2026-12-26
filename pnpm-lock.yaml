@@ -76,6 +76,15 @@ importers:
         specifier: ^7.3.1
         version: 7.3.8(@types/node@24.19.5)
 
+  apps/server:
+    dependencies:
+      '@iui/compiler':
+        specifier: workspace:*
+        version: link:../../packages/compiler
+      '@iui/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+
   packages/compiler:
     dependencies:
       '@iui/parser':

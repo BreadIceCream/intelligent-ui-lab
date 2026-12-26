@@ -1,0 +1,229 @@
+import { once } from 'node:events';
+import { createServer, request, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { parseStreamMessage, replayModes, type ReplayRequest, type StreamMessage } from '@iui/protocol';
+import { afterEach, expect, it } from 'vitest';
+import { createReplayMiddleware } from './middleware';
+
+let server: Server | undefined;
+
+async function listen(options?: Parameters<typeof createReplayMiddleware>[0]) {
+  const middleware = createReplayMiddleware(options);
+  server = createServer((req, res) => middleware(req, res, () => res.writeHead(404).end()));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+afterEach(async () => {
+  if (!server) return;
+  const closed = once(server, 'close');
+  server.close();
+  server.closeAllConnections();
+  await closed;
+  server = undefined;
+});
+
+function post(origin: string, path: string, body: unknown, signal?: AbortSignal) {
+  return fetch(`${origin}${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+  });
+}
+
+async function* stream(response: Response, answerId: string): AsyncGenerator<StreamMessage> {
+  expect(response.status).toBe(200);
+  expect(response.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+  const reader = response.body!.pipeThrough(new TextDecoderStream('utf-8', { fatal: true })).getReader();
+  let pending = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const lines = (pending + value).split('\n\n');
+      pending = lines.pop()!;
+      for (const line of lines) {
+        expect(line.startsWith('data: ')).toBe(true);
+        const message = parseStreamMessage(JSON.parse(line.slice(6)), answerId);
+        expect(message).not.toBeNull();
+        yield message!;
+      }
+    }
+    expect(pending).toBe('');
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function readPause(messages: AsyncGenerator<StreamMessage>) {
+  const messagesBeforePause: StreamMessage[] = [];
+  for (;;) {
+    const { done, value } = await messages.next();
+    if (done) throw new Error('回放在暂停前结束。');
+    messagesBeforePause.push(value);
+    if (value.type === 'answer.paused') return messagesBeforePause;
+  }
+}
+
+async function rest(messages: AsyncGenerator<StreamMessage>) {
+  const events: StreamMessage[] = [];
+  for await (const message of messages) events.push(message);
+  return events;
+}
+
+function versions(messages: StreamMessage[]) {
+  return messages.flatMap(message => message.type === 'program.snapshot' ? [message.program.version] : []);
+}
+
+it.each(replayModes)('serves staged snapshots and ignores premature resume (%s)', async mode => {
+  const origin = await listen();
+  const answerId = `temperature-${mode}`;
+  const response = await post(origin, '/api/replay', { answerId, scenario: 'temperature', mode });
+  const messages = stream(response, answerId);
+  const started = await messages.next();
+  expect(started.value).toMatchObject({ type: 'answer.start' });
+  expect((await post(origin, '/api/resume', { answerId })).status).toBe(409);
+
+  const paused = await readPause(messages);
+  expect(versions(paused)).toEqual([1, 2]);
+  expect(paused[0]).toMatchObject({ program: { states: {}, outputs: [], root: { children: [
+    { props: { content: '# 温度换算\n\n调整摄氏温度，查看对应的华氏温度。\n\n' } },
+  ] } } });
+  expect(paused[1]).toMatchObject({ program: { states: { s1: 20 }, outputs: [], root: { children: [
+    { type: 'Markdown' }, { type: 'Slider', props: { label: '摄氏温度' } },
+  ] } } });
+  expect((await post(origin, '/api/resume', { answerId })).status).toBe(204);
+  const resumed = await rest(messages);
+  expect(versions(resumed)).toEqual([2, 1, 3, 4]);
+  expect(resumed.slice(0, 2)).toEqual([paused[1], paused[0]]);
+  expect(resumed[2]).toMatchObject({ program: { outputs: ['fahrenheit'], root: { children: [
+    { type: 'Markdown' }, { type: 'Slider' }, { type: 'Box', children: [] },
+  ] } } });
+  expect(resumed[3]).toMatchObject({ program: { root: { children: [
+    { type: 'Markdown' }, { type: 'Slider' }, { type: 'Box', children: [{ type: 'Value' }] },
+  ] } } });
+  expect(resumed.at(-1)).toMatchObject({ type: 'answer.complete' });
+  expect((await post(origin, '/api/resume', { answerId })).status).toBe(404);
+});
+
+it('writes a UTF-8 character across two HTTP chunks in byte mode', async () => {
+  const origin = await listen();
+  await new Promise<void>((resolve, reject) => {
+    const req = request(`${origin}/api/replay`, { method: 'POST', headers: { 'Content-Type': 'application/json' } }, res => {
+      let previous = 0;
+      res.on('data', (chunk: Buffer) => {
+        if (previous >= 0xc0 && (chunk[0] & 0xc0) === 0x80) {
+          res.destroy();
+          resolve();
+        }
+        previous = chunk[chunk.length - 1];
+      });
+      res.on('end', () => reject(new Error('回放结束前未观察到跨块 UTF-8 字符。')));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify({ answerId: 'fragment', scenario: 'temperature', mode: 'byte' }));
+  });
+});
+
+it('sets a compile diagnostic at the second pause and delivers a runtime candidate and repair', async () => {
+  const origin = await listen();
+  const answerId = 'repair';
+  const messages = stream(await post(origin, '/api/replay', { answerId, scenario: 'repair', mode: 'character' }), answerId);
+  expect(versions(await readPause(messages))).toEqual([1, 2]);
+  expect((await post(origin, '/api/resume', { answerId })).status).toBe(204);
+  const broken = await readPause(messages);
+  expect(versions(broken)).toEqual([]);
+  expect(broken[0]).toMatchObject({ type: 'diagnostic', stage: 'compile', line: 8 });
+  expect((await post(origin, '/api/resume', { answerId })).status).toBe(204);
+  const repaired = await rest(messages);
+  expect(versions(repaired)).toEqual([3, 4]);
+  expect(repaired[0]).toMatchObject({ program: { source: expect.stringContaining('/ 0') } });
+  expect(repaired[1]).toMatchObject({ program: { source: expect.stringContaining('* 1.8') } });
+  expect(repaired.at(-1)).toMatchObject({ type: 'answer.complete' });
+});
+
+it.each(['input', 'interrupt'] as const)('handles the fixed %s scenario', async scenario => {
+  const origin = await listen();
+  const answerId = scenario;
+  const messages = stream(await post(origin, '/api/replay', { answerId, scenario, mode: 'random' }), answerId);
+  const paused = await readPause(messages);
+  expect(versions(paused)).toEqual([1, 2]);
+  expect((await post(origin, '/api/resume', { answerId })).status).toBe(204);
+  const resumed = await rest(messages);
+  if (scenario === 'interrupt') {
+    expect(resumed).toEqual([]);
+  } else {
+    const second = paused[2];
+    expect(second.type).toBe('program.snapshot');
+    if (second.type !== 'program.snapshot') throw new Error('缺少暂停前快照。');
+    const children = 'children' in second.program.root! ? second.program.root!.children : undefined;
+    expect(children?.[1]).toMatchObject({ type: 'Input', props: { label: '备注' } });
+    expect(resumed[0]).toMatchObject({ program: { version: 3, root: { children: [
+      children?.[0], children?.[1], { type: 'Text', props: { content: '已追加说明' } },
+    ] } } });
+    expect(resumed[1]).toMatchObject({ type: 'answer.complete' });
+  }
+});
+
+it('releases an aborted paused session so the same ID can be replayed', async () => {
+  const origin = await listen();
+  const options: ReplayRequest = { answerId: 'cancel', scenario: 'interrupt', mode: 'unit' };
+  const { answerId } = options;
+  const controller = new AbortController();
+  const messages = stream(await post(origin, '/api/replay', options, controller.signal), answerId);
+  await readPause(messages);
+  expect((await post(origin, '/api/replay', options)).status).toBe(409);
+  controller.abort();
+  await expect(messages.next()).rejects.toThrow();
+
+  let restarted: Response | undefined;
+  await expect.poll(async () => {
+    restarted = await post(origin, '/api/replay', options);
+    return restarted.status;
+  }).toBe(200);
+  const newMessages = stream(restarted!, answerId);
+  expect(versions(await readPause(newMessages))).toEqual([1, 2]);
+  expect((await post(origin, '/api/resume', { answerId })).status).toBe(204);
+  expect(await rest(newMessages)).toEqual([]);
+});
+
+it('terminates and releases a pause that has timed out', async () => {
+  const origin = await listen({ pauseTimeoutMs: 40 });
+  const answerId = 'timeout';
+  const messages = stream(await post(origin, '/api/replay', { answerId, scenario: 'temperature', mode: 'unit' }), answerId);
+  await readPause(messages);
+  expect(await rest(messages)).toEqual([{ schemaVersion: 1, answerId, type: 'answer.error', message: '等待继续超时。' }]);
+  expect((await post(origin, '/api/resume', { answerId })).status).toBe(404);
+});
+
+it('rejects wrong methods, foreign origins, bad lengths and bodies with unsupported fields', async () => {
+  const origin = await listen();
+  const options: ReplayRequest = { answerId: 'bad', scenario: 'temperature', mode: 'unit' };
+  const path = `${origin}/api/replay`;
+  const badMethod = await fetch(path);
+  expect(badMethod.status).toBe(405);
+  expect(badMethod.headers.get('allow')).toBe('POST');
+  expect((await fetch(path, { method: 'POST', body: 'null' })).status).toBe(415);
+  expect((await fetch(path, { method: 'POST', headers: {
+    'Content-Type': 'application/json', Origin: 'http://example.invalid',
+  }, body: JSON.stringify(options) })).status).toBe(403);
+  for (const body of [null, { ...options, mode: 'other' }, { ...options, answerId: '../bad' }, { ...options, source: '' }]) {
+    expect((await post(origin, '/api/replay', body)).status).toBe(400);
+  }
+  expect((await post(origin, '/api/resume', { answerId: 'bad', mode: 'unit' })).status).toBe(400);
+  expect((await post(origin, '/api/resume', { answerId: 'missing' })).status).toBe(404);
+  expect((await post(origin, '/api/replay', ' '.repeat(1024))).status).toBe(413);
+  const invalid = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });
+  expect(invalid.status).toBe(400);
+
+  const status = await new Promise<number | undefined>((resolve, reject) => {
+    const req = request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' } }, res => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.write(' '.repeat(512));
+    req.end(' '.repeat(513));
+  });
+  expect(status).toBe(413);
+});

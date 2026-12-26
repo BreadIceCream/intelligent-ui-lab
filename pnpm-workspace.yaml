@@ -1,5 +1,6 @@
 packages:
   - apps/client
+  - apps/server
   - packages/protocol
   - packages/design-system
   - packages/components

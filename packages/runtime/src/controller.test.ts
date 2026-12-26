@@ -187,6 +187,31 @@ describe('RuntimeController', () => {
     ]);
   });
 
+  it('ignores an aborted candidate without disposing the committed answer', async () => {
+    const started = deferred<void>();
+    const late = deferred<Values>();
+    const engine = fakeEngine(async (source, state, outputs) => {
+      if (source === v4.source) {
+        started.resolve(undefined);
+        return late.promise;
+      }
+      return temperatureOutputs(source, state, outputs);
+    });
+    const controller = new RuntimeController(v1.answerId, engine);
+    await controller.apply(v2);
+    const abort = new AbortController();
+    const pending = controller.apply(v4, abort.signal);
+    await started.promise;
+    abort.abort();
+
+    expect(await pending).toEqual({ status: 'ignored' });
+    expect(await controller.setState('s1', 35)).toEqual({ status: 'committed' });
+    late.resolve({ fahrenheit: 68 });
+    expect(await controller.apply(v4, abort.signal)).toEqual({ status: 'ignored' });
+    expect(controller.getSnapshot()).toMatchObject({ version: 2, state: { s1: 35 }, diagnostic: null });
+    expect(engine.dispose).not.toHaveBeenCalled();
+  });
+
   it('never publishes a late result or error once a newer version has committed', async () => {
     const started = deferred<void>();
     const late = deferred<Values>();

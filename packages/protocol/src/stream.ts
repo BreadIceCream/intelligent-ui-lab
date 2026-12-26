@@ -1,0 +1,82 @@
+import type { ProgramSnapshot } from './types';
+import { validateProgram } from './validate-program';
+
+export const replayScenarios = ['temperature', 'input', 'repair', 'interrupt'] as const;
+export const replayModes = ['unit', 'character', 'random', 'byte'] as const;
+
+export type ReplayRequest = {
+  answerId: string;
+  scenario: typeof replayScenarios[number];
+  mode: typeof replayModes[number];
+};
+
+export type StreamMessage = { schemaVersion: 1; answerId: string } & (
+  | { type: 'answer.start' }
+  | { type: 'program.snapshot'; program: ProgramSnapshot }
+  | { type: 'diagnostic'; stage: string; line: number; message: string }
+  | { type: 'answer.paused' }
+  | { type: 'answer.complete' }
+  | { type: 'answer.error'; message: string }
+);
+
+export function isAnswerId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(value);
+}
+
+// The wire format is JSON. Only consume own data properties, never accessors.
+function record(input: unknown): input is Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
+  const prototype = Object.getPrototypeOf(input);
+  return (prototype === Object.prototype || prototype === null) &&
+    Reflect.ownKeys(input).every(key => {
+      const d = Object.getOwnPropertyDescriptor(input, key);
+      return typeof key === 'string' && !!d?.enumerable && Object.hasOwn(d, 'value');
+    });
+}
+
+function exact(input: Record<string, unknown>, ...keys: string[]) {
+  return Object.keys(input).length === keys.length && keys.every(key => Object.hasOwn(input, key));
+}
+
+function member<T extends string>(list: readonly T[], value: unknown): value is T {
+  return typeof value === 'string' && list.some(choice => choice === value);
+}
+
+export function parseReplayRequest(input: unknown): ReplayRequest | null {
+  if (!record(input) || !exact(input, 'answerId', 'scenario', 'mode')) return null;
+  const { answerId, scenario, mode } = input;
+  if (!isAnswerId(answerId) || !member(replayScenarios, scenario) || !member(replayModes, mode)) return null;
+  return { answerId, scenario, mode };
+}
+
+function text(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length <= max && !!value.trim();
+}
+
+export function parseStreamMessage(input: unknown, answerId: string): StreamMessage | null {
+  if (!record(input) || !isAnswerId(answerId) || input.schemaVersion !== 1 || input.answerId !== answerId) return null;
+  const base = { schemaVersion: 1, answerId } as const;
+  const fields = (...rest: string[]) => exact(input, 'schemaVersion', 'answerId', 'type', ...rest);
+  const { type } = input;
+  switch (type) {
+    case 'answer.start':
+    case 'answer.paused':
+    case 'answer.complete':
+      return fields() ? { ...base, type } : null;
+    case 'program.snapshot': {
+      if (!fields('program')) return null;
+      const result = validateProgram(input.program);
+      return result.ok && result.program.answerId === answerId ? { ...base, type, program: result.program } : null;
+    }
+    case 'diagnostic': {
+      const { stage, line, message } = input;
+      return fields('stage', 'line', 'message') && text(stage, 64) && text(message, 1024) &&
+        typeof line === 'number' && Number.isSafeInteger(line) && line > 0
+        ? { ...base, type, stage, line, message } : null;
+    }
+    case 'answer.error':
+      return fields('message') && text(input.message, 1024) ? { ...base, type, message: input.message } : null;
+    default:
+      return null;
+  }
+}

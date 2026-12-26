@@ -98,8 +98,8 @@ export class RuntimeController {
     return () => { this.listeners.delete(listener); };
   };
 
-  async apply(input: unknown): Promise<RuntimeResult> {
-    if (this.disposed) return { status: 'ignored' };
+  async apply(input: unknown, signal?: AbortSignal): Promise<RuntimeResult> {
+    if (this.disposed || signal?.aborted) return { status: 'ignored' };
 
     const envelope = readEnvelope(input);
     if (envelope.schemaVersion === 1 && envelope.version !== null && typeof envelope.answerId === 'string') {
@@ -116,7 +116,7 @@ export class RuntimeController {
       // 用户输入先于候选发布。期间发生的写入会使试算基线失效。
       const writes = this.writeTail;
       await writes;
-      if (this.disposed || program.version <= this.snapshot.version) return { status: 'ignored' };
+      if (this.disposed || signal?.aborted || program.version <= this.snapshot.version) return { status: 'ignored' };
       if (this.writeTail !== writes) continue;
 
       const baseline = this.snapshot;
@@ -129,8 +129,8 @@ export class RuntimeController {
         });
       }
 
-      const trial = await this.evaluate(program, merged.state);
-      if (this.disposed || program.version <= this.snapshot.version || trial === undefined) return { status: 'ignored' };
+      const trial = await this.evaluate(program, merged.state, signal);
+      if (this.disposed || signal?.aborted || program.version <= this.snapshot.version || trial === undefined) return { status: 'ignored' };
       if (this.writeTail !== writes || !this.isCurrent(baseline)) continue;
       if (!trial.ok) return this.reject(trial.phase, program.version, trial.diagnostic);
 
@@ -213,16 +213,18 @@ export class RuntimeController {
     return baseline.version === this.snapshot.version && baseline.stateRevision === this.snapshot.stateRevision;
   }
 
-  private async evaluate(program: ProgramSnapshot, state: Readonly<Values>): Promise<Materialization | undefined> {
+  private async evaluate(program: ProgramSnapshot, state: Readonly<Values>, signal?: AbortSignal): Promise<Materialization | undefined> {
     let cancel = () => {};
     const cancellation = new Promise<undefined>((resolve) => {
       cancel = () => resolve(undefined);
       this.cancellations.add(cancel);
     });
 
+    signal?.addEventListener('abort', cancel, { once: true });
     try {
       return await Promise.race([materialize(this.engine, program, state), cancellation]);
     } finally {
+      signal?.removeEventListener('abort', cancel);
       this.cancellations.delete(cancel);
     }
   }

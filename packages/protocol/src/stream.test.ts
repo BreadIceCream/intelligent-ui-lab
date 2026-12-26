@@ -1,0 +1,51 @@
+import { expect, it } from 'vitest';
+import { temperatureReplay } from '../../../fixtures/runtime';
+import { isAnswerId, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
+
+const base = { schemaVersion: 1, answerId: 'temperature' };
+const parse = (value: unknown) => parseStreamMessage(value, base.answerId);
+const program = temperatureReplay[1];
+
+it('accepts the finite replay matrix and rejects arbitrary source', () => {
+  for (const scenario of replayScenarios) for (const mode of replayModes) {
+    const request = { answerId: 'sample_12-34', mode, scenario };
+    expect(parseReplayRequest(request)).toEqual(request);
+    for (const extra of [{ scenario: 'unknown' }, { mode: 'all' }, { source: 'hi' }, { answerId: '' }]) {
+      expect(parseReplayRequest({ ...request, ...extra })).toBeNull();
+    }
+  }
+  for (const id of [1, null, 'a/b', 'a\n', 'x'.repeat(65)]) expect(isAnswerId(id)).toBe(false);
+});
+
+it.each([
+  { type: 'answer.start' }, { type: 'answer.paused' }, { type: 'answer.complete' },
+  { type: 'program.snapshot', program }, { type: 'answer.error', message: '中断' },
+  { type: 'diagnostic', stage: 'compile', line: 1, message: '未知组件' },
+])('validates $type and its envelope', payload => {
+  const message = { ...base, ...payload };
+  const parsed = parse(message);
+  expect(parsed).toMatchObject(message);
+  if (parsed?.type === 'program.snapshot') {
+    expect(parsed.program.root.children?.[2].props).toMatchObject({ min: 0, max: 100, disabled: false });
+  }
+  expect(parse({ ...message, schemaVersion: 2 })).toBeNull();
+  expect(parse({ ...message, answerId: 'another' })).toBeNull();
+  expect(parse({ ...message, extra: 1 })).toBeNull();
+});
+
+it('validates inner ownership and complete program before routing', () => {
+  for (const invalid of [{ ...program, answerId: 'another' }, { ...program, version: 0 },
+    { ...program, bindings: [] }, { ...program, schemaVersion: 2 }, null]) {
+    expect(parse({ ...base, type: 'program.snapshot', program: invalid })).toBeNull();
+  }
+});
+
+it('rejects malformed diagnostics, accessors and unrecognized messages', () => {
+  const diagnostic = { type: 'diagnostic', stage: 'compile', line: 1, message: '错误' };
+  for (const extra of [{ stage: null }, { line: 0 }, { line: 1.2 }, { message: ' ' }, { message: 'x'.repeat(1025) }]) {
+    expect(parse({ ...base, ...diagnostic, ...extra })).toBeNull();
+  }
+  expect(parse({ ...base, get type() { throw Error('getter'); } })).toBeNull();
+  expect(parse({ ...base, type: 'eval' })).toBeNull();
+  expect(parse([])).toBeNull();
+});

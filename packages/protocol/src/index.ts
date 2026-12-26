@@ -5,3 +5,5 @@ export type {
 } from './types';
 export { validateTree } from './validate-tree';
 export { validateProgram } from './validate-program';
+export { isAnswerId, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
+export type { ReplayRequest, StreamMessage } from './stream';
