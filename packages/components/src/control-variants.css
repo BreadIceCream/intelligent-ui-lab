@@ -1,0 +1,173 @@
+:where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size='sm'] {
+  --iui-control-size: 1.75rem;
+  --iui-touch-control-size: 2.75rem;
+  --iui-control-font-size: 0.75rem;
+  --iui-control-line-height: 1.125rem;
+  --iui-control-glyph-size: 0.875rem;
+  --iui-control-inline-padding: 0.5rem;
+  --iui-textarea-block-padding: 0.25rem;
+  --iui-range-track-size: 0.1875rem;
+  --iui-range-thumb-size: 0.75rem;
+}
+
+:where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size='md'] {
+  --iui-control-size: 2rem;
+  --iui-touch-control-size: 3rem;
+  --iui-control-font-size: 0.875rem;
+  --iui-control-line-height: 1.25rem;
+  --iui-control-glyph-size: 1rem;
+  --iui-control-inline-padding: 0.75rem;
+  --iui-textarea-block-padding: 0.5rem;
+  --iui-range-track-size: 0.25rem;
+  --iui-range-thumb-size: 0.875rem;
+}
+
+:where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size='lg'] {
+  --iui-control-size: 2.5rem;
+  --iui-touch-control-size: 3.25rem;
+  --iui-control-font-size: 1rem;
+  --iui-control-line-height: 1.5rem;
+  --iui-control-glyph-size: 1.125rem;
+  --iui-control-inline-padding: 1rem;
+  --iui-textarea-block-padding: 0.75rem;
+  --iui-range-track-size: 0.3125rem;
+  --iui-range-thumb-size: 1.125rem;
+}
+
+:is(.iui-button, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size],
+.iui-field[data-size] :is(label, input, .iui-textarea, .iui-select-trigger),
+.iui-slider[data-size] .iui-slider-header {
+  font-size: var(--iui-control-font-size);
+  line-height: var(--iui-control-line-height);
+}
+
+.iui-button[data-size],
+.iui-field[data-size] :is(input, .iui-textarea, .iui-select-trigger),
+.iui-choice[data-segmented='true'][data-size] label span {
+  padding-inline: var(--iui-control-inline-padding);
+}
+
+.iui-checkbox[data-size] input,
+.iui-choice[data-segmented='false'][data-size] input,
+.iui-stepper[data-size] button svg,
+.iui-field[data-size] .iui-select-chevron,
+.iui-select-menu[data-size] :is(.iui-select-indicator, .iui-select-indicator svg) {
+  inline-size: var(--iui-control-glyph-size);
+  block-size: var(--iui-control-glyph-size);
+}
+
+.iui-button[data-icon] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--iui-space-sm);
+}
+
+.iui-button[data-icon] svg {
+  flex: none;
+  inline-size: var(--iui-control-glyph-size, 1rem);
+  block-size: var(--iui-control-glyph-size, 1rem);
+}
+
+.iui-button[data-icon] span {
+  min-inline-size: 0;
+}
+
+.iui-button[data-full-width='true'] {
+  inline-size: 100%;
+  justify-self: stretch;
+}
+
+.iui-button[data-variant='secondary'] {
+  border-color: var(--iui-field-border);
+  background-color: var(--iui-surface);
+  color: var(--iui-text);
+}
+
+.iui-button[data-variant='ghost'] {
+  background-color: transparent;
+  color: var(--iui-text);
+}
+
+.iui-button:is([data-variant='secondary'], [data-variant='ghost']):enabled:active {
+  background-color: var(--iui-active);
+}
+
+@media (hover: hover) {
+  .iui-button:is([data-variant='secondary'], [data-variant='ghost']):enabled:hover:not(:active) {
+    background-color: var(--iui-hover);
+  }
+}
+
+.iui-slider[data-size] input[type='range'] {
+  --iui-slider-track-size: var(--iui-range-track-size);
+  --iui-slider-thumb-size: var(--iui-range-thumb-size);
+}
+
+.iui-slider[data-tone='accent'] {
+  --iui-track-fill: var(--iui-accent);
+  --iui-track-fill-hover: color-mix(in srgb, var(--iui-accent) 88%, var(--iui-text));
+  --iui-track-fill-active: color-mix(in srgb, var(--iui-accent) 75%, var(--iui-text));
+}
+
+.iui-switch[data-size] .iui-switch-track {
+  --iui-switch-knob-size: calc(var(--iui-control-glyph-size) - 0.0625rem);
+  inline-size: calc(2 * var(--iui-control-glyph-size));
+  block-size: calc(var(--iui-control-glyph-size) + 0.1875rem);
+}
+
+.iui-switch[data-size] .iui-switch-track::after {
+  inline-size: var(--iui-switch-knob-size);
+  block-size: var(--iui-switch-knob-size);
+}
+
+.iui-switch[data-size] input:checked + .iui-switch-track::after {
+  inset-inline-start: calc(100% - var(--iui-switch-knob-size) - 0.125rem);
+}
+
+.iui-field[data-size] .iui-textarea,
+.iui-field .iui-textarea[data-rows] {
+  min-block-size: var(--iui-control-size);
+}
+
+.iui-field[data-size] .iui-textarea {
+  padding-block: var(--iui-textarea-block-padding);
+}
+
+.iui-choice[data-orientation='horizontal'] .iui-choice-options {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--iui-space-md);
+}
+
+.iui-choice[data-segmented='true'][data-full-width='true'] .iui-choice-options {
+  display: flex;
+  inline-size: 100%;
+}
+
+.iui-select-menu[data-size] .iui-select-option {
+  min-block-size: var(--iui-control-size);
+  padding-block: var(--iui-space-unit);
+  padding-inline: var(--iui-control-inline-padding);
+}
+
+.iui-stepper[data-size] .iui-stepper-control {
+  box-sizing: border-box;
+  grid-template-columns: var(--iui-control-size) minmax(0, auto) var(--iui-control-size);
+}
+
+@media (pointer: coarse), (max-width: 40rem) {
+  :where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size] {
+    --iui-control-size: var(--iui-touch-control-size);
+  }
+
+  :is(.iui-button, .iui-checkbox, .iui-switch)[data-size],
+  .iui-choice[data-size] .iui-choice-options label {
+    min-inline-size: min(100%, 2.75rem);
+  }
+
+  .iui-field[data-size] :is(input, .iui-textarea) {
+    font-size: max(1rem, var(--iui-control-font-size));
+    line-height: max(1.5rem, var(--iui-control-line-height));
+  }
+}

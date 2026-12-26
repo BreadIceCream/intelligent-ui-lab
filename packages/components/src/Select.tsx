@@ -1,0 +1,256 @@
+import type { UINode } from '@iui/protocol';
+import { Check, ChevronDown } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
+import './select.css';
+
+type SelectProps = {
+  label: string;
+  value: string;
+  options: readonly string[];
+  size?: Extract<UINode, { type: 'Select' }>['props']['size'];
+  disabled?: boolean;
+  onChange: (value: string) => void;
+};
+
+function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement, window: Window) {
+  const viewport = window.visualViewport;
+  const viewportLeft = viewport?.offsetLeft ?? 0;
+  const viewportTop = viewport?.offsetTop ?? 0;
+  const viewportWidth = viewport?.width ?? (window.document.documentElement.clientWidth || window.innerWidth);
+  const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight);
+  const rootFontSize = Number.parseFloat(window.getComputedStyle(window.document.documentElement).fontSize) || 16;
+  const inset = rootFontSize / 2;
+  const offset = rootFontSize / 4;
+  const rect = trigger.getBoundingClientRect();
+  if (rect.bottom < viewportTop || rect.top > viewportBottom) return false;
+
+  const width = Math.min(rect.width, Math.max(0, viewportWidth - 2 * inset));
+  const alignRight = window.getComputedStyle(trigger).direction === 'rtl';
+  const alignedLeft = alignRight ? rect.right - width : rect.left;
+  const safeLeft = viewportLeft + inset;
+  const safeRight = viewportLeft + viewportWidth - inset;
+  menu.dir = alignRight ? 'rtl' : 'ltr';
+  menu.style.width = `${width}px`;
+  menu.style.left = `${Math.max(safeLeft, Math.min(alignedLeft, safeRight - width))}px`;
+
+  const belowStart = Math.max(viewportTop + inset, rect.bottom + offset);
+  const aboveEnd = Math.min(viewportBottom - inset, rect.top - offset);
+  const below = Math.max(0, viewportBottom - inset - belowStart);
+  const above = Math.max(0, aboveEnd - viewportTop - inset);
+  const maxHeight = 25 * rootFontSize;
+  const borderHeight = menu.offsetHeight - menu.clientHeight;
+  const naturalHeight = Math.min(maxHeight, menu.scrollHeight + borderHeight);
+  const opensUp = below < naturalHeight && above > below;
+  menu.style.maxHeight = `${Math.min(maxHeight, opensUp ? above : below)}px`;
+  menu.style.top = `${opensUp ? aboveEnd - menu.offsetHeight : belowStart}px`;
+  menu.dataset.side = opensUp ? 'top' : 'bottom';
+  return true;
+}
+
+export function Select({ label, value, options, size, disabled, onChange }: SelectProps) {
+  const id = useId();
+  const listId = `${id}-listbox`;
+  const labelId = `${id}-label`;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState<string | null>(null);
+  const scrollActive = useRef(true);
+  const search = useRef({ letters: '', time: 0 });
+  const activeIndex = active === null ? -1 : options.indexOf(active);
+  const open = !disabled && activeIndex >= 0;
+
+  function close() {
+    search.current = { letters: '', time: 0 };
+    setActive(null);
+  }
+
+  function highlight(option: string, fromPointer = false) {
+    scrollActive.current = !fromPointer;
+    setActive(option);
+  }
+
+  function commit(option: string, restoreFocus = true) {
+    if (disabled) return;
+    close();
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
+    if (option !== value) onChange(option);
+  }
+
+  useEffect(() => {
+    if (disabled || (active !== null && activeIndex < 0)) close();
+  }, [active, activeIndex, disabled]);
+
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current;
+    const menu = menuRef.current;
+    const owner = trigger?.ownerDocument;
+    const window = owner?.defaultView;
+    if (!open || !trigger || !menu || !owner || !window) return;
+
+    const place = (event?: Event) => {
+      if (event?.target === menu) return;
+      if (!positionMenu(trigger, menu, window)) close();
+    };
+    const dismissOutside = (event: Event) => {
+      const target = event.target as Node;
+      if (!trigger.contains(target) && !menu.contains(target)) close();
+    };
+    const viewport = window.visualViewport;
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => place());
+    place();
+    observer?.observe(trigger);
+    observer?.observe(menu);
+    owner.addEventListener('pointerdown', dismissOutside, true);
+    owner.addEventListener('click', dismissOutside, true);
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    window.addEventListener('blur', close);
+    viewport?.addEventListener('resize', place);
+    viewport?.addEventListener('scroll', place);
+
+    return () => {
+      observer?.disconnect();
+      owner.removeEventListener('pointerdown', dismissOutside, true);
+      owner.removeEventListener('click', dismissOutside, true);
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+      window.removeEventListener('blur', close);
+      viewport?.removeEventListener('resize', place);
+      viewport?.removeEventListener('scroll', place);
+    };
+  }, [open]);
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const option = menu?.children[activeIndex];
+    if (!open || !menu || !option || !scrollActive.current) return;
+    const listRect = menu.getBoundingClientRect();
+    const optionRect = option.getBoundingClientRect();
+    if (optionRect.top < listRect.top) menu.scrollTop += optionRect.top - listRect.top;
+    else if (optionRect.bottom > listRect.bottom) menu.scrollTop += optionRect.bottom - listRect.bottom;
+  }, [open, activeIndex]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (disabled || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey) return;
+    const { key } = event;
+    switch (key) {
+      case 'ArrowDown':
+        event.preventDefault();
+        if (!open) highlight(value);
+        else if (!event.altKey) highlight(options[Math.min(activeIndex + 1, options.length - 1)]);
+        return;
+      case 'ArrowUp':
+        if (event.altKey && !open) return;
+        event.preventDefault();
+        if (event.altKey && active !== null) commit(active);
+        else highlight(options[Math.max(activeIndex - 1, 0)]);
+        return;
+      case 'Home':
+      case 'End':
+        event.preventDefault();
+        highlight(key === 'Home' ? options[0] : options[options.length - 1]);
+        return;
+      case 'Enter':
+      case ' ':
+        event.preventDefault();
+        if (event.repeat) return;
+        if (open && active !== null) commit(active);
+        else highlight(value);
+        return;
+      case 'Escape':
+        if (open) {
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }
+        return;
+      case 'Tab':
+        if (open && active !== null) commit(active, false);
+        return;
+      default: {
+        if (event.altKey || [...key].length !== 1) return;
+        event.preventDefault();
+        const letter = key.toLocaleLowerCase();
+        const time = Date.now();
+        const letters = (time - search.current.time < 700 ? search.current.letters : '') + letter;
+        search.current = { letters, time };
+        const repeat = [...letters].every(character => character === letter);
+        const start = repeat ? activeIndex + 1 : Math.max(0, activeIndex);
+        const match = [...options.slice(start), ...options.slice(0, start)]
+          .find(option => option.trimStart().toLocaleLowerCase().startsWith(repeat ? letter : letters));
+        highlight(match ?? active ?? value);
+      }
+    }
+  }
+
+  function optionId(index: number) {
+    return `${listId}-${index}`;
+  }
+
+  return (
+    <div className="iui-field" data-size={size} data-disabled={disabled}>
+      <label id={labelId} htmlFor={id}>{label}</label>
+      <button
+        ref={triggerRef}
+        id={id}
+        className="iui-select-trigger"
+        type="button"
+        role="combobox"
+        aria-labelledby={labelId}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-activedescendant={open ? optionId(activeIndex) : undefined}
+        disabled={disabled}
+        onKeyDown={onKeyDown}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          if (open) close();
+          else highlight(value);
+        }}
+        onBlur={(event) => {
+          if (menuRef.current?.contains(event.relatedTarget)) {
+            event.currentTarget.focus({ preventScroll: true });
+          } else if (open) close();
+        }}
+      >
+        <span>{value}</span>
+        <ChevronDown className="iui-select-chevron" aria-hidden="true" />
+      </button>
+      {open && triggerRef.current && createPortal(
+        <div
+          ref={menuRef}
+          id={listId}
+          className="iui-select-menu"
+          role="listbox"
+          aria-labelledby={labelId}
+          data-size={size}
+          tabIndex={-1}
+        >
+          {options.map((option, index) => (
+            <div
+              key={option}
+              id={optionId(index)}
+              className="iui-select-option"
+              role="option"
+              aria-selected={option === value}
+              data-highlighted={index === activeIndex ? '' : undefined}
+              onPointerMove={(event) => {
+                if (event.pointerType === 'mouse' && option !== active) highlight(option, true);
+              }}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => commit(option)}
+            >
+              <span className="iui-select-indicator" aria-hidden="true">
+                {option === value && <Check />}
+              </span>
+              <span>{option}</span>
+            </div>
+          ))}
+        </div>,
+        triggerRef.current.ownerDocument.body,
+      )}
+    </div>
+  );
+}

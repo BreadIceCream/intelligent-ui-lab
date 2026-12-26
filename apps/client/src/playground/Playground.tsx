@@ -1,0 +1,374 @@
+import type { Diagnostic, UIEvent, UINode } from '@iui/protocol';
+import { prepareTree, TreeRenderer } from '@iui/renderer-react';
+import {
+  Activity,
+  Check,
+  ChevronRight,
+  CodeXml,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  RotateCcw,
+  Sun,
+  TriangleAlert,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import labMark from '../lab-mark.svg';
+import { defaultSample, SampleDirectory, type Sample } from './SampleDirectory';
+import { JsonText, SourceEditor } from './SourceEditor';
+
+const defaultSource = JSON.stringify(defaultSample.tree, null, 2);
+type Theme = 'light' | 'dark';
+const presets = { default: '默认', custom: '自定义' } as const;
+type Preset = keyof typeof presets;
+
+interface Selection {
+  sample: Sample;
+  preset: Preset;
+}
+
+interface PendingSelection {
+  selection: Selection;
+  action: 'switch' | 'restore';
+}
+
+interface Session {
+  tree: UINode | null;
+  previewRevision: number;
+  appliedSource: string | null;
+  error: { diagnostic: Diagnostic; source: string } | null;
+  latestEvent: UIEvent | null;
+  eventCount: number;
+}
+
+const emptySession: Session = {
+  tree: null,
+  previewRevision: 0,
+  appliedSource: null,
+  error: null,
+  latestEvent: null,
+  eventCount: 0,
+};
+
+function prepareSource(source: string): ReturnType<typeof prepareTree> {
+  let data: unknown;
+  try {
+    data = JSON.parse(source);
+  } catch (error) {
+    const details = error instanceof Error ? error.message : '';
+    return { ok: false, error: { path: '$', message: `JSON 格式无效。${details}` } };
+  }
+
+  return prepareTree(data);
+}
+
+function readSource(source: string, session = emptySession): Session {
+  const result = prepareSource(source);
+  if (result.ok) {
+    return {
+      ...emptySession,
+      tree: result.tree,
+      appliedSource: source,
+      previewRevision: session.previewRevision + 1,
+    };
+  }
+
+  return { ...session, error: { diagnostic: result.error, source } };
+}
+
+function updateControl(node: UINode, event: Exclude<UIEvent, { type: 'click' }>): UINode {
+  if (node.children) {
+    return { ...node, children: node.children.map((child) => updateControl(child, event)) };
+  }
+
+  if (node.id !== event.nodeId) return node;
+
+  switch (event.type) {
+    case 'change':
+      return node.type === 'Slider' || node.type === 'Stepper'
+        ? { ...node, props: { ...node.props, value: event.value } }
+        : node;
+    case 'input':
+      return node.type === 'Input' || node.type === 'Textarea'
+        ? { ...node, props: { ...node.props, value: event.value } }
+        : node;
+    case 'check':
+      return node.type === 'Checkbox' || node.type === 'Switch'
+        ? { ...node, props: { ...node.props, checked: event.value } }
+        : node;
+    case 'select':
+      return node.type === 'Select' || node.type === 'RadioGroup' || node.type === 'SegmentedControl'
+        ? { ...node, props: { ...node.props, value: event.value } }
+        : node;
+  }
+}
+
+function ThemeToggle() {
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false,
+  );
+  const [theme, setTheme] = useState<Theme | null>(null);
+
+  useEffect(() => {
+    const preference = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const update = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    preference?.addEventListener('change', update);
+    return () => preference?.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    if (theme === null) return;
+    const { dataset } = document.documentElement;
+    const previous = dataset.theme;
+    dataset.theme = theme;
+    return () => {
+      if (previous === undefined) delete dataset.theme;
+      else dataset.theme = previous;
+    };
+  }, [theme]);
+
+  const isDark = theme === 'dark' || (theme === null && systemDark);
+  const title = isDark ? '切换浅色主题' : '切换深色主题';
+  const Icon = isDark ? Sun : Moon;
+
+  return (
+    <button
+      className="toolbar-button"
+      type="button"
+      aria-label={title}
+      title={title}
+      onClick={() => setTheme(isDark ? 'light' : 'dark')}
+    >
+      <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+    </button>
+  );
+}
+
+export function Playground({ initialSource = defaultSource }: { initialSource?: string }) {
+  const [selection, setSelection] = useState<Selection>({ sample: defaultSample, preset: 'default' });
+  const [pending, setPending] = useState<PendingSelection | null>(null);
+  const [{ draft, revision }, setEditor] = useState({ draft: initialSource, revision: 0 });
+  const [session, setSession] = useState(() => readSource(initialSource));
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const catalogToggle = useRef<HTMLButtonElement>(null);
+  const inspector = useRef<HTMLElement>(null);
+  const discardNotice = useRef<HTMLDivElement>(null);
+
+  const { sample, preset } = selection;
+  const { tree, previewRevision, appliedSource, error, latestEvent, eventCount } = session;
+  const hasDraft = draft !== (appliedSource ?? initialSource);
+
+  useEffect(() => {
+    if (inspecting && window.matchMedia?.('(width < 70rem)').matches) {
+      inspector.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [inspecting]);
+
+  useEffect(() => {
+    if (!pending) return;
+    discardNotice.current?.scrollIntoView?.({ block: 'nearest' });
+    discardNotice.current?.focus({ preventScroll: true });
+  }, [pending]);
+
+  function applySource(source: string) {
+    setPending(null);
+    setSession((current) => readSource(source, current));
+  }
+
+  function closeCatalog() {
+    setCatalogOpen(false);
+    catalogToggle.current?.focus({ preventScroll: true });
+  }
+
+  function loadPreset(next: Selection) {
+    const tree = next.preset === 'custom' ? next.sample.customTree ?? next.sample.tree : next.sample.tree;
+    const source = JSON.stringify(tree, null, 2);
+    setSelection(next);
+    setEditor((current) => ({ draft: source, revision: current.revision + 1 }));
+    applySource(source);
+  }
+
+  function requestPreset(next: Selection, action: PendingSelection['action'] = 'switch') {
+    if (catalogOpen) {
+      closeCatalog();
+      window.scrollTo({ top: 0 });
+    }
+    if (hasDraft) {
+      setPending({ selection: next, action });
+      return;
+    }
+    loadPreset(next);
+  }
+
+  function receiveEvent(event: UIEvent) {
+    setSession((current) => ({
+      ...current,
+      tree: current.tree && event.type !== 'click' ? updateControl(current.tree, event) : current.tree,
+      latestEvent: event,
+      eventCount: current.eventCount + 1,
+    }));
+  }
+
+  const pendingAction = pending?.action === 'restore' ? '还原' : '切换';
+  const diagnostic = error && (
+    <div className="diagnostic" role="alert">
+      <TriangleAlert size={18} strokeWidth={1.75} aria-hidden="true" />
+      <div>
+        <strong>{draft === error.source ? '节点树无法应用' : '上次提交失败'}</strong>
+        <p>{error.diagnostic.message}</p>
+        <code>{error.diagnostic.path}</code>
+        {error.diagnostic.nodeId && <code>{error.diagnostic.nodeId}</code>}
+        {tree && <p>保留上次有效预览。</p>}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="lab">
+      <header className="lab-bar">
+        <div className="brand">
+          <img src={labMark} width={28} height={28} alt="" />
+          <span>Intelligence UI Lab</span>
+        </div>
+        <div className="toolbar">
+          <button
+            className="toolbar-button catalog-toggle"
+            type="button"
+            ref={catalogToggle}
+            aria-label={catalogOpen ? '收起组件目录' : '打开组件目录'}
+            title={catalogOpen ? '收起组件目录' : '打开组件目录'}
+            aria-controls="component-directory"
+            aria-expanded={catalogOpen}
+            onClick={() => setCatalogOpen(!catalogOpen)}
+          >
+            <PanelLeft size={18} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <div className="breadcrumb">
+            <span>{sample.category}</span>
+            <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+            <h1>{sample.label}</h1>
+          </div>
+          <div className="toolbar__actions">
+            <ThemeToggle />
+            <button
+              className="toolbar-button inspector-toggle"
+              type="button"
+              aria-label={inspecting ? '收起检查器' : '打开检查器'}
+              title={inspecting ? '收起检查器' : '打开检查器'}
+              aria-controls="inspector"
+              aria-expanded={inspecting}
+              onClick={() => setInspecting(!inspecting)}
+            >
+              <PanelRight size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>检查器</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <SampleDirectory
+        sample={sample}
+        open={catalogOpen}
+        onSelect={(next) => requestPreset({ sample: next, preset: 'default' })}
+        onClose={closeCatalog}
+      />
+
+      <main className="workspace" data-inspecting={inspecting}>
+        <section className="preview" aria-label="预览">
+          {!inspecting && diagnostic}
+          {sample.intro && (
+            <header className="preview__intro">
+              {tree?.type === sample.id && (
+                <div className="preview__copy">
+                  <h2>{sample.intro.title}</h2>
+                  <p>{sample.intro.description}</p>
+                </div>
+              )}
+              <div className="preset-switch" role="group" aria-label="样本外观">
+                {(Object.keys(presets) as Preset[]).map((option) => (
+                  <button
+                    type="button"
+                    key={option}
+                    aria-pressed={preset === option}
+                    onClick={() => {
+                      if (preset !== option) requestPreset({ sample, preset: option });
+                    }}
+                  >
+                    {presets[option]}
+                  </button>
+                ))}
+              </div>
+            </header>
+          )}
+          {pending && (
+            <div
+              className="preset-notice"
+              role="group"
+              aria-label={`确认${pendingAction}样本`}
+              aria-describedby="preset-notice-text"
+              tabIndex={-1}
+              ref={discardNotice}
+            >
+              <p id="preset-notice-text">有未应用的 JSON 修改，{pendingAction}样本会丢弃草稿。</p>
+              <div className="preset-notice__actions">
+                <button className="restore-button" type="button" onClick={() => setPending(null)}>取消</button>
+                <button className="apply-button" type="button" onClick={() => loadPreset(pending.selection)}>
+                  放弃草稿并{pendingAction}
+                </button>
+              </div>
+            </div>
+          )}
+          {tree && (
+            <div className="preview__document" data-testid="tree-preview">
+              <TreeRenderer key={previewRevision} tree={tree} onEvent={receiveEvent} />
+            </div>
+          )}
+          <div className="preview__feedback" role="status">
+            {latestEvent?.type === 'click' && (
+              <><Check size={16} strokeWidth={1.75} aria-hidden="true" />已触发点击事件（第 {eventCount} 次）</>
+            )}
+          </div>
+        </section>
+
+        <aside className="inspector" id="inspector" aria-label="检查器" ref={inspector} hidden={!inspecting}>
+          <section className="source-panel" aria-labelledby="source-heading">
+            <div className="inspector__heading">
+              <h2 id="source-heading"><CodeXml size={16} strokeWidth={1.75} aria-hidden="true" />节点树 JSON</h2>
+              {hasDraft && <span className="source-status">未应用</span>}
+            </div>
+            <SourceEditor
+              key={revision}
+              value={draft}
+              onChange={(source) => setEditor((current) => ({ ...current, draft: source }))}
+            />
+            {inspecting && diagnostic}
+            <div className="source-panel__actions">
+              <button className="restore-button" type="button" onClick={() => requestPreset(selection, 'restore')}>
+                <RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" />
+                还原样本
+              </button>
+              <button className="apply-button" type="button" onClick={() => applySource(draft)}>
+                应用到预览
+              </button>
+            </div>
+          </section>
+
+          <section className="event-panel" aria-labelledby="event-heading">
+            <div className="inspector__heading">
+              <h2 id="event-heading"><Activity size={16} strokeWidth={1.75} aria-hidden="true" />最近一次事件</h2>
+              <span className="event-panel__count">共 <span data-testid="event-count">{eventCount}</span> 次</span>
+            </div>
+            <div className="event-panel__value" aria-live="polite">
+              {latestEvent ? (
+                <pre data-testid="latest-event"><JsonText source={JSON.stringify(latestEvent, null, 2)} /></pre>
+              ) : (
+                <p>操作预览中的控件以查看事件。</p>
+              )}
+            </div>
+          </section>
+        </aside>
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,114 @@
+export const componentTypes = Object.freeze([
+  'Box', 'Text', 'Markdown', 'Slider', 'Button',
+  'Row', 'Grid', 'Heading', 'Divider', 'Progress', 'Input', 'Checkbox', 'Select', 'Value',
+  'Card', 'List', 'Disclosure', 'Image', 'Icon', 'Avatar', 'Badge', 'CodeBlock', 'Table', 'BarChart', 'LineChart',
+  'Switch', 'Textarea', 'RadioGroup', 'SegmentedControl', 'Stepper',
+] as const);
+
+export const sizes = ['sm', 'md', 'lg'] as const;
+export const spacing = ['none', ...sizes] as const;
+export const alignments = ['start', 'center', 'end'] as const;
+export const weights = ['normal', 'medium', 'semibold'] as const;
+export const radii = ['none', ...sizes] as const;
+export const tones = ['neutral', 'accent'] as const;
+export const densities = ['compact', 'regular'] as const;
+export const surfaces = ['default', 'subtle'] as const;
+export const justifications = [...alignments, 'between'] as const;
+export const gridColumns = [1, 2, 3, 4] as const;
+export const headingLevels = [1, 2, 3] as const;
+export const dividerVariants = ['solid', 'dashed'] as const;
+export const dividerWeights = ['thin', 'thick'] as const;
+export const listMarkers = ['default', 'none'] as const;
+export const disclosureVariants = ['plain', 'card'] as const;
+export const imageWidths = ['full', 'half', 'third'] as const;
+export const avatarShapes = ['circle', 'square'] as const;
+export const badgeVariants = ['soft', 'outline'] as const;
+export const buttonVariants = ['primary', 'secondary', 'ghost'] as const;
+export const orientations = ['horizontal', 'vertical'] as const;
+export const textColors = ['primary', 'secondary'] as const;
+export const imageAssets = Object.freeze(['alpine', 'coast'] as const);
+export const imageAspectRatios = Object.freeze(['16:9', '4:3', '1:1'] as const);
+export const imageFits = Object.freeze(['cover', 'contain'] as const);
+export const iconNames = Object.freeze(['calendar', 'clock', 'location', 'mountain', 'star', 'check', 'coffee', 'heart'] as const);
+export const badgeTones = Object.freeze(['neutral', 'success', 'warning'] as const);
+export type Spacing = (typeof spacing)[number];
+export type TextColor = (typeof textColors)[number];
+export type ImageAsset = (typeof imageAssets)[number];
+export type ImageAspectRatio = (typeof imageAspectRatios)[number];
+export type ImageFit = (typeof imageFits)[number];
+export type IconName = (typeof iconNames)[number];
+export type BadgeTone = (typeof badgeTones)[number];
+type ComponentType = (typeof componentTypes)[number];
+
+type LeafNode<Type extends ComponentType, Props> = {
+  id: string;
+  type: Type;
+  props: Props;
+  children?: never;
+};
+
+type LayoutProps = { padding?: Spacing; gap?: Spacing };
+type SizeProps = { size?: (typeof sizes)[number] };
+type AlignmentProps = { align?: (typeof alignments)[number] };
+type RadiusProps = { radius?: (typeof radii)[number] };
+type ToneProps = { tone?: (typeof tones)[number] };
+type DensityProps = { density?: (typeof densities)[number] };
+type TypeStyleProps = SizeProps & { weight?: (typeof weights)[number] };
+type BoxProps = LayoutProps & AlignmentProps & RadiusProps & { surface?: (typeof surfaces)[number]; border?: boolean };
+
+type ContainerNode<Type extends ComponentType, Props> = {
+  id: string;
+  type: Type;
+  props: Props;
+  children: UINode[];
+};
+
+type ChangeProps = SizeProps & { label: string; disabled: boolean; onChange: string };
+type NumberControlProps = ChangeProps & { value: number; min: number; max: number };
+type TextControlProps = ChangeProps & { value: string; placeholder?: string };
+type BooleanControlProps = ChangeProps & { checked: boolean };
+type ChoiceControlProps = ChangeProps & { value: string; options: string[] };
+type ChartProps = ToneProps & { label: string; labels: string[]; values: number[]; unit?: string; showGrid?: boolean };
+
+export type UINode =
+  | ContainerNode<'Box', BoxProps>
+  | ContainerNode<'Row', LayoutProps & AlignmentProps & { justify?: (typeof justifications)[number]; wrap?: boolean }>
+  | ContainerNode<'Grid', LayoutProps & { columns?: (typeof gridColumns)[number] }>
+  | ContainerNode<'Card', BoxProps>
+  | ContainerNode<'List', DensityProps & { ordered: boolean; marker?: (typeof listMarkers)[number] }>
+  | ContainerNode<'Disclosure', SizeProps & { label: string; defaultOpen: boolean; variant?: (typeof disclosureVariants)[number] }>
+  | LeafNode<'Text', TypeStyleProps & AlignmentProps & { content: string; color?: TextColor }>
+  | LeafNode<'Markdown', DensityProps & { content: string }>
+  | LeafNode<'Slider', NumberControlProps & ToneProps & { step?: number }>
+  | LeafNode<'Stepper', NumberControlProps>
+  | LeafNode<'Button', SizeProps & { label: string; disabled: boolean; onClick: string; variant?: (typeof buttonVariants)[number]; icon?: IconName; fullWidth?: boolean }>
+  | LeafNode<'Heading', AlignmentProps & { content: string; level?: (typeof headingLevels)[number] }>
+  | LeafNode<'Divider', { variant?: (typeof dividerVariants)[number]; weight?: (typeof dividerWeights)[number] }>
+  | LeafNode<'Progress', SizeProps & ToneProps & { label: string; value: number }>
+  | LeafNode<'Input', TextControlProps>
+  | LeafNode<'Textarea', TextControlProps & { rows?: number }>
+  | LeafNode<'Checkbox', BooleanControlProps>
+  | LeafNode<'Switch', BooleanControlProps>
+  | LeafNode<'Select', ChoiceControlProps>
+  | LeafNode<'RadioGroup', ChoiceControlProps & { orientation?: (typeof orientations)[number] }>
+  | LeafNode<'SegmentedControl', ChoiceControlProps & { fullWidth?: boolean }>
+  | LeafNode<'Image', RadiusProps & { asset: ImageAsset; alt: string; aspectRatio: ImageAspectRatio; fit: ImageFit; width?: (typeof imageWidths)[number] }>
+  | LeafNode<'Icon', SizeProps & { name: IconName; label: string; color?: TextColor }>
+  | LeafNode<'Avatar', SizeProps & { name: string; shape?: (typeof avatarShapes)[number] }>
+  | LeafNode<'Badge', SizeProps & { content: string; tone: BadgeTone; variant?: (typeof badgeVariants)[number] }>
+  | LeafNode<'CodeBlock', SizeProps & { code: string; language?: string; wrap?: boolean }>
+  | LeafNode<'Table', DensityProps & AlignmentProps & { caption: string; columns: string[]; rows: string[][]; striped?: boolean }>
+  | LeafNode<'BarChart', ChartProps>
+  | LeafNode<'LineChart', ChartProps>
+  | LeafNode<'Value', TypeStyleProps & { value?: number; source?: string; scale: number; offset: number; unit?: string; precision: number }>;
+
+export type UIEvent =
+  | { type: 'change'; nodeId: string; eventId: string; value: number }
+  | { type: 'input'; nodeId: string; eventId: string; value: string }
+  | { type: 'check'; nodeId: string; eventId: string; value: boolean }
+  | { type: 'select'; nodeId: string; eventId: string; value: string }
+  | { type: 'click'; nodeId: string; eventId: string };
+
+export type Diagnostic = { path: string; message: string; nodeId?: string };
+
+export type ValidationResult = { ok: true; tree: UINode } | { ok: false; error: Diagnostic };

@@ -1,0 +1,9 @@
+packages:
+  - apps/client
+  - packages/protocol
+  - packages/design-system
+  - packages/components
+  - packages/renderer-react
+
+allowBuilds:
+  esbuild: true

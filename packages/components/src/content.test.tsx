@@ -1,0 +1,159 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Avatar, Badge, BarChart, Card, CodeBlock, Disclosure, Icon, Image, LineChart, List, Table, Text } from './index';
+
+afterEach(cleanup);
+
+const styles = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), './content.css'), 'utf8');
+
+describe('结构与媒体组件', () => {
+  it('卡片接收间距和子项，列表按顺序生成条目', () => {
+    const { container, rerender } = render(
+      <Card padding="sm" gap="md" align="center" radius="none" surface="subtle" border={false}>
+        <List ordered density="compact" marker="none">
+          <Text content="称豆" />
+          <Text content="烧水" />
+        </List>
+      </Card>,
+    );
+    const card = container.querySelector('.iui-card');
+    expect(card?.getAttribute('data-padding')).toBe('sm');
+    expect(card?.getAttribute('data-gap')).toBe('md');
+    expect(card?.getAttribute('data-align')).toBe('center');
+    expect(card?.getAttribute('data-radius')).toBe('none');
+    expect(card?.getAttribute('data-surface')).toBe('subtle');
+    expect(card?.getAttribute('data-border')).toBe('false');
+    const list = screen.getByRole('list');
+    expect(list.tagName).toBe('OL');
+    expect(list.getAttribute('data-density')).toBe('compact');
+    expect(list.getAttribute('data-marker')).toBe('none');
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['称豆', '烧水']);
+
+    rerender(<List ordered={false}><Text content="滤纸" /></List>);
+    const defaultList = screen.getByRole('list');
+    expect(defaultList.tagName).toBe('UL');
+    expect(defaultList.hasAttribute('data-marker')).toBe(false);
+  });
+
+  it('保留折叠区的原生语义以及当前展开状态', () => {
+    const view = (label: string, defaultOpen: boolean) => (
+      <Disclosure label={label} defaultOpen={defaultOpen}><Text content="行程须知" /></Disclosure>
+    );
+    const { container, rerender } = render(view('展开详情', false));
+    const details = container.querySelector('details');
+    const summary = screen.getByText('展开详情').closest('summary')!;
+
+    expect(details?.open).toBe(false);
+    fireEvent.click(summary);
+    expect(details?.open).toBe(true);
+    rerender(<Disclosure label="行程详情" defaultOpen={false} variant="card" size="lg"><Text content="行程须知" /></Disclosure>);
+    expect(details?.open).toBe(true);
+    expect(details?.getAttribute('data-variant')).toBe('card');
+    expect(details?.getAttribute('data-size')).toBe('lg');
+    fireEvent.click(summary);
+    expect(details?.open).toBe(false);
+
+    rerender(view('行程详情', true));
+    expect(details?.open).toBe(true);
+  });
+
+  it('图片引用已登记文件，并公开替代文字和显示参数', () => {
+    const { rerender } = render(<Image asset="alpine" alt="山谷步道" aspectRatio="16:9" fit="cover" />);
+    const image = screen.getByRole('img', { name: '山谷步道' });
+    expect(image.getAttribute('src')).toBe(new URL('./assets/alpine.svg', import.meta.url).href);
+    expect(image.getAttribute('data-aspect-ratio')).toBe('16:9');
+
+    rerender(<Image asset="coast" alt="海边步道" aspectRatio="1:1" fit="contain" radius="sm" width="half" />);
+    expect(screen.getByRole('img', { name: '海边步道' })).toBe(image);
+    expect(image.getAttribute('src')).toBe(new URL('./assets/coast.svg', import.meta.url).href);
+    expect(image.getAttribute('data-fit')).toBe('contain');
+    expect(image.getAttribute('data-radius')).toBe('sm');
+    expect(image.getAttribute('data-width')).toBe('half');
+  });
+
+  it('图标和头像提供名称，徽标显示原始文本与语义色', () => {
+    render(
+      <>
+        <Icon name="location" label="集合地点" size="lg" color="secondary" />
+        <Avatar name="👩🏽‍💻陈小满" size="sm" shape="square" />
+        <Badge content="名额充足" tone="success" size="lg" variant="outline" />
+      </>,
+    );
+    const icon = screen.getByRole('img', { name: '集合地点' });
+    expect(icon.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(icon.getAttribute('data-size')).toBe('lg');
+    expect(icon.getAttribute('data-color')).toBe('secondary');
+    const avatar = screen.getByRole('img', { name: '👩🏽‍💻陈小满' });
+    expect(avatar.textContent).toBe('👩🏽‍💻陈');
+    expect(avatar.getAttribute('data-size')).toBe('sm');
+    expect(avatar.getAttribute('data-shape')).toBe('square');
+    const badge = screen.getByText('名额充足');
+    expect(badge.getAttribute('data-tone')).toBe('success');
+    expect(badge.getAttribute('data-size')).toBe('lg');
+    expect(badge.getAttribute('data-variant')).toBe('outline');
+  });
+
+  it('宽度、标记和对齐映射到局部样式', () => {
+    render(
+      <>
+        <style>{styles}</style>
+        <Image asset="alpine" alt="山峰" aspectRatio="16:9" fit="cover" radius="none" width="half" />
+        <List ordered={false} marker="none"><Text content="滤纸" /></List>
+        <Table caption="预算" columns={['费用']} rows={[[ '100 元' ]]} align="end" />
+      </>,
+    );
+    const imageStyle = getComputedStyle(screen.getByRole('img', { name: '山峰' }));
+    expect(imageStyle.inlineSize).toBe('50%');
+    expect(imageStyle.borderRadius).toBe('0');
+    expect(getComputedStyle(screen.getByRole('list')).listStyle).toBe('none');
+    expect(getComputedStyle(screen.getByRole('cell', { name: '100 元' })).textAlign).toBe('end');
+  });
+});
+
+describe('数据组件', () => {
+  it('代码和表格单元格按普通文本呈现', () => {
+    const source = '<img src="https://example.com/image.svg">\n<script>window.changed = true</script>';
+    const { container } = render(
+      <>
+        <CodeBlock code={source} language="HTML" size="sm" wrap />
+        <Table caption="行程费用" columns={['项目', '金额']} rows={[[source, '120 元']]} density="compact" striped align="end" />
+      </>,
+    );
+    const table = screen.getByRole('table', { name: '行程费用' });
+    expect(within(table).getAllByRole('columnheader').map((column) => column.textContent)).toEqual(['项目', '金额']);
+    expect(within(table).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([source, '120 元']);
+    expect(table.getAttribute('data-density')).toBe('compact');
+    expect(table.getAttribute('data-striped')).toBe('true');
+    expect(table.getAttribute('data-align')).toBe('end');
+    const codeRegion = screen.getByRole('region', { name: 'HTML 代码' });
+    expect(codeRegion.querySelector('code')?.textContent).toBe(source);
+    expect(codeRegion.parentElement?.getAttribute('data-wrap')).toBe('true');
+    expect(codeRegion.parentElement?.getAttribute('data-size')).toBe('sm');
+    expect(container.querySelector('img, script')).toBeNull();
+  });
+
+  it.each([
+    { name: '柱状图', Component: BarChart },
+    { name: '折线图', Component: LineChart },
+  ])('$name 等价数据可读，单点、全零和极大值均有有效坐标', ({ name, Component }) => {
+    const { rerender } = render(<Component label={name} labels={['周六', '周日']} values={[0, 0]} unit="元" />);
+    const figure = screen.getByRole('figure', { name });
+    expect(Array.from(figure.querySelectorAll('dt'), (point) => point.textContent)).toEqual(['周六', '周日']);
+    expect(Array.from(figure.querySelectorAll('dd'), (point) => point.textContent)).toEqual(['0 元', '0 元']);
+    expect(figure.querySelectorAll('svg circle')).toHaveLength(2);
+    expect(figure.querySelectorAll('.iui-chart-gridline')).toHaveLength(4);
+    expect(figure.querySelector('svg')?.outerHTML).not.toMatch(/NaN|Infinity/u);
+
+    rerender(<Component label={name} labels={['周六']} values={[Number.MAX_VALUE]} unit="元" tone="neutral" showGrid={false} />);
+    expect(figure.querySelector('dd')?.textContent).toBe(`${Number.MAX_VALUE} 元`);
+    expect(figure.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(figure.getAttribute('data-tone')).toBe('neutral');
+    expect(figure.querySelectorAll('.iui-chart-gridline')).toHaveLength(0);
+    expect(figure.querySelectorAll('.iui-chart-baseline')).toHaveLength(1);
+    expect(figure.querySelector('svg')?.outerHTML).not.toMatch(/NaN|Infinity/u);
+  });
+});

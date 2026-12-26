@@ -1,0 +1,8 @@
+{
+  "name": "@iui/design-system",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./styles.css": "./src/styles.css"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@iui/renderer-react",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@iui/components": "workspace:*",
+    "@iui/protocol": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.2.3"
+  }
+}

@@ -1,0 +1,90 @@
+.iui-chart {
+  --iui-chart-ink: var(--iui-accent);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--iui-space-sm);
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.iui-chart[data-tone='neutral'] {
+  --iui-chart-ink: var(--iui-track-fill);
+}
+
+.iui-chart figcaption {
+  color: var(--iui-text);
+  font: var(--iui-font-section-heading, var(--iui-font-heading-sm));
+}
+
+.iui-chart-plot {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+}
+
+.iui-chart-gridline {
+  stroke: var(--iui-border);
+}
+
+.iui-chart-baseline {
+  stroke: var(--iui-track-fill);
+}
+
+.iui-chart-bar {
+  fill: var(--iui-chart-ink);
+}
+
+.iui-chart-line {
+  fill: none;
+  stroke: var(--iui-chart-ink);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.iui-chart-point {
+  fill: var(--iui-surface);
+  stroke: var(--iui-chart-ink);
+  stroke-width: 2;
+}
+
+.iui-chart-data {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: var(--iui-space-sm) var(--iui-space-md);
+  margin: 0;
+}
+
+.iui-chart-data > div {
+  min-inline-size: 0;
+  padding-block-start: var(--iui-space-sm);
+  border-block-start: 1px solid var(--iui-border);
+}
+
+.iui-chart-data dt,
+.iui-chart-data dd span {
+  color: var(--iui-secondary);
+  font: var(--iui-font-caption);
+}
+
+.iui-chart-data dd {
+  margin: 0;
+  color: var(--iui-text);
+  font: var(--iui-font-heading-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (forced-colors: active) {
+  .iui-chart {
+    --iui-chart-ink: LinkText;
+  }
+
+  .iui-chart[data-tone='neutral'] {
+    --iui-chart-ink: CanvasText;
+  }
+
+  .iui-chart-point {
+    fill: Canvas;
+  }
+}

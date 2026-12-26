@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+  <title>雪山晨光</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#84b5cc"/><stop offset=".69" stop-color="#ffeace"/>
+    </linearGradient>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#9ad7d0"/><stop offset="1" stop-color="#2b8083"/>
+    </linearGradient>
+    <path id="fir" d="M0 0 -6 23 -3 22 -11 39 -6 37 -15 57 -9 54 -18 75 18 75 9 54 15 57 6 37 11 39 3 22 6 23Z"/>
+    <g id="grove">
+      <use href="#fir" transform="translate(5 30) scale(.72)"/>
+      <use href="#fir" x="22"/><use href="#fir" transform="translate(38 22) scale(.8)"/>
+      <use href="#fir" transform="translate(55 6) scale(1.1)"/>
+      <use href="#fir" transform="translate(76 32) scale(.64)"/>
+      <use href="#fir" transform="translate(86 19) scale(.83)"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h960v540H0z"/>
+  <circle fill="#fff4d3" cx="665" cy="140" r="68"/>
+  <path fill="#fff3da" opacity=".72" d="m80 133 136-6 35-9 61 6 89 9zm485 48 168-8 36-10 163 12-163 6z"/>
+  <path fill="#9db0b2" d="M0 196 101 165 203 225 326 107 434 215 600 170 717 218 843 108 960 158V358H0Z"/>
+  <path fill="#526f82" d="M0 233 153 129 211 199 256 218 377 121 404 119 472 47 512 91 548 149 598 164 700 266 814 195 960 248V355H0Z"/>
+  <path fill="#7894a4" d="m472 47-9 121-48 40-18 71-140 38-105-17 117-67 110-106 24-6zm77 102 49 15 102 102-84-31-21-35z"/>
+  <path fill="#fff8e9" d="m256 218 121-97 27-2 68-72 40 44 36 58 50 15 39 39-54-25-32-9-42-40-1 32-35-50-27 51 2-31-33 32-30 8 6-21-61 41 22-27zm-164-48 61-41 42 50-29-12-13-15-15 19-1-11z"/>
+  <path fill="#ffd9ae" d="m377 121 27-2 68-72-42 76-42 20 9-14-45 35z"/>
+  <path fill="#386675" d="M0 209 145 254 289 228 450 294 598 249 654 275 856 151 960 170V356H0Z"/>
+  <path fill="#27535c" d="M0 266 123 225 344 302 527 329 755 268 960 190V357H0Z"/>
+  <path fill="url(#lake)" d="M0 337H960V540H0Z"/>
+  <path fill="#38787b" d="m0 337 393 1-167 25 34 5-142 15 40 8L0 407zm960 0H551l100 12-25 4 168 15-34 5 200 20z"/>
+  <path stroke="#d7f0d5" stroke-width="2" opacity=".72" d="M200 354h294m-83 6h104m-221 16h92m160 3h91m-207 26h76m93 26h119m-506-15h124m-87 36h24m433 18h45"/>
+  <g fill="#113f47">
+    <use href="#grove" transform="translate(33 171) scale(2.3)"/>
+    <use href="#grove" transform="translate(218 256) scale(1.25)"/>
+    <use href="#grove" transform="translate(315 297) scale(.65)"/>
+    <path d="M0 283 201 306 346 333 405 342 241 351 0 340Z"/>
+  </g>
+  <g fill="#10343d">
+    <use href="#grove" transform="translate(807 146) scale(2.5)"/>
+    <use href="#grove" transform="translate(738 233) scale(1.35)"/>
+    <use href="#grove" transform="translate(668 279) scale(.72)"/>
+    <path d="M960 297 788 312 683 331 638 336 865 348 960 354Z"/>
+  </g>
+  <path fill="#13373d" d="M0 381 82 412 151 422 212 483 311 492 403 540H0ZM960 387 832 442 785 442 682 496 614 506 576 540H960Z"/>
+  <g fill="#0c2b32">
+    <use href="#grove" transform="translate(-34 238) scale(3.6)"/>
+    <use href="#grove" transform="translate(857 282) scale(3.1)"/>
+  </g>
+  <path d="m419 416 91-2-18 9h-55z" fill="#cf583b"/>
+  <path d="M435 414h62" stroke="#ffcd88" stroke-width="3"/>
+  <path d="M445 429h48" stroke="#174652" stroke-width="2"/>
+</svg>

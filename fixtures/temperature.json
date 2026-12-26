@@ -1,0 +1,44 @@
+{
+  "id": "temperature",
+  "type": "Box",
+  "props": {},
+  "children": [
+    {
+      "id": "temperature-title",
+      "type": "Heading",
+      "props": { "content": "温度调节器" }
+    },
+    {
+      "id": "temperature-intro",
+      "type": "Text",
+      "props": { "content": "拖动滑块调整摄氏温度，查看对应的华氏温度。", "color": "secondary" }
+    },
+    {
+      "id": "n2",
+      "type": "Slider",
+      "props": {
+        "label": "摄氏温度",
+        "value": 20,
+        "onChange": "event_1"
+      }
+    },
+    {
+      "id": "temperature-divider",
+      "type": "Divider",
+      "props": {}
+    },
+    {
+      "id": "fahrenheit",
+      "type": "Row",
+      "props": { "gap": "sm" },
+      "children": [
+        { "id": "fahrenheit-label", "type": "Text", "props": { "content": "华氏温度" } },
+        {
+          "id": "fahrenheit-value",
+          "type": "Value",
+          "props": { "source": "n2", "scale": 1.8, "offset": 32, "unit": "°F" }
+        }
+      ]
+    }
+  ]
+}

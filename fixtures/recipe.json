@@ -1,0 +1,119 @@
+{
+  "id": "recipe",
+  "type": "Box",
+  "props": { "padding": "md" },
+  "children": [
+    {
+      "id": "recipe-title",
+      "type": "Heading",
+      "props": { "content": "松饼食谱" }
+    },
+    {
+      "id": "recipe-intro",
+      "type": "Text",
+      "props": { "content": "调整份数，查看所需用量。鸡蛋不足一个时，打散后按比例取用。", "color": "secondary" }
+    },
+    {
+      "id": "servings",
+      "type": "Slider",
+      "props": {
+        "label": "份数",
+        "value": 3,
+        "min": 1,
+        "max": 12,
+        "onChange": "event_servings"
+      }
+    },
+    {
+      "id": "recipe-divider",
+      "type": "Divider",
+      "props": {}
+    },
+    {
+      "id": "ingredient-grid",
+      "type": "Grid",
+      "props": {},
+      "children": [
+        {
+          "id": "dry-ingredients",
+          "type": "Box",
+          "props": { "gap": "sm" },
+          "children": [
+            { "id": "dry-title", "type": "Heading", "props": { "content": "干料" } },
+            {
+              "id": "flour",
+              "type": "Row",
+              "props": { "gap": "sm" },
+              "children": [
+                { "id": "flour-label", "type": "Text", "props": { "content": "普通面粉" } },
+                { "id": "flour-amount", "type": "Value", "props": { "source": "servings", "scale": 50, "unit": "克" } }
+              ]
+            },
+            {
+              "id": "baking-powder",
+              "type": "Row",
+              "props": { "gap": "sm" },
+              "children": [
+                { "id": "baking-powder-label", "type": "Text", "props": { "content": "泡打粉" } },
+                { "id": "baking-powder-amount", "type": "Value", "props": { "source": "servings", "scale": 2, "unit": "克" } }
+              ]
+            },
+            {
+              "id": "sugar",
+              "type": "Row",
+              "props": { "gap": "sm" },
+              "children": [
+                { "id": "sugar-label", "type": "Text", "props": { "content": "细砂糖" } },
+                { "id": "sugar-amount", "type": "Value", "props": { "source": "servings", "scale": 5, "unit": "克" } }
+              ]
+            },
+            {
+              "id": "salt",
+              "type": "Row",
+              "props": { "gap": "sm" },
+              "children": [
+                { "id": "salt-label", "type": "Text", "props": { "content": "盐" } },
+                { "id": "salt-amount", "type": "Value", "props": { "source": "servings", "scale": 0.3333333333333333, "unit": "克" } }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "wet-ingredients",
+          "type": "Box",
+          "props": { "gap": "sm" },
+          "children": [
+            { "id": "wet-title", "type": "Heading", "props": { "content": "湿料" } },
+            {
+              "id": "milk",
+              "type": "Row",
+              "props": { "gap": "sm" },
+              "children": [
+                { "id": "milk-label", "type": "Text", "props": { "content": "牛奶" } },
+                { "id": "milk-amount", "type": "Value", "props": { "source": "servings", "scale": 60, "unit": "毫升" } }
+              ]
+            },
+            {
+              "id": "egg",
+              "type": "Row",
+              "props": { "gap": "sm" },
+              "children": [
+                { "id": "egg-label", "type": "Text", "props": { "content": "鸡蛋" } },
+                { "id": "egg-amount", "type": "Value", "props": { "source": "servings", "scale": 0.3333333333333333, "unit": "个" } }
+              ]
+            },
+            {
+              "id": "butter",
+              "type": "Row",
+              "props": { "gap": "sm" },
+              "children": [
+                { "id": "butter-label", "type": "Text", "props": { "content": "融化的无盐黄油" } },
+                { "id": "butter-amount", "type": "Value", "props": { "source": "servings", "scale": 6.666666666666667, "unit": "克" } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

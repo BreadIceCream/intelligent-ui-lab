@@ -1,0 +1,50 @@
+{
+  "id": "trip",
+  "type": "Box",
+  "props": {},
+  "children": [
+    { "id": "landscape", "type": "Image", "props": { "asset": "alpine", "alt": "雪山下的松林与蓝绿色湖泊" } },
+    {
+      "id": "overview", "type": "Row", "props": {},
+      "children": [
+        { "id": "destination", "type": "Heading", "props": { "content": "山湖徒步" } },
+        { "id": "duration", "type": "Badge", "props": { "content": "一日往返" } }
+      ]
+    },
+    { "id": "description", "type": "Text", "props": { "content": "每人 168 元，含往返车费、午餐和景区门票。", "color": "secondary" } },
+    { "id": "travelers", "type": "Stepper", "props": { "label": "出行人数", "min": 1, "max": 8, "value": 2, "onChange": "update_travelers" } },
+    {
+      "id": "breakdown", "type": "Disclosure", "props": { "label": "费用明细" },
+      "children": [
+        {
+          "id": "bus", "type": "Row", "props": {},
+          "children": [
+            { "id": "bus-title", "type": "Text", "props": { "content": "往返车费" } },
+            { "id": "bus-cost", "type": "Value", "props": { "source": "travelers", "scale": 80, "unit": "元" } }
+          ]
+        },
+        {
+          "id": "lunch", "type": "Row", "props": {},
+          "children": [
+            { "id": "lunch-title", "type": "Text", "props": { "content": "午餐" } },
+            { "id": "lunch-cost", "type": "Value", "props": { "source": "travelers", "scale": 38, "unit": "元" } }
+          ]
+        },
+        {
+          "id": "ticket", "type": "Row", "props": {},
+          "children": [
+            { "id": "ticket-title", "type": "Text", "props": { "content": "景区门票" } },
+            { "id": "ticket-cost", "type": "Value", "props": { "source": "travelers", "scale": 50, "unit": "元" } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "total", "type": "Row", "props": {},
+      "children": [
+        { "id": "total-label", "type": "Text", "props": { "content": "预计总费用" } },
+        { "id": "trip-total", "type": "Value", "props": { "source": "travelers", "scale": 168, "unit": "元" } }
+      ]
+    }
+  ]
+}

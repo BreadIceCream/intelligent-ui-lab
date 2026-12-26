@@ -1,0 +1,75 @@
+import type { UINode } from '@iui/protocol';
+import { useId, type ReactNode } from 'react';
+
+type Props<T extends UINode['type']> = Extract<UINode, { type: T }>['props'];
+type LayoutProps<T extends 'Box' | 'Row' | 'Grid'> = Props<T> & { children: ReactNode };
+
+export function Box({ children, padding, gap, align, surface, radius, border }: LayoutProps<'Box'>) {
+  return (
+    <div className="iui-box" data-padding={padding} data-gap={gap} data-align={align}
+      data-surface={surface} data-radius={radius} data-border={border}>
+      {children}
+    </div>
+  );
+}
+
+export function Row({ children, padding, gap, align, justify, wrap }: LayoutProps<'Row'>) {
+  return (
+    <div className="iui-row" data-padding={padding} data-gap={gap} data-align={align}
+      data-justify={justify} data-wrap={wrap}>
+      {children}
+    </div>
+  );
+}
+
+export function Grid({ children, padding, gap, columns }: LayoutProps<'Grid'>) {
+  return (
+    <div className="iui-grid" data-padding={padding} data-gap={gap} data-columns={columns}>
+      {children}
+    </div>
+  );
+}
+
+export function Text({ content, color, size, weight, align }: Props<'Text'>) {
+  return <p className="iui-text" data-color={color} data-size={size} data-weight={weight} data-align={align}>{content}</p>;
+}
+
+export function Heading({ content, level, align }: Props<'Heading'>) {
+  const Tag = level === 1 ? 'h1' : level === 3 ? 'h3' : 'h2';
+  return <Tag className="iui-heading" data-level={level} data-align={align}>{content}</Tag>;
+}
+
+export function Divider({ variant, weight }: Props<'Divider'>) {
+  return <hr className="iui-divider" data-variant={variant} data-weight={weight} />;
+}
+
+type ValueProps = Pick<Props<'Value'>, 'size' | 'weight'> & {
+  value: number;
+  unit?: string;
+  precision: number;
+};
+
+export function Value({ value, unit, precision, size, weight }: ValueProps) {
+  const formatted = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: precision }).format(value);
+  const numberText = formatted === '-0' ? '0' : formatted;
+
+  return (
+    <span className="iui-value" data-size={size} data-weight={weight}>
+      {numberText}{unit && <span className="iui-value-unit"> {unit}</span>}
+    </span>
+  );
+}
+
+export function Progress({ label, value, size, tone }: Props<'Progress'>) {
+  const id = useId();
+
+  return (
+    <div className="iui-progress" data-size={size} data-tone={tone}>
+      <div className="iui-progress-header">
+        <label htmlFor={id}>{label}</label>
+        <span aria-hidden="true">{value}%</span>
+      </div>
+      <progress id={id} max={100} value={value} />
+    </div>
+  );
+}

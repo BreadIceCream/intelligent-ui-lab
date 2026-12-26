@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+  <title>海岬灯塔</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#7cbac8"/><stop offset="1" stop-color="#ffe9cb"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#357b98"/><stop offset="1" stop-color="#073e59"/>
+    </linearGradient>
+    <path id="gull" d="M0 0Q11-2 20 6 25-4 40-6" stroke="#274458" stroke-width="2.5" fill="none"/>
+  </defs>
+  <path d="M0 0H960V296H0Z" fill="url(#sky)"/>
+  <circle cx="363" cy="167" r="76" fill="#ffefd0"/>
+  <path d="m16 180 104-13 52-22 50 4 20 13 129 17zm651-41 57-13 56-1 69 14zm-422 82 201-16 109 11z" fill="#fff1d7"/>
+  <path d="M0 255 106 229 231 283 401 281 495 244 529 256 634 221 711 279 960 267V297H0Z" fill="#83a8b2"/>
+  <path fill="url(#sea)" d="M0 287H960V540H0Z"/>
+  <path fill="#76adbb" d="m0 291 498 1-170 17-119-2-73 9 59 4-195 20zm125 76 236-39 147-1-68 16zm-124 39 187-13 142-3-177 17zm0 98 244-27-13 5 212-6L0 518z"/>
+  <path stroke="#d0ece1" stroke-width="3" d="M60 309h40m151 5h82m-184 27h42m-100 47h55m104-18h60m-187 69h190m-10 18h98M55 489h68"/>
+  <path fill="#f9ead4" d="M198 311 187 364h-31zm5 17 22 36h-26z"/>
+  <path fill="#bc5336" d="m154 369 77-1-16 8h-49z"/>
+  <path fill="#354757" d="m305 405 85-60 63-7 79-78 73-2 74-12 81 16 52-19 148 7v290H568L511 431Z"/>
+  <path fill="#976451" d="m305 405 85-60 63-7 79-78 51 12-35 28-70 15-66 66 8-26-27 6zm161-2 55-80 49-15-17 46 53-13-33 47z"/>
+  <path fill="#e9985f" d="m305 405 85-60 63-7 79-78 55 11-95 27-39 44-61 9zm178-31 38-51 49-15-20 14-21 7z"/>
+  <path fill="#828957" d="m532 260 150-23 91 22 74-21 113 4v79l-162-33-113-5-48-14-88 10z"/>
+  <path d="M597 257 612 111H648L666 257Z" fill="#fff4df"/>
+  <path d="m636 112 12-1 18 146h-26z" fill="#b7bfc0"/>
+  <path fill="#cf5041" d="M608 148H653L657 181H605ZM603 201H659L663 231H600Z"/>
+  <path d="M597 110h65v7h-65zM609 81h42v29h-42zM600 80l30-18 30 18zM625 138h7v-11h-7zm-1 109h11v-11h-11z" fill="#203749"/>
+  <path d="M615 86h30v18h-30z" fill="#ffda82"/>
+  <path stroke="#203749" stroke-width="3" fill="none" d="M630 68V49m-7 37v18m13-18v18m-37 6V98h61v12"/>
+  <path fill="#f7e8c8" d="M679 225h71v29h-71z"/>
+  <path fill="#b34438" d="M665 226 686 204H743L765 226Z"/>
+  <path fill="#263e45" d="M689 239h13v15h-13zm29 0h16v7h-16z"/>
+  <path d="m421 540 184-132 69-8 92-56 99-27 95 11v212z" fill="#233f43"/>
+  <path d="m523 471 124-126 132-33 89-21 92 12v47l-105-6-80 33-90 11z" fill="#788454"/>
+  <path d="m866 540-21-59-64-25-49-41 68-58 87-42-53-22-112-30 138 25 62 25-20 25-79 28-41 45 75 32 98 97z" fill="#e6ac72"/>
+  <path d="M74 544 197 501 302 477 398 496 460 465 615 491 757 540Z" fill="#142f3a"/>
+  <use href="#gull" x="463" y="98"/><use href="#gull" transform="translate(418 131) scale(.7)"/>
+  <use href="#gull" transform="translate(514 119) scale(.45)"/>
+</svg>

@@ -1,0 +1,7 @@
+{
+  "id": "markdown",
+  "type": "Markdown",
+  "props": {
+    "content": "## 手冲咖啡笔记\n\n从 15 克咖啡粉和 240 克水开始，每次只调整一个变量，更容易判断滋味为什么变化。\n\n- 用热水润湿滤纸，倒掉杯里多余的水。\n- 先注入 45 克水，等待约 30 秒，让咖啡粉充分浸湿。\n- 分两次注水到 240 克，尝过之后再记录研磨和口味。\n\n冲完之后，可以用下面的命令把本次参数存进本地笔记。\n\n```sh\nprintf '%s\\n' 'coffee=15g water=240g temperature=93C grind=medium bloom=45g bloom_time=30s total_time=2m45s tasting=balanced-with-a-light-citrus-finish' >> brew-notes.txt\n```"
+  }
+}

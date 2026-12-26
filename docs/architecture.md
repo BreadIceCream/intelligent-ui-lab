@@ -1,0 +1,247 @@
+# Intelligence UI Lab 架构设计
+
+**自定义组件及其默认视觉样式由 Client 实现。** Shared 定义组件允许哪些属性、缺省行为和事件。Server 用这份契约指导模型生成内容，并校验、编译和分发程序。用户拖动滑块时，Client 直接更新本地状态并重新计算结果。
+
+本文描述 L3 Web 原型的目标架构。Phase 1 实现共享节点契约和 Web 端本地预览，后文的服务端、流式消息与程序运行时仍是设计示例。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
+
+## 1. 总体架构
+
+模型根据问题决定是否需要控件，选择组件、内容、布局和计算逻辑。Server 和 Client 分别处理生成过程与用户操作。两端在构建时引用同一个 `packages/protocol`，运行时无需独立的 Shared 服务。
+
+```mermaid
+flowchart TB
+    Contract["Shared · 组件、程序、事件与消息契约"]
+    Model["LLM"]
+    subgraph S["Server"]
+        API["Chat API"] --> Prompt["Prompt Builder"]
+        Parser["Streaming Parser"] --> Compiler["Validator / Compiler"]
+        Compiler --> Stream["Stream Dispatcher"]
+        Compiler --> Resources["Resource Manager"]
+        Resources --> Stream
+    end
+    subgraph C["Client"]
+        Receiver["Stream Receiver"] --> Runtime["受限 Runtime"]
+        Runtime <--> State["每条回答的 State Store"]
+        Runtime -->|"UI 树"| Renderer["React Renderer / Reconciler"]
+        Renderer --> Views["组件库与设计系统"]
+        Views -->|"用户事件"| Runtime
+    end
+    Prompt --> Model
+    Model -->|"流式源文本"| Parser
+    Stream -->|"程序快照与资源更新"| Receiver
+    Contract -.-> Prompt
+    Contract -.-> Compiler
+    Contract -.-> Receiver
+    Contract -.-> Renderer
+```
+
+实线表示运行时的数据流，虚线表示对契约的依赖。固定样本回放时，由回放源替换模型输出，从 Streaming Parser 开始走相同的路径。
+
+## 2. 职责与依赖
+
+### 2.1 Server 负责生成、校验和编译
+
+| 模块 | 输入与输出 |
+| --- | --- |
+| Chat API、LLM Provider | 接收问题，分配回答 ID，管理模型调用、取消与结束。模型凭据只保存在服务端 |
+| Prompt Builder | 从共享契约提取组件说明、属性、缺省行为和事件签名，结合回答语法构造提示词 |
+| Streaming Parser | 逐步解析 Markdown、JSX 和受限 JavaScript。暂存不完整的属性与逻辑，完整容器起始标签可临时闭合。保留原始输入供下一轮解析 |
+| Validator、Compiler | 检查组件、属性、允许的操作与引用依赖，将就绪片段编译成受限程序。为同一回答内的状态声明和节点维护稳定标识 |
+| Resource Manager | 在资源标签完整且请求获准后并行获取资源，按回答和资源标识返回结果，不阻塞后续正文 |
+| Stream Dispatcher | 为有效程序分配递增版本，分发快照、资源更新、诊断和生命周期事件 |
+
+Server 可以检查 `value={c}` 中的引用是否存在。用户当前选定的 `c` 值由 Client 持有，Server 无需据此重编译。Server 不依赖 React、DOM 或主题样式。
+
+### 2.2 Shared 维护两端共同理解的契约
+
+| 契约 | 约定内容 | 使用方 |
+| --- | --- | --- |
+| 组件 | 名称、用途、属性类型、必填项、行为默认值、允许的语义样式及事件签名 | 提示词构造、编译校验、客户端校验与组件绑定 |
+| 程序与 UI 树 | 受限操作、状态标识、节点标识、绑定表达式，以及求值后的节点结构 | Compiler、Runtime、Renderer |
+| 本地事件 | 事件标识、载荷类型与作用域 | 组件、事件分发器、Runtime |
+| 传输消息 | 回答 ID、协议版本、程序版本、资源标识和消息类型 | Server 分发器、Client 接收器 |
+
+Shared 只放跨端定义、可序列化数据结构及平台无关的校验逻辑。Server 和 Client 均可依赖 Shared，Shared 不反向引入任何一端。组件契约描述可用能力，Client 的组件注册表将名称映射到真实视图。
+
+### 2.3 Client 负责执行、状态和呈现
+
+| 模块 | 职责 |
+| --- | --- |
+| Stream Receiver | 校验回答归属、协议版本和消息结构，过滤过期或重复的程序快照 |
+| Runtime、Sandbox | 在受限环境中解释程序，执行允许的计算和回调，限制时间和资源消耗，输出经过校验的 UI 树 |
+| State Store、Event Dispatcher | 按回答隔离状态与事件。将组件事件转换成类型明确的载荷，更新状态后重新求值 |
+| Renderer、Reconciler | 把节点映射为已注册的组件，保持稳定的类型、父级位置和 key。首版复用 React 的协调能力，避免无关控件重新挂载 |
+| Component Library | 实现具体视图、键盘与手势交互、可访问名称、焦点和禁用状态 |
+| Design System | 统一处理颜色、间距、字体、主题、响应式布局和动效 |
+
+Runtime 不依赖 DOM。只有 Renderer 和具体视图接触平台 UI。未来扩展到移动端时，平台渲染器可把同一 `Slider` 映射到 SwiftUI 或 Jetpack Compose 的原生控件。移动端实现不在本轮验收范围内。
+
+## 3. 组件与默认样式
+
+以模型生成的滑块为例，省略的范围和布局参数有不同的归属。
+
+```jsx
+<Box padding="md" gap="sm">
+  <Text color="secondary">摄氏温度</Text>
+  <Slider value={c} onChange={setC} />
+</Box>
+```
+
+| 设计问题 | 由谁决定 | 本例 |
+| --- | --- | --- |
+| 显示哪些内容，如何排列 | LLM 在契约范围内选择 | 将标签与滑块放进同一容器 |
+| 滑块未指定范围时如何工作 | Shared 定义，Client 在求值和绑定时应用 | `min` 缺省为 0，`max` 缺省为 100，显式传值优先 |
+| 如何校验值和事件 | Server 检查静态声明，Client 检查求值结果和事件载荷 | `value` 为数字，`onChange` 接收数字，具体回调留在 Runtime 内 |
+| 允许哪些样式意图 | Shared 声明受支持的属性与枚举 | `padding="md"`、`gap="sm"`、`color="secondary"` |
+| 显示多少像素、使用何种颜色 | Client 的设计系统和组件实现 | 将间距映射为设计令牌，按当前主题选择前景色与滑轨颜色 |
+
+组件在零样式参数下也要可读、可操作。每种组件都有[可选语义属性](../fixtures/README.md#自定义属性)，模型不能传入任意 CSS、原始 HTML 或宿主回调。调整滑轨的默认颜色只改 Client。若新增属性或修改行为默认值，则评估旧程序的兼容性，同步共享契约、两端校验、提示词说明和回放用例。
+
+以 `Slider` 为例，`props` 可增加 `size: "lg"`、`tone: "accent"`、`step: 4`。Shared 的 `validateTree` 核对属性类型、范围和步长对齐，保留通过校验的显式字段。`rendererRegistry` 将它们分别传给组件，Client 用尺寸令牌、强调色和原生 range 的步长呈现。输入事件仍交付数字，预览器仅修改 `value`，关联读数在下一次渲染时重算。错误候选保留在编辑器，预览继续使用上一次有效树。默认和自定义预设共用这条路径。
+
+### 组件默认视觉规范
+
+默认外观优先遵循 [OpenAI UI 指南](https://developers.openai.com/plugins/concepts/ui-guidelines#visual-design-guidelines)。细节参照指南推荐的 [Apps SDK UI 组件库](https://openai.github.io/apps-sdk-ui/)，在本地设计系统中映射相应令牌。公开组件库提供了可核查的参考值，ChatGPT 内部 Intelligent UI 的实现仍未公开。
+
+| 维度 | 本项目采用的基准 | 官方依据 |
+| --- | --- | --- |
+| 字体与层级 | 继承系统无衬线字体，代码使用系统等宽字体。默认字号下正文 16/24、小号正文 14/20、辅助文字 12/18、主标题 24/28，分别表示字号和行高。标题用 600，控件用 500，正文用 400 | [字体与语义令牌](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-semantic.css) |
+| 颜色 | 浅色正文与次要文字用 `#0d0d0d`、`#5d5d5d`，深色用 `#fff`、`#afafaf`。表面与分隔线由主题决定，焦点使用系统蓝。普通文字与实际背景的对比度至少为 4.5:1 | [基础色阶](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-primitive.css)与[无障碍指南](https://developers.openai.com/plugins/concepts/ui-guidelines#accessibility) |
+| 布局与图标 | 以 4px 为基础间距，常用 8、12、16、20、24px。名称靠左、成列数值靠右。导航图标使用单色轮廓、统一描边并与文字居中对齐。品牌图标留在工具栏，回答不重复放置品牌 | [布局与图标指南](https://developers.openai.com/plugins/concepts/ui-guidelines#visual-design-guidelines) |
+| 控件 | 对齐公开组件的圆角、内容间距、悬停、按下、聚焦与禁用状态。桌面常规控件高度 32px，窄屏触控优先使用 44px。滑轨 4px，手柄 14px，可操作区域大于可见滑轨 | [控件令牌](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-components.css)与[滑块样式](https://github.com/openai/apps-sdk-ui/blob/main/src/components/Slider/Slider.module.css) |
+
+标题按内容层级选用字号。以下是本项目对公开字体令牌的映射，数字为默认根字号下的 CSS 像素。实现使用 `rem`，随用户的字号设置缩放。
+
+| 场景 | 从高到低的字号 |
+| --- | --- |
+| 单项预览 | 组件介绍 32 → 卡片主标题 24 → 正文 16 |
+| 出行预算 | 回答主标题 24 → 折叠标题 20 → 费用名称和金额 16 → 单位 12 |
+| 嵌套折叠 | 外层标题 20 → 内层标题 18 → 正文 16 |
+| 食谱 | 回答主标题 24 → 食材分组 18 → 食材名和用量 16 |
+| 表格 | 表格标题 18 → 列标题 16 → 单元格 14 |
+| 图表 | 图表标题 18 → 读数 16 → 标签和单位 12 |
+
+折叠面板里每深入一层，标题与正文的字号差减半，正文仍为 16。独立 Markdown 的六级标题依次为 24、22、20、19、18、17。在折叠内容里，以当前子标题和正文的字号差为基准，按相同比例区分各级标题。该缩放规则由本项目定义。深层嵌套时差距会变小，实际阅读还需要结合分组间距和缩进。
+
+验收时展开面板，读取相邻层级的实际字号，逐级比较。标题只加粗但与正文同大也算失败。表单标签沿用控件排版。折叠箭头只反映所在面板的状态。
+
+目录、检查器的宽度、配料分组列距和换行阈值由本项目按实际内容确定。预览区只承载回答本身，编辑与事件诊断归属外层工具。验证时同时检查单项与组合在浅深色、窄屏和放大文字下的实际呈现。新增组件先复用共享令牌，确需偏离时在变更设计中记录原因。
+
+### Phase 1 的组件组合
+
+在预览器中，基础组件与组合示例使用同一注册表。容器只决定如何排列子项，控件只报告用户输入，具体换算参数由样本提供。详见[组件选型调研与目录](component-inventory.md)。
+
+| 类别 | 组件 | 独立验收重点 |
+| --- | --- | --- |
+| 布局与结构 | `Box`、`Row`、`Grid`、`Card`、`Disclosure`、`List`、`Divider` | 顺序、嵌套、间距、列数、展开与收起 |
+| 内容与媒体 | `Heading`、`Text`、`Markdown`、`CodeBlock`、`Image`、`Icon`、`Avatar`、`Badge` | 文本层次、替代文字、资源白名单与安全呈现 |
+| 数据 | `Value`、`Progress`、`Table`、`BarChart`、`LineChart` | 数字格式、单位、引用、范围和数据对应关系 |
+| 输入与操作 | `Slider`、`Stepper`、`Button`、`Input`、`Textarea`、`Checkbox`、`Switch`、`RadioGroup`、`SegmentedControl`、`Select` | 可访问名称、键盘、禁用、载荷和用户可见结果 |
+
+例如松饼食谱中，一个 `Row` 包含食材名和用量。`Value` 通过 `source` 引用份数滑块，每份面粉的 `scale` 为 50。用户选 6 份时，宿主将份数写回树，渲染器读取最新输入，按 `输入 × scale + offset` 得到 300，视图再格式化成“300 克”。同一机制使用倍率 1.8 和偏移量 32 就能将摄氏度换算为华氏度。
+
+当前数值契约只接受常量或同树的滑块、步进器引用。校验拒绝悬空引用、类型不符的节点和非有限结果。每次从原始系数重新计算，显示精度不影响下一次操作。此能力不负责解释模型程序或保留跨版本状态。
+
+图片节点仅接受已注册的本地资源，组件库将标识映射到随应用打包的插图，远程资源仍留到后续阶段。Select 的打开状态、候选项和弹层定位属于视图层。只有确认不同选项后才向宿主报告新值，键盘浏览时保留原有值。
+
+## 4. 从源文本到用户操作
+
+首版拟用 SSE 下发完整程序快照。**程序快照保存声明与计算逻辑，Client 在求值时读取当前状态，得到用于渲染的 UI 树。** 两者分开后，即使每次收到完整程序，也能复用已挂载的控件。
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant C as Client
+    participant S as Server
+    participant M as LLM
+    U->>C: 请求温度转换器
+    C->>S: 提交问题
+    S->>M: 问题和组件使用说明
+    M-->>S: 标题与部分状态声明
+    S-->>C: V1 展示标题
+    M-->>S: 完整状态声明和滑块
+    S-->>C: V2 滑块绑定状态 s1
+    C->>C: 首次初始化为 20°C
+    U->>C: 拖动到 30°C
+    C->>C: 本地事件更新 s1
+    M-->>S: 换算逻辑与容器起始标签
+    S-->>C: V3 补充计算和容器
+    M-->>S: 结果文本与结束标签
+    S-->>C: V4 补充结果节点
+    C->>C: 复用 s1 和滑块节点，计算 86°F
+    C-->>U: 首次显示结果 86°F
+```
+
+V1 至 V4 对应[温度转换器验收场景](acceptance-criteria.md#2-核心端到端用例温度转换器)的逻辑阶段，实际消息可合并。V2 的程序声明初始值 20 并绑定状态 `s1`。用户操作后，同一滑块在 Client 内求值得到如下节点。
+
+```json
+{
+  "type": "Slider",
+  "id": "n2",
+  "props": {
+    "min": 0,
+    "max": 100,
+    "value": 30,
+    "onChange": "event_1"
+  }
+}
+```
+
+Renderer 将 `n2` 作为稳定的组件 key，并把数字事件交给当前回答的 `event_1` 处理器。Runtime 按 `(answerId, stateId)` 查找已有状态。程序版本号只决定更新顺序，不能用作组件 key 或状态键，否则每次更新都可能重置滑块。普通拖动不发起网络请求或模型调用。
+
+## 5. 版本、安全与恢复
+
+| 消息或异常 | 处理原则 |
+| --- | --- |
+| `answer.start` | 为回答建立独立的状态、事件和资源作用域。区分协议格式 `schemaVersion` 与回答内的程序序号 `version` |
+| `program.snapshot` | 仅接受兼容且更新的版本。先校验并试算，成功后一起提交程序、事件绑定与 UI。提交前若用户已修改状态，按最新状态重新求值 |
+| `resource.update` | 按回答和资源 ID 匹配仍有效的占位。忽略已失效资源，避免迟到结果覆盖其他节点 |
+| `diagnostic`、编译失败或运行异常 | 保留最后一个有效版本与用户状态，报告阶段和位置，允许后续有效版本恢复 |
+| `answer.complete`、`answer.error` 或取消 | 结束生成时保留本地交互。失败或中断时标记状态，丢弃残缺片段。回答销毁时再释放状态、事件和资源 |
+
+模型输出始终视为不可信输入。首版拟解释受限的 JavaScript 子集。宿主页面不直接执行模型源码，Runtime 不提供 DOM、浏览器存储或任意网络访问能力。组件和 Markdown 路径均需约束资源地址，外部资源统一经受限接口处理。超出预算时终止本次求值，保持聊天界面可用。对应验证见 S01–S08。
+
+## 6. 目标目录结构
+
+按开发阶段创建以下目录。两个应用负责组装各自的模块，放在 `packages/` 下的模块仍按标注的运行端划分依赖。
+
+```text
+intelligence-ui-lab/
+├── apps/
+│   ├── server/src/
+│   │   ├── api/                  # 回答生命周期
+│   │   ├── llm/                  # 模型适配与流式输入
+│   │   ├── prompt/               # 从共享契约构造组件说明
+│   │   ├── streaming/            # 版本与消息分发
+│   │   └── resources/            # 受限异步资源
+│   └── client/src/
+│       ├── chat/                 # 对话与回答容器
+│       ├── playground/           # 固定样本回放
+│       ├── inspector/            # 源文本、程序版本、状态和 UI 树
+│       └── transport/            # 消息接收与路由
+├── packages/
+│   ├── protocol/                 # Shared
+│   │   ├── components/           # 组件契约与行为默认值
+│   │   ├── events/               # 事件签名和载荷
+│   │   ├── messages/             # 传输消息与版本
+│   │   └── types/                # 程序、节点与绑定类型
+│   ├── parser/                   # Server，流式语法解析
+│   ├── compiler/                 # Server，校验、稳定标识与编译
+│   ├── runtime/                  # Client，隔离执行、状态与事件
+│   ├── renderer-react/           # Client，组件注册、映射与协调
+│   ├── reconciler/               # Client，可选，首版复用 React
+│   ├── components/               # Client，具体组件实现
+│   │   ├── Box/
+│   │   ├── Text/
+│   │   ├── Slider/
+│   │   └── Button/
+│   └── design-system/            # Client，默认视觉样式
+│       ├── tokens/
+│       ├── themes/
+│       ├── typography/
+│       └── styles/
+├── fixtures/                     # 固定源文本、程序与回放输入
+├── tests/                        # 契约、流式、运行时与端到端测试
+├── openspec/                     # 项目配置、规格与变更
+└── docs/                         # 架构、开发流程与验收标准
+```
