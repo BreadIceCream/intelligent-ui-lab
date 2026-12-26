@@ -6,6 +6,8 @@ context: |
   All artifacts must be written in 简体中文.
   Keep OpenSpec structural headings, SHALL/MUST, WHEN/THEN and code identifiers in English.
   Intelligence UI Lab 是可扩展的教学 Demo，以 L3 Web 流式交互为整体验收目标。按 docs/architecture.md 划分职责和依赖。
+  Phase 5 用官方 openai Node SDK 读取 Responses 文本增量。默认离线模拟 HTTP 响应，不需要真实密钥。区分离线链路和真实生成质量。
+  组件契约修改需同步 Server 的模型指令和示例编译测试。留出题保存在 docs/model-evaluation.md，不进入指令和模拟输出。
   Phase 4 使用同源 POST 和 SSE，Shared 校验消息，Server 负责暂停和继续，Client 取消未提交的工作并保留最后有效交互。
   Phase 3 由 packages/parser 与 packages/compiler 将 Markdown 和 iui 围栏中的完整语句静态编译为 v1 程序。Server 不执行生成的代码。
   Phase 2 由 TypeScript 控制器管理回答级状态、版本和绑定。通过可替换的 ExecutionEngine 将同步 JavaScript 交给专用 Worker 内的 QuickJS WASM。

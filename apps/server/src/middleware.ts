@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { isAnswerId, parseReplayRequest } from '@iui/protocol';
+import { isAnswerId, parseModelRequest, parseReplayRequest } from '@iui/protocol';
+import { runAnswer } from './model/answer';
 import { runReplay, type ReplaySession } from './replay';
 import { openSse } from './sse';
 
@@ -12,11 +13,11 @@ class RequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-function readJson(request: IncomingMessage): Promise<unknown> {
+function readJson(request: IncomingMessage, limit: number): Promise<unknown> {
   if (request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
     throw new RequestError(415, '请求需要 application/json。');
   }
-  if (Number(request.headers['content-length']) > maxBodyBytes) {
+  if (Number(request.headers['content-length']) > limit) {
     throw new RequestError(413, '请求内容过长。');
   }
 
@@ -39,7 +40,7 @@ function readJson(request: IncomingMessage): Promise<unknown> {
     }
     function read(chunk: Buffer) {
       length += chunk.length;
-      if (length > maxBodyBytes) fail(413, '请求内容过长。');
+      if (length > limit) fail(413, '请求内容过长。');
       else chunks.push(chunk);
     }
     function finish() {
@@ -78,7 +79,7 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000 } = {}) {
   const active = new Map<string, ReplaySession>();
   let pendingBodies = 0;
 
-  async function handle(request: IncomingMessage, response: ServerResponse, replay: boolean) {
+  async function handle(request: IncomingMessage, response: ServerResponse, path: string) {
     if (request.method !== 'POST') {
       response.setHeader('Allow', 'POST');
       throw new RequestError(405, '请使用 POST。');
@@ -92,13 +93,13 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000 } = {}) {
     let input: unknown;
     pendingBodies++;
     try {
-      input = await readJson(request);
+      input = await readJson(request, path === '/api/answer' ? 4096 : maxBodyBytes);
     } finally {
       pendingBodies--;
     }
     if (response.destroyed) return;
 
-    if (!replay) {
+    if (path === '/api/resume') {
       const answerId = resumeAnswerId(input);
       if (answerId === undefined) throw new RequestError(400, '继续请求无效。');
       const session = active.get(answerId);
@@ -112,15 +113,19 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000 } = {}) {
       return;
     }
 
-    const options = parseReplayRequest(input);
-    if (options === null) throw new RequestError(400, '回放请求无效。');
-    if (active.has(options.answerId)) throw new RequestError(409, '回答已有活动回放。');
-    if (active.size >= maxActiveReplays) throw new RequestError(503, '回放会话过多，请稍后重试。');
+    const options = path === '/api/answer' ? parseModelRequest(input) : parseReplayRequest(input);
+    if (options === null) throw new RequestError(400, '回答请求无效。');
+    if (options.mode === 'live' && !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress ?? '')) {
+      throw new RequestError(403, '真实模式仅限本机。');
+    }
+    if (active.has(options.answerId)) throw new RequestError(409, '回答标识正在使用。');
+    if (active.size >= maxActiveReplays) throw new RequestError(503, '活动回答过多，请稍后重试。');
     const session: ReplaySession = {};
     active.set(options.answerId, session);
     try {
       const channel = openSse(response, options.mode === 'byte');
-      await runReplay(options, session, channel, pauseTimeoutMs);
+      if ('question' in options) await runAnswer(options, channel);
+      else await runReplay(options, session, channel, pauseTimeoutMs);
     } finally {
       active.delete(options.answerId);
     }
@@ -128,8 +133,8 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000 } = {}) {
 
   return (request: IncomingMessage, response: ServerResponse, next: () => void) => {
     const path = request.url?.split('?', 1)[0];
-    if (path !== '/api/replay' && path !== '/api/resume') return next();
-    void handle(request, response, path === '/api/replay').catch(error => {
+    if (path !== '/api/replay' && path !== '/api/resume' && path !== '/api/answer') return next();
+    void handle(request, response, path).catch(error => {
       if (response.destroyed || response.writableEnded) return;
       if (response.headersSent) response.end();
       else if (error instanceof RequestError) sendError(response, error.status, error.message);

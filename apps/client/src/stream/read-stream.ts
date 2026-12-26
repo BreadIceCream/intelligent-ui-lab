@@ -2,6 +2,8 @@ import { parseStreamMessage, type StreamMessage } from '@iui/protocol';
 
 const maxFrameLength = 1024 * 1024;
 
+export class StreamReadError extends Error {}
+
 async function* readEventData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const reader = body.getReader();
@@ -32,17 +34,17 @@ async function* readEventData(body: ReadableStream<Uint8Array>): AsyncGenerator<
           }
 
           frameLength += line.length + 1;
-          if (frameLength > maxFrameLength) throw new Error('流消息超过大小限制。');
+          if (frameLength > maxFrameLength) throw new StreamReadError('流消息超过大小限制。');
           if (line === 'data') data.push('');
           else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
         }
 
         pending += text.slice(offset);
-        if (frameLength + pending.length > maxFrameLength) throw new Error('流消息超过大小限制。');
+        if (frameLength + pending.length > maxFrameLength) throw new StreamReadError('流消息超过大小限制。');
       }
 
       if (chunk.done) {
-        if (pending || data.length > 0) throw new Error('连接在一条消息结束前中断。');
+        if (pending || data.length > 0) throw new StreamReadError('连接在一条消息结束前中断。');
         return;
       }
     }
@@ -52,11 +54,15 @@ async function* readEventData(body: ReadableStream<Uint8Array>): AsyncGenerator<
   }
 }
 
-export async function* readStreamMessages(response: Response, answerId: string): AsyncGenerator<StreamMessage> {
+export async function* readStreamMessages(
+  response: Response,
+  answerId: string,
+  unavailableMessage = '服务器未能开始回放。',
+): AsyncGenerator<StreamMessage> {
   const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
   if (!response.ok || contentType !== 'text/event-stream' || !response.body) {
     await response.body?.cancel().catch(() => {});
-    throw new Error('服务器未能开始回放。');
+    throw new StreamReadError(unavailableMessage);
   }
 
   for await (const data of readEventData(response.body)) {
@@ -64,11 +70,11 @@ export async function* readStreamMessages(response: Response, answerId: string):
     try {
       value = JSON.parse(data);
     } catch {
-      throw new Error('收到无法读取的流消息。');
+      throw new StreamReadError('收到无法读取的流消息。');
     }
 
     const message = parseStreamMessage(value, answerId);
-    if (!message) throw new Error('收到无效的流消息。');
+    if (!message) throw new StreamReadError('收到无效的流消息。');
     yield message;
   }
 }

@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@iui/compiler": "workspace:*",
-    "@iui/protocol": "workspace:*"
+    "@iui/protocol": "workspace:*",
+    "openai": "7.82.1"
   }
 }

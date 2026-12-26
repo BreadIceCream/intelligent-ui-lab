@@ -1,9 +1,9 @@
 import { Select } from '@iui/components';
 import type { ReplayRequest, StreamMessage } from '@iui/protocol';
 import { ArrowRight, Play, RotateCcw, Square } from 'lucide-react';
-import { useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
 import { RuntimeTree } from '../runtime/RuntimeTree';
-import { useStreamReplay, type ReplayPhase } from './use-stream-replay';
+import { useAnswerStream, type AnswerPhase } from './use-answer-stream';
 import './stream.css';
 
 const scenarios = {
@@ -22,7 +22,7 @@ const modes = {
 } satisfies Record<string, ReplayRequest['mode']>;
 const modeOptions = Object.keys(modes);
 
-const statusLabels: Record<ReplayPhase, string> = {
+const statusLabels: Record<AnswerPhase, string> = {
   idle: '等待开始',
   running: '正在接收',
   paused: '已暂停',
@@ -42,20 +42,17 @@ const messageLabels: Record<StreamMessage['type'], string> = {
 };
 
 const resultLabels = { committed: '已应用', ignored: '已忽略', rejected: '未应用' };
-const initialSnapshot = { version: 0 };
-const getInitialSnapshot = () => initialSnapshot;
-const idleSubscription = () => () => {};
 
 export function StreamReplayPage() {
   const [scenario, setScenario] = useState<keyof typeof scenarios>('温度换算');
   const [mode, setMode] = useState<keyof typeof modes>('按阶段');
-  const replay = useStreamReplay();
-  const { phase, controller, entries, error } = replay;
-  const { version } = useSyncExternalStore<{ version: number }>(
-    controller?.subscribe ?? idleSubscription,
-    controller?.getSnapshot ?? getInitialSnapshot,
-    getInitialSnapshot,
-  );
+  const replay = useAnswerStream<ReplayRequest>({
+    url: '/api/replay',
+    resumeUrl: '/api/resume',
+    unavailableMessage: '服务器未能开始回放。',
+    interruptedMessage: '连接在回放完成前中断。',
+  });
+  const { phase, controller, version, entries, error } = replay;
   const live = phase === 'running' || phase === 'paused';
   const waiting = phase === 'running';
   const ActionIcon = phase === 'idle' ? Play : live ? ArrowRight : RotateCcw;

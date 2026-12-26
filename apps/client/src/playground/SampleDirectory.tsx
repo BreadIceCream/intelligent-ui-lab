@@ -2,6 +2,7 @@ import type { UINode } from '@iui/protocol';
 import {
   AlignLeft,
   Box,
+  BrainCircuit,
   ChartColumn,
   ChartLine,
   ChefHat,
@@ -22,10 +23,10 @@ import {
   Pilcrow,
   Plane,
   PlayCircle,
+  Radio,
   RectangleHorizontal,
   Search,
   SeparatorHorizontal,
-  Radio,
   Shapes,
   SlidersHorizontal,
   SquareCheck,
@@ -153,6 +154,7 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
   const text = query.trim().toLowerCase();
   const showRuntime = ['程序回放', 'runtime'].some((name) => name.includes(text));
   const showStream = ['流式回放', 'stream', 'sse'].some((name) => name.includes(text));
+  const showModel = ['模型实验', 'model'].some((name) => name.includes(text));
   const matches = groups.map((group) => ({
     ...group,
     samples: group.samples.filter((item) => [item.label, item.intro?.title]
@@ -198,7 +200,15 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
             流式回放
           </a>
         )}
-        {!showRuntime && !showStream && matches.length === 0 && <p className="catalog__empty" role="status">未找到匹配的样本或组件。</p>}
+        {showModel && (
+          <a className="catalog__entry catalog__runtime" href="#model" onClick={onClose}>
+            <BrainCircuit size={16} strokeWidth={1.75} aria-hidden="true" />
+            模型实验
+          </a>
+        )}
+        {!showRuntime && !showStream && !showModel && matches.length === 0 && (
+          <p className="catalog__empty" role="status">未找到匹配的样本或组件。</p>
+        )}
         {matches.map((group) => (
           <section className="catalog__group" key={group.label}>
             <h2>{group.label}</h2>

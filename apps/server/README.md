@@ -1,10 +1,24 @@
-# 流式回放服务
+# 回答服务
+
+## 模型入口
+
+同源 `POST /api/answer` 使用 JSON，响应复用下文的 SSE 消息。离线请求示例如下。
+
+```json
+{ "answerId": "demo-1", "mode": "mock", "scenario": "temperature", "question": "请帮我换算温度" }
+```
+
+`question` 不能为空，最多 500 个 UTF-16 代码单元。请求体上限 4096 字节。服务端在生成前校验输入并去掉问题首尾空白。真实模式使用 `mode` 为 `live` 的请求，省略 `scenario`，仅允许本机连接。客户端不能指定模型、凭据或服务地址。请求格式错误返回 HTTP 错误。流启动后的拒答、超时或编译失败以 `answer.error` 结束。编译错误仅返回阶段、行号和固定文案。断开连接会取消上游，模型请求总时限 45 秒。
+
+参见[模型流与配置](src/model/README.md)。运行 `pnpm test apps/server` 可复现 SDK、模型增量和本地 HTTP 测试。
+
+## 固定源回放
 
 从项目根目录运行 `pnpm dev`，再打开页面的 `#stream`。预览构建时先运行 `pnpm build`，再运行 `pnpm --filter @iui/client exec vite preview`。两个入口都在页面同源挂载 Node HTTP 中间件。
 
 ## HTTP 接口
 
-两个接口都使用 `POST` 和 `Content-Type: application/json`。`answerId` 由客户端生成，长度为 1–64 个字符，可使用字母、数字、下划线和连字符。
+以下两个回放接口都使用 `POST` 和 `Content-Type: application/json`。`answerId` 由客户端生成，长度为 1–64 个字符，可使用字母、数字、下划线和连字符。
 
 | 路径 | 请求体 | 成功响应 |
 | --- | --- | --- |

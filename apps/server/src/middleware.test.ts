@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseStreamMessage, replayModes, type ReplayRequest, type StreamMessage } from '@iui/protocol';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createReplayMiddleware } from './middleware';
 
 let server: Server | undefined;
@@ -16,6 +16,8 @@ async function listen(options?: Parameters<typeof createReplayMiddleware>[0]) {
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   if (!server) return;
   const closed = once(server, 'close');
   server.close();
@@ -227,3 +229,41 @@ it('rejects wrong methods, foreign origins, bad lengths and bodies with unsuppor
   });
   expect(status).toBe(413);
 });
+
+it('routes local SDK output through the compiler and refuses client routing overrides', async () => {
+  const origin = await listen();
+  const local = globalThis.fetch;
+  const outbound: string[] = [];
+  vi.stubGlobal('fetch', (url: string, options: RequestInit) => {
+    const target = new URL(url);
+    if (target.origin === origin) return local(url, options);
+    outbound.push(target.origin);
+    throw new Error('network blocked');
+  });
+  vi.stubEnv('IUI_ENABLE_LIVE', '0');
+  vi.stubEnv('OPENAI_API_KEY', 'test-key-must-stay-on-server');
+  const mock = { answerId: 'local', mode: 'mock', question: 'private-question', scenario: 'prose' };
+  const send = (data: unknown) => post(origin, '/api/answer', data);
+  for (const extra of [{ question: ' ' }, { question: 'x'.repeat(501) }, { baseURL: origin }, { apiKey: 'x' }]) {
+    expect((await send({ ...mock, ...extra })).status).toBe(400);
+  }
+  const events = await rest(stream(await send(mock), mock.answerId));
+  expect(events[0].type).toBe('answer.start');
+  expect(events.at(-1)?.type).toBe('answer.complete');
+  expect(versions(events).length).toBeGreaterThan(0);
+  const live = await rest(stream(await send({ answerId: 'off', mode: 'live', question: mock.question }), 'off'));
+  expect(live.map(event => event.type)).toEqual(['answer.start', 'answer.error']);
+  expect(JSON.stringify([events, live])).not.toMatch(/private-question|test-key-must-stay-on-server/);
+  expect(outbound).toEqual([]);
+});
+
+it('keeps the slider before an invalid model candidate and sanitizes diagnostics', async () => {
+  const origin = await listen();
+  const answerId = 'invalid-source';
+  const response = await post(origin, '/api/answer', { answerId, mode: 'mock', scenario: 'invalid', question: '测试' });
+  const messages = await rest(stream(response, answerId));
+  expect(messages.some(event => event.type === 'program.snapshot' && event.program.bindings.length > 0)).toBe(true);
+  expect(messages.at(-2)).toMatchObject({ type: 'diagnostic', line: expect.any(Number) });
+  expect(messages.at(-1)).toMatchObject({ type: 'answer.error', message: '模型输出未通过编译。' });
+  expect(messages.some(event => event.type === 'answer.complete')).toBe(false);
+}, 15_000);

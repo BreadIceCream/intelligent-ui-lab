@@ -21,6 +21,12 @@ import { JsonText, SourceEditor } from './SourceEditor';
 const defaultSource = JSON.stringify(defaultSample.tree, null, 2);
 const ReplayPage = lazy(async () => ({ default: (await import('../runtime/ReplayPage')).ReplayPage }));
 const StreamReplayPage = lazy(async () => ({ default: (await import('../stream/StreamReplayPage')).StreamReplayPage }));
+const ModelPage = lazy(async () => ({ default: (await import('../model/ModelPage')).ModelPage }));
+const labPages: Partial<Record<string, typeof ReplayPage>> = {
+  '#runtime': ReplayPage,
+  '#stream': StreamReplayPage,
+  '#model': ModelPage,
+};
 type Theme = 'light' | 'dark';
 const presets = { default: '默认', custom: '自定义' } as const;
 type Preset = keyof typeof presets;
@@ -224,7 +230,8 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     }));
   }
 
-  if (route === '#runtime' || route === '#stream') {
+  const LabPage = labPages[route];
+  if (LabPage) {
     return (
       <div className="runtime-shell">
         <header className="runtime-bar">
@@ -238,8 +245,8 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
           </div>
           {themeToggle}
         </header>
-        <Suspense fallback={<p role="status" className="runtime-loading">正在加载回放…</p>}>
-          {route === '#runtime' ? <ReplayPage /> : <StreamReplayPage />}
+        <Suspense fallback={<p role="status" className="runtime-loading">正在加载…</p>}>
+          <LabPage />
         </Suspense>
       </div>
     );

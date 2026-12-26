@@ -2,7 +2,7 @@
 
 **自定义组件及其默认视觉样式由 Client 实现。** Shared 定义组件允许哪些属性、缺省行为和事件。Server 用这份契约指导模型生成内容，并校验、编译和分发程序。用户拖动滑块时，Client 直接更新本地状态并重新计算结果。
 
-本文描述 L3 Web 原型的目标架构。Phase 1 实现共享节点契约和 Web 端本地预览，Phase 2 通过[客户端运行时](../packages/runtime/README.md)回放完整程序快照。Phase 3 引入[语法解析](../packages/parser/README.md)和[服务端编译](../packages/compiler/README.md)。Phase 4 通过同源 HTTP 回放完整链路，模型源另行接入。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
+本文描述 L3 Web 原型的目标架构。Phase 1 实现共享节点契约和 Web 端本地预览，Phase 2 通过[客户端运行时](../packages/runtime/README.md)回放完整程序快照。Phase 3 引入[语法解析](../packages/parser/README.md)和[服务端编译](../packages/compiler/README.md)。Phase 4 通过同源 HTTP 回放完整链路，Phase 5 接入官方 SDK，默认使用离线模拟。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
 
 ## 1. 总体架构
 
@@ -43,12 +43,14 @@ flowchart TB
 
 | 模块 | 输入与输出 |
 | --- | --- |
-| Chat API、LLM Provider | 接收问题，分配回答 ID，管理模型调用、取消与结束。模型凭据只保存在服务端 |
+| Chat API、LLM Provider | 接收问题，核对客户端创建的回答 ID，管理模型调用、取消与结束。模型凭据只保存在服务端 |
 | Prompt Builder | 从共享契约提取组件说明、属性、缺省行为和事件签名，结合回答语法构造提示词 |
 | Streaming Parser | 逐步解析 Markdown、JSX 和受限 JavaScript。暂存不完整的属性与逻辑，完整容器起始标签可临时闭合。保留原始输入供下一轮解析 |
 | Validator、Compiler | 检查组件、属性、允许的操作与引用依赖，将就绪片段编译成受限程序。为同一回答内的状态声明和节点维护稳定标识 |
 | Resource Manager | 在资源标签完整且请求获准后并行获取资源，按回答和资源标识返回结果，不阻塞后续正文 |
 | Stream Dispatcher | 为有效程序分配递增版本，分发快照、资源更新、诊断和生命周期事件 |
+
+[模型实验](../apps/server/src/model/README.md)与固定回放共用 Node HTTP 中间件。Client 只指定问题、回答标识和来源，模拟模式另带样本名称。Server 按[共享契约构造指令](../apps/server/src/model/prompt.md)，调用官方 Node SDK。离线传输由进程内的 fetch 提供 Responses 事件，真实模式要求显式配置。两者只把文本增量交给同一 SourceCompiler。模型完成后检查末尾语法，再结束下游事件流。拒答、缺终态、超时或编译错误保留已有控件。问题、上游响应和凭据默认不写入日志。
 
 Server 可以检查 `value={c}` 中的引用是否存在。用户当前选定的 `c` 值由 Client 持有，Server 无需据此重编译。Server 不依赖 React、DOM 或主题样式。
 

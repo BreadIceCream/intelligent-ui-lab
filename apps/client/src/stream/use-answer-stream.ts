@@ -1,10 +1,12 @@
-import type { ReplayRequest, StreamMessage } from '@iui/protocol';
+import type { StreamMessage } from '@iui/protocol';
 import type { RuntimeResult } from '@iui/runtime';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
-import { readStreamMessages } from './read-stream';
+import { readStreamMessages, StreamReadError } from './read-stream';
 
-export type ReplayPhase = 'idle' | 'running' | 'paused' | 'complete' | 'cancelled' | 'interrupted' | 'failed';
+export type AnswerPhase = 'idle' | 'running' | 'paused' | 'complete' | 'cancelled' | 'interrupted' | 'failed';
+
+type RequestOptions<Request> = Request extends { answerId: string } ? Omit<Request, 'answerId'> : never;
 
 interface MessageEntry {
   type: StreamMessage['type'];
@@ -13,8 +15,8 @@ interface MessageEntry {
   detail?: string;
 }
 
-interface ReplayView {
-  phase: ReplayPhase;
+interface AnswerView {
+  phase: AnswerPhase;
   controller: RuntimeController | null;
   entries: readonly MessageEntry[];
   error: string | null;
@@ -23,10 +25,20 @@ interface ReplayView {
 interface Session {
   controller: RuntimeController;
   transport: AbortController;
-  phase: ReplayPhase;
+  phase: AnswerPhase;
 }
 
-const emptyView: ReplayView = { phase: 'idle', controller: null, entries: [], error: null };
+interface StreamOptions {
+  url: string;
+  resumeUrl?: string;
+  unavailableMessage: string;
+  interruptedMessage: string;
+}
+
+const emptyView: AnswerView = { phase: 'idle', controller: null, entries: [], error: null };
+const initialSnapshot = { version: 0 };
+const getInitialSnapshot = () => initialSnapshot;
+const idleSubscription = () => () => {};
 
 function post(url: string, payload: object, signal: AbortSignal) {
   return fetch(url, {
@@ -37,9 +49,16 @@ function post(url: string, payload: object, signal: AbortSignal) {
   });
 }
 
-export function useStreamReplay() {
+export function useAnswerStream<Request extends { answerId: string }>({
+  url, resumeUrl, unavailableMessage, interruptedMessage,
+}: StreamOptions) {
   const [view, setView] = useState(emptyView);
   const active = useRef<Session | null>(null);
+  const { version } = useSyncExternalStore<{ version: number }>(
+    view.controller?.subscribe ?? idleSubscription,
+    view.controller?.getSnapshot ?? getInitialSnapshot,
+    getInitialSnapshot,
+  );
 
   function release() {
     const session = active.current;
@@ -64,22 +83,25 @@ export function useStreamReplay() {
     return active.current === session && !session.transport.signal.aborted;
   }
 
-  function finish(session: Session, phase: ReplayPhase, entry?: MessageEntry, error?: string) {
+  function finish(session: Session, phase: AnswerPhase, entry?: MessageEntry, error?: string) {
     if (!listening(session)) return;
     session.phase = phase;
     session.transport.abort();
     update(session, entry, error);
   }
 
-  async function consume(session: Session, request: ReplayRequest) {
+  async function consume(session: Session, request: RequestOptions<Request>) {
     const { controller, transport: { signal } } = session;
+    const { answerId } = controller;
     let started = false;
+    let phaseOnError: AnswerPhase = 'interrupted';
 
     try {
-      const response = await post('/api/replay', request, signal);
-      for await (const message of readStreamMessages(response, request.answerId)) {
+      const response = await post(url, { ...request, answerId }, signal);
+      if (!response.ok && !resumeUrl) phaseOnError = 'failed';
+      for await (const message of readStreamMessages(response, answerId, unavailableMessage)) {
         if (!listening(session)) return;
-        if (message.type === 'answer.start' ? started : !started) throw new Error('流消息顺序无效。');
+        if (message.type === 'answer.start' ? started : !started) throw new StreamReadError('流消息顺序无效。');
 
         switch (message.type) {
           case 'answer.start':
@@ -99,6 +121,7 @@ export function useStreamReplay() {
             update(session, { type: message.type, detail: `${message.stage} · 第 ${message.line} 行：${message.message}` });
             break;
           case 'answer.paused':
+            if (!resumeUrl) throw new StreamReadError('流消息顺序无效。');
             session.phase = 'paused';
             update(session, { type: message.type });
             break;
@@ -110,14 +133,14 @@ export function useStreamReplay() {
             return;
         }
       }
-      finish(session, 'interrupted', undefined, '连接在回放完成前中断。');
+      finish(session, 'interrupted', undefined, interruptedMessage);
     } catch (error) {
-      finish(session, 'interrupted', undefined, error instanceof Error ? error.message : '回放连接中断。');
+      finish(session, phaseOnError, undefined, error instanceof StreamReadError ? error.message : interruptedMessage);
     }
   }
 
-  function start(options: Pick<ReplayRequest, 'scenario' | 'mode'>) {
-    if (active.current && listening(active.current)) return;
+  function start(options: RequestOptions<Request>) {
+    if (active.current && listening(active.current)) return false;
     release();
 
     const answerId = crypto.randomUUID();
@@ -128,17 +151,18 @@ export function useStreamReplay() {
     };
     active.current = session;
     setView({ ...emptyView, phase: session.phase, controller: session.controller });
-    void consume(session, { answerId, ...options });
+    void consume(session, options);
+    return true;
   }
 
   async function resume() {
     const session = active.current;
-    if (!session || session.phase !== 'paused' || !listening(session)) return;
+    if (!resumeUrl || !session || session.phase !== 'paused' || !listening(session)) return;
     session.phase = 'running';
     update(session);
 
     try {
-      const response = await post('/api/resume', { answerId: session.controller.answerId }, session.transport.signal);
+      const response = await post(resumeUrl, { answerId: session.controller.answerId }, session.transport.signal);
       if (!response.ok) throw new Error('服务器未能继续回放。');
     } catch {
       finish(session, 'interrupted', undefined, '服务器未能继续回放。');
@@ -149,5 +173,5 @@ export function useStreamReplay() {
     if (active.current) finish(active.current, 'cancelled');
   }
 
-  return { ...view, start, resume, cancel };
+  return { ...view, version, start, resume, cancel };
 }

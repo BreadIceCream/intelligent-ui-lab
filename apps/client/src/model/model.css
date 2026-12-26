@@ -1,0 +1,94 @@
+.model-page {
+  max-inline-size: 48rem;
+}
+
+.model-form {
+  margin-block-start: clamp(1.25rem, 4vw, 2rem);
+}
+
+.model-source-note {
+  margin: 0.5rem 0 0;
+  color: var(--iui-secondary);
+  font: var(--iui-font-small);
+  overflow-wrap: anywhere;
+}
+
+.model-composer {
+  margin-block-start: var(--iui-space-md);
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--iui-field-border);
+  border-radius: var(--iui-radius-md);
+  background: var(--iui-surface);
+}
+
+.model-composer:focus-within {
+  border-color: var(--iui-field-border-hover);
+}
+
+.model-question-label,
+.model-answer-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--iui-space-sm);
+}
+
+.model-question-label {
+  justify-content: space-between;
+  font: var(--iui-font-small);
+  font-weight: 500;
+}
+
+.model-question-label span,
+.model-source {
+  color: var(--iui-secondary);
+  font: var(--iui-font-caption);
+}
+
+.model-composer textarea {
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  margin-block-start: var(--iui-space-sm);
+  padding: var(--iui-space-unit);
+  border: 0;
+  border-radius: var(--iui-radius-sm);
+  background: transparent;
+  color: var(--iui-text);
+  font: var(--iui-font-body);
+  resize: vertical;
+}
+
+.model-composer textarea::placeholder {
+  color: var(--iui-secondary);
+}
+
+.model-composer textarea:focus-visible {
+  outline: var(--iui-focus-outline);
+  outline-offset: 0.125rem;
+}
+
+.model-actions {
+  justify-content: end;
+  margin-block-start: var(--iui-space-sm);
+}
+
+.model-answer {
+  min-inline-size: 0;
+  margin-block-start: clamp(1.25rem, 4vw, 2rem);
+  padding-block-start: var(--iui-space-md);
+  border-block-start: 1px solid var(--iui-border);
+  overflow-wrap: anywhere;
+}
+
+.model-source {
+  padding: 0.125rem var(--iui-space-sm);
+  border-radius: 9999px;
+  background: var(--iui-hover);
+}
+
+@media (max-width: 30rem) {
+  .model-composer {
+    padding-inline: 0.75rem;
+  }
+}

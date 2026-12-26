@@ -1,6 +1,21 @@
 import { expect, it } from 'vitest';
 import { temperatureReplay } from '../../../fixtures/runtime';
-import { isAnswerId, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
+import { isAnswerId, modelScenarios, parseModelRequest, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
+
+it('requires an explicit model source and rejects credentials and routing overrides', () => {
+  const request = { answerId: 'one', question: '问题', mode: 'live' };
+  expect(parseModelRequest(request)).toEqual(request);
+  for (const scenario of modelScenarios) {
+    const mock = { ...request, mode: 'mock', scenario };
+    expect(parseModelRequest({ ...mock, question: '  问题  ' })).toEqual(mock);
+    expect(parseModelRequest({ ...mock, apiKey: 'client' })).toBeNull();
+  }
+  for (const extra of [{ mode: 'mock' }, { mode: 'mock', scenario: 'bad' }, { question: ' ' },
+    { question: '中'.repeat(501) }, { question: 1 }, { answerId: 'a/b' }, { mode: undefined },
+    { scenario: 'prose' }, { baseURL: 'test' }, { model: 'client' }, { apiKey: 'client' }]) {
+    expect(parseModelRequest({ ...request, ...extra })).toBeNull();
+  }
+});
 
 const base = { schemaVersion: 1, answerId: 'temperature' };
 const parse = (value: unknown) => parseStreamMessage(value, base.answerId);

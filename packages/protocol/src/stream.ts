@@ -3,6 +3,12 @@ import { validateProgram } from './validate-program';
 
 export const replayScenarios = ['temperature', 'input', 'repair', 'interrupt'] as const;
 export const replayModes = ['unit', 'character', 'random', 'byte'] as const;
+export const modelScenarios = ['temperature', 'prose', 'refusal', 'interrupt', 'invalid'] as const;
+
+export type ModelRequest = { answerId: string; question: string } & (
+  | { mode: 'mock'; scenario: typeof modelScenarios[number] }
+  | { mode: 'live' }
+);
 
 export type ReplayRequest = {
   answerId: string;
@@ -51,6 +57,17 @@ export function parseReplayRequest(input: unknown): ReplayRequest | null {
 
 function text(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length <= max && !!value.trim();
+}
+
+export function parseModelRequest(input: unknown): ModelRequest | null {
+  if (!record(input)) return null;
+  const { answerId, question, mode, scenario } = input;
+  if (!isAnswerId(answerId) || !text(question, 500)) return null;
+  const base = { answerId, question: question.trim() };
+  if (mode === 'live' && exact(input, 'answerId', 'question', 'mode')) return { ...base, mode };
+  if (mode === 'mock' && member(modelScenarios, scenario) &&
+      exact(input, 'answerId', 'question', 'mode', 'scenario')) return { ...base, mode, scenario };
+  return null;
 }
 
 export function parseStreamMessage(input: unknown, answerId: string): StreamMessage | null {

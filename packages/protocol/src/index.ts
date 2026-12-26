@@ -1,3 +1,5 @@
+export { modelScenarios, parseModelRequest } from './stream';
+export type { ModelRequest } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';
 export type {
   BadgeTone, Diagnostic, IconName, ImageAspectRatio, ImageAsset, ImageFit, ProgramSnapshot, Scalar, Spacing, TextColor,
@@ -7,3 +9,5 @@ export { validateTree } from './validate-tree';
 export { validateProgram } from './validate-program';
 export { isAnswerId, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
 export type { ReplayRequest, StreamMessage } from './stream';
+export { alignments, avatarShapes, badgeVariants, buttonVariants, densities, disclosureVariants, dividerVariants, dividerWeights, gridColumns, headingLevels, imageWidths, justifications, listMarkers, orientations, radii, sizes, spacing, surfaces, textColors, tones, weights } from './types';
+export { targetKind } from './program-targets';
