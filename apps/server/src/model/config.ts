@@ -9,8 +9,8 @@ const maxTimerMs = 2_147_483_647;
 
 export type RepairConfig = {
   model: string;
-  timeoutMs: number;
-  maxOutputTokens: number;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
   maxTargets: number;
 };
 
@@ -33,7 +33,7 @@ function readRepairConfig(values: NodeJS.Dict<string>, mainModel: string): Repai
   const maxTargets = optionalPositiveInteger(values.IUI_REPAIR_MAX_TARGETS, maxRepairTargets);
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(model) || timeoutMs === null
       || maxOutputTokens === null || maxTargets === null) return;
-  return { model, timeoutMs: timeoutMs ?? 20_000, maxOutputTokens: maxOutputTokens ?? 2048, maxTargets: maxTargets ?? maxRepairTargets };
+  return { model, timeoutMs, maxOutputTokens, maxTargets: maxTargets ?? maxRepairTargets };
 }
 
 export async function readModelConfig(file: URL = projectFile): Promise<ModelConfig> {

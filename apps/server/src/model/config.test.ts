@@ -44,11 +44,21 @@ it('reads separate repair budgets and inherits the main model when the repair mo
     .mockResolvedValueOnce(`${repair}\nIUI_REPAIR_MODEL=model-b\nIUI_REPAIR_TIMEOUT_MS=9000\nIUI_REPAIR_MAX_OUTPUT_TOKENS=512\nIUI_REPAIR_MAX_TARGETS=2`);
   expect(await readModelConfig()).toMatchObject({
     enabled: true, model: 'model-a', timeoutMs: undefined, maxOutputTokens: undefined,
-    repair: { model: 'model-a', timeoutMs: 20_000, maxOutputTokens: 2048, maxTargets: 3 },
+    repair: { model: 'model-a', timeoutMs: undefined, maxOutputTokens: undefined, maxTargets: 3 },
   });
   expect(await readModelConfig()).toMatchObject({
     enabled: true, model: 'model-a', repair: { model: 'model-b', timeoutMs: 9000, maxOutputTokens: 512, maxTargets: 2 },
   });
+});
+
+it.each([
+  ['', undefined, undefined],
+  ['IUI_REPAIR_TIMEOUT_MS=\nIUI_REPAIR_MAX_OUTPUT_TOKENS=', undefined, undefined],
+  ['IUI_REPAIR_TIMEOUT_MS=800', 800, undefined],
+  ['IUI_REPAIR_MAX_OUTPUT_TOKENS=700', undefined, 700],
+] as const)('keeps optional repair limits independent of generation limits: %s', async (options, timeoutMs, maxOutputTokens) => {
+  vi.mocked(readFile).mockResolvedValueOnce(`${repair}\nOPENAI_TIMEOUT_MS=60000\nOPENAI_MAX_OUTPUT_TOKENS=1024\n${options}`);
+  expect(await readModelConfig()).toMatchObject({ repair: { timeoutMs, maxOutputTokens, maxTargets: 3 } });
 });
 
 it.each([

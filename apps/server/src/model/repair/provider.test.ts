@@ -47,6 +47,16 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it.each([{}, { timeoutMs: 1000 }, { maxOutputTokens: 500 }] as const)(
+  'accepts optional SDK limits %o', async limits => {
+    fetchMock.mockResolvedValueOnce(response([message(outputText(JSON.stringify({ repairs: [repaired] })))]));
+    await requestRepair({ model: config.model, maxTargets: 3, ...limits }, apiKey, question, [expression], new AbortController().signal);
+    const sent = await new Request(...fetchMock.mock.calls[0]).json();
+    if ('maxOutputTokens' in limits) expect(sent.max_output_tokens).toBe(limits.maxOutputTokens);
+    else expect(sent).not.toHaveProperty('max_output_tokens');
+  },
+);
+
 it('uses a dedicated SDK request with an exact target schema and only the required context', async () => {
   vi.stubEnv('OPENAI_BASE_URL', 'https://unexpected.invalid/v1');
   vi.stubEnv('OPENAI_CUSTOM_HEADERS', 'Authorization: Bearer alternate\nX-Secret: not-for-repair');

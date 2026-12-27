@@ -57,8 +57,9 @@ function namesWithinLimit(names: string[], limit: number): boolean {
 
 function requestInput(config: RepairConfig, apiKey: string, question: string, targets: readonly RepairInput[]) {
   if (!apiKey.trim() || /[\r\n]/u.test(apiKey) || !config.model.trim() || hasCredential(config.model, apiKey)
-    || !Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 2_147_483_647
-    || !Number.isSafeInteger(config.maxOutputTokens) || config.maxOutputTokens < 1
+    || (config.timeoutMs !== undefined &&
+      (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 2_147_483_647))
+    || (config.maxOutputTokens !== undefined && (!Number.isSafeInteger(config.maxOutputTokens) || config.maxOutputTokens < 1))
     || !Number.isSafeInteger(config.maxTargets) || config.maxTargets < 1 || config.maxTargets > maxRepairTargets
     || targets.length === 0 || targets.length > config.maxTargets || question.length > 500 || hasCredential(question, apiKey)) {
     throw new RepairProviderError('invalidInput');
@@ -192,7 +193,8 @@ export async function requestRepair(
     signal.throwIfAborted();
     const context = requestInput(config, apiKey, question, targets);
     const client = new OpenAI({
-      apiKey, baseURL, timeout: config.timeoutMs, maxRetries: 0,
+      apiKey, baseURL, maxRetries: 0,
+      ...(config.timeoutMs !== undefined ? { timeout: config.timeoutMs } : {}),
       adminAPIKey: null, organization: null, project: null, webhookSecret: null, logLevel: 'off',
       // 独立请求仅转发自身鉴权与 JSON 头，避免继承环境中的私有头部。
       fetch: (url, init) => fetch(url, {
@@ -201,7 +203,8 @@ export async function requestRepair(
     });
     const response = await client.responses.create({
       model: config.model, input: JSON.stringify(context), instructions, text: format(context.targets),
-      max_output_tokens: config.maxOutputTokens, store: false, stream: false,
+      store: false, stream: false,
+      ...(config.maxOutputTokens !== undefined ? { max_output_tokens: config.maxOutputTokens } : {}),
     }, { signal });
     usage = readUsage(response.usage);
     signal.throwIfAborted();

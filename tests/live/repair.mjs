@@ -20,7 +20,7 @@ const { applyRepairRecords } = await load('packages/protocol/src/index.ts');
 const settings = live ? await readModelConfig() : { enabled: true, apiKey: 'offline-only', model: 'offline' };
 if (!settings.enabled || !settings.apiKey || !settings.model) throw Error('需要启用真实模型并配置模型和凭据');
 const config = { ...settings, repair: settings.repair ??
-  { model: settings.model, maxTargets: 2, timeoutMs: 20000, maxOutputTokens: 2048 } };
+  { model: settings.model, maxTargets: 2 } };
 const dir = resolve('test-results', run);
 mkdirSync(dir, { recursive: true });
 const trace = resolve(dir, 'repair.ndjson');
@@ -64,11 +64,13 @@ globalThis.fetch = async (url, init) => {
 };
 const runtime = new RuntimeController(request.answerId, await createQuickJSEngine());
 const abort = new AbortController();
+const { defaultLiveTimeoutMs } = await load('apps/server/src/model/answer.ts');
+const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(settings.timeoutMs ?? defaultLiveTimeoutMs)]);
 let latest;
 let effective;
 let status;
 try {
-  const work = new RepairCoordinator(request, config, abort.signal, async event => {
+  const work = new RepairCoordinator(request, config, signal, async event => {
     record('progress', event);
     status = event;
   }, () => latest, async result => {

@@ -8,7 +8,7 @@
 
 ## 独立修复请求
 
-仅真实模式且 `IUI_ENABLE_MODEL_REPAIR=1` 时生效。默认继承主模型，超时 20000 ms，输出 2048 token，目标上限 3 个。可用 `IUI_REPAIR_MODEL`、`IUI_REPAIR_TIMEOUT_MS`、`IUI_REPAIR_MAX_OUTPUT_TOKENS`、`IUI_REPAIR_MAX_TARGETS` 调整。配置错误时关闭修复。总时限仍约束整次回答。
+仅真实模式且 `IUI_ENABLE_MODEL_REPAIR=1` 时生效。`IUI_REPAIR_MODEL` 留空时继承主模型，`IUI_REPAIR_MAX_TARGETS` 默认为 3。`IUI_REPAIR_TIMEOUT_MS`（毫秒）和 `IUI_REPAIR_MAX_OUTPUT_TOKENS` 分别可选，填写时须为正整数。缺失或空白时省略对应 SDK 选项，主回答总时限与取消仍然生效。配置错误时关闭修复。
 
 已闭合的单条纯数值 const 表达式缺末尾操作数或组件缺静态 label 可立即请求，缺失名等到主流结束再判定。每次回答只发起一批，后续问题继续隔离。请求包含当前问题、目标片段、可用名、必要依赖及原因，不发送整份回答、运行状态和历史。严格 JSON Schema 只允许返回本批 id 及 replacement，null 表示放弃。关闭工具和重试，不执行返回代码。
 

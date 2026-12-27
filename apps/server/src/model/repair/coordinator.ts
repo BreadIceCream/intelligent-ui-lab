@@ -52,8 +52,8 @@ export class RepairCoordinator {
     });
     await status('pending', count);
     this.signal.throwIfAborted();
-    const timeout = AbortSignal.timeout(config.timeoutMs);
-    const cancel = AbortSignal.any([this.signal, timeout]);
+    const timeout = config.timeoutMs === undefined ? undefined : AbortSignal.timeout(config.timeoutMs);
+    const cancel = timeout ? AbortSignal.any([this.signal, timeout]) : this.signal;
     // 不在当前写入任务里等待网络。上游暂停时，修复完成也能独立发出下一版。
     const run = async () => {
       let response;
@@ -63,7 +63,7 @@ export class RepairCoordinator {
       } catch (error) {
         if (this.signal.aborted || this.#closed) return;
         const failure = error instanceof RepairProviderError ? error : undefined;
-        const reason = timeout.aborted || failure?.kind === 'timeout' ? 'timeout'
+        const reason = timeout?.aborted || failure?.kind === 'timeout' ? 'timeout'
           : failure && ['invalidOutput', 'invalidInput', 'refused', 'incomplete'].includes(failure.kind) ? 'rejected' : 'failed';
         return this.enqueue(() => status(reason, count, failure?.usage));
       }

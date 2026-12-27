@@ -129,6 +129,20 @@ it('does not let newly eligible missing names displace the one request already i
   expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
 });
 
+it('cancels an unlimited repair when the main answer expires', async () => {
+  const out = channel();
+  vi.mocked(readModelConfig).mockResolvedValue({ ...settings, repair: { model: 'offline', maxTargets: 3 } });
+  vi.mocked(streamModel).mockImplementation(async function* () { yield prefix + broken + view; });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, ____, signal) => {
+    if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    throw signal.reason;
+  });
+  await runAnswer(live, out, 100);
+  expect(requestRepair).toHaveBeenCalledOnce();
+  expect(out.log.some(m => m.type === 'program.snapshot')).toBe(true);
+  expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', message: '模型请求超时。' });
+});
+
 it.each(['cancel', 'timeout', 'reject', 'failure', 'off', 'local', 'unsafe'] as const)('fails safely: %s', async mode => {
   const out = channel();
   if (mode === 'off') vi.mocked(readModelConfig).mockResolvedValue({ ...settings, repair: undefined });
