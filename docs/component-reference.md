@@ -174,7 +174,7 @@
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `value` | string | 是 | — | 是 | — |
-| `options` | string[] | 是 | — | 否 | 非空且各项非空、不重复，须包含 value |
+| `options` | string[] | 是 | — | 是 | 非空且各项非空、不重复，须包含 value |
 
 ## Value
 
@@ -186,7 +186,7 @@
 | `source` | string | 否 | — | 否 | 静态树数字控件引用 |
 | `scale` | number | 否 | `1` | 否 | — |
 | `offset` | number | 否 | `0` | 否 | — |
-| `precision` | number | 否 | `2` | 是 | 0–6，最大小数位 |
+| `precision` | number | 否 | `2` | 是 | 0–6，非整数四舍五入保留的小数位数 |
 | `unit` | string | 否 | — | 是 | — |
 | `prefix` | string | 否 | — | 是 | — |
 | `tone` | neutral / success / warning | 否 | — | 是 | — |
@@ -293,12 +293,12 @@
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `caption` | string | 是 | — | 否 | — |
-| `columns` | string[] | 是 | — | 否 | 非空且每项非空 |
-| `rows` | string[][] | 是 | — | 否 | 每行与 columns 等长 |
+| `columns` | string[] | 是 | — | 是 | 非空且每项非空 |
+| `rows` | string[][] | 是 | — | 是 | 每行与 columns 等长 |
 | `density` | compact / regular | 否 | — | 是 | — |
 | `striped` | boolean | 否 | — | 是 | — |
 | `align` | start / center / end | 否 | — | 是 | — |
-| `columnAligns` | string[] | 否 | — | 否 | 与 columns 等长，每项为 start、center 或 end |
+| `columnAligns` | string[] | 否 | — | 是 | 与 columns 等长，每项为 start、center 或 end |
 | `emphasisColumn` | number | 否 | — | 是 | 从 0 起算，须为现有列索引 |
 
 ## BarChart
@@ -308,8 +308,8 @@
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `label` | string | 是 | — | 否 | — |
-| `labels` | string[] | 是 | — | 否 | 非空且每项非空 |
-| `values` | number[] | 是 | — | 否 | 与 labels 等长且均非负 |
+| `labels` | string[] | 是 | — | 是 | 非空且每项非空 |
+| `values` | number[] | 是 | — | 是 | 与 labels 等长且均非负 |
 | `unit` | string | 否 | — | 是 | — |
 | `tone` | neutral / accent | 否 | — | 是 | — |
 | `showGrid` | boolean | 否 | — | 是 | — |
@@ -321,14 +321,14 @@
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `label` | string | 是 | — | 否 | — |
-| `labels` | string[] | 是 | — | 否 | 非空且每项非空 |
-| `values` | number[] | 是 | — | 否 | 与 labels 等长且均非负 |
+| `labels` | string[] | 是 | — | 是 | 非空且每项非空 |
+| `values` | number[] | 是 | — | 是 | 与 labels 等长且均非负 |
 | `unit` | string | 否 | — | 是 | — |
 | `tone` | neutral / accent | 否 | — | 是 | — |
 | `showGrid` | boolean | 否 | — | 是 | — |
 | `seriesName` | string | 否 | — | 是 | — |
 | `compareName` | string | 否 | — | 是 | 与 compareValues 同时提供 |
-| `compareValues` | number[] | 否 | — | 否 | 与 compareName 同时提供，与 labels 等长且均非负 |
+| `compareValues` | number[] | 否 | — | 是 | 与 compareName 同时提供，与 labels 等长且均非负 |
 
 ## Switch
 
@@ -374,7 +374,7 @@
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `value` | string | 是 | — | 是 | — |
-| `options` | string[] | 是 | — | 否 | 非空且各项非空、不重复，须包含 value |
+| `options` | string[] | 是 | — | 是 | 非空且各项非空、不重复，须包含 value |
 | `orientation` | horizontal / vertical | 否 | — | 是 | — |
 
 ## SegmentedControl
@@ -390,7 +390,7 @@
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `value` | string | 是 | — | 是 | — |
-| `options` | string[] | 是 | — | 否 | 非空且各项非空、不重复，须包含 value |
+| `options` | string[] | 是 | — | 是 | 非空且各项非空、不重复，须包含 value |
 | `fullWidth` | boolean | 否 | — | 是 | — |
 
 ## Stepper
@@ -427,7 +427,7 @@
 
 ## CopyButton
 
-叶节点。 用户主动点击时复制 text，默认标签为“复制”。
+叶节点。 用户主动点击时复制 text，默认标签为“复制”，默认图标为 copy。
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
@@ -435,6 +435,7 @@
 | `label` | string | 否 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `variant` | primary / secondary / ghost | 否 | — | 是 | — |
+| `icon` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external | 否 | — | 否 | — |
 | `disabled` | boolean | 否 | — | 是 | — |
 
 ## Link
@@ -483,8 +484,8 @@
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `label` | string | 是 | — | 否 | — |
-| `labels` | string[] | 是 | — | 否 | 非空且每项非空 |
-| `values` | number[] | 是 | — | 否 | 与 labels 等长且均非负 |
+| `labels` | string[] | 是 | — | 是 | 非空且每项非空 |
+| `values` | number[] | 是 | — | 是 | 与 labels 等长且均非负 |
 | `unit` | string | 否 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 
@@ -495,8 +496,8 @@
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `label` | string | 是 | — | 否 | — |
-| `levels` | string[][] | 是 | — | 否 | 非空且各层非空，节点名均非空且全局唯一 |
-| `edges` | string[][] | 是 | — | 否 | 每项为 [来源名, 目标名]，只可连向更靠下的层 |
+| `levels` | string[][] | 是 | — | 是 | 非空且各层非空，节点名均非空且全局唯一 |
+| `edges` | string[][] | 是 | — | 是 | 每项为 [来源名, 目标名]，只可连向更靠下的层 |
 | `tone` | neutral / accent | 否 | — | 是 | — |
 
 ## GeoMap
@@ -506,7 +507,7 @@
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `label` | string | 是 | — | 否 | — |
-| `labels` | string[] | 是 | — | 否 | 非空且每项非空 |
-| `latitudes` | number[] | 是 | — | 否 | 与 labels 等长，纬度范围为 −90 到 90 |
-| `longitudes` | number[] | 是 | — | 否 | 与 labels 等长，经度范围为 −180 到 180 |
+| `labels` | string[] | 是 | — | 是 | 非空且每项非空 |
+| `latitudes` | number[] | 是 | — | 是 | 与 labels 等长，纬度范围为 −90 到 90 |
+| `longitudes` | number[] | 是 | — | 是 | 与 labels 等长，经度范围为 −180 到 180 |
 | `tone` | neutral / accent | 否 | — | 是 | — |

@@ -3,8 +3,20 @@ import { temperatureReplay } from '../../../fixtures/runtime';
 import { isAnswerId, maxModelSourceBytes, modelScenarios, parseModelRequest, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
 
 it('requires an explicit model source and rejects credentials and routing overrides', () => {
-  const request = { answerId: 'one', question: '问题', mode: 'live' };
+  const missing = { answerId: 'one', question: '问题', mode: 'live' };
+  expect(parseModelRequest(missing)).toBeNull();
+  expect(parseModelRequest({ ...missing, mode: 'mock', scenario: 'cart' })).toBeNull();
+  const request = { ...missing, protocol: 'cfg' };
   expect(parseModelRequest(request)).toEqual(request);
+  for (const protocol of ['cfg', 'legacy', 'json']) {
+    for (const body of [{ ...request, protocol }, { ...request, protocol, mode: 'mock', scenario: 'cart' }]) {
+      expect(parseModelRequest(body)).toEqual(body);
+      expect(parseModelRequest({ ...body, grammar: 'custom' })).toBeNull();
+    }
+  }
+  for (const protocol of [null, undefined, 'xml', {}]) {
+    expect(parseModelRequest({ ...request, protocol })).toBeNull();
+  }
   for (const scenario of modelScenarios) {
     const mock = { ...request, mode: 'mock', scenario };
     expect(parseModelRequest({ ...mock, question: '  问题  ' })).toEqual(mock);
@@ -76,4 +88,23 @@ it('rejects malformed diagnostics, accessors and unrecognized messages', () => {
   expect(parse({ ...base, get type() { throw Error('getter'); } })).toBeNull();
   expect(parse({ ...base, type: 'eval' })).toBeNull();
   expect(parse([])).toBeNull();
+});
+
+it('validates optional diagnostic locations and terminal flags without requiring them on older messages', () => {
+  const diagnostic = { ...base, type: 'diagnostic', stage: 'compile', line: 1, message: '未知组件' };
+  const error = { ...base, type: 'answer.error', message: '中断' };
+  for (const extra of [{}, { column: 3 }, { recoverable: false }, { column: 2, recoverable: true }]) {
+    expect(parse({ ...diagnostic, ...extra })).toEqual({ ...diagnostic, ...extra });
+  }
+  for (const column of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '2', null, undefined]) {
+    expect(parse({ ...diagnostic, column })).toBeNull();
+  }
+  for (const value of [1, 'true', null, undefined]) {
+    expect(parse({ ...diagnostic, recoverable: value })).toBeNull();
+    expect(parse({ ...error, partial: value })).toBeNull();
+  }
+  for (const partial of [true, false]) expect(parse({ ...error, partial })).toEqual({ ...error, partial });
+  expect(parse({ ...diagnostic, partial: true })).toBeNull();
+  expect(parse({ ...error, recoverable: true })).toBeNull();
+  expect(parse({ ...base, type: 'answer.complete', partial: true })).toBeNull();
 });

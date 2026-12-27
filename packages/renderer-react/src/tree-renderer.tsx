@@ -84,7 +84,7 @@ export const rendererRegistry: RendererRegistry = {
   ),
   Show: ({ props, children }, context) => <Show when={props.when}>{renderChildren(children, context)}</Show>,
   CopyButton: ({ props }) => <CopyButton text={props.text} label={props.label} size={props.size}
-      variant={props.variant} disabled={props.disabled} />,
+      variant={props.variant} icon={props.icon} disabled={props.disabled} />,
   Link: ({ props }) => <Link href={props.href} label={props.label} size={props.size}
       variant={props.variant} />,
   Formula: ({ props }) => <Formula expression={props.expression} inline={props.inline} size={props.size} />,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CollectionKind } from '@iui/protocol';
 import { EngineError } from './engine';
 import { WorkerEngine, type WorkerTransport } from './worker-engine';
 import type { WorkerRequest } from './worker-messages';
@@ -246,8 +247,47 @@ describe('WorkerEngine', () => {
     await expect(engine.evaluate(source, state, ['cost'])).rejects.toMatchObject({ code: 'worker' });
     await expect(engine.evaluate(source, { count: Infinity }, ['cost'])).rejects.toMatchObject({ code: 'worker' });
     await expect(engine.evaluate(source, {}, ['cost', 'cost'])).rejects.toMatchObject({ code: 'worker' });
+    const kinds = Object.defineProperty({}, 'cost', { get: getter, enumerable: true });
+    await expect(engine.evaluate(source, {}, ['cost'], kinds)).rejects.toMatchObject({ code: 'worker' });
+    await expect(engine.evaluate(source, {}, ['cost'], { other: 'number[]' })).rejects.toMatchObject({ code: 'worker' });
+    await expect(engine.evaluate(source, {}, ['cost'], { cost: 'object' as CollectionKind })).rejects.toMatchObject({ code: 'worker' });
     expect(getter).not.toHaveBeenCalled();
     expect(factory).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it('captures collection permissions for each queued request and rechecks cloned values', async () => {
+    const { engine, workers } = createHarness();
+    const collections: Record<string, CollectionKind> = { cost: 'number[]', rows: 'string[][]' };
+    const pending = engine.evaluate(source, {}, ['cost', 'rows'], collections);
+    const [worker] = workers;
+    collections.cost = 'string[]';
+    delete collections.rows;
+    worker.receive({ type: 'ready' });
+    expect(worker.postMessage.mock.calls[0][0].collections).toEqual({ cost: 'number[]', rows: 'string[][]' });
+
+    const raw = { cost: [5, -0], rows: [['细项']] };
+    worker.receive({ type: 'result', id: 1, values: raw });
+    raw.rows[0][0] = 'changed';
+    expect(await pending).toEqual({ cost: [5, -0], rows: [['细项']] });
+    expect(worker.terminate).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it.each([
+    { collections: undefined, cost: [1] },
+    { collections: { cost: 'number[]' }, cost: [Infinity] },
+    { collections: { cost: 'string[]' }, cost: [1] },
+    { collections: { cost: 'string[]' }, cost: ['汉'.repeat(21850)] },
+    { collections: { cost: 'string[][]' }, cost: [['one'], , ['three']] },
+  ] as const)('rejects malformed or unauthorized collection replies (%#)', async ({ collections, cost }) => {
+    const { engine, workers } = createHarness();
+    const pending = expect(engine.evaluate(source, {}, ['cost'], collections)).rejects.toMatchObject({ code: 'worker' });
+    const [worker] = workers;
+    worker.receive({ type: 'ready' });
+    worker.receive({ type: 'result', id: 1, values: { cost } });
+    await pending;
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
     engine.dispose();
   });
 

@@ -152,6 +152,10 @@
   background: var(--iui-danger);
 }
 
+.stream-status[data-phase='partial']::before {
+  background: var(--iui-warning);
+}
+
 .stream-preview,
 .stream-messages,
 .stream-empty {

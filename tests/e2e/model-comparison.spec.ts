@@ -49,7 +49,7 @@ async function installLocalStream(page: Page, failFirst = false) {
   await page.route('**/api/answer', async route => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     requests.push(body);
-    expect(body).toMatchObject({ mode: 'live', question });
+    expect(body).toMatchObject({ mode: 'live', protocol: 'legacy', question });
     const answerId = body.answerId as string;
     const isFailure = failFirst && requests.length === 1;
     const isRetry = failFirst && requests.length > 1;
@@ -59,11 +59,11 @@ async function installLocalStream(page: Page, failFirst = false) {
     const prefix = [
       { type: 'answer.start' },
       { type: 'model.delta', delta: initial },
-      { type: 'program.snapshot', program: compileSource(initial, answerId) },
+      { type: 'program.snapshot', program: compileSource(initial, answerId, 'legacy') },
     ].map(event).join('');
     const suffix = [
       ...(later ? [{ type: 'model.delta', delta: later }] : []),
-      ...(!isFailure ? [{ type: 'program.snapshot', program: { ...compileSource(initial + later, answerId), version: 2 } }] : []),
+      ...(!isFailure ? [{ type: 'program.snapshot', program: { ...compileSource(initial + later, answerId, 'legacy'), version: 2 } }] : []),
       ...(isFailure ? [{ type: 'answer.error', message: '模拟编译失败' }] : [{ type: 'answer.complete' }]),
     ].map(event).join('');
     await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: `${prefix}<!--TEST-GATE-->${suffix}` });
@@ -75,6 +75,8 @@ async function openLive(page: Page) {
   await page.goto('/#model');
   await page.getByRole('combobox', { name: '回答来源' }).click();
   await page.getByRole('option', { name: '真实模式', exact: true }).click();
+  await page.getByRole('combobox', { name: '输出协议' }).click();
+  await page.getByRole('option', { name: 'A · 现有 Markdown', exact: true }).click();
   await page.getByRole('textbox', { name: '问题' }).fill(question);
   await page.getByRole('button', { name: '提交问题', exact: true }).click();
 }

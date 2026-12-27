@@ -4,6 +4,8 @@
 
 ## Phase 5 模型实验
 
+页面默认使用 **C · Custom Tools + CFG**。文法只控制 Markdown、JavaScript、JSX 块的边界。选择 A 可对照原来的围栏混排，B 使用严格 JSON。每次提交必须指定协议，失败后不自动切换。详见[请求与示例](apps/server/README.md)和[同题实验](tests/live/README.md)。
+
 打开 [模型实验](http://localhost:5173/#model)，默认选择「离线模拟」和「温度换算」。输入「请帮我换算温度」，点击「提交问题」。滑块出现后约有 3.2 秒可以先调到 30，随后应直接出现 86°F。也可选「野餐采购」验证 JavaScript 的数组筛选、求和和多状态回调。两份初始为 30 元，点击「再加一份」应为 45 元。其他场景有「纯文字」「拒答」「中途断流」「语法错误」。
 
 **离线回答由所选场景决定。** 问题进入官方 SDK 的请求体，本地传输返回预设的模型事件。测试链路包含 SDK 解析、服务端编译、SSE、浏览器 Worker 和真实控件，全程无需模型密钥。这里不能验证模型对问题的理解。
@@ -18,7 +20,7 @@
 2. 将 `IUI_ENABLE_LIVE` 改为 `1`，设置有使用权限且支持流式 Responses 的 `OPENAI_MODEL`，在 `OPENAI_API_KEY` 填入项目密钥。保存文件。
 3. 在运行 `pnpm dev` 的实验室打开「模型实验」，将「回答来源」切到「真实模式」。服务端每次提交真实问题时读取配置，改动 `.env` 无需重启。改回 `IUI_ENABLE_LIVE=0` 可关闭后续真实请求。
 
-`OPENAI_MAX_OUTPUT_TOKENS` 和 `OPENAI_TIMEOUT_MS` 可留空。留空时不向模型指定输出上限，服务端总时限默认为 45 秒。需要调整时填写正整数，超时单位为毫秒。
+`OPENAI_MAX_OUTPUT_TOKENS` 和 `OPENAI_TIMEOUT_MS` 可留空。留空时不向模型指定输出上限，服务端总时限默认为 120 秒。需要调整时填写正整数，超时单位为毫秒。
 
 仅在本机受信环境使用，真实请求可能产生费用。不要将凭据填进问题、前端变量、文档或提交记录。详见[模型流](apps/server/src/model/README.md)、[指令维护](apps/server/src/model/prompt.md)和[评测题库](docs/model-evaluation.md)。
 

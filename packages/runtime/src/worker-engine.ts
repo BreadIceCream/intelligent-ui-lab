@@ -1,5 +1,8 @@
-import { EngineError, type EngineErrorCode, type ExecutionEngine, type Values } from './engine';
-import { matchesOutputs, readReply, readRequest, type WorkerRequest } from './worker-messages';
+import {
+  EngineError, type CollectionOutputKinds, type EngineErrorCode, type ExecutionEngine, type OutputValues, type Values,
+} from './engine';
+import { readOutputValues } from './output-values';
+import { readReply, readRequest, type WorkerRequest } from './worker-messages';
 
 export type WorkerTransport = {
   onmessage: ((event: MessageEvent<unknown>) => void) | null;
@@ -18,7 +21,7 @@ export type WorkerEngineOptions = {
 type Timer = ReturnType<typeof setTimeout>;
 type Request = {
   message: WorkerRequest;
-  resolve: (values: Values) => void;
+  resolve: (values: OutputValues) => void;
   reject: (error: EngineError) => void;
 };
 type Session = {
@@ -48,9 +51,14 @@ export class WorkerEngine implements ExecutionEngine {
     this.requestTimeoutMs = requestTimeoutMs;
   }
 
-  evaluate(source: string, state: Readonly<Values>, outputs: readonly string[]): Promise<Values> {
+  evaluate(
+    source: string, state: Readonly<Values>, outputs: readonly string[], collections?: CollectionOutputKinds,
+  ): Promise<OutputValues> {
     if (this.disposed) return Promise.reject(new EngineError('disposed'));
-    const message = readRequest({ type: 'evaluate', id: this.lastRequestId + 1, source, state, outputs });
+    const message = readRequest({
+      type: 'evaluate', id: this.lastRequestId + 1, source, state, outputs,
+      ...(collections === undefined ? {} : { collections }),
+    });
     if (message === undefined) return Promise.reject(new EngineError('worker'));
     this.lastRequestId = message.id;
 
@@ -134,10 +142,6 @@ export class WorkerEngine implements ExecutionEngine {
       return;
     }
 
-    if (reply.type === 'result' && !matchesOutputs(reply.values, active.message.outputs)) {
-      this.retire(session, 'worker');
-      return;
-    }
     if (reply.type === 'error' && (
       reply.code === 'timeout' || reply.code === 'worker' || reply.code === 'startup' || reply.code === 'disposed'
     )) {
@@ -145,10 +149,19 @@ export class WorkerEngine implements ExecutionEngine {
       return;
     }
 
+    if (reply.type === 'error') {
+      active.reject(new EngineError(reply.code));
+    } else {
+      const { outputs, collections } = active.message;
+      const result = readOutputValues(reply.values, outputs, collections);
+      if (!result.ok) {
+        this.retire(session, 'worker');
+        return;
+      }
+      active.resolve(result.outputs);
+    }
     clearTimeout(active.timer);
     session.active = undefined;
-    if (reply.type === 'error') active.reject(new EngineError(reply.code));
-    else active.resolve(reply.values);
     this.sendNext(session);
   }
 

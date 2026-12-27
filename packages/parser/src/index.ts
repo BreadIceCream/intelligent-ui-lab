@@ -1,20 +1,17 @@
 import { parse, parseExpression, type ParseError, type ParserOptions } from '@babel/parser';
-import type { JSXElement, Statement } from '@babel/types';
+import { VISITOR_KEYS, type JSXElement, type Node, type Statement } from '@babel/types';
 import { componentMetadata, type UINode } from '@iui/protocol';
+import { BlockDecoder, type BlockProtocol, type SourceBlock } from './blocks';
+import { SourceError } from './source-error';
+
+export { validateBlockProtocol } from './blocks';
+export { SourceError, SourceProtocolError } from './source-error';
 
 export type SourceItem = { line: number } & (
-  | { kind: 'markdown'; content: string }
+  | { kind: 'markdown'; content: string; maskedLiveFence?: number }
   | { kind: 'script'; body: Statement[] }
   | { kind: 'jsx'; node: JSXElement }
 );
-
-export class SourceError extends Error {
-  override readonly name = 'SourceError';
-
-  constructor(readonly line: number, message: string) {
-    super(message);
-  }
-}
 
 const jsxOptions: ParserOptions = { plugins: ['jsx'], attachComment: false };
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
@@ -37,8 +34,8 @@ function possibleLiveOpener(text: string): boolean {
 
 function syntaxError(error: unknown, line: number): never {
   if (error instanceof SyntaxError) {
-    const { loc, message } = error as ParseError;
-    throw new SourceError(loc?.line ?? line, message.replace(/ \(\d+:\d+\)$/u, ''));
+    const { loc, message, pos } = error as ParseError;
+    throw new SourceError(loc?.line ?? line, message.replace(/ \(\d+:\d+\)$/u, ''), loc && loc.column + 1, pos);
   }
   if (error instanceof RangeError) throw new SourceError(line, '语法嵌套过深');
   throw error;
@@ -50,7 +47,10 @@ function parseScript(source: string, start: number, end: number, line: number): 
       sourceType: 'module', attachComment: false, startLine: line, startIndex: start, startColumn: 0,
     });
     const preamble = program.interpreter ?? program.directives[0];
-    if (preamble) throw new SourceError(preamble.loc?.start.line ?? line, '执行块不支持解释器指令或 JavaScript 指令序言');
+    if (preamble) {
+      throw new SourceError(preamble.loc?.start.line ?? line, '执行块不支持解释器指令或 JavaScript 指令序言',
+        undefined, preamble.start ?? undefined);
+    }
     return program.body;
   } catch (error) {
     return syntaxError(error, line);
@@ -62,10 +62,91 @@ function parseJsx(text: string, start: number, line: number, column: number): JS
     const expression = parseExpression(text, {
       ...jsxOptions, startLine: line, startIndex: start, startColumn: column,
     });
-    if (expression.type !== 'JSXElement') throw new SourceError(line, '需要独立的 JSX 组件元素');
+    if (expression.type !== 'JSXElement') {
+      throw new SourceError(line, '需要独立的 JSX 组件元素', undefined, expression.start ?? undefined);
+    }
     return expression;
   } catch (error) {
     return syntaxError(error, line);
+  }
+}
+
+type Position = ReturnType<BlockDecoder['position']>;
+
+function mapLocations(roots: Node[], position: (offset: number) => Position): void {
+  const pending = roots.map(node => ({ node, depth: 0 }));
+  while (pending.length) {
+    const { node, depth } = pending.pop()!;
+    const nested = depth + Number(node.type === 'JSXElement' || node.type === 'JSXFragment');
+    if (nested > maxJsxDepth) throw new SourceError(1, 'JSX 最多允许 64 层嵌套', undefined, node.start ?? undefined);
+    if (node.start != null && node.end != null) {
+      const start = position(node.start);
+      const end = position(node.end);
+      node.start = start.index;
+      node.end = end.index;
+      if (node.loc) node.loc = { ...node.loc, start, end };
+    }
+    for (const key of VISITOR_KEYS[node.type]) {
+      const child = node[key as keyof Node] as Node | (Node | null)[] | null | undefined;
+      if (Array.isArray(child)) {
+        for (const next of child) if (next) pending.push({ node: next, depth: nested });
+      } else if (child) {
+        pending.push({ node: child, depth: nested });
+      }
+    }
+  }
+}
+
+function parseBlock(block: SourceBlock, decoder: BlockDecoder): SourceItem {
+  const { kind, content, start, end, offsets } = block;
+  // JSON 转义可以用多个原文字符表示一个解码后的 UTF-16 码元。
+  const position = (offset: number) => decoder.position(offsets ? offsets[offset] ?? end : start + offset);
+  const { line } = position(0);
+  try {
+    switch (kind) {
+      case 'md': return { kind: 'markdown', line, content };
+      case 'js': {
+        const body = parseScript(content, 0, content.length, 1);
+        mapLocations(body, position);
+        return { kind: 'script', line, body };
+      }
+      case 'jsx': {
+        const node = parseJsx(content, 0, 1, 0);
+        if (content.slice(0, node.start!).trim() || content.slice(node.end!).trim()) {
+          throw new SourceError(1, '需要独立的 JSX 组件元素', undefined, node.start ?? undefined);
+        }
+        mapLocations([node], position);
+        return { kind: 'jsx', line: node.loc!.start.line, node };
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof SourceError)) throw error;
+    const raw = position(error.offset ?? 0);
+    throw new SourceError(raw.line, error.message, raw.column + 1, raw.index);
+  }
+}
+
+// 同一会话接收逐步增长的原文前缀，并保留已解析的完整内容块。
+export class BlockSourceParser {
+  readonly #decoder: BlockDecoder;
+  readonly #items: SourceItem[] = [];
+  #syntaxError?: SourceError;
+
+  constructor(protocol: BlockProtocol) {
+    this.#decoder = new BlockDecoder(protocol);
+  }
+
+  read(source: string, final: boolean): SourceItem[] {
+    if (this.#syntaxError) throw this.#syntaxError;
+    this.#decoder.read(source, final, block => {
+      try {
+        this.#items.push(parseBlock(block, this.#decoder));
+      } catch (error) {
+        if (error instanceof SourceError) this.#syntaxError = error;
+        throw error;
+      }
+    });
+    return this.#items;
   }
 }
 
@@ -214,7 +295,7 @@ export function parseSource(source: string, final: boolean): SourceItem[] {
   const items: SourceItem[] = [];
   const lines = sourceLines(source);
   let live: { line: number; start: number } | undefined;
-  let example: string | undefined;
+  let example: { marker: string; line: number } | undefined;
 
   for (let index = 0; index < lines.length; index++) {
     const { start, text, end, terminated } = lines[index];
@@ -229,14 +310,19 @@ export function parseSource(source: string, final: boolean): SourceItem[] {
     }
 
     if (example) {
-      if (fence?.[1].startsWith(example) && whitespace.test(fence[2])) example = undefined;
+      if (fence?.[1].startsWith(example.marker) && whitespace.test(fence[2])) example = undefined;
+      else if (fence?.[1] === '```' && liveInfo.test(fence[2])) {
+        // 普通示例内的标记仅用于关联诊断，不能成为执行入口。
+        const tail = items.at(-1);
+        if (tail?.kind === 'markdown') tail.maskedLiveFence = example.line;
+      }
     } else if (fence) {
       if (fence[1] === '```' && liveInfo.test(fence[2])) {
         if (terminated || final) live = { line, start: end };
         continue;
       }
       if (!final && !terminated && possibleLiveOpener(text)) break;
-      if (fence[1][0] === '~' || !fence[2].includes('`')) example = fence[1];
+      if (fence[1][0] === '~' || !fence[2].includes('`')) example = { marker: fence[1], line };
     } else if ((jsxStart.test(text) || possibleJsxStart.test(text))
       && !uriAutolink.test(text) && !emailAutolink.test(text)) {
       const column = text.indexOf('<');

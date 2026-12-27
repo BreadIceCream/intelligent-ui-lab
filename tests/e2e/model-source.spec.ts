@@ -7,7 +7,7 @@ const status = (page: Page) => page.getByTestId('model-status');
 const slider = (page: Page) => preview(page).getByRole('slider', { name: '摄氏温度' });
 const result = (page: Page) => preview(page).locator('.iui-value');
 const question = '请展示一个可交互的温度换算示例。';
-const scenarios: Record<string, string> = { temperature: '温度换算', cart: '野餐采购', prose: '纯文字', refusal: '拒答', interrupt: '中途断流', invalid: '语法错误' };
+const scenarios: Record<string, string> = { temperature: '温度换算', cart: '野餐采购', prose: '纯文字', refusal: '拒答', interrupt: '中途断流', invalid: '局部错误' };
 
 test.beforeEach(async ({ page }) => {
   const external: string[] = [];
@@ -185,9 +185,13 @@ for (const scenario of ['interrupt', 'invalid']) {
     await expect(slider(page)).toHaveValue('20');
     await drag(page, 20, 30);
     await slider(page).evaluate(el => { (window as any).__modelSlider = el; });
-    await expect(status(page)).toHaveText('生成失败', { timeout: 30_000 });
+    await expect(status(page)).toHaveText(scenario === 'interrupt' ? '生成失败' : '部分完成', { timeout: 30_000 });
     await expect(page.getByTestId('model-error')).toBeVisible();
-    await expect(page.getByTestId('model-error')).toContainText(scenario === 'interrupt' ? '模型流意外断开' : '模型输出未通过编译');
+    await expect(page.getByTestId('model-error')).toContainText(scenario === 'interrupt' ? '模型流意外断开' : '部分组件无法显示');
+    if (scenario === 'invalid') {
+      await expect(page.getByTestId('model-diagnostic')).toContainText('组件名称未注册');
+      await expect(result(page)).toHaveText('86 °F');
+    }
     expect(await slider(page).evaluate(el => el === (window as any).__modelSlider)).toBe(true);
     await expect(slider(page)).toHaveValue('30');
     await drag(page, 30, 35);

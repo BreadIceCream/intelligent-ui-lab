@@ -2,7 +2,35 @@
 
 `parseSource(source, final)` 按原顺序返回 Markdown、脚本和 JSX 条目。每个条目的 `line` 从 1 开始。语法错误抛出 `SourceError`，其中 `line` 指向源文行。
 
-## 源文格式
+## 选择入口
+
+模型请求必须指定协议。A 使用 `parseSource`，C、B 使用 `BlockSourceParser`，结果都是有顺序和源码位置的内容项。显式块不会先拼回混排文本。两个显式协议只在完整块可用时提交，不等整个回答关闭。脚本和 JSX 的语法仍由 Babel 解析。
+
+### C · 自定义工具
+
+工具输入使用 LF 换行，每个结束行后也有 LF。正文非空，不得包含连续的两个 @。每个 JSX 块只有一个顶层组件。内容块可以重复。
+
+```text
+@@md
+调整数量
+@@end
+@@js
+const [n, setN] = useState(2);
+@@end
+@@jsx
+<Slider label="数量" value={n} onChange={setN} />
+@@end
+```
+
+### B · 严格 JSON
+
+根对象只有一个非空的 blocks 数组，每个元素只有 md、js、jsx 中一个键，值是非空字符串。解析器按原文位置处理 JSON 转义，拒绝重复键和多余字段。
+
+```json
+{"blocks":[{"md":"调整数量"},{"js":"const [n, setN] = useState(2);"},{"jsx":"<Slider label=\"数量\" value={n} onChange={setN} />"}]}
+```
+
+### A · 混排源文
 
 普通文本默认为 Markdown，保留原始文本及换行符。普通 `js`、`jsx`、`iui` 和波浪号围栏中的代码作为示例展示。
 

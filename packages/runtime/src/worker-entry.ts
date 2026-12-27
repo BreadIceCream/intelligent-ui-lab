@@ -1,6 +1,7 @@
 import { EngineError, isEngineErrorCode, type ExecutionEngine } from './engine';
+import { readOutputValues } from './output-values';
 import { createQuickJSEngine } from './quickjs';
-import { matchesOutputs, readRequest, readWireValues, type WorkerReply, type WorkerRequest } from './worker-messages';
+import { readRequest, type WorkerReply, type WorkerRequest } from './worker-messages';
 
 type WorkerScope = {
   onmessage: ((event: MessageEvent<unknown>) => void) | null;
@@ -23,11 +24,12 @@ function fault(code: 'startup' | 'worker'): void {
 async function evaluate(activeEngine: ExecutionEngine, request: WorkerRequest): Promise<void> {
   let reply: WorkerReply;
   try {
-    const raw = await activeEngine.evaluate(request.source, request.state, request.outputs);
-    const values = readWireValues(raw);
-    reply = values !== undefined && matchesOutputs(values, request.outputs)
-      ? { type: 'result', id: request.id, values }
-      : { type: 'error', id: request.id, code: 'output' };
+    const { id, source, state, outputs, collections } = request;
+    const raw = await activeEngine.evaluate(source, state, outputs, collections);
+    const checked = readOutputValues(raw, outputs, collections);
+    reply = checked.ok
+      ? { type: 'result', id, values: checked.outputs }
+      : { type: 'error', id, code: checked.code };
   } catch (error) {
     const code = error instanceof EngineError && isEngineErrorCode(error.code) ? error.code : 'execution';
     reply = { type: 'error', id: request.id, code };

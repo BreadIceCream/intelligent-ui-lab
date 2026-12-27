@@ -287,20 +287,20 @@ describe('TreeRenderer', () => {
     const onEvent = vi.fn();
     const { rerender } = render(<TreeRenderer tree={buildTree(3)} onEvent={onEvent} />);
     const scaled = screen.getByText(readoutText('1 个'));
-    const shifted = screen.getByText(readoutText('37.4 °F'));
+    const shifted = screen.getByText(readoutText('37.40 °F'));
     expect(screen.getByText(readoutText('2.1 分'))).toBeTruthy();
 
     rerender(<TreeRenderer tree={buildTree(1)} onEvent={onEvent} />);
     expect(screen.getByText(readoutText('0.33 个'))).toBe(scaled);
-    expect(screen.getByText(readoutText('33.8 °F'))).toBe(shifted);
+    expect(screen.getByText(readoutText('33.80 °F'))).toBe(shifted);
 
     rerender(<TreeRenderer tree={buildTree(12)} onEvent={onEvent} />);
     expect(screen.getByText(readoutText('4 个'))).toBe(scaled);
-    expect(screen.getByText(readoutText('53.6 °F'))).toBe(shifted);
+    expect(screen.getByText(readoutText('53.60 °F'))).toBe(shifted);
 
     rerender(<TreeRenderer tree={buildTree(3)} onEvent={onEvent} />);
     expect(screen.getByText(readoutText('1 个'))).toBe(scaled);
-    expect(screen.getByText(readoutText('37.4 °F'))).toBe(shifted);
+    expect(screen.getByText(readoutText('37.40 °F'))).toBe(shifted);
 
     rerender(<TreeRenderer tree={buildTree(3, 2)} onEvent={onEvent} />);
     expect(screen.getByText(readoutText('1 个'))).toBe(scaled);

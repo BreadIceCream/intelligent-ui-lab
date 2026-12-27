@@ -4,7 +4,7 @@ import { temperatureParts } from './source';
 
 it('measures warmed compilation of 5 KB', () => {
   const source = temperatureParts.join('') + '\n' + '编译测量段落。'.repeat(230);
-  const run = () => compileSource(source, 'benchmark');
+  const run = () => compileSource(source, 'benchmark', 'legacy');
   for (let i = 0; i < 20; i++) run();
   const samples: number[] = [];
   let failures = 0;

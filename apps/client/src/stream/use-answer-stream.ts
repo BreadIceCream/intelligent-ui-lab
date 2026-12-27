@@ -4,7 +4,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
 import { readStreamMessages, StreamReadError } from './read-stream';
 
-export type AnswerPhase = 'idle' | 'running' | 'paused' | 'complete' | 'cancelled' | 'interrupted' | 'failed';
+export type AnswerPhase = 'idle' | 'running' | 'paused' | 'complete' | 'partial' | 'cancelled' | 'interrupted' | 'failed';
+
+type StreamDiagnostic = Extract<StreamMessage, { type: 'diagnostic' }>;
+type AnswerDiagnostic = Pick<StreamDiagnostic, 'stage' | 'line' | 'column' | 'message' | 'recoverable'>;
 
 type RequestOptions<Request> = Request extends { answerId: string } ? Omit<Request, 'answerId'> : never;
 
@@ -13,6 +16,7 @@ interface MessageEntry {
   version?: number;
   result?: RuntimeResult['status'];
   detail?: string;
+  diagnostic?: AnswerDiagnostic;
 }
 
 interface AnswerView {
@@ -136,9 +140,11 @@ export function useAnswerStream<Request extends { answerId: string }>({
             update(session, { type: message.type, version: message.program.version, result: result.status, detail });
             break;
           }
-          case 'diagnostic':
-            update(session, { type: message.type, detail: `${message.stage} · 第 ${message.line} 行：${message.message}` });
+          case 'diagnostic': {
+            const { type, stage, line, column, message: reason, recoverable } = message;
+            update(session, { type, diagnostic: { stage, line, column, message: reason, recoverable } });
             break;
+          }
           case 'answer.paused':
             if (!resumeUrl) throw new StreamReadError('流消息顺序无效。');
             session.phase = 'paused';
@@ -147,9 +153,14 @@ export function useAnswerStream<Request extends { answerId: string }>({
           case 'answer.complete':
             finish(session, 'complete', { type: message.type });
             return;
-          case 'answer.error':
-            finish(session, 'failed', { type: message.type }, message.message);
+          case 'answer.error': {
+            const tree = controller.getSnapshot().tree;
+            const hasPreview = tree !== null && (tree.children === undefined || tree.children.length > 0);
+            const partial = message.partial && hasPreview;
+            const reason = message.partial && !hasPreview ? '模型未返回可显示的内容。' : message.message;
+            finish(session, partial ? 'partial' : 'failed', { type: message.type }, reason);
             return;
+          }
         }
       }
       finish(session, 'interrupted', undefined, interruptedMessage);

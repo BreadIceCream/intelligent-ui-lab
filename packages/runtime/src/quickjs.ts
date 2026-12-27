@@ -3,13 +3,13 @@ import {
   DefaultIntrinsics, Scope, newQuickJSWASMModuleFromVariant,
   type QuickJSContext, type QuickJSHandle, type QuickJSWASMModule,
 } from 'quickjs-emscripten-core';
-import { EngineError, type ExecutionEngine, type Values } from './engine';
+import { EngineError, outputBudget, type CollectionOutputKinds, type ExecutionEngine, type OutputValues, type Values } from './engine';
+import { readCollectionKinds, readStateValues } from './output-values';
 
 const memoryLimit = 16 * 1024 * 1024;
 // 512 KiB 会先触及 V8 的 Wasm 调用栈。256 KiB 让 QuickJS 能主动报错并释放运行时。
 const stackLimit = 256 * 1024;
 const executionLimit = 100;
-const outputLimit = 64 * 1024;
 const encoder = new TextEncoder();
 
 // 先在客体内捕获校验所需的内建函数，再执行程序。源码只作为客体函数体传入。
@@ -21,6 +21,7 @@ const guestTools = `
   const { create, getPrototypeOf, getOwnPropertyDescriptor, hasOwn, is } = Object;
   const { apply, ownKeys } = Reflect;
   const { isFinite } = Number;
+  const { isArray, prototype: arrayPrototype } = Array;
   const objectPrototype = Object.prototype;
   const objectTag = objectPrototype.toString;
   const stringTag = Symbol.toStringTag;
@@ -40,7 +41,7 @@ const guestTools = `
     run(source, state) {
       return compile("state", '"use strict";\\n' + parse(source))(parse(state));
     },
-    pack(result, declared, limit) {
+    pack(result, declared, kinds, limit) {
       if (typeof result !== "object" || result === null || result === globals) return undefined;
       const prototype = getPrototypeOf(result);
       if (prototype !== objectPrototype && prototype !== null) return undefined;
@@ -57,26 +58,72 @@ const guestTools = `
       }
 
       const expected = parse(declared);
+      const collections = parse(kinds);
       if (ownKeys(result).length !== expected.length) return undefined;
       const seen = create(null);
-      let json = "{";
-      for (let index = 0; index < expected.length; index++) {
-        const key = expected[index];
-        if (typeof key !== "string" || hasOwn(seen, key)) return undefined;
-        const descriptor = getOwnPropertyDescriptor(result, key);
-        if (!descriptor || !descriptor.enumerable || !hasOwn(descriptor, "value")) return undefined;
-        const value = descriptor.value;
-        const type = typeof value;
-        if (type !== "string" && type !== "boolean" && (type !== "number" || !isFinite(value))) {
-          return undefined;
-        }
-        if (type === "string" && value.length > limit) return false;
-        seen[key] = true;
-        if (index > 0) json += ",";
-        json += stringify(key) + ":" + (is(value, -0) ? "-0" : stringify(value));
-        if (json.length + 1 > limit) return false;
+      const overBudget = create(null);
+      let json = "";
+
+      function append(text) {
+        if (json.length + text.length > limit) throw overBudget;
+        json += text;
       }
-      return json + "}";
+
+      function dataField(object, key) {
+        const descriptor = getOwnPropertyDescriptor(object, key);
+        if (descriptor && descriptor.enumerable && hasOwn(descriptor, "value")) return descriptor.value;
+      }
+
+      function scalar(value, expectedType) {
+        const type = typeof value;
+        if ((expectedType && type !== expectedType) ||
+            (type !== "string" && type !== "boolean" && (type !== "number" || !isFinite(value)))) return false;
+        if (type === "string" && value.length > limit - json.length) throw overBudget;
+        append(is(value, -0) ? "-0" : stringify(value));
+        return true;
+      }
+
+      function array(value, itemKind) {
+        if (!isArray(value) || getPrototypeOf(value) !== arrayPrototype) return false;
+        const length = getOwnPropertyDescriptor(value, "length").value;
+        if (length > limit - json.length) throw overBudget;
+        if (ownKeys(value).length !== length + 1) return false;
+        append("[");
+        for (let index = 0; index < length; index++) {
+          if (index > 0) append(",");
+          const item = dataField(value, index);
+          if (!(itemKind === "string[]" ? array(item, "string") : scalar(item, itemKind))) return false;
+        }
+        append("]");
+        return true;
+      }
+
+      try {
+        append("{");
+        for (let index = 0; index < expected.length; index++) {
+          const key = expected[index];
+          if (typeof key !== "string" || hasOwn(seen, key)) return undefined;
+          seen[key] = true;
+          if (index > 0) append(",");
+          scalar(key);
+          append(":");
+          const value = dataField(result, key);
+          const kind = collections !== null && hasOwn(collections, key) ? collections[key] : undefined;
+          let valid;
+          switch (kind) {
+            case "number[]": valid = array(value, "number"); break;
+            case "string[]": valid = array(value, "string"); break;
+            case "string[][]": valid = array(value, "string[]"); break;
+            default: valid = scalar(value);
+          }
+          if (!valid) return undefined;
+        }
+        append("}");
+        return json;
+      } catch (error) {
+        if (error === overBudget) return false;
+        throw error;
+      }
     },
     errorKind(error) {
       if (typeof error !== "object" || error === null || getPrototypeOf(error) !== internalErrorPrototype) return 0;
@@ -101,8 +148,9 @@ function evaluate(
   source: string,
   state: Readonly<Values>,
   outputs: readonly string[],
+  collections: CollectionOutputKinds | undefined,
   discardModule: () => void,
-): Values {
+): OutputValues {
   const scope = new Scope();
   let trapped = false;
   try {
@@ -123,7 +171,8 @@ function evaluate(
     const guestSource = scope.manage(context.newString(JSON.stringify(source)));
     const guestState = scope.manage(context.newString(serializeState(state)));
     const guestOutputs = scope.manage(context.newString(JSON.stringify(outputs)));
-    const guestLimit = scope.manage(context.newNumber(outputLimit));
+    const guestCollections = scope.manage(context.newString(JSON.stringify(collections ?? null)));
+    const guestLimit = scope.manage(context.newNumber(outputBudget));
     const deadline = performance.now() + executionLimit;
     const expired = () => performance.now() >= deadline;
     runtime.setInterruptHandler(expired);
@@ -154,13 +203,13 @@ function evaluate(
     if (promise.type !== 'fulfilled' || !promise.notAPromise) throw new EngineError('output');
     if (runtime.hasPendingJob()) throw new EngineError('execution');
 
-    const packed = read(context.callFunction(pack, context.undefined, result, guestOutputs, guestLimit));
+    const packed = read(context.callFunction(pack, context.undefined, result, guestOutputs, guestCollections, guestLimit));
     const type = context.typeof(packed);
     if (type === 'boolean') throw new EngineError('limit');
     if (type !== 'string') throw new EngineError('output');
     const json = context.getString(packed);
-    if (encoder.encode(json).byteLength > outputLimit) throw new EngineError('limit');
-    return JSON.parse(json) as Values;
+    if (encoder.encode(json).byteLength > outputBudget) throw new EngineError('limit');
+    return JSON.parse(json) as OutputValues;
   } catch (error) {
     const stackTrap = error instanceof Error &&
       (error.message === 'Maximum call stack size exceeded' || error.message === 'too much recursion');
@@ -197,8 +246,12 @@ export async function createQuickJSEngine(): Promise<ExecutionEngine> {
   let disposed = false;
 
   return {
-    async evaluate(source, state, outputs) {
+    async evaluate(source, state, outputs, collections) {
       try {
+        const snapshot = readStateValues(state);
+        if (snapshot === undefined) throw new EngineError('execution');
+        const kinds = collections === undefined ? undefined : readCollectionKinds(collections, outputs);
+        if (collections !== undefined && kinds === undefined) throw new EngineError('output');
         let loading: Promise<QuickJSWASMModule>;
         let wasm: QuickJSWASMModule;
         do {
@@ -212,7 +265,7 @@ export async function createQuickJSEngine(): Promise<ExecutionEngine> {
           }
         } while (loading !== current);
 
-        return evaluate(wasm, source, state, outputs, () => { current = undefined; });
+        return evaluate(wasm, source, snapshot, outputs, kinds, () => { current = undefined; });
       } catch (error) {
         if (error instanceof EngineError) throw error;
         throw new EngineError('execution');

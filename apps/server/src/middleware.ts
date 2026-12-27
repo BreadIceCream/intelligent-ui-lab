@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isAnswerId, parseModelRequest, parseReplayRequest } from '@iui/protocol';
 import { runAnswer } from './model/answer';
+import type { ModelUsage } from './model/provider';
 import { runReplay, type ReplaySession } from './replay';
 import { openSse } from './sse';
 
@@ -75,7 +76,13 @@ function sendError(response: ServerResponse, status: number, message: string) {
   response.end(JSON.stringify({ message }));
 }
 
-export function createReplayMiddleware({ pauseTimeoutMs = 120_000 } = {}) {
+type ReplayOptions = {
+  pauseTimeoutMs?: number;
+  /** 仅用于本机专项评测，浏览器无法通过请求参数启用。 */
+  onUsage?: (answerId: string, usage: ModelUsage) => void;
+};
+
+export function createReplayMiddleware({ pauseTimeoutMs = 120_000, onUsage }: ReplayOptions = {}) {
   const active = new Map<string, ReplaySession>();
   let pendingBodies = 0;
 
@@ -124,7 +131,9 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000 } = {}) {
     active.set(options.answerId, session);
     try {
       const channel = openSse(response, options.mode === 'byte');
-      if ('question' in options) await runAnswer(options, channel);
+      if ('question' in options) {
+        await runAnswer(options, channel, undefined, onUsage && (usage => onUsage(options.answerId, usage)));
+      }
       else await runReplay(options, session, channel, pauseTimeoutMs);
     } finally {
       active.delete(options.answerId);

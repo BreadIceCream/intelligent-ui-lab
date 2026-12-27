@@ -13,7 +13,9 @@ export function Formula({ expression, inline = false, size }: Props) {
     void Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(([{ default: katex }]) => {
       if (!active || expression.length > 2048) return;
       katex.render(expression, host, {
-        displayMode: !inline, trust: false, strict: 'error', throwOnError: true, maxExpand: 200, maxSize: 8,
+        displayMode: !inline, trust: false, throwOnError: true, maxExpand: 200, maxSize: 8,
+        // 中文等文本可直接作为分子、分母或标签。其他严格模式错误仍回退到原文。
+        strict: code => code === 'unicodeTextInMathMode' ? 'ignore' : 'error',
       });
     }).catch(() => {
       if (active) host.textContent = expression;

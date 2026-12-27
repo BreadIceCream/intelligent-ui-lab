@@ -2,7 +2,7 @@ import {
   alignments, avatarShapes, badgeTones, badgeVariants, buttonVariants, componentTypes, densities,
   disclosureVariants, dividerVariants, dividerWeights, gridColumns, headingLevels, iconNames, imageAspectRatios,
   imageAssets, imageFits, imageWidths, justifications, linkVariants, listMarkers, orientations, progressTones,
-  radii, sizes, spacing, surfaces, textColors, tones, valueTones, weights, type UINode, type Scalar,
+  radii, sizes, spacing, surfaces, textColors, tones, valueTones, weights, type CollectionKind, type UINode, type Scalar,
 } from './types';
 
 type Component = UINode['type'];
@@ -44,6 +44,7 @@ const label = fixed(required('nonEmpty', '示例'));
 const content = required('text', '示例');
 const boolean = optional('flag');
 const size = optional(sizes);
+const buttonAppearance = { size, variant: optional(buttonVariants), icon: fixed(optional(iconNames)) };
 const tone = optional(tones);
 const align = optional(alignments);
 const density = optional(densities);
@@ -74,7 +75,7 @@ const contracts: Contracts = {
     use: '调节数值，min < max 且 value 在闭区间内。min、max、value 均为整数时缺省步长为 1，否则任意步长。默认中性色。',
   },
   Button: {
-    fields: { label, onClick: required('event', 'event'), disabled: preset(boolean, false), size, variant: optional(buttonVariants), icon: fixed(optional(iconNames)), fullWidth: boolean },
+    fields: { label, onClick: required('event', 'event'), disabled: preset(boolean, false), ...buttonAppearance, fullWidth: boolean },
     use: '点击时更新状态。默认主按钮、按内容定宽。',
   },
   Row: { container: true, fields: { ...layout, align, justify: optional(justifications), wrap: boolean }, use: '横向布局，默认基线对齐、两端分布、不换行。' },
@@ -92,7 +93,7 @@ const contracts: Contracts = {
     fields: {
       value: optional('numeric', '与 source 二选一'), source: fixed(optional('nonEmpty', '静态树数字控件引用')),
       scale: fixed(preset(optional('numeric'), 1)), offset: fixed(preset(optional('numeric'), 0)),
-      precision: preset(optional('integer', '0–6，最大小数位'), 2), unit: optional('text'),
+      precision: preset(optional('integer', '0–6，非整数四舍五入保留的小数位数'), 2), unit: optional('text'),
       prefix: optional('text'), tone: optional(valueTones), emphasis: boolean, ...typography,
     },
     use: '显示 value × scale + offset，要求有限结果。源文一律提供 value。',
@@ -146,8 +147,8 @@ const contracts: Contracts = {
     use: '选择单个日历日并发出字符串 input 事件。value 必须在提供的 min 和 max 范围内，包含端点。',
   },
   CopyButton: {
-    fields: { text: required('text', '待复制的内容'), label: optional('nonEmpty'), size, variant: optional(buttonVariants), disabled: boolean },
-    use: '用户主动点击时复制 text，默认标签为“复制”。',
+    fields: { text: required('text', '待复制的内容'), label: optional('nonEmpty'), ...buttonAppearance, disabled: boolean },
+    use: '用户主动点击时复制 text，默认标签为“复制”，默认图标为 copy。',
   },
   Link: {
     fields: {
@@ -186,12 +187,12 @@ const contracts: Contracts = {
 
 type Kind = 'number' | 'string' | 'boolean';
 export interface ComponentField {
-  readonly kind: Kind | 'string[]' | 'string[][]' | 'number[]';
+  readonly kind: Kind | CollectionKind;
   readonly required: boolean;
   readonly values?: readonly (string | number)[];
   readonly description: string;
   readonly rule?: string;
-  readonly target?: Kind;
+  readonly target?: Kind | CollectionKind;
   readonly defaultValue?: Scalar;
   readonly sample: Scalar | readonly unknown[];
 }
@@ -218,8 +219,7 @@ function describeField(spec: Spec): ComponentField {
   const [kind, description] = typeof spec.domain === 'string'
     ? domains[spec.domain]
     : [typeof spec.domain[0] === 'number' ? 'number' as const : 'string' as const, spec.domain.join('/')];
-  const target = !spec.fixed && spec.domain !== 'event' &&
-    (kind === 'boolean' || kind === 'number' || kind === 'string') ? kind : undefined;
+  const target = !spec.fixed && spec.domain !== 'event' ? kind : undefined;
   const sample = spec.sample ?? spec.defaultValue ?? values?.[0] ??
     (kind === 'number' ? 1 : kind === 'boolean' ? false : '示例');
   return Object.freeze({ kind, required: !spec.optional, values, description, rule: spec.rule,
@@ -230,9 +230,13 @@ function describeComponent(type: Component): ComponentDefinition {
   const { fields: specs, container, use } = contracts[type];
   const fields = Object.fromEntries(Object.entries(specs).map(([key, spec]) => [key, describeField(spec)]));
   const prop = fields.checked ? 'checked' : 'value';
-  if (fields.onChange && !fields[prop]?.target) throw new Error(`${type} 缺少可写的 ${prop}`);
-  const control: ComponentDefinition['control'] = fields.onClick ? { event: 'onClick' }
-    : fields.onChange ? { event: 'onChange', prop, kind: fields[prop].target! } : undefined;
+  let control: ComponentDefinition['control'];
+  if (fields.onClick) control = { event: 'onClick' };
+  else if (fields.onChange) {
+    const kind = fields[prop]?.target;
+    if (kind !== 'boolean' && kind !== 'number' && kind !== 'string') throw new Error(`${type} 缺少可写的 ${prop}`);
+    control = { event: 'onChange', prop, kind };
+  }
   return Object.freeze({ use, container: !!container, fields: Object.freeze(fields),
     control: control && Object.freeze(control) });
 }

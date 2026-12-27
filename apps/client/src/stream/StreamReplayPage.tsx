@@ -27,6 +27,7 @@ const statusLabels: Record<AnswerPhase, string> = {
   running: '正在接收',
   paused: '已暂停',
   complete: '已完成',
+  partial: '部分完成',
   cancelled: '已取消',
   interrupted: '已中断',
   failed: '回放失败',
@@ -118,17 +119,19 @@ export function StreamReplayPage() {
             <p className="stream-empty">等待服务端消息。</p>
           ) : (
             <ol className="stream-messages" aria-label="流消息">
-              {entries.map(({ type, version, result, detail }, index) => (
+              {entries.map(({ type, version, result, detail, diagnostic }, index) => (
                 <li key={index} data-message-type={type} data-version={version} data-result={result}>
                   <div className="stream-message-head">
                     <span>{messageLabels[type]}{version === undefined ? '' : ` V${version}`}</span>
                     {result && <span className="stream-result">{resultLabels[result]}</span>}
                   </div>
-                  {detail && (
-                    <p data-testid={type === 'diagnostic' ? 'stream-diagnostic' : undefined} role={type === 'diagnostic' ? 'alert' : undefined}>
-                      {detail}
+                  {diagnostic && (
+                    <p data-testid="stream-diagnostic" role="alert">
+                      {diagnostic.stage} · 第 {diagnostic.line} 行
+                      {diagnostic.column === undefined ? '' : `第 ${diagnostic.column} 列`}：{diagnostic.message}
                     </p>
                   )}
+                  {detail && <p>{detail}</p>}
                 </li>
               ))}
             </ol>

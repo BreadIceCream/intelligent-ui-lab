@@ -47,6 +47,67 @@ it('keeps statements when no outputs are requested', () => {
   expect(source.endsWith('return {};')).toBe(true);
 });
 
+it('binds shallow object and array parameters in function-local scopes', async () => {
+  const scope = new ScriptScope();
+  script(scope, [
+    'const stock = 1;',
+    'function item({ "fruit-name": name, stock }, [, unit]) { return `${name}: ${stock} ${unit}`; }',
+    'const fruit = { "fruit-name": "梨", stock: 8 };',
+    'const format = ({ stock: quantity }) => quantity + stock;',
+    'const inherited = ({ toString }) => 1;',
+  ].join('\n'));
+  const outputs = new Map([
+    ['label', scope.expression(parseExpression('item(fruit, [0, "箱"])'))],
+    ['total', scope.expression(parseExpression('[fruit].map(format).reduce((a, b) => a + b, 0)'))],
+  ]);
+  expect(() => scope.expression(parseExpression('quantity'))).toThrow('该引用必须是已声明的值');
+  const engine = await createQuickJSEngine();
+  try {
+    await expect(engine.evaluate(scope.source(outputs), {}, [...outputs.keys()]))
+      .resolves.toEqual({ label: '梨: 8 箱', total: 9 });
+    for (const expression of ['item({}, [0, "箱"])', 'item(fruit, { 1: "箱" })', 'inherited({})']) {
+      const bad = new Map([['bad', scope.expression(parseExpression(expression))]]);
+      await expect(engine.evaluate(scope.source(bad), {}, [...bad.keys()])).rejects.toThrow();
+    }
+  } finally {
+    engine.dispose();
+  }
+});
+
+it.each([
+  ['([name, ...rest]) => name', '参数解构只允许绑定简单标识符'],
+  ['([[name]]) => name', '参数解构只允许绑定简单标识符'],
+  ['([name = "梨"]) => name', '参数解构只允许绑定简单标识符'],
+  ['({ name: { size } }) => size', '参数解构只允许绑定简单标识符'],
+  ['({ name = "梨" }) => name', '参数解构只允许绑定简单标识符'],
+  ['({ ...rest }) => rest', '对象参数解构只允许静态字段'],
+  ['({ [key]: name }) => name', '对象参数解构只允许静态字段'],
+  ['({ constructor: name }) => name', '禁止读取或声明保留字段'],
+  ['({ "__proto__": proto }) => proto', '禁止读取或声明保留字段'],
+  ['(...rest) => rest', '函数参数只支持简单标识符或浅层解构'],
+])('rejects unsupported pure parameter syntax %s at its source position', (functionCode, message) => {
+  expect(() => script(new ScriptScope(), `const format = ${functionCode};`, 7))
+    .toThrow(expect.objectContaining({ stage: 'compile', line: 7, column: expect.any(Number), message }));
+});
+
+it('formats scalar values with String and keeps locally declared functions callable', async () => {
+  const scope = new ScriptScope();
+  script(scope, 'function format(value) { const String = n => n + "元"; return String(value); }');
+  const outputs = new Map([
+    ['scalar', scope.expression(parseExpression('String(false)'))],
+    ['formatted', scope.expression(parseExpression('format(3)'))],
+  ]);
+  const engine = await createQuickJSEngine();
+  try {
+    await expect(engine.evaluate(scope.source(outputs), {}, [...outputs.keys()]))
+      .resolves.toEqual({ scalar: 'false', formatted: '3元' });
+    const object = new Map([['invalid', scope.expression(parseExpression('String({ n: 1 })'))]]);
+    await expect(engine.evaluate(scope.source(object), {}, [...object.keys()])).rejects.toThrow();
+  } finally {
+    engine.dispose();
+  }
+});
+
 it('compiles direct setters and calculates atomic writes from current values and a control event', async () => {
   const scope = new ScriptScope();
   script(scope, 'const [count, setCount] = useState(2); const [note, setNote] = useState(0);');
@@ -91,6 +152,8 @@ it.each([
   'const value = ({ n: 1 }).constructor;',
   'const key = "n"; const value = ({ n: 1 })[key];',
   'const value = [1].map((n) => n + 1).sort();',
+  'const value = String(...[1]);',
+  'const value = String(1, 2);',
   'const [value, setValue] = useState([]);',
   'const [$event, setEvent] = useState(1);',
   'const [value, setValue] = useState(1); const invalid = setValue(2);',
@@ -105,4 +168,13 @@ it.each(['v => setNote(v)', '() => fetch("example.invalid")', '() => { count = 3
   const scope = new ScriptScope();
   script(scope, 'const [count, setCount] = useState(2); const [note, setNote] = useState(0);');
   expect(() => scope.action(parseExpression(callback), 'count')).toThrow();
+});
+
+it('keeps event and functional updater parameters restricted to identifiers', () => {
+  const scope = new ScriptScope();
+  script(scope, 'const [count, setCount] = useState(2);');
+  expect(() => scope.action(parseExpression('([value]) => setCount(value)'), 'count'))
+    .toThrow('事件参数必须为简单标识符');
+  expect(() => scope.action(parseExpression('() => setCount(({ value }) => value)')))
+    .toThrow('函数参数必须为简单标识符');
 });

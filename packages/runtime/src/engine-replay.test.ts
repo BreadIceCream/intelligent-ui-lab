@@ -101,6 +101,83 @@ it('用真实的 JavaScript 函数、数组和条件切换计算规则，保留�
   }
 });
 
+it('从最新控件值同步计算图表、表格和文字，并回滚整个失败写入', async () => {
+  const original = temperatureReplay[1];
+  const program = {
+    ...original,
+    version: original.version + 1,
+    source: `
+      const current = state.s1;
+      const labels = ['室内', '室外'];
+      const numbers = current === 40 ? [current] : [current, current + 5];
+      const rows = labels.map((label, index) =>
+        current === 41 ? [label] : [label, String(numbers[index])]);
+      return { labels, numbers, rows, summary: String(current) + ' °C' };
+    `,
+    outputs: ['labels', 'numbers', 'rows', 'summary'],
+    root: { ...original.root, children: [...original.root.children,
+      { id: 'chart', type: 'BarChart', props: { label: '比较', labels: ['示例'], values: [1] } },
+      { id: 'table', type: 'Table', props: { caption: '明细', columns: ['地点', '温度'], rows: [['示例', '示例']] } },
+      { id: 'summary', type: 'Text', props: { content: '示例' } },
+    ] },
+    targets: [...original.targets,
+      { nodeId: 'chart', prop: 'labels', output: 'labels' },
+      { nodeId: 'chart', prop: 'values', output: 'numbers' },
+      { nodeId: 'table', prop: 'rows', output: 'rows' },
+      { nodeId: 'summary', prop: 'content', output: 'summary' },
+    ],
+    bindings: original.bindings.map((binding) => ({
+      ...binding,
+      action: { source: 'return { s1: state.$event === 42 ? [42] : state.$event };', writes: ['s1'] },
+    })),
+  };
+  const controller = new RuntimeController(original.answerId, await createQuickJSEngine());
+  const change = (value: number, version: number) => controller.dispatch({
+    type: 'change', nodeId: 'n2', eventId: 'event_1', value,
+  }, version);
+  function expectMatchingOutputs(value: number) {
+    expect(controller.getSnapshot()).toMatchObject({
+      state: { s1: value },
+      outputs: { numbers: [value, value + 5], rows: [['室内', String(value)], ['室外', String(value + 5)]] },
+      tree: { children: expect.arrayContaining([
+        { id: 'chart', type: 'BarChart', props: { label: '比较', labels: ['室内', '室外'], values: [value, value + 5] } },
+        { id: 'table', type: 'Table', props: { caption: '明细', columns: ['地点', '温度'], rows: [['室内', String(value)], ['室外', String(value + 5)]] } },
+        { id: 'summary', type: 'Text', props: { content: `${value} °C` } },
+      ]) },
+      diagnostic: null,
+    });
+  }
+
+  try {
+    expect(await controller.apply(original)).toEqual({ status: 'committed' });
+    expect(await change(30, original.version)).toEqual({ status: 'committed' });
+    expect(await controller.apply(program)).toEqual({ status: 'committed' });
+    expectMatchingOutputs(30);
+
+    const previous = controller.getSnapshot();
+    for (const [value, phase, nodeId] of [[40, 'tree', 'chart'], [41, 'tree', 'table'], [42, 'output', 'n2']] as const) {
+      expect(await change(value, program.version)).toMatchObject({ status: 'rejected', diagnostic: { phase, nodeId } });
+      const retained = controller.getSnapshot();
+      expect(retained.state).toBe(previous.state);
+      expect(retained.tree).toBe(previous.tree);
+      expect(retained.outputs).toBe(previous.outputs);
+      expect(retained.eventCount).toBe(previous.eventCount);
+      expect(retained.stateRevision).toBe(previous.stateRevision);
+    }
+
+    const nextVersion = program.version + 1;
+    expect(await controller.apply({ ...program, version: nextVersion, source: program.source.replace('current + 5', 'Infinity') }))
+      .toMatchObject({ status: 'rejected', diagnostic: { phase: 'output' } });
+    expect(controller.getSnapshot().program).toBe(previous.program);
+    expect(await change(35, program.version)).toEqual({ status: 'committed' });
+    expectMatchingOutputs(35);
+    expect(await controller.apply({ ...program, version: nextVersion })).toEqual({ status: 'committed' });
+    expectMatchingOutputs(35);
+  } finally {
+    controller.dispose();
+  }
+});
+
 it('将引擎故障限制在候选内并保留最后一次有效状态', async () => {
   const { initial, recovered } = failureReplay;
   const controller = new RuntimeController(initial.answerId, await createQuickJSEngine());

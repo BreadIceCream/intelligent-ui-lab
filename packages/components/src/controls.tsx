@@ -1,4 +1,5 @@
 import type { UINode } from '@iui/protocol';
+import { formatNumber } from './format-number';
 import { useId, type CSSProperties } from 'react';
 import { IconGlyph } from './content';
 import './control-variants.css';
@@ -24,7 +25,7 @@ export function Slider({ label, min, max, value, size, tone, step, prefix, unit,
     : (value / 2 - min / 2) / (max / 2 - min / 2);
   // 有小数时允许任意步长，避免原生滑块舍入已校验的值。
   const inputStep = step ?? ([min, max, value].every(Number.isInteger) ? 1 : 'any');
-  const displayValue = `${prefix ?? ''}${value}${unit ? ` ${unit}` : ''}`;
+  const displayValue = `${prefix ?? ''}${formatNumber(value)}${unit ? ` ${unit}` : ''}`;
   const style = { '--iui-slider-progress': `${progress * 100}%` } as CSSProperties;
 
   return (
@@ -40,7 +41,7 @@ export function Slider({ label, min, max, value, size, tone, step, prefix, unit,
         max={max}
         step={inputStep}
         value={value}
-        aria-valuetext={prefix || unit ? displayValue : undefined}
+        aria-valuetext={prefix || unit || !Number.isInteger(value) ? displayValue : undefined}
         disabled={disabled}
         style={style}
         onChange={(event) => {
@@ -49,8 +50,8 @@ export function Slider({ label, min, max, value, size, tone, step, prefix, unit,
       />
       {showBounds && (
         <div className="iui-slider-range" aria-hidden="true">
-          <span>{min}</span>
-          <span>{max}</span>
+          <span>{formatNumber(min)}</span>
+          <span>{formatNumber(max)}</span>
         </div>
       )}
     </div>

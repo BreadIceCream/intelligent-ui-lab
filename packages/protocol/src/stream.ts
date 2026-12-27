@@ -7,7 +7,9 @@ export const modelScenarios = ['temperature', 'cart', 'prose', 'refusal', 'inter
 export const maxModelSourceBytes = 64 * 1024;
 const sourceEncoder = new TextEncoder();
 
-export type ModelRequest = { answerId: string; question: string } & (
+export const modelProtocols = ['cfg', 'legacy', 'json'] as const;
+export type ModelProtocol = typeof modelProtocols[number];
+export type ModelRequest = { answerId: string; question: string; protocol: ModelProtocol } & (
   | { mode: 'mock'; scenario: typeof modelScenarios[number] }
   | { mode: 'live' }
 );
@@ -22,10 +24,10 @@ export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'answer.start' }
   | { type: 'model.delta'; delta: string }
   | { type: 'program.snapshot'; program: ProgramSnapshot }
-  | { type: 'diagnostic'; stage: string; line: number; message: string }
+  | { type: 'diagnostic'; stage: string; line: number; message: string; column?: number; recoverable?: boolean }
   | { type: 'answer.paused' }
   | { type: 'answer.complete' }
-  | { type: 'answer.error'; message: string }
+  | { type: 'answer.error'; message: string; partial?: boolean }
 );
 
 export function isAnswerId(value: unknown): value is string {
@@ -62,14 +64,19 @@ function text(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length <= max && !!value.trim();
 }
 
+function positiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 export function parseModelRequest(input: unknown): ModelRequest | null {
   if (!record(input)) return null;
-  const { answerId, question, mode, scenario } = input;
-  if (!isAnswerId(answerId) || !text(question, 500)) return null;
-  const base = { answerId, question: question.trim() };
-  if (mode === 'live' && exact(input, 'answerId', 'question', 'mode')) return { ...base, mode };
+  const { answerId, question, mode, scenario, protocol } = input;
+  if (!isAnswerId(answerId) || !text(question, 500) || !member(modelProtocols, protocol)) return null;
+  const keys = ['answerId', 'question', 'mode', 'protocol'];
+  const base = { answerId, question: question.trim(), protocol };
+  if (mode === 'live' && exact(input, ...keys)) return { ...base, mode };
   if (mode === 'mock' && member(modelScenarios, scenario) &&
-      exact(input, 'answerId', 'question', 'mode', 'scenario')) return { ...base, mode, scenario };
+      exact(input, ...keys, 'scenario')) return { ...base, mode, scenario };
   return null;
 }
 
@@ -95,13 +102,19 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
       return result.ok && result.program.answerId === answerId ? { ...base, type, program: result.program } : null;
     }
     case 'diagnostic': {
-      const { stage, line, message } = input;
-      return fields('stage', 'line', 'message') && text(stage, 64) && text(message, 1024) &&
-        typeof line === 'number' && Number.isSafeInteger(line) && line > 0
-        ? { ...base, type, stage, line, message } : null;
+      const { stage, line, message, column, recoverable } = input;
+      const location = positiveInteger(column) ? { column } : {};
+      const recovery = typeof recoverable === 'boolean' ? { recoverable } : {};
+      return fields('stage', 'line', 'message', ...Object.keys(location), ...Object.keys(recovery)) &&
+        text(stage, 64) && text(message, 1024) && positiveInteger(line)
+        ? { ...base, type, stage, line, message, ...location, ...recovery } : null;
     }
-    case 'answer.error':
-      return fields('message') && text(input.message, 1024) ? { ...base, type, message: input.message } : null;
+    case 'answer.error': {
+      const { message, partial } = input;
+      const completion = typeof partial === 'boolean' ? { partial } : {};
+      return fields('message', ...Object.keys(completion)) && text(message, 1024)
+        ? { ...base, type, message, ...completion } : null;
+    }
     default:
       return null;
   }

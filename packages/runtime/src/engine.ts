@@ -1,6 +1,10 @@
-import type { Scalar } from '@iui/protocol';
+import type { CollectionKind, CollectionValue, Scalar } from '@iui/protocol';
 
 export type Values = Record<string, Scalar>;
+export type OutputValues = Record<string, Scalar | CollectionValue>;
+export type CollectionOutputKinds = Readonly<Record<string, CollectionKind>>;
+
+export const outputBudget = 64 * 1024;
 
 // 仅传递可信的错误类别，避免把脚本中的值、错误对象或堆栈带出虚拟机。
 const messages = {
@@ -30,6 +34,8 @@ export class EngineError extends Error {
 
 /** 引擎只处理数据。回答版本、状态提交和 UI 树均由宿主控制。 */
 export interface ExecutionEngine {
-  evaluate(source: string, state: Readonly<Values>, outputs: readonly string[]): Promise<Values>;
+  evaluate(
+    source: string, state: Readonly<Values>, outputs: readonly string[], collections?: CollectionOutputKinds,
+  ): Promise<OutputValues>;
   dispose(): void;
 }

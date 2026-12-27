@@ -3,7 +3,7 @@ import { atField, atIndex, fail, readArray, readObject, type Site } from './vali
 
 export const maxTemplateDepth = 64;
 export const maxTemplateNodes = 1024;
-const maxProgramBytes = 256 * 1024;
+export const maxProgramBytes = 256 * 1024;
 const maxDataDepth = 2 * maxTemplateDepth + 4;
 
 type SnapshotData = Scalar | null | SnapshotData[] | { [key: string]: SnapshotData };

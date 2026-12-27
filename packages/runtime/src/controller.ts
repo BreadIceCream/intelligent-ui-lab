@@ -1,7 +1,8 @@
 import { validateProgram, type Diagnostic, type ProgramSnapshot, type Scalar, type UIEvent, type UINode } from '@iui/protocol';
 import { readControlEvent, resolveControlEvent, type EventInput } from './control-events';
-import type { ExecutionEngine, Values } from './engine';
-import { evaluateOutputs, isScalar, materialize, type MaterializedTree } from './materialize';
+import type { ExecutionEngine, OutputValues, Values } from './engine';
+import { evaluateOutputs, materialize, type MaterializedTree } from './materialize';
+import { isScalar } from './output-values';
 
 export type RuntimeDiagnostic = Readonly<Diagnostic & {
   answerId: string;
@@ -17,7 +18,7 @@ export type RuntimeSnapshot = Readonly<{
   eventCount: number;
   lastEvent: UIEvent | null;
   state: Readonly<Values>;
-  outputs: Readonly<Values>;
+  outputs: Readonly<OutputValues>;
   program: ProgramSnapshot | null;
   tree: UINode | null;
   diagnostic: RuntimeDiagnostic | null;

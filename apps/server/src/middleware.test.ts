@@ -245,8 +245,12 @@ it('routes local SDK output through the compiler and refuses client routing over
   });
   vi.stubEnv('IUI_ENABLE_LIVE', '0');
   vi.stubEnv('OPENAI_API_KEY', 'test-key-must-stay-on-server');
-  const mock = { answerId: 'local', mode: 'mock', question: 'private-question', scenario: 'prose' };
+  const mock = { answerId: 'local', mode: 'mock', protocol: 'cfg', question: 'private-question', scenario: 'prose' };
   const send = (data: unknown) => post(origin, '/api/answer', data);
+  for (const protocol of [undefined, null, '', 'auto']) {
+    expect((await send({ ...mock, protocol })).status).toBe(400);
+    expect((await send({ answerId: 'off', mode: 'live', protocol, question: mock.question })).status).toBe(400);
+  }
   for (const extra of [{ question: ' ' }, { question: 'x'.repeat(501) }, { baseURL: origin }, { apiKey: 'x' }]) {
     expect((await send({ ...mock, ...extra })).status).toBe(400);
   }
@@ -255,24 +259,28 @@ it('routes local SDK output through the compiler and refuses client routing over
   expect(events.at(-1)?.type).toBe('answer.complete');
   expect(versions(events).length).toBeGreaterThan(0);
   expect(events.some(event => event.type === 'model.delta')).toBe(false);
-  const live = await rest(stream(await send({ answerId: 'off', mode: 'live', question: mock.question }), 'off'));
+  const live = await rest(stream(await send({ answerId: 'off', mode: 'live', protocol: 'cfg', question: mock.question }), 'off'));
   expect(live.map(event => event.type)).toEqual(['answer.start', 'answer.error']);
   expect(JSON.stringify([events, live])).not.toMatch(/private-question|test-key-must-stay-on-server/);
   expect(outbound).toEqual([]);
 });
 
-it.each(['completed', 'failed'])('relays only live output text over SSE when the upstream stream %s', async outcome => {
+it.each([
+  ['completed', false], ['completed', true], ['failed', true], ['interrupted', true],
+] as const)('relays live text over SSE after upstream %s with recovery set to %s', async (outcome, recover) => {
   const origin = await listen();
   const model = 'configured-model-canary';
   const apiKey = 'configured-key-canary';
   const question = 'input-question-canary';
   const upstream = 'unrelated-upstream-event-canary';
+  const rejected = 'PrivateComponentCanary';
   vi.mocked(readModelConfig).mockResolvedValueOnce({ enabled: true, model, apiKey });
   const chunks = [
     '# 原文对照 📖\r\n',
     ' \t\r\n',
     '畅读示例\n\n```js live\nconst [count, setCount] = useState(2);\n```\n',
     '<Slider label="数量" value={count} onChange={setCount} />\n',
+    ...(recover ? [`<${rejected} />\n`, '<Text>后续内容</Text>\n'] : []),
   ];
   const upstreamMessages = [
     { type: 'response.created', response: { instructions: upstream } },
@@ -282,7 +290,7 @@ it.each(['completed', 'failed'])('relays only live output text over SSE when the
     { type: 'response.output_text.done', text: upstream },
     ...(outcome === 'completed'
       ? [{ type: 'response.completed', response: { output: [], status: 'completed', output_text: upstream } }]
-      : [{ type: 'response.failed', response: { error: { message: upstream } } }]),
+      : outcome === 'failed' ? [{ type: 'response.failed', response: { error: { message: upstream } } }] : []),
   ];
   const frames = upstreamMessages.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
   const local = globalThis.fetch;
@@ -298,16 +306,30 @@ it.each(['completed', 'failed'])('relays only live output text over SSE when the
   });
 
   const answerId = 'live-source';
-  const response = await post(origin, '/api/answer', { answerId, mode: 'live', question });
+  const response = await post(origin, '/api/answer', { answerId, mode: 'live', protocol: 'legacy', question });
   const messages = await rest(stream(response, answerId));
   expect(messages.filter(event => event.type === 'model.delta').map(event => event.delta)).toEqual(chunks);
   expect(messages.findIndex(event => event.type === 'program.snapshot')).toBeGreaterThan(
     messages.findIndex(event => event.type === 'model.delta'),
   );
   expect(messages.some(event => event.type === 'program.snapshot' && event.program.bindings.length > 0)).toBe(true);
-  expect(messages.at(-1)).toMatchObject(outcome === 'completed'
-    ? { type: 'answer.complete' }
-    : { type: 'answer.error', message: '模型生成失败。' });
+  expect(messages.filter(event => event.type === 'diagnostic')).toMatchObject(recover
+    ? [{ stage: 'compile', column: 1, recoverable: true, message: '组件名称未注册。' }] : []);
+  if (recover) {
+    expect(messages.filter(event => event.type === 'program.snapshot').at(-1)?.program.root.children?.at(-1))
+      .toMatchObject({ type: 'Text', props: { content: '后续内容' } });
+    expect(JSON.stringify(messages.filter(event => event.type !== 'model.delta'))).not.toContain(rejected);
+  }
+  const terminal = { schemaVersion: 1, answerId };
+  if (outcome === 'completed') {
+    expect(messages.at(-1)).toEqual(recover
+      ? { ...terminal, type: 'answer.error', message: '部分组件无法显示。', partial: true }
+      : { ...terminal, type: 'answer.complete' });
+  } else {
+    expect(messages.at(-1)).toEqual({
+      ...terminal, type: 'answer.error', message: outcome === 'failed' ? '模型生成失败。' : '模型流意外断开。',
+    });
+  }
   const wire = JSON.stringify(messages);
   for (const canary of [model, apiKey, question, upstream, 'response.output_text.delta']) {
     expect(wire).not.toContain(canary);
@@ -315,13 +337,17 @@ it.each(['completed', 'failed'])('relays only live output text over SSE when the
   expect(respond).toHaveBeenCalledOnce();
 });
 
-it('keeps the slider before an invalid model candidate and sanitizes diagnostics', async () => {
+it('keeps the slider and renders the calculation after an invalid component in mock mode', async () => {
   const origin = await listen();
   const answerId = 'invalid-source';
-  const response = await post(origin, '/api/answer', { answerId, mode: 'mock', scenario: 'invalid', question: '测试' });
+  const response = await post(origin, '/api/answer', { answerId, mode: 'mock', protocol: 'legacy', scenario: 'invalid', question: '测试' });
   const messages = await rest(stream(response, answerId));
-  expect(messages.some(event => event.type === 'program.snapshot' && event.program.bindings.length > 0)).toBe(true);
-  expect(messages.at(-2)).toMatchObject({ type: 'diagnostic', line: expect.any(Number) });
-  expect(messages.at(-1)).toMatchObject({ type: 'answer.error', message: '模型输出未通过编译。' });
+  const programs = messages.filter(event => event.type === 'program.snapshot').map(event => event.program);
+  expect(programs.at(-1)).toMatchObject({ bindings: [{ state: 's1' }], outputs: ['fahrenheit'] });
+  expect(messages.filter(event => event.type === 'diagnostic')).toMatchObject([
+    { stage: 'compile', line: expect.any(Number), column: 1, message: '组件名称未注册。', recoverable: true },
+  ]);
+  expect(messages.at(-1)).toMatchObject({ type: 'answer.error', message: '部分组件无法显示。', partial: true });
+  expect(JSON.stringify(messages)).not.toContain('Unsupported');
   expect(messages.some(event => event.type === 'answer.complete')).toBe(false);
 }, 15_000);

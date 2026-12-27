@@ -90,9 +90,15 @@ importers:
 
   packages/compiler:
     dependencies:
+      '@babel/generator':
+        specifier: 7.29.21
+        version: 7.29.21
       '@babel/parser':
         specifier: 7.29.21
         version: 7.29.21
+      '@babel/traverse':
+        specifier: 7.29.20
+        version: 7.29.20
       '@babel/types':
         specifier: 7.29.20
         version: 7.29.20
@@ -102,6 +108,13 @@ importers:
       '@iui/protocol':
         specifier: workspace:*
         version: link:../protocol
+    devDependencies:
+      '@types/babel__generator':
+        specifier: 7.27.1
+        version: 7.27.1
+      '@types/babel__traverse':
+        specifier: 7.28.0
+        version: 7.28.0
 
   packages/components:
     dependencies:

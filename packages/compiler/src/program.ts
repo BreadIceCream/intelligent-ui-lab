@@ -1,8 +1,11 @@
-import type { Expression, JSXElement, Node } from '@babel/types';
+import type { Expression, JSXAttribute, JSXElement, Node } from '@babel/types';
 import { parseSource, SourceError, type SourceItem } from '@iui/parser';
-import { componentMetadata, validateProgram, type Diagnostic, type ProgramSnapshot, type UINode } from '@iui/protocol';
-import { CompileError } from './diagnostic';
-import { ScriptScope } from './expression';
+import {
+  componentMetadata, fillCollectionSamples, isCollectionKind, validateProgram,
+  type Diagnostic, type ProgramSnapshot, type UINode,
+} from '@iui/protocol';
+import { CompileError, CompileLimitError } from './diagnostic';
+import { ScriptScope, type ExpressionCompiler } from './expression';
 
 const maxSourceBytes = 64 * 1024;
 const maxTemplateDepth = 64;
@@ -10,6 +13,8 @@ const encoder = new TextEncoder();
 
 type DraftNode = { id: string; type: string; props: Record<string, unknown>; children?: DraftNode[] };
 type DraftProgram = Pick<ProgramSnapshot, 'targets' | 'bindings'>;
+type Position = { line: number; column?: number };
+type NodeSite = Position & { element?: JSXElement; attributes?: ReadonlyMap<string, JSXAttribute> };
 
 export function checkSourceSize(source: string): void {
   if (source.length <= maxSourceBytes && encoder.encode(source).byteLength <= maxSourceBytes) return;
@@ -30,77 +35,105 @@ export function parse(source: string, final: boolean): SourceItem[] {
   try {
     return parseSource(source, final);
   } catch (error) {
-    if (error instanceof SourceError) throw new CompileError('parse', error.line, error.message);
+    if (error instanceof SourceError) throw new CompileError('parse', error.line, error.message, error.column);
     throw error;
   }
 }
 
-function fail(line: number, message: string): never {
-  throw new CompileError('compile', line, message);
+function at(node: Node): Position {
+  const start = node.loc?.start;
+  return { line: start?.line ?? 1, column: start && start.column + 1 };
 }
 
-function at(node: Node) {
-  return node.loc?.start.line ?? 1;
+function fail({ line, column }: Position, message: string): never {
+  throw new CompileError('compile', line, message, column);
+}
+
+function limit({ line, column }: Position, message: string): never {
+  throw new CompileLimitError('compile', line, message, column);
+}
+
+function compileAttribute<T>(attribute: JSXAttribute, compile: () => T): T {
+  try {
+    return compile();
+  } catch (error) {
+    if (error instanceof CompileError && !(error instanceof CompileLimitError)) fail(at(attribute), error.message);
+    throw error;
+  }
 }
 
 // Only literal data goes straight into the UI template. Expressions run in QuickJS.
-function literal(node: Expression): unknown {
+function literal(node: Expression, depth = 0): unknown {
   switch (node.type) {
     case 'StringLiteral':
     case 'BooleanLiteral':
     case 'NumericLiteral': return node.value;
+    case 'NullLiteral': return null;
     case 'UnaryExpression':
       if (node.operator === '-' && node.argument.type === 'NumericLiteral') return -node.argument.value;
       break;
-    case 'ArrayExpression':
-      return node.elements.map(item => {
-        if (!item || item.type === 'SpreadElement') fail(at(node), '静态数组不能有空项或展开操作');
-        const value = literal(item);
-        if (value === undefined) fail(at(item), '组件的数组属性仅支持字面量');
-        return value;
+    case 'ArrayExpression': {
+      if (depth > maxTemplateDepth) limit(at(node), '计算语法最多允许 64 层嵌套');
+      const values = node.elements.map(item => {
+        if (!item) fail(at(node), '数组不能含空项');
+        if (item.type === 'SpreadElement') fail(at(item), '数组不能使用展开操作');
+        return literal(item, depth + 1);
       });
+      if (!values.includes(undefined)) return values;
+    }
   }
   return undefined;
 }
 
-function validationLine(
+function validationSite(
   error: Diagnostic,
-  lines: ReadonlyMap<string, number>,
+  sites: ReadonlyMap<string, NodeSite>,
   tree: DraftNode,
   draft: DraftProgram,
   lastLine: number,
-): number {
-  const nodeLine = error.nodeId === undefined ? undefined : lines.get(error.nodeId);
-  if (nodeLine !== undefined) return nodeLine;
+): NodeSite {
+  let site = error.nodeId === undefined ? undefined : sites.get(error.nodeId);
+  let attribute: JSXAttribute | undefined;
   const target = /^\$\.(targets|bindings)\[(\d+)\]/u.exec(error.path);
-  if (target !== null) {
-    const entries = target[1] === 'targets' ? draft.targets : draft.bindings;
-    return lines.get(entries[Number(target[2])]?.nodeId) ?? lastLine;
-  }
-  const path = /^\$\.root((?:\.children\[\d+\])*)/u.exec(error.path);
-  if (path !== null) {
-    let node = tree;
-    for (const child of path[1].matchAll(/\.children\[(\d+)\]/gu)) {
-      const next = node.children?.[Number(child[1])];
-      if (next === undefined) break;
-      node = next;
+  if (target) {
+    const index = Number(target[2]);
+    if (target[1] === 'targets') {
+      const entry = draft.targets[index];
+      if (entry) {
+        site = sites.get(entry.nodeId) ?? site;
+        attribute = site?.attributes?.get(entry.prop);
+      }
+    } else {
+      const entry = draft.bindings[index];
+      if (entry) {
+        site = sites.get(entry.nodeId) ?? site;
+        attribute = site?.attributes?.get('onChange') ?? site?.attributes?.get('onClick');
+      }
     }
-    return lines.get(node.id) ?? lastLine;
+  } else {
+    const path = /^\$\.root((?:\.children\[\d+\])*)(?:\.props\.([\w$]+))?/u.exec(error.path);
+    if (path) {
+      let node: DraftNode | undefined = tree;
+      for (const child of path[1].matchAll(/\.children\[(\d+)\]/gu)) node = node?.children?.[Number(child[1])];
+      if (node) site = sites.get(node.id) ?? site;
+      if (path[2]) attribute = site?.attributes?.get(path[2]);
+    }
   }
-  return error.path === '$.answerId' ? 1 : lastLine;
+  if (attribute) return { ...at(attribute), element: site?.element };
+  return site ?? { line: error.path === '$.answerId' ? 1 : lastLine };
 }
 
-export function compileItems(items: SourceItem[], answerId: string): ProgramSnapshot {
+export function compileItems(items: SourceItem[], answerId: string, expressionCompiler?: ExpressionCompiler): ProgramSnapshot {
   const root = { id: 'root', type: 'Box', props: {}, children: [] as DraftNode[] };
-  const lines = new Map([[root.id, 1]]);
-  const scope = new ScriptScope();
+  const sites = new Map<string, NodeSite>([[root.id, { line: 1 }]]);
+  const scope = new ScriptScope(expressionCompiler);
   const draft: DraftProgram = { targets: [], bindings: [] };
   const outputs = new Map<string, string>();
 
-  function makeNode(type: string, line: number): DraftNode {
-    if (lines.size >= 1024) fail(line, '模板最多 1024 个节点');
-    const id = `n${lines.size}`;
-    lines.set(id, line);
+  function makeNode(type: string, site: NodeSite): DraftNode {
+    if (sites.size >= 1024) limit(site, '模板最多 1024 个节点');
+    const id = `n${sites.size}`;
+    sites.set(id, site);
     return { id, type, props: Object.create(null) };
   }
 
@@ -113,24 +146,35 @@ export function compileItems(items: SourceItem[], answerId: string): ProgramSnap
   }
 
   function element(jsx: JSXElement, depth: number): DraftNode {
+    try {
+      return compileElement(jsx, depth);
+    } catch (error) {
+      if (error instanceof CompileError && !(error instanceof CompileLimitError)) error.element ??= jsx;
+      throw error;
+    }
+  }
+
+  function compileElement(jsx: JSXElement, depth: number): DraftNode {
     const start = jsx.openingElement;
-    if (depth > maxTemplateDepth) fail(at(start), '模板最多 64 层');
+    if (depth > maxTemplateDepth) limit(at(start), '模板最多 64 层');
     if (start.name.type !== 'JSXIdentifier') fail(at(start), '只能使用注册的组件名');
     const type = start.name.name;
     if (!Object.hasOwn(componentMetadata, type)) fail(at(start), `未知组件 ${type}`);
-    const { fields, container, control } = componentMetadata[type as UINode['type']];
-    const node = makeNode(type, at(start));
+    const component = type as UINode['type'];
+    const { fields, container, control } = componentMetadata[component];
+    const attributes = new Map<string, JSXAttribute>();
+    const node = makeNode(type, { ...at(start), element: jsx, attributes });
     const { props, id: nodeId } = node;
-    let handler: Expression | undefined;
+    let handler: { expression: Expression; attribute: JSXAttribute } | undefined;
     let controlState: string | undefined;
-    const seen = new Set<string>();
+    const dynamic = new Set<string>();
     for (const attribute of start.attributes) {
       if (attribute.type !== 'JSXAttribute' || attribute.name.type !== 'JSXIdentifier') {
         fail(at(attribute), '不支持展开或命名空间属性');
       }
       const key = attribute.name.name;
-      if (seen.has(key)) fail(at(attribute), `重复属性 ${key}`);
-      seen.add(key);
+      if (attributes.has(key)) fail(at(attribute), `重复属性 ${key}`);
+      attributes.set(key, attribute);
       if (!Object.hasOwn(fields, key) || key === 'source') fail(at(attribute), `不支持的属性 ${key}`);
       const field = fields[key];
       if (attribute.value == null) {
@@ -141,21 +185,23 @@ export function compileItems(items: SourceItem[], answerId: string): ProgramSnap
       const expr = attribute.value.type === 'JSXExpressionContainer' ? attribute.value.expression : attribute.value;
       if (expr.type === 'JSXEmptyExpression') fail(at(attribute), '属性表达式不能为空');
       if (key === control?.event) {
-        handler = expr;
+        handler = { expression: expr, attribute };
         continue;
       }
-      const value = literal(expr);
+      const value = compileAttribute(attribute, () => literal(expr));
       if (value !== undefined) {
         props[key] = value;
         continue;
       }
       if (!field.target) fail(at(attribute), `${key} 不允许动态绑定`);
+      dynamic.add(key);
       if (expr.type === 'Identifier' && scope.states.has(expr.name)) {
+        if (isCollectionKind(field.target)) fail(at(attribute), `${key} 的集合属性需要派生值`);
         props[key] = scope.states.get(expr.name);
         draft.targets.push({ nodeId, prop: key, state: expr.name });
         if (control?.event === 'onChange' && key === control.prop) controlState = expr.name;
       } else {
-        const code = scope.expression(expr);
+        const code = compileAttribute(attribute, () => scope.expression(expr));
         props[key] = field.sample;
         bind(node, key, code, expr.type === 'Identifier' ? expr.name : undefined);
       }
@@ -163,12 +209,15 @@ export function compileItems(items: SourceItem[], answerId: string): ProgramSnap
 
     if (control) {
       if (!handler) fail(at(start), `缺少 ${control.event}`);
-      if (control.event === 'onChange' && !controlState) fail(at(start), `${control.prop} 必须绑定已声明状态`);
+      if (control.event === 'onChange' && !controlState) {
+        fail(at(attributes.get(control.prop) ?? start), `${control.prop} 必须绑定已声明状态`);
+      }
       const eventId = `e${draft.bindings.length + 1}`;
       props[control.event] = eventId;
-      draft.bindings.push({ nodeId, eventId, ...scope.action(handler, controlState) });
+      const { expression, attribute } = handler;
+      const action = compileAttribute(attribute, () => scope.action(expression, controlState));
+      draft.bindings.push({ nodeId, eventId, ...action });
     }
-
     if (container) {
       node.children = [];
       for (const child of jsx.children) {
@@ -177,22 +226,24 @@ export function compileItems(items: SourceItem[], answerId: string): ProgramSnap
       }
     } else if (!start.selfClosing) {
       const key = type === 'Button' ? 'label' : 'content';
-      if (!Object.hasOwn(fields, key) || seen.has(key)) fail(at(start), '此组件不能再添加子内容');
+      if (!Object.hasOwn(fields, key) || attributes.has(key)) fail(at(start), '此组件不能再添加子内容');
       const parts: string[] = [];
-      let dynamic = false;
+      let hasExpression = false;
       for (const child of jsx.children) {
         if (child.type === 'JSXText') parts.push(JSON.stringify(child.value));
         else if (child.type === 'JSXExpressionContainer' && child.expression.type !== 'JSXEmptyExpression') {
-          dynamic = true;
+          hasExpression = true;
           parts.push(`(${scope.expression(child.expression)})`);
         } else fail(at(child), '文本子内容只允许文字和表达式');
       }
-      if (dynamic) {
+      if (hasExpression) {
         if (!fields[key].target) fail(at(start), '此组件只支持静态子内容');
         props[key] = fields[key].sample;
+        dynamic.add(key);
         bind(node, key, ['""', ...parts].join(' + '));
       } else props[key] = jsx.children.map(child => child.type === 'JSXText' ? child.value : '').join('');
     }
+    fillCollectionSamples(component, props, dynamic);
     return node;
   }
 
@@ -200,7 +251,7 @@ export function compileItems(items: SourceItem[], answerId: string): ProgramSnap
     if (item.kind === 'script') scope.add(item.body);
     else if (item.kind === 'jsx') root.children.push(element(item.node, 2));
     else {
-      const node = makeNode('Markdown', item.line);
+      const node = makeNode('Markdown', { line: item.line });
       node.props.content = item.content;
       root.children.push(node);
     }
@@ -211,8 +262,14 @@ export function compileItems(items: SourceItem[], answerId: string): ProgramSnap
     states: Object.fromEntries(scope.states), source: scope.source(outputs), outputs: [...outputs.keys()],
   });
   if (!result.ok) {
-    const line = validationLine(result.error, lines, root, draft, items.at(-1)?.line ?? 1);
-    throw new CompileError('validate', line, result.error.message);
+    const { line, column, element } = validationSite(result.error, sites, root, draft, items.at(-1)?.line ?? 1);
+    const { message } = result.error;
+    if (message === '程序快照超过 256 KiB 的 UTF-8 大小上限' || message.startsWith('程序数据嵌套过深')) {
+      throw new CompileLimitError('validate', line, message, column);
+    }
+    const error = new CompileError('validate', line, message, column);
+    error.element = element;
+    throw error;
   }
   return result.program;
 }

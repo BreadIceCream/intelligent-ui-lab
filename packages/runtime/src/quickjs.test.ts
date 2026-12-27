@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { multiControlReplay, runtimeFailureCases, temperatureReplay } from '../../../fixtures/runtime';
-import type { ExecutionEngine } from './engine';
+import type { ExecutionEngine, Values } from './engine';
 import { createQuickJSEngine } from './quickjs';
 
 describe('QuickJS WASM', () => {
@@ -69,6 +69,64 @@ describe('QuickJS WASM', () => {
       .resolves.toEqual({ x: 'a'.repeat(65528) });
     await expect(engine.evaluate('return { x: "汉".repeat(21843) };', {}, ['x']))
       .rejects.toMatchObject({ code: 'limit' });
+  });
+
+  it('只打包获授权的三种集合，并保留数值、字符串及负零', async () => {
+    const source = `
+      Object.defineProperty(Array.prototype, 'toJSON', { get() { throw new Error('不可读取 toJSON'); } });
+      Object.defineProperty(Object.prototype, 'toJSON', { get() { throw new Error('不可读取 toJSON'); } });
+      const labels = ['第一项', '第二项'];
+      const values = [-0, state.quantity * 2];
+      const rows = labels.map((label, index) => [label, String(values[index])]);
+      return { labels, values, rows, active: true };
+    `;
+    const state = { quantity: 3 };
+    const outputs = ['labels', 'values', 'rows', 'active'];
+    await expect(engine.evaluate(source, state, outputs, { labels: 'string[]', values: 'number[]', rows: 'string[][]' }))
+      .resolves.toEqual({ labels: ['第一项', '第二项'], values: [-0, 6], rows: [['第一项', '0'], ['第二项', '6']], active: true });
+    await expect(engine.evaluate(source, state, outputs)).rejects.toMatchObject({ code: 'output' });
+    await expect(engine.evaluate(source, state, outputs, { labels: 'string[]', values: 'number[]' }))
+      .rejects.toMatchObject({ code: 'output' });
+  });
+
+  it.each([
+    ['number[]', 'return { x: [NaN] };'],
+    ['number[]', 'return { x: [Infinity] };'],
+    ['number[]', 'return { x: [1, , 3] };'],
+    ['number[]', 'return { x: new Int32Array([1]) };'],
+    ['number[]', 'return { x: { 0: 1, length: 1 } };'],
+    ['number[]', 'return { x: Object.assign([1], { __proto__: null, extra: 2 }) };'],
+    ['number[]', 'return { x: [1, "2"] };'],
+    ['number[]', 'return { x: Object.defineProperty([1], 0, { get() { throw new Error("getter"); } }) };'],
+    ['string[]', 'return { x: Object.defineProperty(["a"], "toJSON", { get() { throw new Error("getter"); } }) };'],
+    ['string[]', 'return { x: Object.defineProperty(["a"], 0, { enumerable: false }) };'],
+    ['string[][]', 'return { x: [["a"], , ["c"]] };'],
+    ['string[][]', 'return { x: [[["a"]]] };'],
+    ['string[][]', 'return { x: [[Object.create(null)]] };'],
+    ['string[][]', 'const x = []; x.push(x); return { x };'],
+  ] as const)('拒绝形状非法的 %s（%#）', async (kind, source) => {
+    await expect(engine.evaluate(source, {}, ['x'], { x: kind })).rejects.toMatchObject({ code: 'output' });
+  });
+
+  it('将集合和标量按同一总预算计算', async () => {
+    await expect(engine.evaluate('return { x: ["a".repeat(65526)] };', {}, ['x'], { x: 'string[]' }))
+      .resolves.toEqual({ x: ['a'.repeat(65526)] });
+    await expect(engine.evaluate('return { x: ["汉".repeat(21843)] };', {}, ['x'], { x: 'string[]' }))
+      .rejects.toMatchObject({ code: 'limit' });
+    await expect(engine.evaluate(
+      'return { x: [["a".repeat(40000)]], y: "b".repeat(26000) };', {}, ['x', 'y'], { x: 'string[][]' },
+    )).rejects.toMatchObject({ code: 'limit' });
+  });
+
+  it('集合输出授权不开放集合状态或状态访问器', async () => {
+    const arrayState: unknown = { s1: [1] };
+    await expect(engine.evaluate('return { x: [1] };', arrayState as Values, ['x'], { x: 'number[]' }))
+      .rejects.toMatchObject({ code: 'execution' });
+    const getter = vi.fn(() => 1);
+    const state = Object.defineProperty({}, 's1', { get: getter, enumerable: true });
+    await expect(engine.evaluate('return { x: [1] };', state, ['x'], { x: 'number[]' }))
+      .rejects.toMatchObject({ code: 'execution' });
+    expect(getter).not.toHaveBeenCalled();
   });
 
   it('对程序异常只返回脱敏诊断', async () => {

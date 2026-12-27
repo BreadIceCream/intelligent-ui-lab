@@ -92,7 +92,7 @@ export type UINode =
   | LeafNode<'Slider', NumberControlProps & ToneProps & { step?: number; prefix?: string; unit?: string; showBounds?: boolean }>
   | LeafNode<'Stepper', NumberControlProps>
   | LeafNode<'Button', SizeProps & { label: string; disabled: boolean; onClick: string; variant?: (typeof buttonVariants)[number]; icon?: IconName; fullWidth?: boolean }>
-  | LeafNode<'CopyButton', SizeProps & { text: string; label?: string; variant?: (typeof buttonVariants)[number]; disabled?: boolean }>
+  | LeafNode<'CopyButton', SizeProps & { text: string; label?: string; variant?: (typeof buttonVariants)[number]; icon?: IconName; disabled?: boolean }>
   | LeafNode<'Link', SizeProps & { label: string; href: string; variant?: (typeof linkVariants)[number] }>
   | LeafNode<'Heading', AlignmentProps & { content: string; level?: (typeof headingLevels)[number] }>
   | LeafNode<'Divider', { variant?: (typeof dividerVariants)[number]; weight?: (typeof dividerWeights)[number] }>
@@ -131,6 +131,8 @@ export type Diagnostic = { path: string; message: string; nodeId?: string };
 export type ValidationResult = { ok: true; tree: UINode } | { ok: false; error: Diagnostic };
 
 export type Scalar = string | number | boolean;
+export type CollectionKind = 'number[]' | 'string[]' | 'string[][]';
+export type CollectionValue = number[] | string[] | string[][];
 
 export type ProgramSnapshot = {
   schemaVersion: 1;

@@ -1,7 +1,7 @@
 export { componentMetadata, type ComponentField, type ComponentDefinition } from './component-metadata';
 export { isCalendarDate } from './calendar-date';
-export { maxModelSourceBytes, modelScenarios, parseModelRequest } from './stream';
-export type { ModelRequest } from './stream';
+export { maxModelSourceBytes, modelScenarios, modelProtocols, parseModelRequest } from './stream';
+export type { ModelRequest, ModelProtocol } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';
 export type {
   BadgeTone, Diagnostic, IconName, ImageAspectRatio, ImageAsset, ImageFit, ProgramSnapshot, Scalar, Spacing, TextColor,
@@ -13,3 +13,6 @@ export { isAnswerId, parseReplayRequest, parseStreamMessage, replayModes, replay
 export type { ReplayRequest, StreamMessage } from './stream';
 export { alignments, avatarShapes, badgeVariants, buttonVariants, densities, disclosureVariants, dividerVariants, dividerWeights, gridColumns, headingLevels, imageWidths, justifications, linkVariants, listMarkers, orientations, progressTones, radii, sizes, spacing, surfaces, textColors, tones, valueTones, weights } from './types';
 export { targetKind } from './program-targets';
+export { collectionOutputKinds, isCollectionKind } from './program-targets';
+export { fillCollectionSamples } from './collection-samples';
+export type { CollectionKind, CollectionValue } from './types';

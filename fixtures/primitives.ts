@@ -380,7 +380,7 @@ export const customPrimitiveProps = {
   RadioGroup: { size: 'lg', orientation: 'horizontal' },
   SegmentedControl: { size: 'lg', fullWidth: true },
   DatePicker: { size: 'lg' },
-  CopyButton: { size: 'lg', variant: 'primary' },
+  CopyButton: { size: 'lg', variant: 'primary', icon: 'code' },
   Link: { size: 'lg', variant: 'outline' },
   Show: {},
   Carousel: { columns: 2, gap: 'lg' },

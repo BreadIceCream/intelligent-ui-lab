@@ -1,9 +1,10 @@
-import { CopyButton, Select } from '@iui/components';
-import type { ModelRequest } from '@iui/protocol';
+import { Select } from '@iui/components';
+import type { ModelProtocol, ModelRequest } from '@iui/protocol';
 import { ArrowUp, Square } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { RuntimeTree } from '../runtime/RuntimeTree';
 import { useAnswerStream, type AnswerPhase } from '../stream/use-answer-stream';
+import { ModelSource, sourceLineRanges, sourcePosition, type SourceLocation } from './ModelSource';
 import '../stream/stream.css';
 import './model.css';
 
@@ -15,18 +16,33 @@ const scenarios = {
   纯文字: 'prose',
   拒答: 'refusal',
   中途断流: 'interrupt',
-  语法错误: 'invalid',
+  局部错误: 'invalid',
 } satisfies Record<string, Extract<ModelRequest, { mode: 'mock' }>['scenario']>;
 const scenarioOptions = Object.keys(scenarios);
+const protocols = {
+  'C · Custom Tools + CFG': 'cfg',
+  'A · 现有 Markdown': 'legacy',
+  'B · Structured Outputs': 'json',
+} satisfies Record<string, ModelProtocol>;
+const protocolOptions = Object.keys(protocols);
 
 const statuses: Record<AnswerPhase, string> = {
   idle: '等待提交',
   running: '正在生成',
   paused: '已暂停',
   complete: '已完成',
+  partial: '部分完成',
   cancelled: '已取消',
   interrupted: '已中断',
   failed: '生成失败',
+};
+
+const diagnosticStages: Readonly<Record<string, string>> = {
+  input: '输入检查',
+  protocol: '输出协议',
+  parse: '语法解析',
+  compile: '组件编译',
+  validate: '程序校验',
 };
 
 const questionMaxLength = 500;
@@ -39,35 +55,17 @@ const evaluationPrompt = [
   '准备清单有四项，勾选后划去文字，并同步显示完成数和进度。底部能选择日期、填写备注、一键复制最新配置和结果，也能恢复默认设置。',
 ].join('\n');
 
-function ModelSource({ text, running }: { text: string; running: boolean }) {
-  const pre = useRef<HTMLPreElement>(null);
-  const follow = useRef(true);
-  useLayoutEffect(() => {
-    const element = pre.current;
-    if (element && follow.current) element.scrollTop = element.scrollHeight;
-  }, [text]);
-  return (
-    <section className="model-original" aria-labelledby="model-raw-title">
-      <div className="model-pane-heading">
-        <h3 id="model-raw-title">原始模型响应</h3>
-        <CopyButton size="sm" variant="ghost" label="复制原文" text={text} disabled={!text} />
-      </div>
-      {text ? (
-        <pre className="model-raw" ref={pre} data-testid="model-raw" tabIndex={0} aria-label="模型输出原文"
-          onScroll={({ currentTarget: el }) => {
-            follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 16;
-          }}><code>{text}</code></pre>
-      ) : <p className="stream-empty">{running ? '等待模型输出…' : '未收到模型输出文本。'}</p>}
-    </section>
-  );
-}
-
 export function ModelPage() {
   const [source, setSource] = useState<keyof typeof sources>('离线模拟');
-  const [answerSource, setAnswerSource] = useState<keyof typeof sources | null>(null);
+  const [protocol, setProtocol] = useState<keyof typeof protocols>('C · Custom Tools + CFG');
+  const [answerSettings, setAnswerSettings] = useState<{
+    source: keyof typeof sources;
+    protocol: keyof typeof protocols;
+  } | null>(null);
   const [scenario, setScenario] = useState<keyof typeof scenarios>('温度换算');
   const [drafts, setDrafts] = useState({ mock: '', live: '' });
   const [formError, setFormError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<(SourceLocation & { index: number }) | null>(null);
   const answer = useAnswerStream<ModelRequest>({
     url: '/api/answer',
     unavailableMessage: '服务器暂时无法开始生成。请重试。',
@@ -77,16 +75,18 @@ export function ModelPage() {
   const running = phase === 'running';
   const mode = sources[source];
   const mock = mode === 'mock';
-  const compare = answerSource === '真实模式';
+  const compare = answerSettings?.source === '真实模式';
   const question = drafts[mode];
   const questionField = useRef<HTMLTextAreaElement>(null);
   const canComplete = !mock && !running && question === '';
   const lastSnapshot = entries.filter(({ result }) => result === 'committed' || result === 'rejected').at(-1);
   const runtimeError = lastSnapshot?.result === 'rejected' ? '最新版本未通过本地运行校验。' : null;
-  const displayPhase = phase === 'complete' && runtimeError ? 'failed' : phase;
-  const displayError = error ?? (phase === 'complete' ? runtimeError : null);
-  const compilerDiagnostic = entries.filter(({ type }) => type === 'diagnostic').at(-1)?.detail;
-  const diagnostic = compilerDiagnostic ?? (phase === 'complete' ? null : runtimeError);
+  const finished = phase === 'complete' || phase === 'partial';
+  const displayPhase = finished && runtimeError ? 'failed' : phase;
+  const displayError = (finished ? runtimeError : null) ?? error;
+  const diagnostics = useMemo(() => entries.flatMap(({ diagnostic }) => diagnostic ? [diagnostic] : []), [entries]);
+  const hasDiagnostics = diagnostics.length > 0;
+  const lines = useMemo(() => hasDiagnostics ? sourceLineRanges(answer.rawText) : [], [answer.rawText, hasDiagnostics]);
 
   function fillExample() {
     if (!canComplete) return;
@@ -107,9 +107,10 @@ export function ModelPage() {
     const request = mock
       ? { mode: 'mock', scenario: scenarios[scenario], question: input } as const
       : { mode: 'live', question: input } as const;
-    if (answer.start(request)) {
+    if (answer.start({ ...request, protocol: protocols[protocol] })) {
       setFormError(null);
-      setAnswerSource(source);
+      setAnswerSettings({ source, protocol });
+      setSelected(null);
     }
   }
 
@@ -131,6 +132,8 @@ export function ModelPage() {
             <Select label="模拟场景" value={scenario} options={scenarioOptions} size="sm" disabled={running}
               onChange={(value) => setScenario(value as keyof typeof scenarios)} />
           )}
+          <Select label="输出协议" value={protocol} options={protocolOptions} size="sm" disabled={running}
+            onChange={(value) => setProtocol(value as keyof typeof protocols)} />
         </div>
         <p className="model-source-note">
           {mock
@@ -187,12 +190,16 @@ export function ModelPage() {
         <div className="stream-section-head">
           <div className="model-answer-heading">
             <h2 id="model-answer-heading">回答</h2>
-            <span className="model-source" data-testid="model-source">{answerSource ?? source}</span>
+            <span className="model-answer-label" data-testid="model-source">{answerSettings?.source ?? source}</span>
+            {answerSettings && (
+              <span className="model-answer-label" data-testid="model-protocol">{answerSettings.protocol}</span>
+            )}
           </div>
           <p className="stream-status" data-testid="model-status" data-phase={displayPhase} role="status">{statuses[displayPhase]}</p>
         </div>
         <div className="model-panes">
-          {compare && <ModelSource key={controller?.answerId} text={answer.rawText} running={running} />}
+          {compare && <ModelSource key={controller?.answerId} text={answer.rawText} running={running}
+            lines={lines} selected={selected} />}
           <div className="model-rendered">
             {compare && (
               <div className="model-pane-heading">
@@ -208,8 +215,33 @@ export function ModelPage() {
             </div>
           </div>
         </div>
-        {displayError && <p className="stream-error" data-testid="model-error" role="alert">{displayError}</p>}
-        {diagnostic && <p className="stream-error" data-testid="model-diagnostic">{diagnostic}</p>}
+        {displayError && (
+          <p className="stream-error" data-testid="model-error" data-partial={displayPhase === 'partial'}
+            role={displayPhase === 'partial' ? undefined : 'alert'}>{displayError}</p>
+        )}
+        {hasDiagnostics ? (
+          <section className="model-diagnostics" data-testid="model-diagnostic" aria-labelledby="model-diagnostic-heading">
+            <h3 id="model-diagnostic-heading">生成诊断</h3>
+            <ul>
+              {diagnostics.map(({ stage, line, column, message, recoverable }, index) => {
+                const position = sourcePosition({ line, column });
+                return (
+                  <li key={index} data-testid="model-diagnostic-entry" data-recoverable={recoverable === true}>
+                    <div className="model-diagnostic-meta">
+                      <span>{Object.hasOwn(diagnosticStages, stage) ? diagnosticStages[stage] : '生成检查'}</span>
+                      {recoverable && <span className="model-diagnostic-skipped">已跳过</span>}
+                      {compare && lines[line - 1] ? (
+                        <button type="button" aria-controls="model-raw" aria-current={selected?.index === index ? 'location' : undefined}
+                          onClick={() => setSelected({ index, line, column })}>定位到{position}</button>
+                      ) : <span>{position}</span>}
+                    </div>
+                    <p>{message}</p>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ) : !finished && runtimeError && <p className="stream-error" data-testid="model-diagnostic">{runtimeError}</p>}
       </section>
     </main>
   );

@@ -1,0 +1,66 @@
+# 模型专项采集和离线复核
+
+[12 道固定用例](cases.json)记录输入和期望。LAB 沿用真实模式用户示例，其余题目覆盖计算、不同数据结构及纯文字。用例不写入系统指令。所有命令在仓库根目录运行。付费调用与常规测试隔离。
+
+## 先离线
+
+运行 `pnpm typecheck`、`pnpm build`、`pnpm test --maxWorkers=3`、`pnpm test:e2e --workers=3 --trace retain-on-failure`。另可用下列命令确认日志采集。此模式使用固定的局部错误模拟流，只验证诊断、后续快照和日志机制，不统计为对应题目的真实结果。
+
+```sh
+node tests/live/run.mjs --offline trace-smoke --protocol cfg LAB
+node tests/live/run.mjs --offline browser-smoke --protocol cfg --browser TEMP
+```
+
+## 真实请求
+
+需要项目根目录的本机配置和真实请求授权。以下命令会产生模型调用费用，每个题号提交一次，按顺序发送。选择未用过的批次名，保留首轮证据。上游网络故障或非 200 响应会中止后续付费请求，已经写出的事件仍可用于排查。
+
+```sh
+node tests/live/run.mjs --live sample-run --protocol cfg LAB BAR TABLE LINE DONUT Q21 FILTER DATE Q19 Q28 GEO DATA
+```
+
+在 `test-results/<批次名>/` 查看文件。每题的 NDJSON 逐步追加合成输入、代码版本、指令和格式指纹、请求选项、HTTP 状态、下游 SSE、用量、编译诊断和实际快照。采集结束后按原始增量重新编译并运行快照，记录严格编译与最后有效版本是否相同、隔离执行拒绝的阶段及最终树。JSON 保存供浏览器回放的事件序列。Token 只取 API 终态报告的输入与输出总数。拒答、截断、取消或上游未返回时可能缺失，不能按零统计。
+
+## 三组受控实验
+
+先离线验证，真实运行下列三条命令总计最多发起 9 次请求。三组固定同一模型、题序、题目与组件目录，浏览器参与每次采集。每轮换新的批次名，严禁覆盖失败证据。
+
+```sh
+node tests/live/run.mjs --live sample-c --protocol cfg --browser TEMP FILTER LAB
+node tests/live/run.mjs --live sample-a --protocol legacy --browser TEMP FILTER LAB
+node tests/live/run.mjs --live sample-b --protocol json --browser TEMP FILTER LAB
+node tests/live/compare.mjs sample-c sample-a sample-b
+```
+
+末行只读本机文件，汇总相同代码、模型、时限和题目的终态、严格编译、用量、交互时间和检查点。它不会把某个数字出现在预览里直接判成业务通过。
+
+温度题与样式目标见 [TEMP](temperature.json)，另两题沿用原题库。浏览器在本机 Vite 页面中提交，代理替换本轮回答 ID，将同一份流交给页面和采集器；不复制上游调用。查看 `<题号>-<协议>/report.json`、截图和 `trace.zip`。时间从本机转发请求起算，`elapsed` 是收到流终态的时间，`firstInteractionMs` 是自动化首次观察到受控值实际改变的时间，含轮询和按键开销。无控件、定位不到或无法观察到变化记为未测。检查初始、操作、计算、外观及需要的其余功能，不得仅依据终态或 `businessTarget` 判分。
+
+协议合法性只看完整原文的外层，A 无独立包络，需另外检查混排解析。严格编译、快照执行、浏览器交互独立报告。重放只能补充本次证据，不能重算真实首个交互时间。
+
+## 不请求模型的编译和浏览器复核
+
+先用同一份 NDJSON 在当前编译器和 QuickJS 中重放。工具基于下游收到增量的时间估算合并次数，时序与服务端不完全相同。即使采集进程意外退出，也能读出最后一个完整事件之前的记录。每次复核独立写入带时间戳的 JSON，包含新诊断、拒绝原因、最终程序和树。`prefixOnly` 表示原回答没有完成，此时不强行补全源文，`sameProgram` 比较可用版本，忽略版本号。编译失败处恢复后，可用版本可能前移。
+
+```sh
+node tests/live/recompile.mjs sample-run LAB FILTER BAR
+```
+
+再回放浏览器。这里用保存的快照验证当时的渲染和交互，不能代替重编译。每题独立目录保留多次回放，最新报告在 `browser-replay/report.json`。
+
+```sh
+node tests/live/replay.mjs sample-run LAB BAR TABLE
+```
+
+浏览器拦截请求，回放已保存的消息，保留原文对照、页面文字、操作、截图和 Playwright trace。若测试脚本无法定位模型自由选择的控件，检查截图与 DOM 后用同一批次复验。禁止把脚本未找到元素直接记为生成错误。静态结果正确不代表输入变化后正确。
+
+## 归因
+
+1. 先看上游 HTTP、流终态、预算与是否取消。中途截断只说明收到了前缀。
+2. 再对比接收的原文、逐块编译和完整的严格编译。合法契约输入在切分后失败，优先排查项目解析器。模型写出未注册字段或不允许的语法，登记模型输出偏差，再判断是否需要扩展协议或说明。
+3. 对比执行结果、最后有效版本和目标属性。模型计算错误、沙箱拒绝非法值、宿主错误拒绝合法集合三者分别记录。
+4. 核对浏览器中的实际读数与控制器。区分界面问题、模型遗漏、测试定位错误与尚未核实的行为。项目修复后用原始样本验证，不能覆盖首次成绩。
+
+对比运行时先看 `head`、`fingerprint`、`version` 和 `instructionsHash`。指纹涵盖源码、锁文件及测试目录，便于识别同一提交上的未提交变更。区分 `firstText`、`firstProgram`、`firstBinding`、`firstComputed` 和 `elapsed`。超时或中断优先看流终态，强制编译前缀产生的未闭合提示不能替代首次故障。
+
+产物可能含模型返回的文本，只用于本机诊断。禁止提交原始流、未脱敏截图或 trace。正式请求不记录认证头，不把上游 HTTP 数据包写入浏览器 trace。

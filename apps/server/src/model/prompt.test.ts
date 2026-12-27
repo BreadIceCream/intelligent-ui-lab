@@ -47,7 +47,7 @@ const components = {
 } satisfies Record<UINode['type'], string>;
 
 it('lists the full shared registry exactly once and documents compilable properties', () => {
-  const prompt = buildInstructions();
+  const prompt = buildInstructions('legacy');
   const entries = Array.from(prompt.matchAll(/^(\w+) \[(容器|叶节点)\] (.*)$/gmu));
   expect(entries.map(([, name]) => name)).toEqual(componentTypes);
   const source = [
@@ -62,7 +62,7 @@ it('lists the full shared registry exactly once and documents compilable propert
     fence,
     ...componentTypes.map(name => components[name]),
   ].join('\n');
-  const snapshot = compileSource(source, 'prompt-contract');
+  const snapshot = compileSource(source, 'prompt-contract', 'legacy');
   expect(snapshot.root.children?.map(node => node.type)).toEqual(componentTypes);
   expect(snapshot.bindings).toHaveLength(11);
   const text = snapshot.root.children?.find(node => node.type === 'Text');
@@ -78,7 +78,7 @@ it('lists the full shared registry exactly once and documents compilable propert
 });
 
 it('includes shared defaults, allowed values and the distinction between event and property binding', () => {
-  const prompt = buildInstructions();
+  const prompt = buildInstructions('legacy');
   expect(prompt).toMatch(/^Slider .*value\* 数值，min\? 数值（默认 0），max\? 数值（默认 100）/mu);
   expect(prompt).toMatch(/^Image .*aspectRatio\?\* 16:9\/4:3\/1:1（默认 "16:9"），fit\?\* cover\/contain（默认 "cover"）/mu);
   expect(prompt).toMatch(/^Badge .*tone\?\* neutral\/success\/warning\/info（默认 "neutral"）/mu);
@@ -91,10 +91,10 @@ it('includes shared defaults, allowed values and the distinction between event a
 });
 
 it('compiles the actual mixed-source example in the SDK instructions', () => {
-  const prompt = buildInstructions();
-  const [, example] = prompt.split('\n通用交互示例\n');
+  const prompt = buildInstructions('legacy');
+  const [, example] = prompt.split(/\n(?:通用交互示例|集合派生示例)\n/u);
   expect(example).toBeDefined();
-  const snapshot = compileSource(example, 'prompt-example');
+  const snapshot = compileSource(example, 'prompt-example', 'legacy');
   expect(snapshot.root.children?.map(node => node.type)).toEqual(['Markdown', 'Checkbox', 'Box']);
   const children = snapshot.root.children?.[2].children;
   expect(children?.map(node => node.type)).toEqual(['Text', 'Text', 'Button']);
@@ -108,6 +108,21 @@ it('compiles the actual mixed-source example in the SDK instructions', () => {
   ]);
 });
 
+it('compiles the chart and table collection example in the SDK instructions', () => {
+  const [, example] = buildInstructions('legacy').split('\n集合派生示例\n');
+  expect(example).toBeDefined();
+  const snapshot = compileSource(example, 'prompt-collection', 'legacy');
+  const [slider, chart, table] = snapshot.root.children ?? [];
+  expect(snapshot.root.children?.map(node => node.type)).toEqual(['Slider', 'BarChart', 'Table']);
+  expect(snapshot.states).toEqual({ n: 2 });
+  expect(snapshot.targets).toMatchObject([
+    { nodeId: slider.id, prop: 'value', state: 'n' },
+    { nodeId: chart.id, prop: 'labels', output: 'labels' },
+    { nodeId: chart.id, prop: 'values', output: expect.any(String) },
+    { nodeId: table.id, prop: 'rows', output: 'rows' },
+  ]);
+});
+
 it.each(['js', 'jsx', 'JSX', 'iui', 'text'])('keeps ordinary %s fenced code as prose', language => {
   const prose = [
     fence + language,
@@ -115,7 +130,7 @@ it.each(['js', 'jsx', 'JSX', 'iui', 'text'])('keeps ordinary %s fenced code as p
     '<Checkbox label="仅示例" checked={show} onChange={setShow} />',
     fence,
   ].join('\n');
-  const snapshot = compileSource(prose, 'prompt-prose');
+  const snapshot = compileSource(prose, 'prompt-prose', 'legacy');
   expect(snapshot.root.children).toMatchObject([{ type: 'Markdown', props: { content: prose } }]);
   expect(snapshot.states).toEqual({});
   expect(snapshot.bindings).toEqual([]);
@@ -123,16 +138,39 @@ it.each(['js', 'jsx', 'JSX', 'iui', 'text'])('keeps ordinary %s fenced code as p
 });
 
 it('builds versioned instructions without SDK settings, secrets or evaluation topics', () => {
-  const baseline = buildInstructions();
+  const baseline = buildInstructions('legacy');
   try {
     vi.stubEnv('OPENAI_API_KEY', 'test-model-secret-marker');
     vi.stubEnv('OPENAI_MODEL', 'test-model-name-marker');
     vi.stubEnv('OPENAI_BASE_URL', 'https://example.test/prompt-marker');
-    const prompt = buildInstructions();
+    const prompt = buildInstructions('legacy');
     expect(prompt).toBe(baseline);
-    expect(prompt).toMatch(/^Intelligent UI 输出指令 v3\n/u);
+    expect(prompt).toMatch(/^Intelligent UI 输出指令 v5\n/u);
     expect(prompt).not.toMatch(/OPENAI_|test-model-|https?:\/\/|温度|摄氏|华氏|松饼|食谱|配料|阶梯|计价|留出题/u);
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+it.each(['cfg', 'json'] as const)('gives %s its own format and keeps the shared component registry', protocol => {
+  const prompt = buildInstructions(protocol);
+  const entries = (value: string) => value.match(/^\w+ \[(?:容器|叶节点)\].*$/gmu);
+  expect(entries(prompt)).toEqual(entries(buildInstructions('legacy')));
+  expect(prompt).not.toMatch(/```|围栏/u);
+  expect(prompt).toContain('每个 jsx 块只含一个顶层组件');
+  const [, interaction, collection] = prompt.split(/\n(?:通用交互示例|集合派生示例)\n/u);
+  if (protocol === 'cfg') {
+    expect(prompt).toContain('一次 render_ui 工具调用');
+    expect(Array.from(interaction.matchAll(/^@@(md|js|jsx)$/gmu), ([, kind]) => kind))
+      .toEqual(['md', 'js', 'jsx', 'js', 'jsx']);
+    expect(Array.from(collection.matchAll(/^@@(md|js|jsx)$/gmu), ([, kind]) => kind))
+      .toEqual(['js', 'jsx', 'js', 'jsx', 'jsx']);
+    expect(collection).toMatch(/<Table [^\n]+\n@@end\n$/u);
+  } else {
+    const interactionBlocks = JSON.parse(interaction).blocks;
+    const collectionBlocks = JSON.parse(collection).blocks;
+    expect(interactionBlocks.map(Object.keys)).toEqual([['md'], ['js'], ['jsx'], ['js'], ['jsx']]);
+    expect(collectionBlocks.map(Object.keys)).toEqual([['js'], ['jsx'], ['js'], ['jsx'], ['jsx']]);
+    expect(collectionBlocks[4].jsx).toContain('<Table');
   }
 });

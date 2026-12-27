@@ -133,20 +133,28 @@ describe('语义属性覆盖', () => {
 describe('只读数值', () => {
   it.each([
     [1 / 3, 2, '个', '0.33 个'],
-    [1.5, 2, '克', '1.5 克'],
-    [-0.004, 2, undefined, '0'],
+    [1.5, 2, '克', '1.50 克'],
+    [1.005, 2, undefined, '1.01'],
+    [-1.005, 2, undefined, '-1.01'],
+    [-0.004, 2, undefined, '0.00'],
+    [7, 2, undefined, '7'],
+    [1.5, 3, undefined, '1.500'],
     [1.5, 0, undefined, '2'],
-  ])('将 %s 格式化为最多 %s 位小数', (value, precision, unit, expected) => {
+  ])('将 %s 的非整数读数格式化为 %s 位小数', (value, precision, unit, expected) => {
     const { container } = render(<Value value={value} precision={precision} unit={unit} />);
     expect(container.querySelector('.iui-value')?.textContent).toBe(expected);
   });
 
   it('提供进度语义、名称和数值', () => {
-    render(<Progress label="同步进度" value={37.5} />);
+    const { rerender } = render(<Progress label="同步进度" value={37.5} />);
     const progress = screen.getByRole('progressbar', { name: '同步进度' }) as HTMLProgressElement;
     expect(progress.max).toBe(100);
     expect(progress.value).toBe(37.5);
-    expect(screen.getByText('37.5%')).toBeTruthy();
+    expect(screen.getByText('37.50%')).toBeTruthy();
+    const budget = 18.48 / 30 * 100;
+    rerender(<Progress label="同步进度" value={budget} />);
+    expect(screen.getByText('61.60%')).toBeTruthy();
+    expect(progress.value).toBe(budget);
   });
 });
 
@@ -222,7 +230,7 @@ describe('通用控件', () => {
 
     expect(slider.step).toBe('any');
     expect(slider.valueAsNumber).toBe(20.5);
-    expect(screen.getByRole('status').textContent).toBe('20.5');
+    expect(screen.getByRole('status').textContent).toBe('20.50');
   });
 
   it('用原生禁用属性阻止滑块变化和按钮激活', () => {

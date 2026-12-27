@@ -1,6 +1,7 @@
-import type { ModelRequest } from '@iui/protocol';
+import type { ModelProtocol, ModelRequest } from '@iui/protocol';
 import OpenAI from 'openai';
 import { readModelConfig, type ModelConfig } from './config';
+import { renderToolName, requestFormat } from './formats';
 import { createMockFetch } from './mock';
 import { buildInstructions } from './prompt';
 
@@ -17,6 +18,8 @@ const messages = {
   incomplete: '模型未完成回答。',
   interrupted: '模型流意外断开。',
   upstream: '模型请求失败。',
+  protocol: '模型输出与所选协议不符。',
+  rejectedFormat: '上游拒绝了所选输出协议。',
   cancelled: '模型请求已取消。',
 } as const;
 
@@ -26,9 +29,84 @@ export class ModelError extends Error {
   constructor(readonly kind: keyof typeof messages) { super(messages[kind]); }
 }
 
+export type ModelUsage = Pick<OpenAI.Responses.ResponseUsage, 'input_tokens' | 'output_tokens'>;
+
+type ToolCall = OpenAI.Responses.ResponseCustomToolCall;
+type ToolInputEvent = OpenAI.Responses.ResponseCustomToolCallInputDeltaEvent
+  | OpenAI.Responses.ResponseCustomToolCallInputDoneEvent;
+
+class RenderToolStream {
+  private call?: { id: string; callId: string; outputIndex: number };
+  private input = '';
+  private inputDone = false;
+  private outputDone = false;
+
+  begin(item: ToolCall, outputIndex: number): void {
+    if (this.call || item.name !== renderToolName || item.namespace != null
+      || typeof item.id !== 'string' || !item.id || typeof item.call_id !== 'string'
+      || !item.call_id || !Number.isSafeInteger(outputIndex) || outputIndex < 0 || item.input !== '') {
+      throw new ModelError('protocol');
+    }
+    this.call = { id: item.id, callId: item.call_id, outputIndex };
+  }
+
+  push(event: ToolInputEvent): string | undefined {
+    const { item_id, output_index } = event;
+    if (!this.call || this.inputDone || this.call.id !== item_id || this.call.outputIndex !== output_index) {
+      throw new ModelError('protocol');
+    }
+    if (event.type === 'response.custom_tool_call_input.done') {
+      if (!this.input || event.input !== this.input) throw new ModelError('protocol');
+      this.inputDone = true;
+      return;
+    }
+    if (typeof event.delta !== 'string') throw new ModelError('protocol');
+    this.input += event.delta;
+    return event.delta;
+  }
+
+  end(item: ToolCall, outputIndex: number): void {
+    if (!this.inputDone || this.outputDone || outputIndex !== this.call?.outputIndex || !this.matches(item)) {
+      throw new ModelError('protocol');
+    }
+    this.outputDone = true;
+  }
+
+  complete(output: OpenAI.Responses.ResponseOutputItem[]): void {
+    const calls = output.filter(item => item.type !== 'reasoning');
+    const [item] = calls;
+    if (!this.outputDone || calls.length !== 1 || item?.type !== 'custom_tool_call'
+      || output.indexOf(item) !== this.call?.outputIndex || !this.matches(item)) {
+      throw new ModelError('protocol');
+    }
+  }
+
+  private matches(item: ToolCall): boolean {
+    return item.name === renderToolName && item.namespace == null
+      && item.id === this.call?.id && item.call_id === this.call?.callId && item.input === this.input;
+  }
+}
+
+function reportUsage(usage: OpenAI.Responses.Response['usage'], onUsage?: (usage: ModelUsage) => void): void {
+  if (!usage || !onUsage) return;
+  const { input_tokens, output_tokens } = usage;
+  if (Number.isSafeInteger(input_tokens) && input_tokens >= 0
+    && Number.isSafeInteger(output_tokens) && output_tokens >= 0) {
+    onUsage({ input_tokens, output_tokens });
+  }
+}
+
+function rejectedFormat(error: unknown, protocol: ModelProtocol): boolean {
+  if (!(error instanceof OpenAI.BadRequestError)) return false;
+  const parameter = typeof error.param === 'string' ? error.param.split(/[.\[]/u)[0] : undefined;
+  if (protocol === 'cfg') return parameter === 'tools' || parameter === 'tool_choice' || parameter === 'parallel_tool_calls';
+  return protocol === 'json' && (parameter === 'text' || parameter === 'response_format' || error.code === 'invalid_json_schema');
+}
+
 export async function* streamModel(
-  request: ModelRequest, signal: AbortSignal, settings?: ModelConfig,
+  request: ModelRequest, signal: AbortSignal, settings?: ModelConfig, onUsage?: (usage: ModelUsage) => void,
 ): AsyncGenerator<string> {
+  const { protocol } = request;
   try {
     signal.throwIfAborted();
     const config = request.mode === 'live' ? settings ?? await readModelConfig() : undefined;
@@ -36,6 +114,7 @@ export async function* streamModel(
     const apiKey = config?.apiKey ?? mockApiKey;
     const model = config?.model ?? mockModel;
     if (!apiKey || !model) throw new ModelError('configuration');
+    const toolStream = protocol === 'cfg' ? new RenderToolStream() : undefined;
 
     const client = new OpenAI({
       apiKey,
@@ -49,23 +128,56 @@ export async function* streamModel(
       ...(config?.timeoutMs !== undefined ? { timeout: config.timeoutMs } : {}),
       logLevel: 'off',
       fetchOptions: { redirect: 'error' },
-      fetch: request.mode === 'mock' ? createMockFetch(request.scenario) : undefined,
+      fetch: request.mode === 'mock' ? createMockFetch(request.scenario, protocol) : undefined,
     });
     const stream = await client.responses.create({
       model,
-      instructions: buildInstructions(),
+      instructions: buildInstructions(protocol),
       input: request.question,
       store: false,
       stream: true,
+      ...requestFormat(protocol),
       ...(config?.maxOutputTokens !== undefined ? { max_output_tokens: config.maxOutputTokens } : {}),
     }, { signal });
 
     for await (const event of stream) {
       signal.throwIfAborted();
       switch (event.type) {
+        case 'response.output_item.added':
+        case 'response.output_item.done': {
+          if (protocol === 'legacy' || event.item.type === 'reasoning') break;
+          if (event.item.type === 'message') {
+            if (event.item.content.some(part => part.type === 'refusal')) throw new ModelError('refusal');
+            // A refusal message can open before its first content part arrives.
+            if (toolStream && (event.type === 'response.output_item.done' || event.item.content.length > 0)) {
+              throw new ModelError('protocol');
+            }
+            break;
+          }
+          if (!toolStream || event.item.type !== 'custom_tool_call') throw new ModelError('protocol');
+          if (event.type === 'response.output_item.added') toolStream.begin(event.item, event.output_index);
+          else toolStream.end(event.item, event.output_index);
+          break;
+        }
+        case 'response.custom_tool_call_input.delta':
+        case 'response.custom_tool_call_input.done': {
+          if (protocol === 'legacy') break;
+          if (!toolStream) throw new ModelError('protocol');
+          const delta = toolStream.push(event);
+          if (delta) yield delta;
+          break;
+        }
+        case 'response.function_call_arguments.delta':
+        case 'response.function_call_arguments.done':
+          if (protocol !== 'legacy') throw new ModelError('protocol');
+          break;
         case 'response.output_text.delta':
+          if (toolStream) throw new ModelError('protocol');
           if (typeof event.delta !== 'string') throw new ModelError('upstream');
           if (event.delta) yield event.delta;
+          break;
+        case 'response.output_text.done':
+          if (toolStream) throw new ModelError('protocol');
           break;
         case 'response.refusal.delta':
         case 'response.refusal.done':
@@ -73,17 +185,27 @@ export async function* streamModel(
         case 'response.content_part.added':
         case 'response.content_part.done':
           if (event.part.type === 'refusal') throw new ModelError('refusal');
+          if (toolStream) throw new ModelError('protocol');
           break;
         case 'response.failed':
+          if (request.mode === 'live') reportUsage(event.response.usage, onUsage);
           throw new ModelError('failed');
         case 'response.incomplete':
+          if (request.mode === 'live') reportUsage(event.response.usage, onUsage);
           throw new ModelError('incomplete');
         case 'error':
           throw new ModelError('upstream');
         case 'response.completed':
+          if (request.mode === 'live') reportUsage(event.response.usage, onUsage);
           if (event.response.status !== 'completed') throw new ModelError('upstream');
           if (event.response.output.some(item => item.type === 'message' && item.content.some(part => part.type === 'refusal'))) {
             throw new ModelError('refusal');
+          }
+          toolStream?.complete(event.response.output);
+          if (protocol === 'json') {
+            const [message, ...remaining] = event.response.output.filter(item => item.type !== 'reasoning');
+            if (remaining.length || message?.type !== 'message' || message.content.length !== 1
+              || message.content[0]?.type !== 'output_text') throw new ModelError('protocol');
           }
           return;
       }
@@ -92,6 +214,7 @@ export async function* streamModel(
   } catch (error) {
     if (signal.aborted) throw new ModelError('cancelled');
     if (error instanceof ModelError) throw error;
+    if (rejectedFormat(error, protocol)) throw new ModelError('rejectedFormat');
     throw new ModelError('upstream');
   }
 }

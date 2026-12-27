@@ -43,10 +43,13 @@ describe('图形数据', () => {
     const { container, rerender } = render(
       <DonutChart label="成本" labels={['运行', '缓存', '校验']} values={[0.1, 0.2, 0]} unit="元" />,
     );
-    expect(container.querySelector('.iui-donut-summary strong')?.textContent).toBe('0.3 元');
+    expect(container.querySelector('.iui-donut-summary strong')?.textContent).toBe('0.30 元');
     expect(container.querySelectorAll('.iui-donut-segment')).toHaveLength(2);
     expect(screen.getByText('校验')).toBeTruthy();
     expect(screen.getByText('0 元')).toBeTruthy();
+
+    rerender(<DonutChart label="成本" labels={['重排', '其他']} values={[110 * 0.018, 16.5]} unit="$" />);
+    expect(screen.getByText('1.98 $')).toBeTruthy();
 
     rerender(<DonutChart label="成本" labels={['运行', '缓存']} values={[0, 0]} />);
     expect(container.querySelectorAll('.iui-donut-segment')).toHaveLength(0);

@@ -1,4 +1,7 @@
-import { isEngineErrorCode, type EngineErrorCode, type Values } from './engine';
+import {
+  isEngineErrorCode, type CollectionOutputKinds, type EngineErrorCode, type OutputValues, type Values,
+} from './engine';
+import { readCollectionKinds, readStateValues } from './output-values';
 
 export type WorkerRequest = {
   type: 'evaluate';
@@ -6,12 +9,13 @@ export type WorkerRequest = {
   source: string;
   state: Values;
   outputs: string[];
+  collections?: CollectionOutputKinds;
 };
 
-export type WorkerReply =
+export type WorkerReply<Result = OutputValues> =
   | { type: 'ready' }
   | { type: 'fault'; code: 'startup' | 'worker' }
-  | { type: 'result'; id: number; values: Values }
+  | { type: 'result'; id: number; values: Result }
   | { type: 'error'; id: number; code: EngineErrorCode };
 
 function readRecord(value: unknown): Record<string, unknown> | undefined {
@@ -62,35 +66,26 @@ function readOutputNames(value: unknown): string[] | undefined {
   }
 }
 
-export function readWireValues(value: unknown): Values | undefined {
-  const record = readRecord(value);
-  if (record === undefined) return;
-  const result: Values = Object.create(null);
-  for (const [name, field] of Object.entries(record)) {
-    if (typeof field !== 'string' && typeof field !== 'boolean' &&
-        (typeof field !== 'number' || !Number.isFinite(field))) return;
-    result[name] = field;
-  }
-  return result;
-}
-
-export function matchesOutputs(values: Values, expected: readonly string[]): boolean {
-  return Object.keys(values).length === expected.length && expected.every((name) => Object.hasOwn(values, name));
-}
-
 export function readRequest(value: unknown): WorkerRequest | undefined {
   const message = readRecord(value);
-  if (message === undefined || !hasFields(message, 'type', 'id', 'source', 'state', 'outputs')) return;
+  if (message === undefined) return;
+  const fields = ['type', 'id', 'source', 'state', 'outputs'];
+  const hasCollections = Object.hasOwn(message, 'collections');
+  if (hasCollections) fields.push('collections');
+  if (!hasFields(message, ...fields)) return;
   const { type, id, source } = message;
   if (type !== 'evaluate' || !isRequestId(id) || typeof source !== 'string') return;
-  const state = readWireValues(message.state);
+  const state = readStateValues(message.state);
   const outputs = readOutputNames(message.outputs);
   if (state === undefined || outputs === undefined) return;
 
-  return { type, id, source, state, outputs };
+  const request: WorkerRequest = { type, id, source, state, outputs };
+  if (!hasCollections) return request;
+  const collections = readCollectionKinds(message.collections, outputs);
+  if (collections !== undefined) return { ...request, collections };
 }
 
-export function readReply(value: unknown): WorkerReply | undefined {
+export function readReply(value: unknown): WorkerReply<unknown> | undefined {
   const message = readRecord(value);
   if (message === undefined) return;
   const { type, id, code } = message;
@@ -102,7 +97,6 @@ export function readReply(value: unknown): WorkerReply | undefined {
   if (!isRequestId(id)) return;
   if (type === 'error' && hasFields(message, 'type', 'id', 'code') && isEngineErrorCode(code)) return { type, id, code };
   if (type === 'result' && hasFields(message, 'type', 'id', 'values')) {
-    const values = readWireValues(message.values);
-    if (values !== undefined) return { type, id, values };
+    return { type, id, values: message.values };
   }
 }

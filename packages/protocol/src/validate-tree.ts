@@ -358,7 +358,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     }
     case 'CopyButton': {
       const style = readOptionalProps(props, propSite, {
-        label: readNonEmptyString, size, variant: choice(buttonVariants), disabled: readBoolean,
+        label: readNonEmptyString, size, variant: choice(buttonVariants), icon: choice(iconNames), disabled: readBoolean,
       });
       const text = readString(props.text, atField(propSite, 'text'));
       return { id, type, props: { text, ...style } };

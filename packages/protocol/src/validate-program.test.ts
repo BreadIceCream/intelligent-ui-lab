@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, test, vi } from 'vitest';
-import { validateProgram } from './index';
+import { collectionOutputKinds, validateProgram } from './index';
 
 function node(id: string, type: string, props: Record<string, unknown>) {
   return { id, type, props };
@@ -140,6 +140,63 @@ describe('程序声明和节点目标', () => {
     },
   ])('在 $path 诊断非法程序', ({ input, path, message }) => {
     expect(validateProgram(input)).toMatchObject({ ok: false, error: { path, message: expect.stringContaining(message) } });
+  });
+});
+
+describe('集合派生输出', () => {
+  const labels = ['A', 'B'];
+  const values = [0, 1];
+  const chart = node('chart', 'BarChart', { label: '样本', labels, values });
+  const table = node('table', 'Table', { caption: '样本', columns: labels, rows: [['0', '1']] });
+  const line = node('line', 'LineChart', { label: '样本', labels, values, compareName: '对照', compareValues: values });
+  const text = node('text', 'Text', { content: '' });
+  const series = { nodeId: 'chart', prop: 'values', output: 'series' };
+  const input = snapshot({
+    root: box('root', [chart, table, line, text]), outputs: ['series', 'toString', 'rows', 'summary', 'hasOwnProperty'],
+    targets: [
+      series, { ...series, nodeId: 'line', prop: 'compareValues' },
+      { nodeId: 'table', prop: 'columns', output: 'toString' },
+      { nodeId: 'table', prop: 'rows', output: 'rows' },
+      { nodeId: 'text', prop: 'content', output: 'summary' },
+    ],
+  });
+
+  test('由有效目标推导三类集合，允许同型输出复用并保留快照格式', () => {
+    const result = validateProgram(input);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error.message);
+    const kinds = collectionOutputKinds(result.program);
+    expect({ ...kinds }).toStrictEqual({ series: 'number[]', toString: 'string[]', rows: 'string[][]' });
+    expect(kinds.hasOwnProperty).toBeUndefined();
+    expect(validateProgram(JSON.parse(JSON.stringify(result.program)))).toStrictEqual(result);
+  });
+
+  test.each([
+    { nodeId: 'table', prop: 'columns' },
+    { nodeId: 'table', prop: 'rows' },
+    { nodeId: 'text', prop: 'content' },
+  ])('拒绝将同一集合输出绑定到不兼容的 $prop', ({ nodeId, prop }) => {
+    expect(validateProgram({ ...input, targets: [series, { ...series, nodeId, prop }] })).toMatchObject({
+      ok: false, error: { path: '$.targets[1].output', nodeId, message: '同一输出的目标属性类型必须一致' },
+    });
+  });
+
+  test('集合只能由输出派生，状态维持标量', () => {
+    const targets = [{ nodeId: 'chart', prop: 'values', state: 'n' }];
+    expect(validateProgram({ ...input, states: { n: 1 }, targets })).toMatchObject({
+      ok: false, error: { path: '$.targets[0].state', nodeId: 'chart' },
+    });
+    expect(validateProgram({ ...input, states: { n: [1] }, targets })).toMatchObject({
+      ok: false, error: { path: '$.states.n' },
+    });
+  });
+
+  test('即使声明派生目标，模板集合仍须满足静态约束', () => {
+    expect(validateProgram({
+      ...input, root: node('chart', 'BarChart', { label: '样本', labels, values: [1] }), targets: [series],
+    })).toMatchObject({
+      ok: false, error: { path: '$.root.props.values', nodeId: 'chart' },
+    });
   });
 });
 

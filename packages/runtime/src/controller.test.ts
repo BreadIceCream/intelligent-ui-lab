@@ -2,7 +2,7 @@ import type { Scalar, UINode } from '@iui/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { dualAnswerReplay, failureReplay, runtimeFailureCases, temperatureReplay } from '../../../fixtures/runtime';
 import { RuntimeController, type RuntimeSnapshot } from './controller';
-import type { ExecutionEngine, Values } from './engine';
+import type { ExecutionEngine, OutputValues, Values } from './engine';
 
 const [v1, v2, v3, v4] = temperatureReplay;
 const actionSource = 'return { s1: state.$event, count: state.count + 1 };';
@@ -16,13 +16,9 @@ function change(value: number) {
   return { type: 'change', nodeId: 'n2', eventId: 'event_1', value } as const;
 }
 
-async function temperatureOutputs(
-  _source: string,
-  state: Readonly<Values>,
-  outputs: readonly string[],
-): Promise<Values> {
+const temperatureOutputs: ExecutionEngine['evaluate'] = async (_source, state, outputs): Promise<Values> => {
   return Object.fromEntries(outputs.map((name) => [name, name === 'fahrenheit' ? Number(state.s1) * 1.8 + 32 : '']));
-}
+};
 
 function fakeEngine(evaluate: ExecutionEngine['evaluate'] = temperatureOutputs) {
   return { evaluate: vi.fn(evaluate), dispose: vi.fn() };
@@ -300,6 +296,60 @@ describe('RuntimeController', () => {
     expect(await controller.apply(v4)).toMatchObject({ status: 'rejected', diagnostic: { phase: 'evaluation', path: '$.source' } });
     expect(JSON.stringify(controller.getSnapshot().diagnostic)).not.toContain('private adapter detail');
     expect(await controller.apply(v4)).toEqual({ status: 'committed' });
+  });
+
+  it('复核引擎返回的集合，跳过读取器并冻结独立副本', async () => {
+    const source = 'return { rows: [[String(state.s1)]] };';
+    const program = {
+      ...v2, version: 3, source, outputs: ['rows'],
+      root: { ...v2.root, children: [...v2.root.children, {
+        id: 'table', type: 'Table', props: { caption: '温度', columns: ['读数'], rows: [['示例']] },
+      }] },
+      targets: [...v2.targets, { nodeId: 'table', prop: 'rows', output: 'rows' }],
+    };
+    const engine = fakeEngine(async (_source, state) => ({ rows: [[String(state.s1)]] }));
+    const controller = new RuntimeController(v1.answerId, engine);
+    const rawRows = [['20']];
+    engine.evaluate.mockResolvedValueOnce({ rows: rawRows });
+    expect(await controller.apply(program)).toEqual({ status: 'committed' });
+    expect(engine.evaluate).toHaveBeenCalledWith(source, { s1: 20 }, ['rows'], { rows: 'string[][]' });
+    const previous = controller.getSnapshot();
+    expect(previous.outputs.rows).toEqual([['20']]);
+    expect(Object.isFrozen(previous.outputs.rows)).toBe(true);
+    expect(Object.isFrozen((previous.outputs.rows as string[][])[0])).toBe(true);
+    rawRows[0][0] = 'mutated';
+    expect(previous.outputs.rows).toEqual([['20']]);
+
+    const getter = vi.fn(() => '不可读取');
+    const malicious: unknown[] = [
+      { rows: [Object.defineProperty(['cell'], 0, { get: getter })] },
+      { rows: Object.defineProperty([['cell']], 'toJSON', { get: getter }) },
+      { rows: [[, 'cell']] },
+      { rows: [[NaN]] },
+      { rows: [[['too deep']]] },
+      { rows: [Object.assign(Object.create(null), { 0: 'cell', length: 1 })] },
+      { rows: [['汉'.repeat(21850)]] },
+      { rows: [['cell']], ['__proto__']: { polluted: true } },
+    ];
+    for (const raw of malicious) {
+      engine.evaluate.mockResolvedValueOnce(raw as OutputValues);
+      expect(await controller.setState('s1', 30)).toMatchObject({ status: 'rejected', diagnostic: { phase: 'output' } });
+      const after = controller.getSnapshot();
+      expect(after.state).toBe(previous.state);
+      expect(after.outputs).toBe(previous.outputs);
+      expect(after.tree).toBe(previous.tree);
+    }
+    expect(getter).not.toHaveBeenCalled();
+
+    engine.evaluate.mockImplementationOnce(async (_source, _state, _outputs, kinds) => {
+      Object.assign(kinds!, { rows: 'number[]' });
+      return { rows: [30] };
+    });
+    expect(await controller.setState('s1', 30)).toMatchObject({ status: 'rejected', diagnostic: { phase: 'output' } });
+    expect(controller.getSnapshot().state).toBe(previous.state);
+    expect(await controller.setState('s1', 30)).toEqual({ status: 'committed' });
+    expect(controller.getSnapshot()).toMatchObject({ outputs: { rows: [['30']] }, state: { s1: 30 }, diagnostic: null });
+    controller.dispose();
   });
 
   it('provides copies to the engine and publishes immutable state, program and tree data', async () => {

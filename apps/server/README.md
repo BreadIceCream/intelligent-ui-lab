@@ -5,10 +5,22 @@
 同源 `POST /api/answer` 使用 JSON，响应复用下文的 SSE 消息。离线请求示例如下。
 
 ```json
-{ "answerId": "demo-1", "mode": "mock", "scenario": "temperature", "question": "请帮我换算温度" }
+{ "answerId": "demo-1", "mode": "mock", "protocol": "cfg", "scenario": "temperature", "question": "请帮我换算温度" }
 ```
 
-`question` 不能为空，最多 500 个 UTF-16 代码单元。请求体上限 4096 字节。服务端在生成前校验输入并去掉问题首尾空白。真实模式使用 `mode` 为 `live` 的请求，省略 `scenario`，仅允许本机连接。客户端不能指定模型、凭据或服务地址。请求格式错误返回 HTTP 错误。流启动后的拒答、超时或编译失败以 `answer.error` 结束。编译错误仅返回阶段、行号和固定文案。断开连接会取消上游，模型请求默认总时限 45 秒，真实模式可通过 `.env` 的 `OPENAI_TIMEOUT_MS` 调整。
+模拟和真实模式都必须指定 `protocol`。缺失、未知值以及从客户端传入工具或文法都返回 HTTP 400，不调用模型。页面默认 `cfg`，另外两组须主动选择。三组的格式定义见 [formats.ts](src/model/formats.ts)。
+
+| 组别 | protocol | 接收的模型输出 |
+| --- | --- | --- |
+| C | cfg | 唯一一次 render_ui 调用的原始输入，每个块用 @@md、@@js 或 @@jsx 起行，以 @@end 行结束 |
+| A | legacy | Markdown、js live 围栏和独立 JSX |
+| B | json | 仅含 blocks 的对象，数组元素为仅含 md、js 或 jsx 的字符串对象 |
+
+C、B 每个 JSX 块只含一个顶层元素。两组在每个完整块到达后交给解析器，普通示例始终只展示。外层错误用 `protocol` 阶段报告。模型页保留对应的真实输入原文，包含 JSON 转义或工具输入标记。
+
+`question` 不能为空，最多 500 个 UTF-16 代码单元。请求体上限 4096 字节。服务端在生成前校验输入并去掉问题首尾空白。真实模式使用 `mode` 为 `live` 的请求，省略 `scenario`，仅允许本机连接。客户端不能指定模型、凭据或服务地址。请求格式错误返回 HTTP 错误。流启动后的拒答、超时或不可恢复的编译错误以 `answer.error` 结束。遇到可隔离的 JSX 错误时，服务端发送诊断并继续生成。断开连接会取消上游，真实模型请求默认总时限 120 秒，真实模式可通过 `.env` 的 `OPENAI_TIMEOUT_MS` 调整。
+
+模型 `diagnostic` 携带 `stage`、`line` 和固定中文原因 `message`。可定位时附 `column`，行号和列号均从 1 开始，列按 UTF-16 代码单元计算。`recoverable: true` 表示该组件可隔离，本次流仍可继续。同一次源文追加可以产生多条诊断及一份快照。只有成功收到上游完成事件、源文通过收尾编译且仍有可显示内容时，模型流才会以带 `partial: true` 的 `answer.error` 标记部分完成。两个新标记及列号均可省略，兼容旧的消息格式。
 
 参见[模型流与配置](src/model/README.md)。运行 `pnpm test apps/server` 可复现 SDK、模型增量和本地 HTTP 测试。
 

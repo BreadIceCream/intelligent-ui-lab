@@ -1,23 +1,96 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { ProgramSnapshot } from '@iui/protocol';
-import { CompileError, type CompileDiagnostic } from './diagnostic';
+import type { JSXElement } from '@babel/types';
+import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type SourceItem } from '@iui/parser';
+import { modelProtocols, type ModelProtocol, type ProgramSnapshot } from '@iui/protocol';
+import { CompileError, CompileLimitError, type CompileDiagnostic } from './diagnostic';
 import { checkSourceSize, compileItems, parse } from './program';
 
 export { CompileError, type CompileDiagnostic } from './diagnostic';
 
-export function compileSource(source: string, answerId: string): ProgramSnapshot {
-  checkSourceSize(source);
-  return compileItems(parse(source, true), answerId);
+function translateSourceError(error: unknown): never {
+  if (error instanceof SourceError) {
+    throw new CompileError(error instanceof SourceProtocolError ? 'protocol' : 'parse', error.line, error.message, error.column);
+  }
+  throw error;
 }
 
-export type CompileResult = { snapshot?: ProgramSnapshot; diagnostic?: CompileDiagnostic };
+function readBlocks(parser: BlockSourceParser, source: string, final: boolean): SourceItem[] {
+  try {
+    return parser.read(source, final);
+  } catch (error) {
+    return translateSourceError(error);
+  }
+}
+
+function requireProtocol(protocol: unknown): void {
+  if (!modelProtocols.some(candidate => candidate === protocol)) {
+    throw new CompileError('protocol', 1, '需要明确指定 cfg、legacy 或 json 协议');
+  }
+}
+
+export function validateSourceProtocol(source: string, protocol: ModelProtocol): void {
+  requireProtocol(protocol);
+  if (protocol === 'legacy') return;
+  try {
+    validateBlockProtocol(source, protocol);
+  } catch (error) {
+    translateSourceError(error);
+  }
+}
+
+export function compileSource(source: string, answerId: string, protocol: ModelProtocol): ProgramSnapshot {
+  requireProtocol(protocol);
+  checkSourceSize(source);
+  const items = protocol === 'legacy' ? parse(source, true) : readBlocks(new BlockSourceParser(protocol), source, true);
+  return compileItems(items, answerId);
+}
+
+export type CompileResult = {
+  snapshot?: ProgramSnapshot;
+  diagnostic?: CompileDiagnostic;
+  /** 仅返回本次新增且已隔离的局部错误。 */
+  diagnostics?: CompileDiagnostic[];
+};
+
+function describe(error: CompileError): CompileDiagnostic {
+  const { stage, line, column, message } = error;
+  return { stage, line, message, ...(column === undefined ? {} : { column }) };
+}
+
+// 按原文偏移裁剪并保留共享 AST，后续追加时仍可复用完整块。
+function omitElements(items: SourceItem[], skipped: ReadonlySet<number>) {
+  function keep(node: JSXElement): JSXElement | undefined {
+    if (node.start != null && skipped.has(node.start)) return;
+    const children = node.children.flatMap((child): JSXElement['children'] => {
+      const retained = child.type === 'JSXElement' ? keep(child) : child;
+      return retained ? [retained] : [];
+    });
+    return { ...node, children };
+  }
+  return items.flatMap((item): SourceItem[] => {
+    if (item.kind !== 'jsx') return [item];
+    const node = keep(item.node);
+    return node ? [{ ...item, node }] : [];
+  });
+}
+
+const maxSkippedElements = 16;
 
 export class SourceCompiler {
   #source = '';
   #version = 0;
   #lastPublished?: ProgramSnapshot;
+  #blockParser?: BlockSourceParser;
+  #lastCompiledBlockCount?: number;
 
-  constructor(private readonly answerId: string) {}
+  readonly #protocol: ModelProtocol;
+  readonly #skipped = new Set<number>();
+  #lastFenceHint?: number;
+
+  constructor(private readonly answerId: string, private readonly options: { recover?: boolean; protocol: ModelProtocol }) {
+    requireProtocol(options?.protocol);
+    this.#protocol = options.protocol;
+  }
 
   get source(): string {
     return this.#source;
@@ -33,20 +106,66 @@ export class SourceCompiler {
   }
 
   replace(fullText: string, final = false): CompileResult {
+    const result: CompileResult = {};
     try {
       checkSourceSize(fullText);
+      if (!fullText.startsWith(this.#source)) {
+        this.#skipped.clear();
+        this.#lastFenceHint = undefined;
+        this.#blockParser = undefined;
+        this.#lastCompiledBlockCount = undefined;
+      }
       this.#source = fullText;
-      const items = parse(fullText, final);
+      const protocol = this.#protocol;
+      let items = protocol === 'legacy' ? parse(fullText, final)
+        : readBlocks(this.#blockParser ??= new BlockSourceParser(protocol), fullText, final);
+      const blockCount = this.#blockParser && items.length;
+      if (!final && blockCount !== undefined && blockCount === this.#lastCompiledBlockCount) return {};
+      if (this.#skipped.size) items = omitElements(items, this.#skipped);
       if (!final && items.length === 0 && this.#version === 0) return {};
 
-      const program = compileItems(items, this.answerId);
-      if (isDeepStrictEqual(program, this.#lastPublished)) return {};
+      let program: ProgramSnapshot;
+      for (;;) {
+        try {
+          // 重新构造完整草案，失败节点已经登记的输出、动作、ID 不得进入下一次尝试。
+          program = compileItems(items, this.answerId);
+          break;
+        } catch (error) {
+          if (!this.options.recover || !(error instanceof CompileError) ||
+              error instanceof CompileLimitError || error.stage === 'input') throw error;
+          const offset = error.element?.start;
+          if (offset == null || this.#skipped.has(offset)) throw error;
+          if (this.#skipped.size >= maxSkippedElements) {
+            throw new CompileLimitError('compile', error.line, '局部组件错误超过恢复上限', error.column);
+          }
+          this.#skipped.add(offset);
+          if (error.message === '该引用必须是已声明的值') {
+            let fence: number | undefined;
+            for (const item of items) {
+              if (item.kind === 'markdown' && item.maskedLiveFence && item.maskedLiveFence < error.line) {
+                fence = item.maskedLiveFence;
+              }
+            }
+            if (fence && fence !== this.#lastFenceHint) {
+              this.#lastFenceHint = fence;
+              (result.diagnostics ??= []).push({
+                stage: 'compile', line: fence, message: '普通代码围栏内的 js live 不会执行，请检查围栏配对',
+              });
+            }
+          }
+          (result.diagnostics ??= []).push(describe(error));
+          items = omitElements(items, this.#skipped);
+        }
+      }
+      this.#lastCompiledBlockCount = blockCount;
+      if (this.#skipped.size && !program.root.children?.length) return result;
+      if (isDeepStrictEqual(program, this.#lastPublished)) return result;
 
       this.#lastPublished = structuredClone(program);
-      return { snapshot: { ...program, version: ++this.#version } };
+      return { ...result, snapshot: { ...program, version: ++this.#version } };
     } catch (error) {
       if (error instanceof CompileError) {
-        return { diagnostic: { stage: error.stage, line: error.line, message: error.message } };
+        return { ...result, diagnostic: describe(error) };
       }
       throw error;
     }

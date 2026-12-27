@@ -27,7 +27,7 @@ export async function runReplay(
 ) {
   const { answerId, scenario, mode } = request;
   const { signal } = channel;
-  const compiler = new SourceCompiler(answerId);
+  const compiler = new SourceCompiler(answerId, { protocol: 'legacy' });
   let version = 0;
   const send = (message: ReplayMessage) => channel.send({ ...message, schemaVersion: 1, answerId });
   const waitStage = () => delay(stageDelayMs, undefined, { signal });

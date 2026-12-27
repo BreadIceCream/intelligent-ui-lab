@@ -4,9 +4,15 @@
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
+    "@babel/generator": "7.29.21",
     "@babel/parser": "7.29.21",
+    "@babel/traverse": "7.29.20",
     "@babel/types": "7.29.20",
     "@iui/parser": "workspace:*",
     "@iui/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/babel__generator": "7.27.1",
+    "@types/babel__traverse": "7.28.0"
   }
 }

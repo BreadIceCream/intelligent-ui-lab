@@ -13,7 +13,7 @@ describe('Markdown + JavaScript + JSX', () => {
       '<Text>数量 {n}</Text>', '<Button onClick={() => setN(n+1)}>增加</Button>',
       '<Value value={n * 2} precision={0} />', '</Grid>', '说明。',
     ].join('\n');
-    const p = compileSource(source, 'demo');
+    const p = compileSource(source, 'demo', 'legacy');
     expect(validateProgram(p).ok).toBe(true);
     expect(p.states).toEqual({ n: 2 });
     expect(p.root.children?.map(node => node.type)).toEqual(['Markdown', 'Grid', 'Markdown']);
@@ -28,7 +28,7 @@ describe('Markdown + JavaScript + JSX', () => {
   it('preserves ordinary examples including the retired DSL', () => {
     for (const language of ['js', 'javascript', 'jsx', 'iui']) {
       const input = ['```' + language, 'throw Error("example")', '<Button />', '```'].join('\n');
-      const result = compileSource(input, 'demo');
+      const result = compileSource(input, 'demo', 'legacy');
       expect(result.root.children).toMatchObject([{ type: 'Markdown', props: { content: input } }]);
       expect(result.bindings).toEqual([]);
     }
@@ -46,7 +46,7 @@ describe('Markdown + JavaScript + JSX', () => {
     '<Slider label="数量" value={n} onChange={setN} min={n} />',
   ])('rejects %s with source position', line => {
     try {
-      compileSource(setup + '\n' + line, 'demo');
+      compileSource(setup + '\n' + line, 'demo', 'legacy');
       expect.fail('should reject');
     } catch (error) {
       expect(error).toBeInstanceOf(CompileError);
@@ -60,11 +60,11 @@ describe('Markdown + JavaScript + JSX', () => {
     'Math.random()', '1e309', 'useState(3)', '() => document.cookie',
   ])('rejects forbidden JS %s statically', expr => {
     const code = js('const [n, setN] = useState(2);', 'const result = ' + expr + ';');
-    expect(() => compileSource(code, 'demo')).toThrow(CompileError);
+    expect(() => compileSource(code, 'demo', 'legacy')).toThrow(CompileError);
   });
 
   it('statically compiles calculations without running them', () => {
-    const p = compileSource([js('const result = 1 / 0;'), '<Value value={result} />'].join('\n'), 'demo');
+    const p = compileSource([js('const result = 1 / 0;'), '<Value value={result} />'].join('\n'), 'demo', 'legacy');
     expect(p.source).toContain('/ 0');
     expect(p.outputs).toEqual(['result']);
   });
@@ -72,22 +72,22 @@ describe('Markdown + JavaScript + JSX', () => {
   it('rejects duplicate state and invalid hook shapes', () => {
     for (const line of ['const [n, reset] = useState(1);', 'const [obj, set] = useState({});',
       'const [other, setN] = useState(false);', 'if (n) useState(3);']) {
-      expect(() => compileSource(setup + '\n' + js(line), 'demo')).toThrow(CompileError);
+      expect(() => compileSource(setup + '\n' + js(line), 'demo', 'legacy')).toThrow(CompileError);
     }
   });
 
   it('limits raw UTF-8 and depth before publication', () => {
     const within = '温'.repeat(21845) + 'a';
-    expect(compileSource(within, 'demo').root.children).toHaveLength(1);
-    expect(() => compileSource('\n' + within, 'demo')).toThrow(expect.objectContaining({ stage: 'input', line: 2 }));
-    expect(compileSource('<Box>'.repeat(63) + '</Box>'.repeat(63), 'demo').root.children).toHaveLength(1);
-    expect(() => compileSource('<Box>'.repeat(64) + '</Box>'.repeat(64), 'demo')).toThrow(CompileError);
+    expect(compileSource(within, 'demo', 'legacy').root.children).toHaveLength(1);
+    expect(() => compileSource('\n' + within, 'demo', 'legacy')).toThrow(expect.objectContaining({ stage: 'input', line: 2 }));
+    expect(compileSource('<Box>'.repeat(63) + '</Box>'.repeat(63), 'demo', 'legacy').root.children).toHaveLength(1);
+    expect(() => compileSource('<Box>'.repeat(64) + '</Box>'.repeat(64), 'demo', 'legacy')).toThrow(CompileError);
   });
 });
 
 describe('SourceCompiler', () => {
   it('buffers live code and incomplete attributes while keeping open containers and identity', () => {
-    const c = new SourceCompiler('demo');
+    const c = new SourceCompiler('demo', { protocol: 'legacy' });
     const start = '```js live\r\nconst [n, setN] = useState(';
     expect(c.append(start)).toEqual({});
     const next = '2);\r\n```\r\n<Box>\r\n<Slider label="';
@@ -101,11 +101,11 @@ describe('SourceCompiler', () => {
     const full = c.append('2} />\n</Box>\n').snapshot!;
     expect(full.bindings).toEqual(p.bindings);
     expect(c.finish()).toEqual({});
-    expect({ ...full, version: 1 }).toEqual(compileSource(c.source, 'demo'));
+    expect({ ...full, version: 1 }).toEqual(compileSource(c.source, 'demo', 'legacy'));
   });
 
   it('rejects invalid code, keeps last payload and repairs without consuming a version', () => {
-    const c = new SourceCompiler('demo');
+    const c = new SourceCompiler('demo', { protocol: 'legacy' });
     const initial = setup + '\n' + slider + '\n';
     expect(c.append(initial).snapshot?.version).toBe(1);
     expect(c.append(js('const result = n + );') + '\n').diagnostic?.line).toBe(6);
@@ -117,7 +117,7 @@ describe('SourceCompiler', () => {
   });
 
   it('keeps the deduplication baseline private and handles empty updates', () => {
-    const c = new SourceCompiler('demo');
+    const c = new SourceCompiler('demo', { protocol: 'legacy' });
     const source = setup + '\n' + slider + '\n';
     const first = c.append(source).snapshot!;
     first.states.n = 99;

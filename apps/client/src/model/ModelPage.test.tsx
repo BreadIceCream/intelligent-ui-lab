@@ -114,7 +114,7 @@ it('offers the evaluation prompt only in a blank live draft and submits only the
   expect(fetch).not.toHaveBeenCalled();
   click('提交问题');
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(connections[0].request).toMatchObject({ mode: 'live', question: edited });
+  expect(connections[0].request).toMatchObject({ mode: 'live', protocol: 'cfg', question: edited });
   connections[0].send({ type: 'answer.start' }, { type: 'answer.complete' });
   await status('已完成');
 });
@@ -138,7 +138,7 @@ it('validates the trimmed question and requires a separate, explicit live submis
   click('提交问题');
   expect(fetch).toHaveBeenCalledTimes(1);
   const [offline] = connections;
-  expect(offline.request).toEqual({ answerId: expect.any(String), mode: 'mock', scenario: 'prose', question });
+  expect(offline.request).toEqual({ answerId: expect.any(String), mode: 'mock', protocol: 'cfg', scenario: 'prose', question });
   offline.send({ type: 'answer.start' }, offline.snapshot(1), { type: 'answer.complete' });
   await status('已完成');
 
@@ -152,7 +152,7 @@ it('validates the trimmed question and requires a separate, explicit live submis
   enterQuestion('明确提交的真实问题');
   click('提交问题');
   const live = connections[1];
-  expect(live.request).toEqual({ answerId: expect.any(String), mode: 'live', question: '明确提交的真实问题' });
+  expect(live.request).toEqual({ answerId: expect.any(String), mode: 'live', protocol: 'cfg', question: '明确提交的真实问题' });
   expect(live.request.answerId).not.toBe(offline.request.answerId);
   live.send({ type: 'answer.start' }, { type: 'answer.error', message: '真实模型尚未启用。' });
   await status('生成失败');
@@ -160,10 +160,66 @@ it('validates the trimmed question and requires a separate, explicit live submis
   expect(screen.getByTestId('model-source').textContent).toBe('真实模式');
 });
 
+it.each([
+  { source: '离线模拟', mode: 'mock' },
+  { source: '真实模式', mode: 'live' },
+])('submits the selected protocol in $source and labels the answer with its submitted protocol', async ({ source, mode }) => {
+  const { fetch, connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  if (mode === 'live') select('回答来源', source);
+  const protocolNames = ['C · Custom Tools + CFG', 'A · 现有 Markdown', 'B · Structured Outputs'];
+  const selector = screen.getByRole<HTMLButtonElement>('combobox', { name: '输出协议' });
+  expect(selector.textContent).toBe(protocolNames[0]);
+  fireEvent.click(selector);
+  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(protocolNames);
+  fireEvent.keyDown(selector, { key: 'Escape' });
+  const question = '换算温度';
+  enterQuestion(question);
+  click('提交问题');
+  const [first] = connections;
+  expect(first.request).toMatchObject({ mode, protocol: 'cfg', question });
+  expect(selector.disabled).toBe(true);
+  expect(screen.getByTestId('model-protocol').textContent).toBe(protocolNames[0]);
+
+  const cfg = '@@md\n温度换算\n@@end\n@@jsx\n<Slider';
+  first.send(
+    { type: 'answer.start' }, first.snapshot(2),
+    ...(mode === 'live' ? [{ type: 'model.delta', delta: cfg }] : []),
+    { type: 'diagnostic', stage: 'protocol', line: 5, recoverable: true, message: '协议块不完整。' },
+    { type: 'answer.error', partial: true, message: '部分组件无法显示。' },
+  );
+  await status('部分完成');
+  const diagnostic = within(screen.getByTestId('model-diagnostic'));
+  expect(diagnostic.getByText('输出协议')).toBeDefined();
+  expect(screen.queryByTestId('model-raw')?.textContent).toBe(mode === 'live' ? cfg : undefined);
+
+  select('输出协议', protocolNames[2]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('model-protocol').textContent).toBe(protocolNames[0]);
+  expect(screen.queryByTestId('model-raw')?.textContent).toBe(mode === 'live' ? cfg : undefined);
+
+  click('提交问题');
+  const [, next] = connections;
+  expect(next.request).toMatchObject({ mode, protocol: 'json', question });
+  expect(next.request.answerId).not.toBe(first.request.answerId);
+  expect(screen.getByTestId('model-protocol').textContent).toBe(protocolNames[2]);
+  expect(screen.queryByTestId('model-diagnostic')).toBeNull();
+  expect(screen.queryByTestId('model-raw')).toBeNull();
+  const json = '{"blocks": [ {"md": "温度\\n换算"} ]}\n';
+  next.send(
+    { type: 'answer.start' },
+    ...(mode === 'live' ? [{ type: 'model.delta', delta: json }] : []),
+    next.snapshot(2), { type: 'answer.complete' },
+  );
+  await status('已完成');
+  expect(screen.queryByTestId('model-raw')?.textContent).toBe(mode === 'live' ? json : undefined);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 it('shows compilation details while keeping the last answer interactive and isolating the next question', async () => {
   const { fetch, connections } = mockAnswerTransport();
   render(<ModelPage />);
-  select('模拟场景', '语法错误');
+  select('模拟场景', '局部错误');
   enterQuestion('换算温度');
   click('提交问题');
   const [first] = connections;
@@ -172,12 +228,17 @@ it('shows compilation details while keeping the last answer interactive and isol
   const slider = await preview.findByRole('slider');
   fireEvent.change(slider, { target: { value: '30' } });
   first.send(
-    { type: 'diagnostic', stage: 'compile', line: 5, message: '声明无法编译。' },
-    { type: 'answer.error', message: '模型输出未通过编译。' },
+    { type: 'diagnostic', stage: 'compile', line: 5, column: 3, recoverable: true, message: '组件类型未注册。' },
+    { type: 'answer.error', message: '部分组件无法显示。', partial: true },
   );
-  await status('生成失败');
-  expect(screen.getByTestId('model-error').textContent).toBe('模型输出未通过编译。');
-  expect(screen.getByTestId('model-diagnostic').textContent).toContain('第 5 行');
+  await status('部分完成');
+  expect(screen.getByTestId('model-error').textContent).toBe('部分组件无法显示。');
+  const diagnostics = within(screen.getByTestId('model-diagnostic'));
+  expect(diagnostics.getByText('第 5 行第 3 列')).toBeDefined();
+  expect(diagnostics.getByText('组件编译')).toBeDefined();
+  expect(diagnostics.getByText('组件类型未注册。')).toBeDefined();
+  expect(diagnostics.queryByRole('button')).toBeNull();
+  expect(screen.queryByTestId('model-raw')).toBeNull();
   expect(preview.getByRole('slider')).toBe(slider);
   fireEvent.change(slider, { target: { value: '35' } });
   await waitFor(() => expect(preview.getByText('35')).toBeDefined());
@@ -189,9 +250,89 @@ it('shows compilation details while keeping the last answer interactive and isol
   const next = connections[1];
   expect(next.request.answerId).not.toBe(first.request.answerId);
   expect(screen.queryByTestId('model-error')).toBeNull();
+  expect(screen.queryByTestId('model-diagnostic')).toBeNull();
   next.send({ type: 'answer.start' }, next.snapshot(2), { type: 'answer.complete' });
   await status('已完成');
   expect(preview.getByRole<HTMLInputElement>('slider').value).toBe('20');
+});
+
+it('locates multiple diagnostics in unmodified live text and continues updating the preview', async () => {
+  const { connections, fetch } = mockAnswerTransport();
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  select('输出协议', 'A · 现有 Markdown');
+  enterQuestion('展示控件');
+  click('提交问题');
+  const [first] = connections;
+  const linePrefix = '\t😀' + '很长的属性值'.repeat(200);
+  const errorLine = linePrefix + '<Unsupported />';
+  const source = `第一行\r\n${errorLine}\u2028\t<Text />\n`;
+  const column = linePrefix.length + 1;
+  first.send({ type: 'answer.start' }, first.snapshot(2), { type: 'model.delta', delta: source });
+  const slider = await screen.findByRole<HTMLInputElement>('slider');
+  const raw = await screen.findByTestId('model-raw');
+  fireEvent.change(slider, { target: { value: '30' } });
+  first.send(
+    { type: 'diagnostic', stage: 'compile', line: 2, column, recoverable: true, message: '组件类型未注册。' },
+    { type: 'diagnostic', stage: 'validate', line: 3, recoverable: true, message: '缺少必填属性。' },
+    { type: 'diagnostic', stage: 'validate', line: 20, recoverable: true, message: '属性值超过允许范围。' },
+  );
+
+  await waitFor(() => expect(screen.getAllByTestId('model-diagnostic-entry')).toHaveLength(3));
+  const entries = screen.getAllByTestId('model-diagnostic-entry');
+  expect(screen.getByTestId('model-status').textContent).toBe('正在生成');
+  expect(screen.queryByTestId('model-error')).toBeNull();
+  expect(within(entries[2]).queryByRole('button')).toBeNull();
+
+  const locate = within(entries[0]).getByRole('button', { name: `定位到第 2 行第 ${column} 列` });
+  locate.focus();
+  fireEvent.click(locate);
+  expect(document.activeElement).toBe(raw);
+  expect(raw.getAttribute('aria-description')).toBe(`第 2 行第 ${column} 列`);
+  expect(raw.querySelector(`.model-raw-highlight[data-line="2"][data-column="${column}"]`)?.textContent).toBe(errorLine);
+  expect(raw.querySelector('.model-raw-column')?.textContent).toBe('<');
+  expect(raw.querySelector('unsupported')).toBeNull();
+  expect(raw.textContent).toBe(source);
+
+  click('定位到第 3 行');
+  expect(raw.querySelector('.model-raw-highlight')?.textContent).toBe('\t<Text />');
+  expect(locate.hasAttribute('aria-current')).toBe(false);
+
+  const tail = '后续文字\n';
+  first.send({ type: 'model.delta', delta: tail }, first.snapshot(4),
+    { type: 'answer.error', message: '部分组件无法显示。', partial: true });
+  await status('部分完成');
+  expect(raw.textContent).toBe(source + tail);
+  expect(raw.querySelector('.model-raw-highlight')?.textContent).toBe('\t<Text />');
+  click('复制原文');
+  await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(source + tail));
+  expect(screen.getByRole('slider')).toBe(slider);
+  expect(slider.value).toBe('30');
+  expect(screen.getByTestId('model-preview').textContent).toContain('86 °F');
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  click('提交问题');
+  expect(screen.queryByTestId('model-diagnostic')).toBeNull();
+  expect(screen.queryByTestId('model-raw')).toBeNull();
+  expect(screen.getByTestId('model-status').textContent).toBe('正在生成');
+});
+
+it.each([false, true])('fails when a partial terminal message has no usable preview (empty snapshot: %s)', async (empty) => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  enterQuestion('展示控件');
+  click('提交问题');
+  const [connection] = connections;
+  const program = temperatureReplay[0];
+  const snapshots = empty ? [{ type: 'program.snapshot', program: {
+    ...program, answerId: connection.request.answerId, root: { ...program.root, children: [] },
+  } }] : [];
+  connection.send({ type: 'answer.start' }, ...snapshots,
+    { type: 'answer.error', message: '部分组件无法显示。', partial: true });
+  await status('生成失败');
+  expect(screen.getByTestId('model-error').textContent).toBe('模型未返回可显示的内容。');
 });
 
 it('cancels the connection, retains the mounted slider, and drops late errors', async () => {
@@ -216,9 +357,11 @@ it('keeps the live output verbatim and isolated from the interactive preview acr
   const { connections, fetch } = mockAnswerTransport();
   render(<ModelPage />);
   select('回答来源', '真实模式');
+  select('输出协议', 'A · 现有 Markdown');
   enterQuestion('展示温度');
   click('提交问题');
   const [first] = connections;
+  expect(first.request).toMatchObject({ mode: 'live', protocol: 'legacy' });
   const prefix = '# 温度\r\n\n```js live\n';
   const markup = '<img src="https://example.invalid/test" />\n<Slider';
   first.send({ type: 'answer.start' }, { type: 'model.delta', delta: prefix },
@@ -240,6 +383,7 @@ it('keeps the live output verbatim and isolated from the interactive preview acr
   click('提交问题');
   expect(screen.queryByTestId('model-raw')).toBeNull();
   expect(screen.queryByRole('slider')).toBeNull();
+  expect(connections[1].request).toMatchObject({ mode: 'live', protocol: 'legacy' });
   await act(async () => first.send({ type: 'model.delta', delta: '迟到的内容' }));
   connections[1].send({ type: 'answer.start' }, { type: 'model.delta', delta: '另一份原文' },
     { type: 'answer.error', message: '模型输出未通过编译。' });
@@ -249,12 +393,16 @@ it('keeps the live output verbatim and isolated from the interactive preview acr
   expect(screen.getByTestId('model-raw').textContent).toBe('另一份原文');
   enterQuestion('离线问题');
   click('提交问题');
+  expect(connections[2].request).toMatchObject({ mode: 'mock', protocol: 'legacy' });
   connections[2].send({ type: 'answer.start' }, { type: 'model.delta', delta: '禁止混入' });
   await status('已中断');
   expect(screen.queryByTestId('model-raw')).toBeNull();
 });
 
-it('reports a final runtime rejection without showing generated identifiers in the error', async () => {
+it.each([
+  { type: 'answer.complete' },
+  { type: 'answer.error', message: '部分组件无法显示。', partial: true },
+])('reports a final runtime rejection without showing generated identifiers ($type)', async (terminal) => {
   const { connections } = mockAnswerTransport();
   render(<ModelPage />);
   enterQuestion('换算温度');
@@ -266,7 +414,7 @@ it('reports a final runtime rejection without showing generated identifiers in t
   const { program } = connection.snapshot(3);
   connection.send({ type: 'program.snapshot', program: {
     ...program, outputs: ['privateMarker'], targets: temperatureReplay[1].targets,
-  } }, { type: 'answer.complete' });
+  } }, terminal);
 
   await status('生成失败');
   expect(screen.getByRole('slider')).toBe(slider);

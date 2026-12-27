@@ -1,5 +1,5 @@
 import { maxTemplateDepth, maxTemplateNodes, readProgramInput } from './program-input';
-import { controlTarget, targetKind } from './program-targets';
+import { controlTarget, recordOutputKind, rejectCollectionState, targetKind, type TargetKind } from './program-targets';
 import type { Diagnostic, ProgramSnapshot, Scalar, UINode } from './types';
 import { validateTree } from './validate-tree';
 import {
@@ -83,6 +83,7 @@ function readTargets(
   input: unknown, site: Site, nodes: Map<string, IndexedNode>, states: Record<string, Scalar>, outputs: Set<string>,
 ): { targets: ProgramTarget[]; targetIndex: TargetIndex } {
   const targetIndex: TargetIndex = new Map();
+  const outputKinds = new Map<string, TargetKind>();
   const targets = readArray(input, site).map((item, index): ProgramTarget => {
     const itemSite = atIndex(site, index);
     const data = readObject(item, itemSite);
@@ -113,12 +114,14 @@ function readTargets(
       if (!outputs.has(output)) {
         fail(outputSite, '引用的输出未声明');
       }
+      recordOutputKind(outputKinds, output, kind, outputSite);
       target = { ...base, output };
     } else {
       if (!Object.hasOwn(data, 'state')) {
         fail(stateSite, '必须声明 state 或 output');
       }
       const state = readName(data.state, stateSite);
+      rejectCollectionState(kind, stateSite);
       if (typeof lookupState(state, states, stateSite) !== kind) {
         fail(stateSite, '状态初值的类型与节点属性不兼容');
       }

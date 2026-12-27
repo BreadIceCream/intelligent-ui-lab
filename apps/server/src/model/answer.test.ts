@@ -1,6 +1,6 @@
 import { maxModelSourceBytes, type StreamMessage } from '@iui/protocol';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { runAnswer } from './answer';
+import { defaultLiveTimeoutMs, runAnswer, shouldCompile } from './answer';
 import { readModelConfig } from './config';
 import { ModelError, streamModel } from './provider';
 
@@ -11,10 +11,110 @@ vi.mock('./provider', async importOriginal => ({
   streamModel: vi.fn(),
 }));
 
-const request = { mode: 'mock', scenario: 'prose', answerId: 'local', question: 'private-question' } as const;
-const live = { mode: 'live', answerId: 'live', question: request.question } as const;
+const request = { mode: 'mock', protocol: 'legacy', scenario: 'prose', answerId: 'local', question: 'private-question' } as const;
+const live = { mode: 'live', protocol: 'legacy', answerId: 'live', question: request.question } as const;
 
 beforeEach(() => { vi.resetAllMocks(); });
+
+it.each(['cfg', 'json'] as const)('publishes the first complete %s control before the next upstream chunk', async protocol => {
+  const script = 'const [n, setN] = useState(20);';
+  const slider = '<Slider label="摄氏温度" value={n} onChange={setN} size="lg" tone="accent" unit="℃" />';
+  const readout = '<Value value={n * 1.8 + 32} unit="°F" />';
+  const prefix = protocol === 'cfg'
+    ? `@@js\n${script}\n@@end\n@@jsx\n${slider}\n@@end\n`
+    : `{"blocks":[${JSON.stringify({ js: script })},${JSON.stringify({ jsx: slider })}`;
+  const tail = protocol === 'cfg' ? `@@jsx\n${readout}\n@@end\n` : `,${JSON.stringify({ jsx: readout })}]}`;
+  const output = channel();
+  const snapshots = () => output.log.filter(event => event.type === 'program.snapshot');
+  let atPause;
+  vi.mocked(streamModel).mockImplementationOnce(async function* (_req, _signal, _settings, onUsage) {
+    yield prefix.slice(0, -1);
+    yield prefix.slice(-1);
+    atPause = snapshots().at(-1)?.program;
+    yield tail;
+    onUsage?.({ input_tokens: 123, output_tokens: 45 });
+  });
+  const observe = vi.fn();
+  await runAnswer({ ...live, protocol }, output, undefined, observe);
+  expect(atPause).toMatchObject({ root: { children: [
+    { type: 'Slider', props: { size: 'lg', tone: 'accent', unit: '℃' } },
+  ] } });
+  expect(snapshots().at(-1)?.program.root.children?.at(-1)?.type).toBe('Value');
+  expect(output.log.filter(m => m.type === 'model.delta').map(m => m.delta).join('')).toBe(prefix + tail);
+  expect(output.log.at(-1)?.type).toBe('answer.complete');
+  expect(observe).toHaveBeenCalledWith({ input_tokens: 123, output_tokens: 45 });
+  expect(JSON.stringify(output.log)).not.toContain('input_tokens');
+});
+
+it.each(['cfg', 'json'] as const)('diagnoses a truncated %s envelope without losing earlier text', async protocol => {
+  const prefix = protocol === 'cfg' ? '@@md\n保留\n@@end\n' : '{"blocks":[{"md":"保留"}';
+  const broken = protocol === 'cfg' ? '@@js\nsecretCode' : ',{"js":"secretCode';
+  vi.mocked(streamModel).mockImplementationOnce(async function* () { yield prefix; yield broken; });
+  const output = channel();
+  await runAnswer({ ...live, protocol }, output);
+  expect(output.log.some(m => m.type === 'program.snapshot')).toBe(true);
+  expect(output.log.slice(-2)).toMatchObject([
+    { type: 'diagnostic', stage: 'protocol', line: expect.any(Number) },
+    { type: 'answer.error', message: '模型输出不符合所选协议。' },
+  ]);
+  expect(JSON.stringify(output.log.slice(-2))).not.toContain('secretCode');
+});
+
+it('points to the outer example fence once when references fail without running the example', async () => {
+  const example = '# 配置\n```\n\n```js live\nconst rate = 77;\n```\n';
+  vi.mocked(streamModel).mockImplementationOnce(async function* () {
+    yield example;
+    yield '<Value value={rate} />\n';
+    yield '<Value value={rate * 2} />\n<Text>保留</Text>';
+  });
+  const output = channel();
+  await runAnswer(live, output);
+  expect(output.log.filter(m => m.type === 'diagnostic')).toMatchObject([
+    { line: 2, message: '普通代码围栏内的 js live 不会执行，请检查围栏配对。' },
+    { line: 7, column: 8 }, { line: 8, column: 8 },
+  ]);
+  expect(output.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+  vi.mocked(streamModel).mockImplementationOnce(async function* () { yield example; });
+  const normal = channel();
+  await runAnswer(live, normal);
+  expect(normal.log.filter(m => m.type === 'diagnostic')).toEqual([]);
+  expect(normal.log.at(-1)?.type).toBe('answer.complete');
+});
+
+it('coalesces fine-grained live chunks but preserves text, JSX boundaries and the tail', async () => {
+  expect(shouldCompile('x', 128, 0)).toBe(true);
+  expect(shouldCompile('x', 1, 50)).toBe(true);
+  expect(shouldCompile('x', 1, 49)).toBe(false);
+  const chunks = ['开始', '一', '二', '三', '\n', '<Text', ' content="结果"', '/>', '\n', '尾', '文'];
+  vi.mocked(streamModel).mockImplementationOnce(async function* () { yield* chunks; });
+  const output = channel();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1);
+  try { await runAnswer(live, output); } finally { clock.mockRestore(); }
+  expect(output.log.filter(m => m.type === 'model.delta').map(m => m.delta)).toEqual(chunks);
+  const programs = output.log.filter(m => m.type === 'program.snapshot');
+  expect(programs.length).toBeLessThan(chunks.length);
+  expect(programs.at(-1)?.program.root.children).toMatchObject([
+    { type: 'Markdown' }, { type: 'Text' }, { type: 'Markdown', props: { content: '尾文' } },
+  ]);
+  expect(output.log.at(-1)?.type).toBe('answer.complete');
+});
+
+it('allows a long live answer past the previous deadline without dropping the total limit', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(streamModel).mockImplementationOnce(async function* (_, signal) {
+      await vi.advanceTimersByTimeAsync(46_000);
+      expect(signal.aborted).toBe(false);
+      yield '仍有输出';
+      await vi.advanceTimersByTimeAsync(74_000);
+    });
+    const output = channel();
+    await runAnswer(live, output);
+    expect(defaultLiveTimeoutMs).toBe(120_000);
+    expect(output.log.some(m => m.type === 'program.snapshot')).toBe(true);
+    expect(output.log.at(-1)).toMatchObject({ message: '模型请求超时。' });
+  } finally { vi.useRealTimers(); }
+});
 
 function channel() {
   const connection = new AbortController();
@@ -24,19 +124,70 @@ function channel() {
 }
 
 it.each([
-  ['# 说明\n```js live\nconst [counter, setCounter] = useState(', 'parse'],
-  ['# 说明\n<PrivateIdentifier />\n', 'compile'],
-  ['# 说明\n' + '中'.repeat(22000), 'input'],
-])('checks the final source and only returns a safe location (%#)', async (source, stage) => {
+  ['```js live\nconst rows = [[1]].map(([[n]]) => n);\n```', 'compile', '参数解构只允许绑定简单标识符。'],
+  ['# 说明\n```js live\nconst [counter, setCounter] = useState(', 'parse', '执行块缺少结束围栏。'],
+  ['# 说明\n' + '中'.repeat(22000), 'input', '原文超过 64 KiB 的 UTF-8 大小上限。'],
+])('reports a safe cause and location for fatal diagnostics (%#)', async (source, stage, message) => {
   vi.mocked(streamModel).mockImplementationOnce(async function* () { yield source; });
   const output = channel();
   await runAnswer(request, output);
   expect(output.log.slice(-2)).toMatchObject([
-    { type: 'diagnostic', stage, line: expect.any(Number) },
+    { type: 'diagnostic', stage, line: expect.any(Number), message },
     { type: 'answer.error', message: '模型输出未通过编译。' },
   ]);
-  expect(JSON.stringify(output.log)).not.toMatch(/PrivateIdentifier|private-question|answer.complete/);
+  expect(JSON.stringify(output.log)).not.toMatch(/setCounter|private-question|answer.complete|"partial"/);
   expect(output.log.some(event => event.type === 'model.delta')).toBe(false);
+  expect(output.end).toHaveBeenCalledOnce();
+});
+
+it.each(['<PrivateIdentifier />\n', '<Card>\n  <PrivateIdentifier />\n</Card>\n', '<Text content=" " />\n<PrivateIdentifier />\n'])(
+  'does not report a partial completion when recovery leaves no content (%#)', async source => {
+    vi.mocked(streamModel).mockImplementationOnce(async function* () { yield source; });
+    const output = channel();
+    await runAnswer(request, output);
+    expect(output.log.filter(event => event.type === 'diagnostic')).toMatchObject([
+      { stage: 'compile', line: expect.any(Number), column: expect.any(Number), recoverable: true, message: '组件名称未注册。' },
+    ]);
+    expect(output.log.at(-1)).toEqual({
+      schemaVersion: 1, answerId: request.answerId, type: 'answer.error', message: '模型未返回可显示的内容。',
+    });
+    expect(JSON.stringify(output.log)).not.toContain('PrivateIdentifier');
+  },
+);
+
+it('relays all live text, publishes multiple safe diagnostics with a snapshot and keeps later content', async () => {
+  const chunks = [
+    '```js live\nconst [n, setN] = useState(2);\n```\n<Card>\n  <Slider label="数量" value={n} onChange={setN} />\n',
+    '  <PrivateIdentifier label="private-value" />\n' +
+      '  <Text privateOption="private-value" />\n' +
+      '  <BarChart label="private-chart-value" labels={["基准"]} values={[4, 9]} />\n' +
+      '  <Text>有效兄弟</Text>\n',
+    '  <Text>后来内容</Text>\n</Card>\n',
+  ];
+  vi.mocked(streamModel).mockImplementationOnce(async function* () { yield* chunks; });
+  const output = channel();
+  await runAnswer(live, output);
+  expect(output.log.map(event => event.type)).toEqual([
+    'answer.start', 'model.delta', 'program.snapshot',
+    'model.delta', 'diagnostic', 'diagnostic', 'diagnostic', 'program.snapshot',
+    'model.delta', 'program.snapshot', 'answer.error',
+  ]);
+  expect(output.log.filter(event => event.type === 'model.delta').map(event => event.delta)).toEqual(chunks);
+  expect(output.log.filter(event => event.type === 'diagnostic')).toMatchObject([
+    { stage: 'compile', line: 6, column: 3, recoverable: true, message: '组件名称未注册。' },
+    { stage: 'compile', line: 7, column: expect.any(Number), recoverable: true, message: '组件使用了不受支持的属性。' },
+    { stage: 'validate', line: 8, column: expect.any(Number), recoverable: true, message: '数值的数量必须与数据标签一致。' },
+  ]);
+  const programs = output.log.filter(event => event.type === 'program.snapshot').map(event => event.program);
+  const initialSlider = programs[0].root.children?.[0].children?.[0];
+  expect(programs.at(-1)?.root.children?.[0].children).toMatchObject([
+    { id: initialSlider?.id, type: 'Slider' },
+    { type: 'Text', props: { content: '有效兄弟' } },
+    { type: 'Text', props: { content: '后来内容' } },
+  ]);
+  expect(output.log.at(-1)).toMatchObject({ type: 'answer.error', message: '部分组件无法显示。', partial: true });
+  expect(JSON.stringify(output.log.filter(event => event.type !== 'model.delta')))
+    .not.toMatch(/PrivateIdentifier|private-value|private-chart-value|privateOption|private-question/);
   expect(output.end).toHaveBeenCalledOnce();
 });
 
@@ -69,9 +220,24 @@ it('publishes the deltas before compiling live source that ends with an unfinish
   ]);
   expect(output.log.slice(-3)).toMatchObject([
     { type: 'model.delta', delta: unfinished },
-    { type: 'diagnostic', stage: 'parse', message: '请检查该行的语法和组件属性。' },
+    { type: 'diagnostic', stage: 'parse', line: 3, column: expect.any(Number) },
     { type: 'answer.error', message: '模型输出未通过编译。' },
   ]);
+});
+
+it('ends as a failure when a recoverable problem is followed by an unfinished construct at completion', async () => {
+  vi.mocked(streamModel).mockImplementationOnce(async function* () {
+    yield '# 有效预览\n<PrivateIdentifier />\n';
+    yield '<Box>\n  <Text>未闭合</Text>\n';
+  });
+  const output = channel();
+  await runAnswer(live, output);
+  expect(output.log.filter(event => event.type === 'diagnostic')).toMatchObject([
+    { stage: 'compile', recoverable: true }, { stage: 'parse' },
+  ]);
+  expect(output.log.at(-1)).toEqual({
+    schemaVersion: 1, answerId: live.answerId, type: 'answer.error', message: '模型输出未通过编译。',
+  });
 });
 
 it('keeps the live prefix when the upstream stream fails', async () => {
@@ -110,7 +276,7 @@ it('relays the exact UTF-8 budget across deltas and rejects the first overflow',
   expect(relayed).toEqual(accepted);
   expect(Buffer.byteLength(relayed.join(''))).toBe(maxModelSourceBytes);
   expect(output.log.slice(-2)).toMatchObject([
-    { type: 'diagnostic', stage: 'input', message: '请检查该行的语法和组件属性。' },
+    { type: 'diagnostic', stage: 'input', message: '原文超过 64 KiB 的 UTF-8 大小上限。' },
     { type: 'answer.error', message: '模型输出未通过编译。' },
   ]);
   expect(output.end).toHaveBeenCalledOnce();
@@ -122,10 +288,10 @@ it('applies the same live configuration to the SDK and the stream deadline', asy
   vi.mocked(readModelConfig).mockResolvedValueOnce(settings);
   vi.mocked(streamModel).mockImplementationOnce(async function* (_, signal, config) {
     expect(config).toBe(settings);
-    yield '# 标题';
+    yield '@@md\n# 标题\n@@end\n';
     await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
   });
-  await runAnswer({ mode: 'live', question: '测试', answerId: 'deadline' }, output);
+  await runAnswer({ mode: 'live', protocol: 'cfg', question: '测试', answerId: 'deadline' }, output);
   expect(readModelConfig).toHaveBeenCalledOnce();
   expect(output.log.at(-1)).toMatchObject({ type: 'answer.error', message: '模型请求超时。' });
   expect(output.end).toHaveBeenCalledOnce();

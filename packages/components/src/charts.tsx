@@ -1,4 +1,5 @@
 import type { UINode } from '@iui/protocol';
+import { formatNumber } from './format-number';
 import { useEffect, useId, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import './charts.css';
 import './visual-charts.css';
@@ -22,13 +23,8 @@ type GeoMapProps = Omit<Extract<UINode, { type: 'GeoMap' }>['props'], 'labels' |
   longitudes: readonly number[];
 };
 
-const valueFormatter = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 21 });
-
 function formatValue(value: number): string {
-  const magnitude = Math.abs(value);
-  return magnitude !== 0 && (magnitude < 1e-6 || magnitude >= 1e21)
-    ? value.toString()
-    : valueFormatter.format(value === 0 ? 0 : value);
+  return Math.abs(value) >= 1e21 ? value.toString() : formatNumber(value);
 }
 
 function Chart({
@@ -200,20 +196,16 @@ export function LineChart(props: LineChartProps) {
   return <Chart {...props} kind="line" />;
 }
 
-const totalFormatter = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 15 });
-const shareFormatter = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
-
 export function DonutChart({ label, labels, values, unit, size }: DonutChartProps) {
   const titleId = useId();
   const maximum = values.reduce((highest, value) => Math.max(value, highest), 0);
   const relativeValues = values.map((value) => maximum === 0 ? 0 : value / maximum);
   const relativeTotal = relativeValues.reduce((sum, value) => sum + value, 0);
   const total = values.reduce((sum, value) => sum + value, 0);
-  const exactTotal = Number.isSafeInteger(total) || values.length === 1 || total >= 1e21 || (total > 0 && total < 1e-6);
   // Keep shares and the total readable even when adding finite values overflows.
   const totalText = !Number.isFinite(total)
-    ? `${totalFormatter.format(maximum / 1e308 * relativeTotal)} × 10³⁰⁸`
-    : exactTotal ? formatValue(total) : totalFormatter.format(total);
+    ? `${formatNumber(maximum / 1e308 * relativeTotal)} × 10³⁰⁸`
+    : formatValue(total);
   let offset = 0;
   const segments = relativeValues.map((value) => {
     const fraction = relativeTotal === 0 ? 0 : value / relativeTotal;
@@ -254,7 +246,7 @@ export function DonutChart({ label, labels, values, unit, size }: DonutChartProp
                 <dt><span className="iui-chart-swatch" data-color={index % 6} aria-hidden="true" />{name}</dt>
                 <dd>
                   {formatValue(values[index])}{unit && ` ${unit}`}
-                  <small>{shareFormatter.format(segments[index].fraction)}</small>
+                  <small>{formatNumber(segments[index].fraction * 100)}%</small>
                 </dd>
               </div>
             ))}

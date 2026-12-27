@@ -20,7 +20,7 @@ const temperature = temperatureParts.join('');
 
 it('evaluates local functions, arrays, JSX interpolation and an atomic multi-setter action in QuickJS', async () => {
   const source = cartSource;
-  const program = compileSource(source, 'cart');
+  const program = compileSource(source, 'cart', 'legacy');
   const client = new RuntimeController('cart', await createQuickJSEngine());
   const { nodeId, eventId } = program.bindings[1];
   const add = () => client.dispatch({ type: 'click', nodeId, eventId }, 1);
@@ -50,7 +50,7 @@ it('uses the validated event payload inside a JavaScript change callback', async
     '```',
     '<Slider label="数量" value={n} onChange={v => { setN(v); setEdits(edits + 1); }} />',
     '<Value value={n * 2} />',
-  ].join('\n'), 'input');
+  ].join('\n'), 'input', 'legacy');
   const client = new RuntimeController('input', await createQuickJSEngine());
   try {
     expect((await client.apply(program)).status).toBe('committed');
@@ -72,7 +72,7 @@ it('binds independent controls, a conditional output and a constant reset', asyn
     '<Button label="重置" onClick={() => setCount(2)} />',
     '<Value value={price} unit="元" />',
   ].join('\n');
-  const program = compileSource(source, 'bill');
+  const program = compileSource(source, 'bill', 'legacy');
   const [, toggle, reset] = program.bindings;
   const client = new RuntimeController('bill', await createQuickJSEngine());
   try {
@@ -87,7 +87,7 @@ it('binds independent controls, a conditional output and a constant reset', asyn
 });
 
 it.each(['unit', 'character', 'random', 'byte'] as const)('source → QuickJS (%s)', async mode => {
-  const compiler = new SourceCompiler('demo');
+  const compiler = new SourceCompiler('demo', { protocol: 'legacy' });
   const client = new RuntimeController('demo', await createQuickJSEngine());
   const current = () => client.getSnapshot();
   const readings = () => nodes(current().tree).filter(n => n.type === 'Value').map(n => n.props.value);
@@ -120,7 +120,7 @@ it.each(['unit', 'character', 'random', 'byte'] as const)('source → QuickJS (%
     }
     await publish(compiler.finish());
     expect(compiler.source).toBe(temperature);
-    expect({ ...current().program, version: 1 }).toEqual(compileSource(temperature, 'demo'));
+    expect({ ...current().program, version: 1 }).toEqual(compileSource(temperature, 'demo', 'legacy'));
     expect(readings()).toEqual([86]);
     for (const [input, result] of [[0, 32], [100, 212]]) {
       await slide(client, input);
@@ -130,7 +130,7 @@ it.each(['unit', 'character', 'random', 'byte'] as const)('source → QuickJS (%
 });
 
 it('retains the current input through a rejected candidate and repair', async () => {
-  const compiler = new SourceCompiler('repair');
+  const compiler = new SourceCompiler('repair', { protocol: 'legacy' });
   const client = new RuntimeController('repair', await createQuickJSEngine());
   try {
     const initial = compiler.append(temperatureParts.slice(0, 2).join('')).snapshot!;
@@ -150,7 +150,7 @@ it('retains the current input through a rejected candidate and repair', async ()
 it('scales two ingredients and preserves surrounding prose', async () => {
   const client = new RuntimeController('recipe', await createQuickJSEngine());
   try {
-    expect(await client.apply(compileSource(recipeSource, 'recipe'))).toEqual({ status: 'committed' });
+    expect(await client.apply(compileSource(recipeSource, 'recipe', 'legacy'))).toEqual({ status: 'committed' });
     for (const servings of [6, 1, 12, 3]) {
       await slide(client, servings);
       const tree = nodes(client.getSnapshot().tree);
@@ -162,7 +162,7 @@ it('scales two ingredients and preserves surrounding prose', async () => {
 });
 
 it('decodes split UTF-8 and treats fenced examples as prose', () => {
-  const compiler = new SourceCompiler('prose');
+  const compiler = new SourceCompiler('prose', { protocol: 'legacy' });
   for (const chunk of splitSource(proseSource, 'byte')) {
     const { snapshot, diagnostic } = compiler.append(chunk);
     expect(diagnostic).toBeUndefined();
@@ -170,7 +170,7 @@ it('decodes split UTF-8 and treats fenced examples as prose', () => {
   }
   expect(compiler.finish().diagnostic).toBeUndefined();
   expect(compiler.source).toBe(proseSource);
-  const program = compileSource(proseSource, 'prose');
+  const program = compileSource(proseSource, 'prose', 'legacy');
   expect(nodes(program.root).map(n => n.type)).toEqual(['Box', 'Markdown']);
   expect(program.states).toEqual({});
 });

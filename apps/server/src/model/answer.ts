@@ -1,34 +1,119 @@
-import { SourceCompiler, type CompileResult } from '@iui/compiler';
-import { maxModelSourceBytes, type ModelRequest } from '@iui/protocol';
+import { SourceCompiler, type CompileDiagnostic, type CompileResult } from '@iui/compiler';
+import { componentMetadata, maxModelSourceBytes, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import type { openSse } from '../sse';
 import { readModelConfig } from './config';
-import { ModelError, streamModel } from './provider';
+import { ModelError, streamModel, type ModelUsage } from './provider';
 
 class OutputError extends Error {}
+
+const componentFields = Object.values(componentMetadata).flatMap(component => Object.entries(component.fields));
+const propertyNames = new Set(componentFields.map(([name]) => name));
+const safeExpressionErrors = new Set([
+  '普通代码围栏内的 js live 不会执行，请检查围栏配对',
+  '函数参数只支持简单标识符或浅层解构', '参数解构只允许绑定简单标识符',
+  '对象参数解构只允许静态字段', '禁止读取或声明保留字段', '同一作用域不能重复声明变量',
+  '函数参数必须为简单标识符', '调用仅支持已声明的纯函数、String、允许的 Math 方法和数组方法',
+  '数组不能含空项', '数组不能使用展开操作', '此 Math 常量不在允许范围',
+]);
+const enumErrors = componentFields.flatMap(([, field]) => field.values
+  ? [`必须是 ${field.values.join(' 或 ')} 中的一项`] : []);
+const safeValidationErrors = new Set([
+  ...enumErrors,
+  '必须是字符串', '必须是非空字符串', '必须是布尔值', '必须是有限数值', '必须是安全整数', '必须是普通数组',
+  '必须是非负数值', '数组至少要有一项', '数值的数量必须与数据标签一致', '每行的单元格数量必须与列标题数量一致',
+  '最小值必须小于最大值', '当前值必须在 0 到 100 之间', '当前值必须与一个选项匹配', '步长必须大于 0',
+  '必须是 0001–9999 年内格式为 YYYY-MM-DD 的有效公历日期',
+]);
+
+function isRenderable(node: UINode): boolean {
+  if (node.children) return node.type === 'Disclosure' || node.children.some(isRenderable);
+  return !('content' in node.props) || node.props.content.trim() !== '';
+}
+
+// Keep the diagnostic's cause and location without relaying source fragments or Babel errors.
+function safeDiagnosticMessage({ stage, message }: CompileDiagnostic): string {
+  switch (stage) {
+    case 'protocol':
+      // 外层解码器只提供固定提示，不含原文或上游错误。
+      return `${message}。`;
+    case 'input':
+      return '原文超过 64 KiB 的 UTF-8 大小上限。';
+    case 'parse':
+      if (message === 'js live 围栏缺少结束行') return '执行块缺少结束围栏。';
+      if (message === 'JSX 组件结束后请另起一行') return 'JSX 组件结束后需要换行。';
+      if (message === 'JSX 组件未闭合' || message.startsWith('Expected corresponding JSX closing tag')) {
+        return 'JSX 标签未正确闭合。';
+      }
+      if (/嵌套过深|层嵌套|扫描超过预算/u.test(message)) return '语法超出嵌套或扫描上限。';
+      return 'JavaScript 或 JSX 语法无效。';
+    case 'compile':
+      if (safeExpressionErrors.has(message)) return `${message}。`;
+      if (message === '局部组件错误超过恢复上限') return '局部组件错误超过恢复上限。';
+      if (message.startsWith('未知组件 ') || message === '只能使用注册的组件名') return '组件名称未注册。';
+      if (message.startsWith('重复属性 ')) return '同一组件的属性不能重复。';
+      if (/^不支持的属性 |^不支持展开或命名空间属性$/u.test(message)) return '组件使用了不受支持的属性。';
+      if (message.endsWith(' 不允许动态绑定')) {
+        const property = message.split(' ', 1)[0];
+        return propertyNames.has(property) ? `${property} 属性不支持动态绑定。` : '此属性不支持动态绑定。';
+      }
+      if (message === '属性表达式不能为空') return '属性表达式不能为空。';
+      if (message === '该属性需要显式赋值') return '该属性需要显式赋值。';
+      if (/^缺少 on(?:Change|Click)$|setter|事件回调/u.test(message)) return '控件的事件绑定不符合要求。';
+      if (message.endsWith('必须绑定已声明状态')) return '控件属性必须绑定已声明的状态。';
+      if (message === '该引用必须是已声明的值') return '表达式引用了未声明的值。';
+      if (/^(?:模板|计算语法)最多/u.test(message)) return '模板或计算超出编译上限。';
+      return '组件内容或计算表达式不符合编译规则。';
+    case 'validate':
+      if (safeValidationErrors.has(message)) return `${message}。`;
+      if (message.startsWith('当前值必须在 ')) return '当前值超出属性声明的范围。';
+      if (message.startsWith('当前日期不能')) return '当前日期超出属性声明的范围。';
+      return '组件属性值或程序绑定不符合约束。';
+  }
+}
+
+export const defaultLiveTimeoutMs = 120_000;
+
+// 细碎增量逐条转发。遇到潜在的 JSX / 围栏边界立即编译，其余片段按时间和长度合并。
+export function shouldCompile(delta: string, pendingLength: number, elapsedMs: number): boolean {
+  return /[>\r\n]/u.test(delta) || pendingLength >= 128 || elapsedMs >= 50;
+}
 
 export async function runAnswer(
   request: ModelRequest,
   channel: ReturnType<typeof openSse>,
-  timeoutMs = 45_000,
+  timeoutMs = request.mode === 'live' ? defaultLiveTimeoutMs : 45_000,
+  onUsage?: (usage: ModelUsage) => void,
 ) {
   const { answerId } = request;
   const envelope = { schemaVersion: 1, answerId } as const;
-  const compiler = new SourceCompiler(answerId);
+  const { protocol } = request;
+  const compiler = new SourceCompiler(answerId, { recover: true, protocol });
   const stop = new AbortController();
   const signal = AbortSignal.any([channel.signal, stop.signal]);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let hasContent = false;
+  let latest: ProgramSnapshot | undefined;
+  let hadRecoverableError = false;
+
+  async function sendDiagnostic(diagnostic: CompileDiagnostic, recoverable: boolean) {
+    const { stage, line, column } = diagnostic;
+    await channel.send({
+      ...envelope, type: 'diagnostic', stage, line, message: safeDiagnosticMessage(diagnostic),
+      ...(column === undefined ? {} : { column }), ...(recoverable ? { recoverable } : {}),
+    });
+  }
 
   async function publish(result: CompileResult) {
+    for (const diagnostic of result.diagnostics ?? []) {
+      hadRecoverableError = true;
+      await sendDiagnostic(diagnostic, true);
+    }
     if (result.diagnostic) {
-      const { stage, line } = result.diagnostic;
-      // Model-generated identifiers and strings may echo the user's question.
-      await channel.send({ ...envelope, type: 'diagnostic', stage, line, message: '请检查该行的语法和组件属性。' });
-      throw new OutputError('模型输出未通过编译。');
+      await sendDiagnostic(result.diagnostic, false);
+      throw new OutputError(result.diagnostic.stage === 'protocol' ? '模型输出不符合所选协议。' : '模型输出未通过编译。');
     }
     if (result.snapshot) {
-      hasContent = !!result.snapshot.root.children?.length;
       await channel.send({ ...envelope, type: 'program.snapshot', program: result.snapshot });
+      latest = result.snapshot;
     }
   }
 
@@ -37,20 +122,32 @@ export async function runAnswer(
     const settings = request.mode === 'live' ? await readModelConfig() : undefined;
     const deadline = settings?.enabled ? settings.timeoutMs ?? timeoutMs : timeoutMs;
     timer = setTimeout(() => stop.abort(), deadline);
-    for await (const delta of streamModel(request, signal, settings)) {
+    let source = '';
+    let lastCompile = -Infinity;
+    for await (const delta of streamModel(request, signal, settings, onUsage)) {
       signal.throwIfAborted();
-      // Over-limit text still goes to the compiler for its input diagnostic.
-      if (request.mode === 'live' && delta && Buffer.byteLength(compiler.source + delta) <= maxModelSourceBytes) {
+      source += delta;
+      // 超限片段只交给编译器报告，不能绕过原文预算或延后到下一片段。
+      if (request.mode === 'live' && delta && Buffer.byteLength(source) <= maxModelSourceBytes) {
         await channel.send({ ...envelope, type: 'model.delta', delta });
         signal.throwIfAborted();
+        // JSON 块可能在一个独立的右花括号后停顿，必须在等待下一段之前发布。
+        const boundary = protocol === 'json' && delta.includes('}');
+        if (!boundary && !shouldCompile(delta, source.length - compiler.source.length, performance.now() - lastCompile)) continue;
       }
-      await publish(compiler.append(delta));
+      lastCompile = performance.now();
+      await publish(compiler.replace(source));
     }
     signal.throwIfAborted();
-    if (!compiler.source.trim()) throw new OutputError('模型未返回可显示的内容。');
-    await publish(compiler.finish());
-    if (!hasContent) throw new OutputError('模型未返回可显示的内容。');
-    await channel.send({ ...envelope, type: 'answer.complete' });
+    if (!source.trim()) throw new OutputError('模型未返回可显示的内容。');
+    await publish(compiler.replace(source, true));
+    signal.throwIfAborted();
+    if (!latest?.root.children?.length || (hadRecoverableError && !isRenderable(latest.root))) {
+      throw new OutputError('模型未返回可显示的内容。');
+    }
+    await channel.send(hadRecoverableError
+      ? { ...envelope, type: 'answer.error', message: '部分组件无法显示。', partial: true }
+      : { ...envelope, type: 'answer.complete' });
   } catch (error) {
     if (!channel.signal.aborted) {
       const message = stop.signal.aborted ? '模型请求超时。'
