@@ -1,5 +1,5 @@
 import { parse, parseExpression, type ParseError, type ParserOptions } from '@babel/parser';
-import { VISITOR_KEYS, type JSXElement, type Node, type Statement } from '@babel/types';
+import { VISITOR_KEYS, type JSXElement, type JSXFragment, type Node, type Statement } from '@babel/types';
 import { componentMetadata, type UINode } from '@iui/protocol';
 import { BlockDecoder, type BlockProtocol, type SourceBlock } from './blocks';
 import { SourceError } from './source-error';
@@ -36,6 +36,8 @@ const uriAutolink = /^ {0,3}<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\u0000-\u0020]*>/u
 const emailAutolink = /^ {0,3}<[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*>/u;
 const maxJsxDepth = 64;
 const maxJsxProbeUnits = 512 * 1024;
+const fragmentOpener = '<>';
+const invalidJsxBlock = 'JSX 块只允许组件元素、无属性片段和空白';
 
 class SourceSyntaxError extends SourceError {}
 
@@ -111,32 +113,72 @@ function mapLocations(roots: Node[], position: (offset: number) => Position): vo
   }
 }
 
-function parseBlock(block: SourceBlock, decoder: BlockDecoder, recover: boolean): SourceItem {
+function parseJsxBlock(content: string, position: (offset: number) => Position): JSXElement[] {
+  const wrapped = `${fragmentOpener}${content}</>`;
+  try {
+    const outer = parseExpression(wrapped, jsxOptions);
+    if (outer.type !== 'JSXFragment' || outer.closingFragment.start !== fragmentOpener.length + content.length) {
+      const offset = outer.type === 'JSXFragment' ? outer.closingFragment.start : outer.start;
+      throw new SourceSyntaxError(1, invalidJsxBlock, undefined, offset ?? undefined);
+    }
+
+    const pending: (JSXElement | JSXFragment)[] = [outer];
+    while (pending.length) {
+      const parent = pending.pop()!;
+      for (const child of parent.children) {
+        if (child.type === 'JSXElement' || child.type === 'JSXFragment') pending.push(child);
+        else if (parent.type === 'JSXFragment'
+          && (child.type !== 'JSXText' || wrapped.slice(child.start!, child.end!).trim())) {
+          throw new SourceSyntaxError(1, invalidJsxBlock, undefined, child.start ?? undefined);
+        }
+      }
+    }
+
+    // 深度包含显式片段，但不包含供 Babel 识别并列根的合成片段。
+    mapLocations(outer.children, position);
+    function flattenElement(element: JSXElement): JSXElement {
+      element.children = element.children.flatMap((child): JSXElement['children'] => {
+        if (child.type === 'JSXFragment') return fragmentElements(child);
+        return [child.type === 'JSXElement' ? flattenElement(child) : child];
+      });
+      return element;
+    }
+    function fragmentElements(fragment: JSXFragment): JSXElement[] {
+      return fragment.children.flatMap(child => {
+        if (child.type === 'JSXFragment') return fragmentElements(child);
+        return child.type === 'JSXElement' ? [flattenElement(child)] : [];
+      });
+    }
+    return fragmentElements(outer);
+  } catch (error) {
+    return syntaxError(error, 1);
+  }
+}
+
+function parseBlock(block: SourceBlock, decoder: BlockDecoder, recover: boolean): SourceItem[] {
   const { kind, content, start, end, offsets } = block;
   // JSON 转义可以用多个原文字符表示一个解码后的 UTF-16 码元。
-  const position = (offset: number) => decoder.position(offsets ? offsets[offset] ?? end : start + offset);
+  const position = (offset: number) => {
+    const bodyOffset = kind === 'jsx' ? Math.max(0, Math.min(content.length, offset - fragmentOpener.length)) : offset;
+    return decoder.position(offsets ? offsets[bodyOffset] ?? end : start + bodyOffset);
+  };
   const { line, column } = decoder.position(start);
-  if (kind === 'md') return { kind: 'markdown', line, content };
+  if (kind === 'md') return [{ kind: 'markdown', line, content }];
   try {
     if (kind === 'js') {
       const body = parseScript(content, 0, content.length, 1);
       mapLocations(body, position);
-      return { kind: 'script', line, body };
+      return [{ kind: 'script', line, body }];
     }
-    const node = parseJsx(content, 0, 1, 0);
-    if (content.slice(0, node.start!).trim() || content.slice(node.end!).trim()) {
-      throw new SourceSyntaxError(1, '需要独立的 JSX 组件元素', undefined, node.start ?? undefined);
-    }
-    mapLocations([node], position);
-    return { kind: 'jsx', line: node.loc!.start.line, node };
+    return parseJsxBlock(content, position).map(node => ({ kind: 'jsx', line: node.loc!.start.line, node }));
   } catch (error) {
     if (!(error instanceof SourceError)) throw error;
     const raw = position(error.offset ?? 0);
     if (recover && error instanceof SourceSyntaxError) {
-      return {
+      return [{
         kind: 'script', line, body: [],
         fault: { kind, start, end, content, line, column: column + 1, errorLine: raw.line, errorColumn: raw.column + 1 },
-      };
+      }];
     }
     throw new SourceError(raw.line, error.message, raw.column + 1, raw.index);
   }
@@ -156,7 +198,7 @@ export class BlockSourceParser {
     if (this.#syntaxError) throw this.#syntaxError;
     this.#decoder.read(source, final, block => {
       try {
-        this.#items.push(parseBlock(block, this.#decoder, this.recover));
+        for (const item of parseBlock(block, this.#decoder, this.recover)) this.#items.push(item);
       } catch (error) {
         if (error instanceof SourceError) this.#syntaxError = error;
         throw error;

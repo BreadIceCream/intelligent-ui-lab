@@ -32,6 +32,9 @@ describe.each(modelProtocols)('%s 可验证的修复目标', protocol => {
 
     const complete = original(true, value, { jsx: '<Text content="生成后的说明 😀" />' });
     compiler.append(complete.slice(partial.length));
+    // 流尚未结束时只有脚本语法错误，依赖它的视图仍可等待后置声明。
+    expect(compiler.unresolvedCount).toBe(1);
+    expect(compiler.finish().diagnostics).toMatchObject([{ stage: 'compile' }]);
     expect(compiler.repairTargets(true)[0].input.id).toBe(target.input.id);
     expect(compiler.unresolvedCount).toBe(2);
     const record = makeModelRecord(target, 'celsius * 1.8 + 32', protocol)!;

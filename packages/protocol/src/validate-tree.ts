@@ -536,11 +536,14 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       });
       const scale = readNumber(props, 'scale', propSite);
       const offset = readNumber(props, 'offset', propSite);
-      const precision = readNumber(props, 'precision', propSite);
-      if (!Number.isInteger(precision) || precision < 0 || precision > 6) {
-        fail(atField(propSite, 'precision'), '必须是 0 到 6 之间的整数');
+      const result = { scale, offset, ...style };
+      if (Object.hasOwn(props, 'precision')) {
+        const precision = readNumber(props, 'precision', propSite);
+        if (!Number.isInteger(precision) || precision < 0 || precision > 6) {
+          fail(atField(propSite, 'precision'), '必须是 0 到 6 之间的整数');
+        }
+        Object.assign(result, { precision });
       }
-      const result = { scale, offset, precision, ...style };
       if (Object.hasOwn(props, 'source')) {
         const sourceSite = atField(propSite, 'source');
         if (Object.hasOwn(props, 'value')) {

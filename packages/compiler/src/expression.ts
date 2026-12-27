@@ -54,6 +54,8 @@ export class ScriptScope {
 
   get visitedNodes() { return this.#visited; }
 
+  declares(name: string) { return this.#names.has(name) || this.#setters.has(name); }
+
   #audit(body: t.Statement[], options: {
     hooks?: ReadonlySet<t.CallExpression>;
     writes?: Set<string>;

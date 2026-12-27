@@ -61,13 +61,13 @@ const formatInstructions: Record<ModelProtocol, string> = {
 export function buildInstructions(protocol: ModelProtocol): string {
   const legacy = protocol === 'legacy';
   return [
-    'Intelligent UI 输出指令 v8',
+    'Intelligent UI 输出指令 v9',
     '直接用用户的语言回答。优先使用清晰的 Markdown，只有本地交互有助于理解或完成任务时才加组件。' + (legacy ? '整份回答不套外层围栏。' : ''),
     formatInstructions[protocol],
     ...(legacy ? [] : [
-      '普通说明与示例代码放入 md 块，md 中的内容只展示。可执行 JavaScript 放入独立 js 块，JSX 组件放入独立 jsx 块。每个 jsx 块只含一个顶层组件，可跨行写属性、嵌套容器。容器可成对或自闭合，叶节点可写为自闭合标签，Text 也可写成 <Text>说明</Text>。组件的子文本和对应的属性二选一。',
+      '普通说明与示例代码放入 md 块，md 中的内容只展示。可执行 JavaScript 放入独立 js 块，JSX 组件放入独立 jsx 块。每个 jsx 块可含一个或多个并列的顶层组件，可跨行写属性、嵌套容器。按区块分开输出便于逐步显示。容器可成对或自闭合，叶节点可写为自闭合标签，Text 也可写成 <Text>说明</Text>。组件的子文本和对应的属性二选一。',
     ]),
-    '先说明用途，声明控件依赖的状态后尽早给出控件，再提供计算逻辑和结果。状态只在执行块顶层声明，例如 const [n, setN] = useState(2);。初值只用有限数值、字符串或布尔字面量。使用 set 加状态名首字母大写作为 setter 名，先声明再使用。',
+    '先说明用途，声明控件依赖的状态后尽早给出控件，再提供计算逻辑和结果。状态只在执行块顶层声明，例如 const [n, setN] = useState(2);。初值只用有限数值、字符串或布尔字面量。使用 set 加状态名首字母大写作为 setter 名，尽量先声明再使用，视图等待依赖时不会提前显示。',
     '计算运行于独立 QuickJS 环境。使用标准同步 JavaScript，局部变量、循环、函数、解构、展开和数组链式运算均可用。每次交互会用最新状态重新运行程序，局部变量不持久化。计算只处理本回答的数据，修改局部集合前先复制，避免改变其他计算依赖的值。',
     `可用全局入口：${[...nativeGlobals].join('、')}。不使用外部模块、网络、异步任务、动态执行、原型反射、随机数或宿主接口。只在事件回调中直接调用 setter，禁止直接改写控件状态。组件结构保持静态，变化的数据通过属性和 Show 表达。`,
     'JSX 属性可写为 name="文本" 或 name={表达式}。数字、布尔值与静态数组可放在花括号中，字符串换行可在花括号内使用转义。带 * 的属性可以直接绑定状态、计算值或内联表达式，例如 <Value value={n * 2} />。所有取值都须满足组件限制。只用清单中的属性，勿使用 id、source、className、style、展开或重复属性。',

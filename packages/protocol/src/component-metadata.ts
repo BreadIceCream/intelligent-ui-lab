@@ -71,7 +71,7 @@ const size = recoverable(optional(sizes), sizeRecovery);
 const radius = recoverable(optional(radii), sizeRecovery);
 const gap = recoverable(optional(spacing), sizeRecovery);
 const columns = recoverable(optional(gridColumns), numberChoiceRecovery);
-const buttonAppearance = { size, variant: visualChoice(buttonVariants), icon: fixed(visualChoice(iconNames)) };
+const buttonAppearance = { size, variant: visualChoice(buttonVariants), icon: visualChoice(iconNames) };
 const tone = visualChoice(tones);
 const align = visualChoice(alignments);
 const density = visualChoice(densities);
@@ -120,7 +120,7 @@ const contracts: Contracts = {
     fields: {
       value: optional('numeric', '与 source 二选一'), source: fixed(optional('nonEmpty', '静态树数字控件引用')),
       scale: fixed(preset(optional('numeric'), 1)), offset: fixed(preset(optional('numeric'), 0)),
-      precision: preset(optional('integer', '0–6，非整数四舍五入保留的小数位数'), 2), unit: optional('text'),
+      precision: optional('integer', '0–6，固定小数位数，整数也补零。省略时整数不补零，非整数默认 2 位'), unit: optional('text'),
       prefix: optional('text'), tone: visualChoice(valueTones), emphasis: visualBoolean, ...typography,
     },
     use: '显示 value × scale + offset，要求有限结果。源文一律提供 value。',
@@ -135,7 +135,7 @@ const contracts: Contracts = {
     fields: { asset: fixed(required(imageAssets, imageAssets[0])), alt: content, aspectRatio: preset(visualChoice(imageAspectRatios), '16:9'), fit: preset(visualChoice(imageFits), 'cover'), width: visualChoice(imageWidths), radius },
     use: '显示本地配图，默认全宽，alt 描述图片。',
   },
-  Icon: { fields: { name: fixed(required(iconNames, iconNames[0])), label, size, color: visualChoice(textColors), tile: visualBoolean }, use: '单色图标，label 提供可访问名称。' },
+  Icon: { fields: { name: required(iconNames, iconNames[0]), label, size, color: visualChoice(textColors), tile: visualBoolean }, use: '单色图标，label 提供可访问名称。' },
   Avatar: { fields: { name: label, size, shape: visualChoice(avatarShapes) }, use: '姓名头像，默认圆形。' },
   Badge: { fields: { content, tone: preset(visualChoice(badgeTones), 'neutral'), variant: visualChoice(badgeVariants), size, dot: visualBoolean }, use: '状态徽标，默认浅底。可加状态点。' },
   CodeBlock: { fields: { code: fixed(content), language: fixed(optional('text')), wrap: visualBoolean, size }, use: '字面代码，默认长行横向滚动。' },

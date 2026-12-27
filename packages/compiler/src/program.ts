@@ -6,6 +6,7 @@ import {
 } from '@iui/protocol';
 import { CompileError, CompileLimitError } from './diagnostic';
 import { ScriptScope } from './expression';
+import { pendingViews } from './native-policy';
 import { maxTemplateDepth, maxTemplateNodes, type IdentityPlan } from './identity';
 
 const maxSourceBytes = 64 * 1024;
@@ -125,7 +126,7 @@ function validationSite(
 
 export function compileItems(
   items: SourceItem[], answerId: string, identities?: IdentityPlan,
-  reservedChecks = 0,
+  reservedChecks = 0, waiting?: Set<JSXElement>,
 ): ProgramSnapshot {
   const root = { id: 'root', type: 'Box', props: {}, children: [] as DraftNode[] };
   const sites = new Map<string, NodeSite>([[root.id, { line: 1 }]]);
@@ -147,7 +148,8 @@ export function compileItems(
     draft.targets.push({ nodeId: node.id, prop, output: key });
   }
 
-  function element(jsx: JSXElement, depth: number): DraftNode {
+  function element(jsx: JSXElement, depth: number): DraftNode | undefined {
+    if (waiting?.has(jsx)) return;
     try {
       return compileElement(jsx, depth);
     } catch (error) {
@@ -224,8 +226,10 @@ export function compileItems(
     if (container) {
       node.children = [];
       for (const child of jsx.children) {
-        if (child.type === 'JSXElement') node.children.push(element(child, depth + 1));
-        else if (child.type !== 'JSXText' || child.value.trim()) fail(at(child), '容器中的文本请使用 Text 组件');
+        if (child.type === 'JSXElement') {
+          const item = element(child, depth + 1);
+          if (item) node.children.push(item);
+        } else if (child.type !== 'JSXText' || child.value.trim()) fail(at(child), '容器中的文本请使用 Text 组件');
       }
     } else if (!start.selfClosing) {
       const key = type === 'Button' ? 'label' : 'content';
@@ -250,10 +254,14 @@ export function compileItems(
     return node;
   }
 
+  // 脚本按生成顺序接入。视图使用当前完整声明集，展示顺序仍取原文顺序。
+  for (const item of items) if (item.kind === 'script') scope.add(item.body);
   for (const item of items) {
-    if (item.kind === 'script') scope.add(item.body);
-    else if (item.kind === 'jsx') root.children.push(element(item.node, 2));
-    else {
+    if (item.kind === 'jsx') {
+      if (waiting) pendingViews(item.node, name => scope.declares(name), waiting);
+      const view = element(item.node, 2);
+      if (view) root.children.push(view);
+    } else if (item.kind === 'markdown') {
       const node = makeNode('Markdown', { line: item.line }, identities?.markdown.get(item));
       node.props.content = item.content;
       root.children.push(node);

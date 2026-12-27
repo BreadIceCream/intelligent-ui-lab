@@ -72,11 +72,6 @@ function inspectNumbers(node: t.Expression, inspect: (node: t.Expression) => voi
   return false;
 }
 
-function earlierScripts(items: SourceItem[], before: number): Script[] {
-  return items.filter((item): item is Script => item.kind === 'script' && item.body.length > 0 &&
-    item.body.every(statement => statement.end != null && statement.end <= before));
-}
-
 function earlierNames(items: SourceItem[], before: number): Set<string> {
   const names = new Set<string>();
   for (const item of items) {
@@ -159,7 +154,8 @@ function labelTarget(node: t.JSXElement, items: SourceItem[], source: string): R
   const candidate = { ...node, openingElement: { ...openingElement, attributes: [...attributes, sample] } };
   const range = rangeAt(source, name.start, name.end);
   try {
-    compileItems([...earlierScripts(items, range.start), { kind: 'jsx', line: range.line, node: candidate }], 'repair-check');
+    const scripts = items.filter((item): item is Script => item.kind === 'script' && item.body.length > 0);
+    compileItems([...scripts, { kind: 'jsx', line: range.line, node: candidate }], 'repair-check');
   } catch (error) {
     if (error instanceof CompileError) return;
     throw error;

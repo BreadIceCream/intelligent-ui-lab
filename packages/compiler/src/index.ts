@@ -182,10 +182,12 @@ export class SourceCompiler {
       if (!final && items.length === 0 && this.#version === 0) return result;
 
       let program: ProgramSnapshot;
+      const waiting = !final && this.options.recover ? new Set<JSXElement>() : undefined;
       for (;;) {
         try {
           // 重新构造完整草案，失败节点已经登记的输出、动作、ID 不得进入下一次尝试。
-          program = compileItems(items, this.answerId, identities, reservedChecks);
+          waiting?.clear();
+          program = compileItems(items, this.answerId, identities, reservedChecks, waiting);
           break;
         } catch (error) {
           if (!this.options.recover || !(error instanceof CompileError) ||
@@ -218,7 +220,7 @@ export class SourceCompiler {
         }
       }
       this.#lastCompiledBlockCount = blockCount;
-      if (this.hasUnresolvedErrors && !program.root.children?.length) return result;
+      if ((this.hasUnresolvedErrors || waiting?.size) && !program.root.children?.length) return result;
       if (isDeepStrictEqual(program, this.#lastPublished)) return result;
 
       this.#lastPublished = structuredClone(program);

@@ -117,7 +117,7 @@ export type UINode =
   | LeafNode<'DonutChart', SizeProps & { label: string; labels: string[]; values: number[]; unit?: string }>
   | LeafNode<'Diagram', ToneProps & { label: string; levels: string[][]; edges: string[][] }>
   | LeafNode<'GeoMap', ToneProps & { label: string; labels: string[]; latitudes: number[]; longitudes: number[] }>
-  | LeafNode<'Value', TypeStyleProps & { value?: number; source?: string; scale: number; offset: number; unit?: string; precision: number; prefix?: string; tone?: (typeof valueTones)[number]; emphasis?: boolean }>;
+  | LeafNode<'Value', TypeStyleProps & { value?: number; source?: string; scale: number; offset: number; unit?: string; precision?: number; prefix?: string; tone?: (typeof valueTones)[number]; emphasis?: boolean }>;
 
 export type UIEvent =
   | { type: 'change'; nodeId: string; eventId: string; value: number }

@@ -46,7 +46,7 @@ describe('程序声明和节点目标', () => {
       program: {
         ...input, root: box('root', [
           { ...slider, props: { ...slider.props, min: 0, max: 100, disabled: false } },
-          node('reading', 'Value', { value: 68, unit: '°F', scale: 1, offset: 0, precision: 2 }),
+          node('reading', 'Value', { value: 68, unit: '°F', scale: 1, offset: 0 }),
         ]),
       },
     });
@@ -104,6 +104,30 @@ describe('程序声明和节点目标', () => {
         ok: false, error: { path: '$.targets[0].prop', nodeId },
       });
     }
+  });
+
+  test('预置图标可读取状态和派生字符串，事件与资源目标仍受限', () => {
+    const root = box('root', [
+      node('task', 'Button', { label: '标记完成', icon: 'check', onClick: 'finish' }),
+      node('copy', 'CopyButton', { text: '计划', icon: 'copy' }),
+      node('status', 'Icon', { name: 'clock', label: '任务状态' }),
+    ]);
+    const targets = [
+      { nodeId: 'task', prop: 'icon', state: 'selected' },
+      { nodeId: 'copy', prop: 'icon', output: 'copyIcon' },
+      { nodeId: 'status', prop: 'name', state: 'selected' },
+    ];
+    const input = snapshot({ root, targets, states: { selected: 'reset' },
+      source: 'return { copyIcon: "code" };', outputs: ['copyIcon'],
+      bindings: [{ nodeId: 'task', eventId: 'finish', state: 'selected', value: 'check' }],
+    });
+    expect(validateProgram(input).ok).toBe(true);
+    expect(validateProgram({ ...input, states: { selected: true } })).toMatchObject({
+      ok: false, error: { path: '$.targets[0].state', nodeId: 'task' },
+    });
+    expect(validateProgram({ ...input, targets: [{ nodeId: 'task', prop: 'onClick', output: 'copyIcon' }] })).toMatchObject({
+      ok: false, error: { path: '$.targets[0].prop', nodeId: 'task' },
+    });
   });
 
   test.each([

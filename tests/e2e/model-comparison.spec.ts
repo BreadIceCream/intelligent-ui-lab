@@ -147,7 +147,7 @@ test('失败保留部分原文及可操作预览，重试清除旧回答', async
   await release(page);
   await expect(page.getByTestId('model-status')).toHaveText('已完成');
   await expect(raw(page)).toHaveText(retry + second);
-  await expect(preview(page).locator('.iui-value')).toHaveText('68 °F');
+  await expect(preview(page).locator('.iui-value')).toHaveText('68.0 °F');
   expect(network.requests).toHaveLength(2);
   expect(network.requests[0].answerId).not.toBe(network.requests[1].answerId);
   expect(network.forbidden).toEqual([]);

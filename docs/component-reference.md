@@ -74,7 +74,7 @@
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `variant` | primary / secondary / ghost | 否 | — | 是 | — |
-| `icon` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external | 否 | — | 否 | — |
+| `icon` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external | 否 | — | 是 | — |
 | `fullWidth` | boolean | 否 | — | 是 | — |
 
 ## Row
@@ -186,7 +186,7 @@
 | `source` | string | 否 | — | 否 | 静态树数字控件引用 |
 | `scale` | number | 否 | `1` | 否 | — |
 | `offset` | number | 否 | `0` | 否 | — |
-| `precision` | number | 否 | `2` | 是 | 0–6，非整数四舍五入保留的小数位数 |
+| `precision` | number | 否 | — | 是 | 0–6，固定小数位数，整数也补零。省略时整数不补零，非整数默认 2 位 |
 | `unit` | string | 否 | — | 是 | — |
 | `prefix` | string | 否 | — | 是 | — |
 | `tone` | neutral / success / warning | 否 | — | 是 | — |
@@ -247,7 +247,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `name` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external | 是 | — | 否 | — |
+| `name` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external | 是 | — | 是 | — |
 | `label` | string | 是 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `color` | primary / secondary | 否 | — | 是 | — |
@@ -435,7 +435,7 @@
 | `label` | string | 否 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `variant` | primary / secondary / ghost | 否 | — | 是 | — |
-| `icon` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external | 否 | — | 否 | — |
+| `icon` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external | 否 | — | 是 | — |
 | `disabled` | boolean | 否 | — | 是 | — |
 
 ## Link

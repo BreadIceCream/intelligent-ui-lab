@@ -65,15 +65,17 @@ async function installStream(page: Page) {
     const answerId = body.answerId as string;
     const compiler = new SourceCompiler(answerId, { recover: true, protocol: 'legacy' });
     const initial = compiler.append(original);
+    const terminal = compiler.finish();
     const fixed = compiler.replace(effective);
     expect(initial.snapshot).toBeDefined();
-    expect(initial.diagnostics).toHaveLength(1);
+    expect(terminal.diagnostics).toHaveLength(1);
     expect(fixed.snapshot).toBeDefined();
     const event = (message: object) => `data: ${JSON.stringify({ schemaVersion: 1, answerId, ...message })}\n\n`;
     const prefix = [
       { type: 'answer.start' },
       { type: 'model.delta', delta: original },
-      { type: 'program.snapshot', program: initial.snapshot },
+      ...terminal.diagnostics!.map(diagnostic => ({ type: 'diagnostic', ...diagnostic, recoverable: true })),
+      { type: 'program.snapshot', program: terminal.snapshot ?? initial.snapshot },
       { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 },
     ].map(event).join('');
     const suffix = [
@@ -103,6 +105,7 @@ for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 900 });
     await submit(page);
     await expect(raw(page)).toHaveText(original);
+    await expect(page.getByTestId('model-diagnostic-entry')).toHaveCount(1);
     await expect(slider(page)).toHaveValue('20');
     await expect(preview(page).getByText('前序内容', { exact: true })).toHaveCount(0);
     await slider(page).focus();

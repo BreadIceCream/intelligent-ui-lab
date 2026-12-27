@@ -25,7 +25,7 @@
 | `Table` | 非空 `caption`、非空列标题数组 `columns`、二维字符串数组 `rows`。每一行与 `columns` 等长 |
 | `BarChart`、`LineChart` | 非空 `label`、至少一项的标签数组 `labels`、等长的数值数组 `values`。每个数值有限且非负。可选字符串 `unit` |
 
-`Value` 按 `输入 × scale + offset` 计算。有限数值 `scale`、`offset` 分别默认 1、0。`precision` 是 0–6 的整数，默认 2，控制显示时的最大小数位。引用数值控件时，其整个范围的换算结果必须有限。
+`Value` 按 `输入 × scale + offset` 计算。有限数值 `scale`、`offset` 分别默认 1、0。`precision` 是 0–6 的整数，显式设置时固定显示该位数。省略时整数不补零，非整数四舍五入保留两位。引用数值控件时，其整个范围的换算结果必须有限。
 
 下表中的控件均可指定 `disabled`，缺省为 `false`。`onChange` 和 `onClick` 是事件 ID，格式为 `[A-Za-z][A-Za-z0-9_-]*`。所有事件包含 `type`、`nodeId`、`eventId`。禁用控件不派发事件。
 

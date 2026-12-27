@@ -38,8 +38,8 @@ const cases: Record<(typeof componentTypes)[number], Case> = {
   BarChart: { base: chart, overrides: { tone: 'accent', showGrid: false } },
   LineChart: { base: chart, overrides: { tone: 'neutral', showGrid: true, seriesName: '今年', compareName: '去年', compareValues: [8] } },
   Value: {
-    base: { value: 2 }, defaults: { scale: 1, offset: 0, precision: 2 },
-    overrides: { size: 'lg', weight: 'medium', tone: 'success', prefix: '¥', emphasis: true },
+    base: { value: 2 }, defaults: { scale: 1, offset: 0 },
+    overrides: { precision: 2, size: 'lg', weight: 'medium', tone: 'success', prefix: '¥', emphasis: true },
   },
   Progress: { base: { label: '进度', value: 50 }, overrides: { size: 'sm', tone: 'violet', showLabel: false } },
   Button: {

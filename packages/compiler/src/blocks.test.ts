@@ -20,7 +20,7 @@ const temperature = [
   ['jsx', '<Value value={f} unit="°F" />'],
 ] as const;
 
-it.each(['cfg', 'json'] as const)('%s 复制按钮使用注册图标，拒绝未注册值和动态图标', protocol => {
+it.each(['cfg', 'json'] as const)('%s 复制按钮使用注册图标，拒绝未登记的字面值', protocol => {
   const compile = (icon: string) => compileSource(splitSource(protocol, [
     ['js', 'const name = "copy";'],
     ['jsx', `<CopyButton text="最新配置" label="复制结果" icon=${icon} />`],
@@ -28,7 +28,50 @@ it.each(['cfg', 'json'] as const)('%s 复制按钮使用注册图标，拒绝未
   expect(compile('"copy"').root.children?.[0].props).toMatchObject({ icon: 'copy', text: '最新配置' });
   expect(compile('"code"').root.children?.[0].props).toMatchObject({ icon: 'code' });
   expect(() => compile('"not-an-icon"')).toThrow();
-  expect(() => compile('{name}')).toThrow();
+  expect(compile('{name}').targets).toMatchObject([{ prop: 'icon', output: 'name' }]);
+});
+
+it.each(['cfg', 'json', 'legacy'] as const)('%s 图标与标签联动，非法值撤销事件的全部写入', async protocol => {
+  const script = [
+    'const [done, setDone] = useState(false);',
+    'const [copyIcon, setCopyIcon] = useState("copy");',
+    'const statusIcon = done ? "check" : "clock";',
+  ].join('\n');
+  const view = [
+    '<Button label={done ? "撤销完成" : "标记完成"} icon={done ? "reset" : "check"} onClick={() => { setDone(!done); setCopyIcon(done ? "copy" : "code"); }} />',
+    '<CopyButton text="最新计划" icon={copyIcon} />',
+    '<Icon name={statusIcon} label="任务状态" />',
+    '<Button label="无效设置" onClick={() => { setDone(false); setCopyIcon("https://example.invalid/icon.svg"); }} />',
+  ];
+  const source = protocol === 'legacy' ? ['```js live', script, '```', ...view].join('\n')
+    : splitSource(protocol, [['js', script], ...view.map(body => ['jsx', body] as const)]).join('');
+  const program = compileSource(source, 'linked-icons', protocol);
+  const controller = new RuntimeController(program.answerId, await createQuickJSEngine());
+  try {
+    await expect(controller.apply(program)).resolves.toEqual({ status: 'committed' });
+    const [toggle, invalid] = program.bindings;
+    const children = () => controller.getSnapshot().tree?.children;
+    expect(children()).toMatchObject([
+      { id: toggle.nodeId, props: { label: '标记完成', icon: 'check', onClick: toggle.eventId } },
+      { props: { icon: 'copy' } }, { props: { name: 'clock' } }, { id: invalid.nodeId },
+    ]);
+    const click = ({ nodeId, eventId }: ProgramSnapshot['bindings'][number]) =>
+      controller.dispatch({ type: 'click', nodeId, eventId }, program.version);
+    await expect(click(toggle)).resolves.toEqual({ status: 'committed' });
+    expect(children()).toMatchObject([
+      { id: toggle.nodeId, props: { label: '撤销完成', icon: 'reset', onClick: toggle.eventId } },
+      { props: { icon: 'code' } }, { props: { name: 'check' } }, { id: invalid.nodeId },
+    ]);
+    const committed = controller.getSnapshot();
+    await expect(click(invalid)).resolves.toMatchObject({ status: 'rejected', diagnostic: {
+      phase: 'tree', path: '$.root.children[1].props.icon',
+    } });
+    expect(controller.getSnapshot()).toMatchObject({ state: { done: true, copyIcon: 'code' }, eventCount: committed.eventCount, tree: committed.tree });
+    await expect(click(toggle)).resolves.toEqual({ status: 'committed' });
+    expect(controller.getSnapshot().state).toEqual({ done: false, copyIcon: 'copy' });
+  } finally {
+    controller.dispose();
+  }
 });
 
 it('要求编译入口显式指定合法协议', () => {

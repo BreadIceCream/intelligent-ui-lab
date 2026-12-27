@@ -172,6 +172,25 @@ function checkSyntax(path: NodePath<t.Node>, context: NativeContext): void {
   }
 }
 
+// 只推迟视图中的普通自由引用。控件标签、局部回调绑定和对象键不构成待解析的声明。
+export function pendingViews(root: t.JSXElement, declared: (name: string) => boolean, pending: Set<t.JSXElement>) {
+  try {
+    visit(t.file(t.program([t.expressionStatement(root)])), {
+      ReferencedIdentifier(path) {
+        if (!path.isIdentifier()) return;
+        const { name } = path.node;
+        if (declared(name) || nativeGlobals.has(name) || deniedNativeReferences.has(name) ||
+            internalName(name) || path.scope.getBinding(name)) return;
+        const owner = path.findParent(parent => parent.isJSXElement());
+        if (owner?.isJSXElement()) pending.add(owner.node);
+      },
+    });
+  } catch (error) {
+    if (error instanceof RangeError) fail(root, '计算语法最多允许 64 层嵌套', CompileLimitError);
+    throw error;
+  }
+}
+
 export function auditNative(body: t.Statement[], context: NativeContext): void {
   checkBudget(body, context.check);
   if (!body.length) return;

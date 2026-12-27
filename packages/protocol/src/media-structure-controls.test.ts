@@ -152,7 +152,7 @@ describe('新增交互控件和数值引用', () => {
     const input = { ...node('Box', {}), children: [reading, ...children] };
     expect(validateTree(input)).toEqual({
       ok: true,
-      tree: { ...input, children: [{ ...reading, props: { ...reading.props, offset: 0, precision: 2 } }, ...children] },
+      tree: { ...input, children: [{ ...reading, props: { ...reading.props, offset: 0 } }, ...children] },
     });
     const overflow = { ...input, children: [{ ...reading, props: { ...reading.props, scale: Number.MAX_VALUE } }, ...children] };
     expect(validateTree(overflow)).toEqual({

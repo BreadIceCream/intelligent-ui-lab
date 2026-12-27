@@ -52,6 +52,8 @@ const rows = series.map(item => [item.name, String(item.score)]);
 
 ## 编译接口
 
+显式 JSX 块可以有多个并列根元素。组件仍按原序分配节点和事件标识。脚本按原始顺序执行，视图在当前已闭合的脚本集合中解析绑定。若视图先引用了后续才声明的值，流式恢复模式暂缓相应组件，独立控件照常使用。后续计算到达时用当前状态补回视图，直到终态仍缺失才报告对应诊断。此机制不重排 JavaScript 语句，也不为缺失值填入默认数据。
+
 - `compileSource(source, answerId, protocol)` 同步校验完整文本，返回 `version: 1` 的快照。`protocol` 必须指定 `cfg`、`legacy` 或 `json`。输入异常抛出 `CompileError`，包含 `stage`、从 1 开始的 `line` 和 `message`。可定位时还提供从 1 开始的 `column`。
 - `new SourceCompiler(answerId, { protocol })` 维护单条回答会话。`append(text)` 追加字符串，`finish()` 结束输入并校验所选协议，`replace(fullText, final = false)` 用给定原文修复会话。对字节流，调用方用支持流式解码的 `TextDecoder` 处理 UTF-8 分块。
 - 模型流可设置 `{ protocol, recover: true }`。编译器先为原始模板预留标识，按共享元数据修正安全的静态视觉属性。边界明确的语法错误隔离到已闭合的代码块，未声明引用隔离到声明及其传递依赖。局部 JSX 错误移除相应子树和绑定，独立内容继续发布。A 协议的未闭合结构、协议外壳错误和资源超限仍会阻止本次更新。

@@ -154,7 +154,7 @@ it('builds versioned instructions without SDK settings, secrets or evaluation to
     vi.stubEnv('OPENAI_BASE_URL', 'https://example.test/prompt-marker');
     const prompt = buildInstructions('legacy');
     expect(prompt).toBe(baseline);
-    expect(prompt).toMatch(/^Intelligent UI 输出指令 v8\n/u);
+    expect(prompt).toMatch(/^Intelligent UI 输出指令 v9\n/u);
     expect(prompt).not.toMatch(/OPENAI_|test-model-|https?:\/\/|温度|摄氏|华氏|松饼|食谱|配料|阶梯|计价|留出题/u);
   } finally {
     vi.unstubAllEnvs();
@@ -166,7 +166,7 @@ it.each(['cfg', 'json'] as const)('gives %s its own format and keeps the shared 
   const entries = (value: string) => value.match(/^\w+ \[(?:容器|叶节点)\].*$/gmu);
   expect(entries(prompt)).toEqual(entries(buildInstructions('legacy')));
   expect(prompt).not.toMatch(/```|围栏/u);
-  expect(prompt).toContain('每个 jsx 块只含一个顶层组件');
+  expect(prompt).toContain('每个 jsx 块可含一个或多个并列的顶层组件');
   const [, interaction, collection] = prompt.split(/\n(?:通用交互示例|集合派生示例)\n/u);
   if (protocol === 'cfg') {
     expect(prompt).toContain('一次 render_ui 工具调用');

@@ -67,7 +67,7 @@ describe('Box 和 Text', () => {
 
     expect(Array.from(grid.children)).toEqual([title, divider, row]);
     expect(Array.from(row.children)).toEqual([screen.getByText('名称'), amount]);
-    expect(amount?.textContent).toBe('150 克');
+    expect(amount?.textContent).toBe('150.00 克');
     expect(getComputedStyle(grid).display).toBe('grid');
     expect(getComputedStyle(grid).gap).toBe('var(--iui-space-sm)');
     expect(getComputedStyle(row).display).toBe('flex');
@@ -137,10 +137,13 @@ describe('只读数值', () => {
     [1.005, 2, undefined, '1.01'],
     [-1.005, 2, undefined, '-1.01'],
     [-0.004, 2, undefined, '0.00'],
-    [7, 2, undefined, '7'],
+    [7, undefined, undefined, '7'],
+    [7, 2, undefined, '7.00'],
+    [1580, 2, undefined, '1,580.00'],
+    [1.005, undefined, undefined, '1.01'],
     [1.5, 3, undefined, '1.500'],
     [1.5, 0, undefined, '2'],
-  ])('将 %s 的非整数读数格式化为 %s 位小数', (value, precision, unit, expected) => {
+  ])('将 %s 的读数格式化为 %s 位小数', (value, precision, unit, expected) => {
     const { container } = render(<Value value={value} precision={precision} unit={unit} />);
     expect(container.querySelector('.iui-value')?.textContent).toBe(expected);
   });

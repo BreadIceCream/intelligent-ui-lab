@@ -95,7 +95,7 @@ describe('扩展节点契约', () => {
 describe('Value 的数值来源', () => {
   test('接受直接数值，补齐缺省值并保留显式 0', () => {
     expect(validateTree(value({ value: 0 }))).toEqual({
-      ok: true, tree: value({ value: 0, scale: 1, offset: 0, precision: 2 }),
+      ok: true, tree: value({ value: 0, scale: 1, offset: 0 }),
     });
     const input = value({ value: 42, scale: 0, offset: 0, precision: 0, unit: '°C' });
     expect(validateTree(input)).toEqual({ ok: true, tree: input });
@@ -112,7 +112,7 @@ describe('Value 的数值来源', () => {
     expect(validateTree(input)).toEqual({
       ok: true,
       tree: box([
-        { ...row, children: [row.children[0], value({ source: 'slider', scale: 1, offset: 0, precision: 2 }, 'second-reading')] },
+        { ...row, children: [row.children[0], value({ source: 'slider', scale: 1, offset: 0 }, 'second-reading')] },
         slider({ min: 0, max: 100, disabled: false }),
       ]),
     });
