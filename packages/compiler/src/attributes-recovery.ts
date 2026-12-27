@@ -1,4 +1,7 @@
-import { booleanLiteral, jsxExpressionContainer, numericLiteral, stringLiteral, type JSXAttribute, type JSXElement } from '@babel/types';
+import {
+  VISITOR_KEYS, booleanLiteral, isNode, jsxExpressionContainer, numericLiteral, stringLiteral,
+  type JSXAttribute, type JSXElement, type Node,
+} from '@babel/types';
 import type { SourceItem } from '@iui/parser';
 import {
   componentMetadata, ignoredRecoveryAttributes, type ComponentDefinition, type ComponentField, type ModelProtocol,
@@ -103,7 +106,33 @@ export function repairAttributes(items: SourceItem[], source: string, protocol: 
     return { ...attribute, value: nextValue };
   }
 
-  function visit(node: JSXElement): JSXElement {
+  // 只从容器子表达式进入计算树。Babel 负责描述语法的子节点，
+  // 遇到 JSX 时交回同一套属性策略，不进入组件属性和事件代码。
+  function visitExpression(node: Node, depth: number): Node {
+    if (depth > 64) {
+      throw new CompileLimitError('compile', node.loc?.start.line ?? 1, '计算语法最多允许 64 层嵌套');
+    }
+    if (node.type === 'JSXElement') return visit(node, depth);
+    let changed: Record<string, unknown> | undefined;
+    for (const key of VISITOR_KEYS[node.type]) {
+      const field: unknown = node[key as keyof Node];
+      if (isNode(field)) {
+        const next = visitExpression(field, depth + 1);
+        if (next !== field) (changed ??= {})[key] = next;
+      } else if (Array.isArray(field)) {
+        let copy: unknown[] | undefined;
+        for (const [index, child] of field.entries()) {
+          if (!isNode(child)) continue;
+          const next = visitExpression(child, depth + 1);
+          if (next !== child) (copy ??= field.slice())[index] = next;
+        }
+        if (copy) (changed ??= {})[key] = copy;
+      }
+    }
+    return changed ? { ...node, ...changed } : node;
+  }
+
+  function visit(node: JSXElement, depth = -1): JSXElement {
     const { name, attributes } = node.openingElement;
     if (name.type !== 'JSXIdentifier' || !Object.hasOwn(componentMetadata, name.name)) return node;
     const component = componentMetadata[name.name as UINode['type']];
@@ -116,9 +145,12 @@ export function repairAttributes(items: SourceItem[], source: string, protocol: 
         return result ? [result] : [];
       }),
     } : node.openingElement;
-    const children = component.container
-      ? node.children.map(child => child.type === 'JSXElement' ? visit(child) : child)
-      : node.children;
+    const children = component.container ? node.children.map((child): JSXElement['children'][number] => {
+      if (child.type === 'JSXElement') return visit(child, depth < 0 ? -1 : depth + 1);
+      if (child.type !== 'JSXExpressionContainer' || child.expression.type === 'JSXEmptyExpression') return child;
+      const expression = visitExpression(child.expression, depth < 0 ? 0 : depth + 2);
+      return expression === child.expression ? child : { ...child, expression: expression as typeof child.expression };
+    }) : node.children;
     if (openingElement === node.openingElement && children.every((child, index) => child === node.children[index])) return node;
     return { ...node, openingElement, children };
   }
