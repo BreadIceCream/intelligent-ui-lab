@@ -174,6 +174,62 @@ it('搜索浮层留在原生对话框的作用域内，禁用后不打开', asyn
   expect(onChange).not.toHaveBeenCalled();
 });
 
+function tapPickerOnTouch(element: HTMLElement) {
+  const pointer = { pointerType: 'touch', pointerId: 1, isPrimary: true, button: 0, width: 8, height: 8 };
+  fireEvent.pointerDown(element, pointer);
+  fireEvent.pointerUp(element, pointer);
+  const allowsNativeMouseDown = fireEvent.mouseDown(element, { button: 0 });
+  fireEvent.mouseUp(element, { button: 0 });
+  fireEvent.click(element, { button: 0, detail: 1 });
+  return allowsNativeMouseDown;
+}
+
+it.each([
+  { picker: 'Combobox', dismissal: '外部点按' },
+  { picker: 'MultiSelect', dismissal: '外部点按' },
+  { picker: 'Combobox', dismissal: 'Escape' },
+  { picker: 'MultiSelect', dismissal: 'Escape' },
+])('$picker 触屏重复点按可继续搜索，$dismissal 收起后不会自行打开', async ({ picker, dismissal }) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const onChange = vi.fn();
+  const label = '车次';
+  try {
+    render(<>
+      {picker === 'Combobox' ? <Combobox label={label} value="60" options={trains} onChange={onChange} />
+        : <MultiSelect label={label} value={['60']} options={trains} onChange={onChange} />}
+      <p>选择器外部</p>
+    </>);
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: label });
+    const outside = screen.getByText('选择器外部');
+    const settleTouchOpen = () => act(async () => { await vi.advanceTimersByTimeAsync(150); });
+
+    act(() => field.focus());
+    tapPickerOnTouch(field);
+    await settleTouchOpen();
+    expect(field.getAttribute('aria-expanded')).toBe('true');
+    expect(tapPickerOnTouch(field)).toBe(true);
+    fireEvent.input(field, { inputType: 'insertText', target: { value: '高铁' } });
+    const list = screen.getByRole('listbox', { name: label });
+    expect(within(list).getAllByRole('option').map(option => option.textContent)).toEqual(['高铁 30 分钟']);
+
+    if (dismissal === 'Escape') fireEvent.keyDown(field, { key: 'Escape' });
+    else tapPickerOnTouch(outside);
+    expect(field.getAttribute('aria-expanded')).toBe('false');
+    await settleTouchOpen();
+    expect(field.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('listbox', { name: label })).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    if (dismissal === 'Escape') expect(document.activeElement).toBe(field);
+
+    tapPickerOnTouch(field);
+    await settleTouchOpen();
+    expect(within(screen.getByRole('listbox', { name: label }))
+      .getByRole('option', { name: '普快 60 分钟', selected: true })).toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('标签通过方向键移动焦点，激活时卸载旧面板并提交实际值', async () => {
   const onChange = vi.fn();
   const mount = vi.fn(), unmount = vi.fn();

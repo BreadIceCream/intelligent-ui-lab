@@ -150,6 +150,11 @@ const dismissClosedPicker: NonNullable<BaseCombobox.Input.Props['onKeyDown']> = 
   if (event.key === 'Escape' && event.currentTarget.getAttribute('aria-expanded') === 'false') event.preventBaseUIHandler();
 };
 
+const keepPickerOpenOnInputPress: NonNullable<BaseCombobox.Input.Props['onMouseDown']> = event => {
+  // 展开后再次点按仍可编辑，同时阻止 Base UI 安排迟到的打开动作。
+  if (event.currentTarget.getAttribute('aria-expanded') === 'true') event.preventBaseUIHandler();
+};
+
 function ChoicePopup({ label, container }: { label: string; container: HTMLElement | ShadowRoot | undefined }) {
   return (
     <BaseCombobox.Portal container={container} data-iui-layer-scope="">
@@ -186,7 +191,7 @@ export function Combobox({ label, value, options, placeholder, size, disabled, o
         <BaseCombobox.InputGroup className="iui-combobox-group">
           <Search className="iui-combobox-search" aria-hidden="true" />
           <BaseCombobox.Input ref={attachTrigger} className="iui-combobox-input" id={id} placeholder={placeholder ?? '搜索选项'}
-            onKeyDown={dismissClosedPicker} />
+            onMouseDown={keepPickerOpenOnInputPress} onKeyDown={dismissClosedPicker} />
           <ChoiceTrigger label={label} />
         </BaseCombobox.InputGroup>
       </div>
@@ -222,7 +227,7 @@ export function MultiSelect({ label, value, options, placeholder, size, disabled
               );
             })}
             <BaseCombobox.Input ref={attachTrigger} className="iui-combobox-input" id={id} placeholder={placeholder ?? '搜索选项'}
-              onKeyDown={dismissClosedPicker}
+              onMouseDown={keepPickerOpenOnInputPress} onKeyDown={dismissClosedPicker}
               aria-description={value.length ? `已选 ${value.length} 项。从输入开头按向左键可操作已选项。` : undefined} />
           </BaseCombobox.Chips>
           <ChoiceTrigger label={label} />
