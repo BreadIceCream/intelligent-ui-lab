@@ -4,8 +4,8 @@ import {
   Stepper, Switch, Table, Text, Textarea, Value,
   Carousel, CopyButton, DatePicker, Diagram, DonutChart, Formula, GeoMap, Link, Show,
 } from '@iui/components';
-import type { UIEvent, UINode } from '@iui/protocol';
-import { createContext, memo, use, useMemo, type ReactElement } from 'react';
+import { componentMetadata, type UIEvent, type UINode } from '@iui/protocol';
+import { Component, createContext, memo, use, useMemo, type ReactElement } from 'react';
 
 type EventHandler = (event: UIEvent) => void;
 type NodeType = UINode['type'];
@@ -15,6 +15,28 @@ type RendererRegistry = {
   [Type in NodeType]: (node: NodeOfType<Type>, context: RenderContext) => ReactElement;
 };
 const NumericValues = createContext<ReadonlyMap<string, number>>(new Map());
+
+type DisplayBoundaryProps = { node: UINode; sourceValue?: number; children: ReactElement };
+type DisplayBoundaryState = { node: UINode; sourceValue?: number; failed: boolean };
+
+class DisplayBoundary extends Component<DisplayBoundaryProps, DisplayBoundaryState> {
+  state: DisplayBoundaryState = { node: this.props.node, sourceValue: this.props.sourceValue, failed: false };
+
+  static getDerivedStateFromError(): Pick<DisplayBoundaryState, 'failed'> {
+    return { failed: true };
+  }
+
+  static getDerivedStateFromProps({ node, sourceValue }: DisplayBoundaryProps, previous: DisplayBoundaryState) {
+    if (node === previous.node && Object.is(sourceValue, previous.sourceValue)) return null;
+    return { node, sourceValue, failed: false };
+  }
+
+  render() {
+    return this.state.failed
+      ? <p className="iui-text" data-color="secondary" data-size="sm" role="status">此处内容暂时无法显示。</p>
+      : this.props.children;
+  }
+}
 
 function renderChildren(children: UINode[], { onEvent }: RenderContext) {
   return children.map((child) => <RenderNode key={child.id} node={child} onEvent={onEvent} />);
@@ -100,10 +122,15 @@ function renderValue({ props, value }: { props: ValueProps; value: number | unde
 
 const NumericReadout = memo(renderValue);
 
-function ValueNode({ props }: { props: ValueProps }) {
+function ValueNode({ node }: { node: NodeOfType<'Value'> }) {
   // 数值来源可能位于另一棵未改变的子树中。
+  const { props } = node;
   const value = props.source === undefined ? props.value : use(NumericValues).get(props.source);
-  return <NumericReadout props={props} value={value} />;
+  return (
+    <DisplayBoundary node={node} sourceValue={value}>
+      <NumericReadout props={props} value={value} />
+    </DisplayBoundary>
+  );
 }
 
 export const rendererRegistry: RendererRegistry = {
@@ -229,9 +256,21 @@ function renderNode<Type extends NodeType>(
   return rendererRegistry[node.type](node, context);
 }
 
-const RenderNode = memo(function RenderNode({ node, onEvent }: { node: UINode; onEvent: EventHandler }) {
-  if (node.type === 'Value') return <ValueNode props={node.props} />;
+type NodeProps = { node: UINode; onEvent: EventHandler };
+
+function DisplayNode({ node, onEvent }: NodeProps) {
   return renderNode(node, { onEvent });
+}
+
+const RenderNode = memo(function RenderNode({ node, onEvent }: NodeProps) {
+  if (node.type === 'Value') return <ValueNode node={node} />;
+  const { container, control } = componentMetadata[node.type];
+  if (container || control || node.type === 'Link' || node.type === 'CopyButton') return renderNode(node, { onEvent });
+  return (
+    <DisplayBoundary node={node}>
+      <DisplayNode node={node} onEvent={onEvent} />
+    </DisplayBoundary>
+  );
 });
 
 function collectNumericValues(node: UINode, values: Map<string, number>) {

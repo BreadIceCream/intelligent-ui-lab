@@ -54,6 +54,7 @@ interface Session {
 interface StreamOptions {
   url: string;
   resumeUrl?: string;
+  recoverAppearance?: boolean;
   unavailableMessage: string;
   interruptedMessage: string;
 }
@@ -77,7 +78,7 @@ function post(url: string, payload: object, signal: AbortSignal) {
 }
 
 export function useAnswerStream<Request extends { answerId: string }>({
-  url, resumeUrl, unavailableMessage, interruptedMessage,
+  url, resumeUrl, recoverAppearance = false, unavailableMessage, interruptedMessage,
 }: StreamOptions) {
   const [view, setView] = useState(emptyView);
   const active = useRef<Session | null>(null);
@@ -267,7 +268,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
 
     const answerId = crypto.randomUUID();
     const session: Session = {
-      controller: new RuntimeController(answerId, new WorkerEngine()),
+      controller: new RuntimeController(answerId, new WorkerEngine(), { recoverAppearance }),
       transport: new AbortController(),
       phase: 'running',
       modelRepairs: [],

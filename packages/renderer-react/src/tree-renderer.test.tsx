@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import * as views from '@iui/components';
 import { componentTypes, type UIEvent, type UINode } from '@iui/protocol';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -53,6 +54,77 @@ function readoutText(text: string) {
 describe('TreeRenderer', () => {
   it('registers exactly the node types declared by the protocol', () => {
     expect(Object.keys(rendererRegistry).sort()).toEqual([...componentTypes].sort());
+  });
+
+  it('isolates a display failure and retries after the leaf receives new content', () => {
+    const tree = prepareValidTree({
+      id: 'root', type: 'Row', props: {}, children: [
+        { id: 'summary', type: 'Text', props: { content: '已显示' } },
+        { id: 'note', type: 'Input', props: { label: '备注', value: '保留', onChange: 'edit' } },
+      ],
+    });
+    if (tree.type !== 'Row') throw new Error('预期根节点为 Row');
+    const [summary, note] = tree.children;
+    if (summary.type !== 'Text') throw new Error('预期摘要节点为 Text');
+    const renderText = rendererRegistry.Text;
+    const fault = new Error('内部绘制错误');
+    const spy = vi.spyOn(rendererRegistry, 'Text').mockImplementation((node, context) => {
+      if (node.props.content === '触发绘制错误') throw fault;
+      return renderText(node, context);
+    });
+    const update = (content: string): UINode => ({
+      ...tree, children: [{ ...summary, props: { ...summary.props, content } }, note],
+    });
+    const onEvent = vi.fn();
+    try {
+      const { rerender } = render(<TreeRenderer tree={tree} onEvent={onEvent} />, { onCaughtError: vi.fn() });
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: '备注' });
+      input.focus();
+      input.setSelectionRange(0, 1);
+
+      rerender(<TreeRenderer tree={update('触发绘制错误')} onEvent={onEvent} />);
+      expect(screen.getByRole('status').textContent).toBe('此处内容暂时无法显示。');
+      expect(screen.queryByText(fault.message)).toBeNull();
+      expect(screen.getByRole('textbox', { name: '备注' })).toBe(input);
+      expect(document.activeElement).toBe(input);
+      expect([input.selectionStart, input.selectionEnd]).toEqual([0, 1]);
+      fireEvent.change(input, { target: { value: '继续编辑' } });
+      expect(onEvent).toHaveBeenCalledWith({ type: 'input', nodeId: 'note', eventId: 'edit', value: '继续编辑' });
+
+      rerender(<TreeRenderer tree={update('恢复显示')} onEvent={onEvent} />);
+      expect(screen.getByText('恢复显示')).toBeDefined();
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(screen.getByRole('textbox', { name: '备注' })).toBe(input);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('retries a failed readout when only its external number changes', () => {
+    const tree = prepareValidTree({
+      id: 'root', type: 'Box', props: {}, children: [
+        { id: 'quantity', type: 'Slider', props: { label: '数量', value: 6, onChange: 'update' } },
+        { id: 'total', type: 'Value', props: { source: 'quantity', unit: '份' } },
+      ],
+    });
+    const renderValue = views.Value;
+    const spy = vi.spyOn(views, 'Value').mockImplementation((props) => {
+      if (props.value === 6) throw new Error('内部读数绘制错误');
+      return renderValue(props);
+    });
+    const onEvent = vi.fn();
+    try {
+      const { rerender } = render(<TreeRenderer tree={tree} onEvent={onEvent} />, { onCaughtError: vi.fn() });
+      const slider = screen.getByRole('slider', { name: '数量' });
+      expect(screen.getByText('此处内容暂时无法显示。', { selector: '[role="status"]' })).toBeDefined();
+
+      rerender(<TreeRenderer tree={withSliderValue(tree, 7)} onEvent={onEvent} />);
+      expect(screen.getByText(readoutText('7 份'))).toBeDefined();
+      expect(screen.queryByText('此处内容暂时无法显示。')).toBeNull();
+      expect(screen.getByRole('slider', { name: '数量' })).toBe(slider);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('moves the existing recipe groups and inserts text only in the requested group', () => {

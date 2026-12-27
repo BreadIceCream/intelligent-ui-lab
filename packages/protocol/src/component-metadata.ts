@@ -18,6 +18,7 @@ type Domain<T> =
 type Sample<T> = T extends (infer Value)[] ? readonly Sample<Value>[] : T;
 export type ComponentFieldRecovery =
   | { readonly kind: 'choice'; readonly aliases?: Readonly<Record<string, string>> }
+  | { readonly kind: 'iconName' }
   | { readonly kind: 'numberChoice' }
   | { readonly kind: 'boolean' };
 
@@ -47,6 +48,7 @@ function fixed<T>(spec: T) { return { ...spec, fixed: true }; }
 function preset<T, const D extends Scalar>(spec: T, defaultValue: D) { return { ...spec, defaultValue }; }
 
 const choiceRecovery = Object.freeze({ kind: 'choice' } as const);
+const iconNameRecovery = Object.freeze({ kind: 'iconName' } as const);
 const sizeRecovery = Object.freeze({ kind: 'choice', aliases: Object.freeze({ medium: 'md', large: 'lg' }) } as const);
 const numberChoiceRecovery = Object.freeze({ kind: 'numberChoice' } as const);
 const booleanRecovery = Object.freeze({ kind: 'boolean' } as const);
@@ -71,7 +73,7 @@ const size = recoverable(optional(sizes), sizeRecovery);
 const radius = recoverable(optional(radii), sizeRecovery);
 const gap = recoverable(optional(spacing), sizeRecovery);
 const columns = recoverable(optional(gridColumns), numberChoiceRecovery);
-const buttonAppearance = { size, variant: visualChoice(buttonVariants), icon: visualChoice(iconNames) };
+const buttonAppearance = { size, variant: visualChoice(buttonVariants), icon: recoverable(optional(iconNames), iconNameRecovery) };
 const tone = visualChoice(tones);
 const align = visualChoice(alignments);
 const density = visualChoice(densities);

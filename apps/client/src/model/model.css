@@ -78,6 +78,18 @@
 .model-reply { margin-block-start: 2rem; }
 .model-preview { min-inline-size: 0; }
 .model-preview > .iui-box { min-inline-size: 0; }
+.model-runtime-notice {
+  margin: var(--iui-space-sm) 0 0;
+  padding: var(--iui-space-sm) var(--iui-space-md);
+  border-radius: var(--iui-radius-sm);
+  background: var(--iui-subtle-surface);
+  color: var(--iui-secondary);
+  font: var(--iui-font-small);
+}
+.model-runtime-notice[role='alert'] {
+  background: var(--iui-danger-soft);
+  color: var(--iui-danger);
+}
 .model-jump, .model-round, .model-inspect, .model-close, .model-example {
   display: inline-flex;
   align-items: center;

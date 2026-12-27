@@ -1,5 +1,6 @@
 export { componentMetadata, type ComponentField, type ComponentDefinition } from './component-metadata';
 export { ignoredRecoveryAttributes, type ComponentFieldRecovery } from './component-metadata';
+export { normalizeVisualValue } from './visual-recovery';
 export { isCalendarDate } from './calendar-date';
 export { maxModelSourceBytes, modelScenarios, modelProtocols, parseModelRequest } from './stream';
 export type { ModelRequest, ModelProtocol, RepairRecord, RepairStatus } from './stream';

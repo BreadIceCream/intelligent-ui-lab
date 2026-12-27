@@ -12,7 +12,10 @@ function record(value: StateValue): value is Record<string, StateValue> {
 export class ViewError extends Error {}
 
 // 快照只保存静态位置。执行结果仅能提供模板编号、稳定键、绑定值和子项。
-export function viewBuilder(root: Draft, prior: ReadonlyMap<string, ViewBinding>, nextEvent: () => string) {
+export function viewBuilder(
+  root: Draft, prior: ReadonlyMap<string, ViewBinding>, nextEvent: () => string,
+  trackProps?: (node: Draft, names: readonly string[]) => void,
+) {
   const parents = new Map<string, Draft>();
   const bindings = new Map<string, ViewBinding>();
   const slots = new Map<Draft, Map<number, Draft[]>>();
@@ -61,6 +64,7 @@ export function viewBuilder(root: Draft, prior: ReadonlyMap<string, ViewBinding>
       }
       if (!Array.isArray(children) || (!definition.container && children.length)) throw new ViewError('子项与组件类型不匹配');
       if (definition.container) node.children = node.type === 'Show' && node.props.when === false ? [] : expand(view, children, branch);
+      if (template.dynamic.length) trackProps?.(node, template.dynamic);
       return node;
     });
   }

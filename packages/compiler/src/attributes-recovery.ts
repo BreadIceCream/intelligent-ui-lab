@@ -4,7 +4,7 @@ import {
 } from '@babel/types';
 import type { SourceItem } from '@iui/parser';
 import {
-  componentMetadata, ignoredRecoveryAttributes, type ComponentDefinition, type ComponentField, type ModelProtocol,
+  componentMetadata, ignoredRecoveryAttributes, normalizeVisualValue, type ComponentDefinition, type ModelProtocol,
   type RepairRecord, type Scalar, type UINode,
 } from '@iui/protocol';
 import { CompileLimitError } from './diagnostic';
@@ -26,28 +26,6 @@ function staticValue(attribute: JSXAttribute): Scalar | null | undefined {
     case 'UnaryExpression':
       if (literal.operator === '-' && literal.argument.type === 'NumericLiteral') return -literal.argument.value;
   }
-}
-
-function normalize(field: ComponentField, value: Scalar | null): Edit | undefined {
-  const rule = field.recovery;
-  if (!rule || field.required) return;
-  if (rule.kind === 'boolean') {
-    if (typeof value === 'boolean') return;
-    if (value === 'true' || value === 'false') return { code: 'visual.literal', value: value === 'true' };
-  } else {
-    if ((typeof value === 'number' || typeof value === 'string') && field.values?.includes(value)) return;
-    if (typeof value === 'string') {
-      if (rule.kind === 'choice' && rule.aliases && Object.hasOwn(rule.aliases, value)) {
-        const alias = rule.aliases[value];
-        if (field.values?.includes(alias)) return { code: 'visual.alias', value: alias };
-      }
-      if (rule.kind === 'numberChoice') {
-        const number = Number(value);
-        if (String(number) === value && field.values?.includes(number)) return { code: 'visual.literal', value: number };
-      }
-    }
-  }
-  return { code: 'visual.omit' };
 }
 
 function attributeGroups(attributes: readonly Attribute[]): Map<string, JSXAttribute[]> {
@@ -72,11 +50,14 @@ function planEdits(component: ComponentDefinition, attributes: readonly Attribut
       : undefined;
     if (!ignored && (!field?.recovery || field.required)) continue;
     const value = staticValue(first);
-    if (value === undefined || duplicates.some(attribute => !Object.is(value, staticValue(attribute)))) continue;
+    if (value === undefined || (typeof value === 'number' && !Number.isFinite(value))) continue;
+    if (duplicates.some(attribute => !Object.is(value, staticValue(attribute)))) continue;
 
     // 任意模板、对象、函数等仍走严格编译。className 只接受普通的类名列表。
     if (ignored === 'classList' && (typeof value !== 'string' || /[^a-zA-Z0-9_$\s-]/u.test(value))) continue;
-    const edit = field ? normalize(field, value) : { code: 'visual.unrecognized' };
+    const edit = field ? normalizeVisualValue(field, value) : { code: 'visual.unrecognized' };
+    // 保留资源类图标的全部原始属性，由严格入口诊断。
+    if (!edit && field?.recovery?.kind === 'iconName' && (typeof value !== 'string' || !field.values?.includes(value))) continue;
     if (edit) edits.set(first, edit);
     for (const attribute of duplicates) edits.set(attribute, { code: 'visual.duplicate' });
   }

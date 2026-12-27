@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import labCases from '../../../../fixtures/model-lab-cases.json';
 import { RuntimeTree } from '../runtime/RuntimeTree';
 import { useAnswerStream, type AnswerPhase } from '../stream/use-answer-stream';
+import { ModelRuntimeFeedback } from './ModelRuntimeFeedback';
 import { ModelSource, sourceLineRanges, sourcePosition, type ModelSourceView, type SourceLocation } from './ModelSource';
 import '../stream/stream.css';
 import './model.css';
@@ -111,6 +112,7 @@ export function ModelPage() {
   const [selected, setSelected] = useState<(SourceLocation & { diagnosticIndex?: number }) | null>(null);
   const answer = useAnswerStream<ModelRequest>({
     url: '/api/answer',
+    recoverAppearance: true,
     unavailableMessage: '服务器暂时无法开始生成。请重试。',
     interruptedMessage: '连接在生成完成前中断。',
   });
@@ -238,6 +240,7 @@ export function ModelPage() {
                     <p className="stream-empty">{running ? '正在生成…' : '尚未收到可显示的内容。'}</p>
                   )}
                 </div>
+                {controller && <ModelRuntimeFeedback controller={controller} />}
                 {modelRepairs.length > 0 && (
                   <div role="status" aria-label="模型修复进度" aria-atomic="false">
                     <ol className="model-repair-batches">

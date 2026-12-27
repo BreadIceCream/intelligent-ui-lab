@@ -55,8 +55,12 @@ describe.each(modelProtocols)('%s 的本地属性修复', protocol => {
   it('对权限、数据、表达式、冲突重复和未登记属性维持严格校验', () => {
     const unsupported = [
       '<CopyButton text="内容" disabled="false" />',
+      '<CopyButton text="外部图标" icon="https://example.invalid/icon.svg" />',
+      '<CopyButton text="图标路径" icon="../icon.svg" icon="../icon.svg" />',
       '<Link label="链接" href="javascript:alert(1)" />',
       '<Progress label="进度" value="20" />',
+      '<Grid columns={1e309} />',
+      '<Grid columns={-1e309} columns={-1e309} />',
       '<Text content="表达式" size={fetch("https://example.com")} />',
       '<Text content="冲突" size="other" size="md" />',
       '<Text content="未登记" testId="text" />',

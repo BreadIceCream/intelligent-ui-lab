@@ -11,6 +11,10 @@ vi.mock('../runtime-engine', async (importOriginal) => ({
   ...await importOriginal<typeof import('../runtime-engine')>(),
   WorkerEngine: class {
     async evaluate(_source: string, state: Readonly<Record<string, Scalar>>, outputs: readonly string[]) {
+      if (outputs.includes('recoveryTone')) {
+        const days = Number(state.days);
+        return { recoveryTone: days === 6 ? 'internal-tone' : 'accent', reading: days === 5 ? Infinity : days };
+      }
       return Object.fromEntries(outputs
         .filter((name) => name === 'fahrenheit')
         .map((name) => [name, Number(state.s1) * 1.8 + 32]));
@@ -86,6 +90,66 @@ const repairCandidate = { type: 'repair.status', status: 'candidate', count: 1, 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it('shows local appearance recovery and rejection while the preview retains the focused control', async () => {
+  const { fetch, connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  enterQuestion('调节计划天数');
+  click('提交问题');
+  const [connection] = connections;
+  const program = {
+    schemaVersion: 1, answerId: connection.request.answerId, version: 1, states: { days: 7 },
+    source: 'return { recoveryTone: state.days === 6 ? "internal-tone" : "accent", reading: state.days === 5 ? 1 / 0 : state.days };',
+    outputs: ['recoveryTone', 'reading'],
+    root: {
+      id: 'plan', type: 'Box', props: {}, children: [
+        { id: 'days', type: 'Slider', props: { label: '计划天数', value: 7, min: 1, max: 10, onChange: 'set_days' } },
+        { id: 'reading', type: 'Value', props: { value: 7, unit: '天', tone: 'accent' } },
+      ],
+    },
+    targets: [
+      { nodeId: 'days', prop: 'value', state: 'days' },
+      { nodeId: 'reading', prop: 'value', output: 'reading' },
+      { nodeId: 'reading', prop: 'tone', output: 'recoveryTone' },
+    ],
+    bindings: [{ nodeId: 'days', state: 'days', eventId: 'set_days' }],
+  };
+  connection.send({ type: 'answer.start' }, { type: 'program.snapshot', program });
+  const slider = await screen.findByRole<HTMLInputElement>('slider', { name: '计划天数' });
+  const reading = screen.getByTestId('model-preview').querySelector('.iui-value')!;
+  expect(reading.textContent).toBe('7 天');
+  expect(reading.getAttribute('data-tone')).toBe('accent');
+  slider.focus();
+
+  fireEvent.change(slider, { target: { value: '6' } });
+  expect((await screen.findByTestId('model-visual-recovery')).textContent).toBe('已调整 1 项外观设置。');
+  expect(screen.queryByTestId('model-interaction-error')).toBeNull();
+  expect(reading.textContent).toBe('6 天');
+  expect(reading.hasAttribute('data-tone')).toBe(false);
+
+  connection.send({ type: 'program.snapshot', program: {
+    ...program, version: 2, root: {
+      ...program.root,
+      children: [...program.root.children, { id: 'note', type: 'Text', props: { content: '后续说明' } }],
+    },
+  } });
+  await screen.findByText('后续说明');
+  fireEvent.change(slider, { target: { value: '5' } });
+  expect((await screen.findByTestId('model-interaction-error')).textContent).toBe('操作未应用。计算结果不符合要求。');
+  expect(slider.value).toBe('6');
+  expect(reading.textContent).toBe('6 天');
+  expect(screen.getByTestId('model-visual-recovery')).toBeDefined();
+  expect(screen.getByRole('slider', { name: '计划天数' })).toBe(slider);
+  expect(document.activeElement).toBe(slider);
+  expect(screen.getByTestId('model-status').textContent).toBe('正在生成');
+
+  fireEvent.change(slider, { target: { value: '7' } });
+  await waitFor(() => expect(screen.queryByTestId('model-visual-recovery')).toBeNull());
+  expect(screen.queryByTestId('model-interaction-error')).toBeNull();
+  expect(reading.getAttribute('data-tone')).toBe('accent');
+  expect(reading.textContent).toBe('7 天');
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it('offers the evaluation prompt only in a blank live draft and submits only the edited text', async () => {

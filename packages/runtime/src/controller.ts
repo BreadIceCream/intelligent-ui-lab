@@ -1,7 +1,7 @@
 import { validateProgram, type Diagnostic, type ProgramSnapshot, type StateValue, isStateValue, sameStateKind, type UIEvent, type UINode } from '@iui/protocol';
 import { readControlEvent, resolveControlEvent, type EventInput } from './control-events';
 import type { ExecutionEngine, OutputValues, Values } from './engine';
-import { evaluateOutputs, materialize, type MaterializedTree } from './materialize';
+import { evaluateOutputs, materialize, type MaterializedTree, type VisualRecovery } from './materialize';
 import type { ViewBinding } from './dynamic-views';
 import { reuseTree } from './reuse-tree';
 
@@ -23,12 +23,16 @@ export type RuntimeSnapshot = Readonly<{
   program: ProgramSnapshot | null;
   tree: UINode | null;
   diagnostic: RuntimeDiagnostic | null;
+  visualRecoveries: readonly VisualRecovery[];
+  visualRecoveryCount: number;
 }>;
 
 export type RuntimeResult =
   | { status: 'committed' }
   | { status: 'ignored' }
   | { status: 'rejected'; diagnostic: RuntimeDiagnostic };
+
+export type RuntimeOptions = Readonly<{ recoverAppearance?: boolean }>;
 
 type StateDiagnostic = Diagnostic & { stateId?: string };
 type EventAction = NonNullable<ProgramSnapshot['bindings'][number]['action']>;
@@ -64,6 +68,7 @@ function emptySnapshot(answerId: string): RuntimeSnapshot {
   return freezeData({
     answerId, version: 0, stateRevision: 0, eventCount: 0, lastEvent: null,
     state: {}, outputs: {}, program: null, tree: null, diagnostic: null,
+    visualRecoveries: [], visualRecoveryCount: 0,
   });
 }
 
@@ -84,6 +89,7 @@ function mergeState(initial: Readonly<Values>, current: Readonly<Values>) {
 
 export class RuntimeController {
   private snapshot: RuntimeSnapshot;
+  private readonly recoverAppearance: boolean;
   private disposed = false;
   private writeTail = Promise.resolve();
   private viewBindings = new Map<string, ViewBinding>();
@@ -92,8 +98,9 @@ export class RuntimeController {
   private readonly listeners = new Set<() => void>();
   private readonly cancellations = new Set<() => void>();
 
-  constructor(readonly answerId: string, private readonly engine: ExecutionEngine) {
+  constructor(readonly answerId: string, private readonly engine: ExecutionEngine, options: RuntimeOptions = {}) {
     this.snapshot = emptySnapshot(answerId);
+    this.recoverAppearance = options.recoverAppearance ?? false;
   }
 
   getSnapshot = (): RuntimeSnapshot => this.snapshot;
@@ -135,7 +142,7 @@ export class RuntimeController {
         });
       }
 
-      const trial = await this.runEvaluation(() => materialize(this.engine, program, merged.state, this.viewBindings, this.nextEvent), signal);
+      const trial = await this.runEvaluation(() => this.materialize(program, merged.state), signal);
       if (this.disposed || signal?.aborted || program.version <= this.snapshot.version || trial === undefined) return { status: 'ignored' };
       if (this.writeTail !== writes || !this.isCurrent(baseline)) continue;
       if (!trial.ok) return this.reject(trial.phase, program.version, trial.diagnostic);
@@ -241,7 +248,7 @@ export class RuntimeController {
     const { program, version, stateRevision } = baseline;
     if (program === null) return { status: 'ignored' };
     if (!isStateValue(nextState)) return this.reject('state', version, { path: '$.states', stateId, message: '状态超出数据预算' });
-    const trial = await this.runEvaluation(() => materialize(this.engine, program, nextState, this.viewBindings, this.nextEvent));
+    const trial = await this.runEvaluation(() => this.materialize(program, nextState));
     if (this.disposed || !this.isCurrent(baseline) || trial === undefined) return { status: 'ignored' };
     if (!trial.ok) {
       const diagnostic = { ...trial.diagnostic, stateId };
@@ -254,6 +261,10 @@ export class RuntimeController {
 
   private isCurrent(baseline: RuntimeSnapshot): boolean {
     return baseline.version === this.snapshot.version && baseline.stateRevision === this.snapshot.stateRevision;
+  }
+
+  private materialize(program: ProgramSnapshot, state: Readonly<Values>) {
+    return materialize(this.engine, program, state, this.viewBindings, this.nextEvent, this.recoverAppearance);
   }
 
   private async runEvaluation<Result>(evaluate: () => Promise<Result>, signal?: AbortSignal): Promise<Result | undefined> {
@@ -276,7 +287,7 @@ export class RuntimeController {
     program: ProgramSnapshot,
     state: Values,
     stateRevision: number,
-    { outputs, tree, bindings }: MaterializedTree,
+    { outputs, tree, bindings, visualRecoveries, visualRecoveryCount }: MaterializedTree,
     event?: UIEvent,
   ): RuntimeResult {
     const { eventCount, lastEvent } = this.snapshot;
@@ -285,6 +296,7 @@ export class RuntimeController {
       answerId: this.answerId, version: program.version, stateRevision,
       eventCount: event === undefined ? eventCount : eventCount + 1, lastEvent: event ?? lastEvent,
       state, outputs, program, tree: reuseTree(this.snapshot.tree, tree), diagnostic: null,
+      visualRecoveries, visualRecoveryCount,
     }));
     return { status: 'committed' };
   }
