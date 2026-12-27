@@ -10,14 +10,11 @@ class OutputError extends Error {}
 const componentFields = Object.values(componentMetadata).flatMap(component => Object.entries(component.fields));
 const propertyNames = new Set(componentFields.map(([name]) => name));
 const safeExpressionErrors = new Set([
-  '数据方法或参数形式暂不支持，已隔离', '数据方法或参数形式暂不支持', '调用仅支持已授权的纯函数和数据运算',
-  '数组回调需要同步箭头函数或已声明的纯函数',
+  '禁止使用 Math.random', '不能改写外部或只读绑定', '不能访问保留的内部变量',
+  '不允许模块、宿主或动态界面语法', '只允许同步计算', '禁止声明访问器',
   '计算引用了未声明的值，已隔离', '局部脚本错误超过恢复上限',
   '普通代码围栏内的 js live 不会执行，请检查围栏配对',
-  '函数参数只支持简单标识符或浅层解构', '参数解构只允许绑定简单标识符',
-  '对象参数解构只允许静态字段', '禁止读取或声明保留字段', '同一作用域不能重复声明变量',
-  '函数参数必须为简单标识符',
-  '数组不能含空项', '数组不能使用展开操作', '此 Math 常量不在允许范围',
+  '禁止读取或声明保留字段', '同一作用域不能重复声明变量', '数组不能含空项',
 ]);
 const enumErrors = componentFields.flatMap(([, field]) => field.values
   ? [`必须是 ${field.values.join(' 或 ')} 中的一项`] : []);
@@ -65,7 +62,7 @@ function safeDiagnosticMessage({ stage, message }: CompileDiagnostic): string {
       if (message === '该属性需要显式赋值') return '该属性需要显式赋值。';
       if (/^缺少 on(?:Change|Click)$|setter|事件回调/u.test(message)) return '控件的事件绑定不符合要求。';
       if (message.endsWith('必须绑定已声明状态')) return '控件属性必须绑定已声明的状态。';
-      if (message === '该引用必须是已声明的值') return '表达式引用了未声明的值。';
+      if (message.startsWith('该引用必须是已声明的值')) return '表达式引用了未声明的值。';
       if (/^(?:模板|计算语法)最多/u.test(message)) return '模板或计算超出编译上限。';
       return '组件内容或计算表达式不符合编译规则。';
     case 'validate':

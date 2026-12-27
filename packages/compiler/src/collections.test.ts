@@ -95,18 +95,37 @@ it('keeps all-literal collection properties in the template', () => {
     { props: { columns: ['项目', '分数'], rows: [['甲', ''], ['乙', '6']] } },
   ]);
   expect(program.targets).toEqual([]);
-  expect(program.source).toBe('return {};');
+  expect(program.outputs).toEqual([]);
+});
+
+it('passes native spread and sorting to the engine while retaining collection output validation', async () => {
+  const script = live(
+    'const [n, setN] = useState(1);',
+    'const items = [4, 2];',
+    'function sorted() { const values = n ? [...items, n] : [n, ...items]; return values.sort((a, b) => a - b); }',
+    'const values = sorted();',
+  );
+  const chart = '<BarChart label="数量" labels={["甲", "乙", "丙"]} values={[...values]} />';
+  const program = compileSource([script, chart].join('\n'), 'spread', 'legacy');
+  const sparse = compileSource([
+    script, live('const sparseValues = [items[0], , n];'), chart.replace('{[...values]}', '{sparseValues}'),
+  ].join('\n'), 'sparse', 'legacy');
+  const engine = await createQuickJSEngine();
+  try {
+    await expect(engine.evaluate(program.source, { n: 1 }, program.outputs, collectionOutputKinds(program)))
+      .resolves.toEqual({ $out0: [1, 2, 4] });
+    await expect(engine.evaluate(program.source, { n: 3 }, program.outputs, collectionOutputKinds(program)))
+      .resolves.toEqual({ $out0: [2, 3, 4] });
+    await expect(engine.evaluate(sparse.source, sparse.states, sparse.outputs, collectionOutputKinds(sparse)))
+      .rejects.toMatchObject({ code: 'output' });
+  } finally {
+    engine.dispose();
+  }
 });
 
 it.each([
-  ['[1, , n]', '数组不能含空项'],
-  ['[n, ...items]', '数组不能使用展开操作'],
-  ['n ? [...items] : []', '数组不能使用展开操作'],
-  ['items.sort()', '调用仅支持'],
-  ['items.map(Math.random)', '数组回调需要同步箭头函数或已声明的纯函数'],
-  ['[window.value]', '该引用必须是已声明的值'],
-  ['n', '集合属性需要派生值'],
-])('rejects %s and locates the start of the invalid property', (expression, message) => {
+  'items.map(Math.random)', '[window.value]', '[1, , n]', 'n',
+])('rejects %s and locates the start of the invalid property', expression => {
   const source = [
     live('const [n, setN] = useState(1);', 'const items = [1, 2];'),
     '<Box>',
@@ -117,7 +136,7 @@ it.each([
     '</Box>',
   ].join('\n');
   expect(() => compileSource(source, 'invalid', 'legacy')).toThrow(expect.objectContaining({
-    stage: 'compile', line: 7, column: 5, message: expect.stringContaining(message),
+    stage: 'compile', line: 7, column: 5,
     element: expect.objectContaining({ openingElement: expect.objectContaining({ name: expect.objectContaining({ name: 'BarChart' }) }) }),
   }));
 });

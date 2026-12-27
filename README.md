@@ -6,6 +6,8 @@
 
 ## Phase 5 模型实验
 
+项目将模型给出的同步 JavaScript 保留到客户端 QuickJS 执行。服务端处理协议、权限、UI 状态和组件绑定。参见[原生回答程序设计](docs/native-runtime.md)及[编译接口](packages/compiler/README.md)。
+
 页面默认使用 **C · Custom Tools + CFG**。文法只控制 Markdown、JavaScript、JSX 块的边界。选择 A 可对照原来的围栏混排，B 使用严格 JSON。每次提交必须指定协议，失败后不自动切换。详见[请求与示例](apps/server/README.md)和[同题实验](tests/live/README.md)。
 
 打开 [模型实验](http://localhost:5173/#model)，默认选择「离线模拟」和「温度换算」。输入「请帮我换算温度」，点击「提交问题」。滑块出现后约有 3.2 秒可以先调到 30，随后应直接出现 86°F。也可选「野餐采购」验证 JavaScript 的数组筛选、求和和多状态回调。两份初始为 30 元，点击「再加一份」应为 45 元。其他场景有「纯文字」「拒答」「中途断流」「语法错误」。

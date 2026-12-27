@@ -1,26 +1,16 @@
-import traverse from '@babel/traverse';
+import traverse, { type NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import type { SourceItem } from '@iui/parser';
 import type { ModelProtocol } from '@iui/protocol';
-import { CompileLimitError } from './diagnostic';
+import { CompileError, CompileLimitError } from './diagnostic';
 import { ScriptScope } from './expression';
-import { mayAuditUnsupportedDataCall } from './expression-babel';
+import { deniedNativeReferences, nativeGlobals } from './native-policy';
 
 // Babel 7 的 CommonJS 入口在原生 ESM 与 Vite 中展开方式不同。
 const visit = typeof traverse === 'function' ? traverse : (traverse as { default: typeof traverse }).default;
-const hostNames = new Set([
-  'useState', '$event', 'globalThis', 'global', 'window', 'document', 'self', 'navigator', 'location',
-  'history', 'screen', 'frames', 'opener', 'crypto', 'performance', 'localStorage', 'sessionStorage',
-  'indexedDB', 'caches', 'console', 'process', 'require',
-  'module', 'exports', '__dirname', '__filename', 'Buffer', 'Deno', 'Bun', 'fetch', 'XMLHttpRequest',
-  'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'ServiceWorker', 'Request', 'Response', 'Headers',
-  'postMessage', 'importScripts', 'addEventListener', 'removeEventListener', 'dispatchEvent',
-  'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask',
-]);
-
 export type DependencyIssue = {
   key: string;
-  kind: 'syntax' | 'missing' | 'unsupported' | 'blocked';
+  kind: 'syntax' | 'missing' | 'blocked';
   line: number;
   column: number;
   start: number;
@@ -34,57 +24,101 @@ export type DependencyIssue = {
 type Script = Extract<SourceItem, { kind: 'script' }>;
 type Unit = {
   statement: t.Statement;
-  index: number;
+  path?: NodePath;
   provides: string[];
   reads: Map<string, { provider?: Unit; site: t.Identifier }>;
 };
 
+function isCapabilityUse(path: NodePath<t.Identifier>): boolean {
+  let receiver: NodePath = path;
+  while ((receiver.parentPath?.isMemberExpression() || receiver.parentPath?.isOptionalMemberExpression()) && receiver.key === 'object') {
+    receiver = receiver.parentPath;
+  }
+  const parent = receiver.parentPath;
+  return !!parent && (
+    (receiver.key === 'callee' && (parent.isCallExpression() || parent.isOptionalCallExpression() || parent.isNewExpression()))
+    || (receiver.key === 'tag' && parent.isTaggedTemplateExpression())
+    || (receiver.key === 'left' && (parent.isAssignmentExpression() || parent.isForInStatement() || parent.isForOfStatement()))
+    || (receiver.key === 'argument' && (parent.isUpdateExpression() || parent.isUnaryExpression({ operator: 'delete' })))
+  );
+}
+
 function analyzeScript(
   item: Script, available: Map<string, Unit>, ordered: Unit[], auditMissing: Set<t.Identifier>,
-  candidateCalls: Map<t.CallExpression, Unit>,
 ): Map<t.Node, Unit> {
   const units = new Map<t.Node, Unit>();
-  function add(statement: t.Statement, node: t.Statement | t.VariableDeclarator, provides: string[]) {
-    const unit: Unit = { statement, index: ordered.length, provides, reads: new Map() };
+  const providers = new Map<t.Identifier, Unit>();
+  function add(statement: t.Statement, node: t.Statement | t.VariableDeclarator) {
+    const unit: Unit = { statement, provides: [], reads: new Map() };
     units.set(node, unit);
     ordered.push(unit);
+  }
+
+  function owner(path: NodePath): Unit | undefined {
+    for (let site: NodePath | null = path; site; site = site.parentPath) {
+      const unit = units.get(site.node);
+      if (unit) return unit;
+    }
   }
 
   for (const statement of item.body) {
     if (t.isVariableDeclaration(statement)) {
       for (const declaration of statement.declarations) {
-        add(statement, declaration, Object.keys(t.getBindingIdentifiers(declaration.id)));
+        add(statement, declaration);
       }
     } else {
-      const names = t.isFunctionDeclaration(statement) && statement.id ? [statement.id.name] : [];
-      add(statement, statement, names);
+      add(statement, statement);
     }
   }
 
   let current: Unit | undefined;
+  function reference(path: NodePath, site: t.Identifier, canBeMissing: boolean) {
+    if (!current) return;
+    const { name } = site;
+    const binding = path.scope.getBinding(name);
+    const provider = binding ? providers.get(binding.identifier) : available.get(name);
+    if (provider === current || (binding && !provider)) return;
+    if (!provider) {
+      if (!canBeMissing || nativeGlobals.has(name) || deniedNativeReferences.has(name) || name.startsWith('$iui')
+          || path.scope.hasBinding(name)) return;
+      auditMissing.add(site);
+    }
+    if (!current.reads.has(name)) current.reads.set(name, { provider, site });
+  }
+
+  function write(path: NodePath, target: t.Node) {
+    for (const site of Object.values(t.getBindingIdentifiers(target))) reference(path, site, false);
+  }
+
   try {
     visit(t.file(t.program(item.body)), {
-      enter({ node }) {
-        current = units.get(node) ?? current;
+      enter(path) {
+        const unit = units.get(path.node);
+        if (unit) {
+          unit.path = path;
+          current = unit;
+        }
       },
       exit({ node }) {
         if (units.has(node)) current = undefined;
       },
-      CallExpression({ node }) {
-        if (current && mayAuditUnsupportedDataCall(node)) candidateCalls.set(node, current);
+      Program(path) {
+        // 只登记程序作用域绑定。函数、循环和语句块自己的词法名不跨单元传播。
+        for (const [name, binding] of Object.entries(path.scope.bindings)) {
+          const unit = owner(binding.path);
+          if (!unit) continue;
+          unit.provides.push(name);
+          providers.set(binding.identifier, unit);
+        }
       },
       ReferencedIdentifier(path) {
-        if (!current || !t.isIdentifier(path.node)) return;
-        const { name } = path.node;
-        const binding = path.scope.getBinding(name);
-        const provider = binding ? units.get(binding.path.node) : available.get(name);
-        if (binding && !provider) return; // 函数形参或嵌套局部变量。
-        if (!provider && (hostNames.has(name) || path.scope.hasBinding(name))) return;
-        const earlier = provider && provider.index < current.index ? provider : undefined;
-        if (!current.reads.has(name)) {
-          current.reads.set(name, { provider: earlier, site: path.node });
-        }
-        if (!earlier) auditMissing.add(path.node);
+        if (path.isIdentifier()) reference(path, path.node, !isCapabilityUse(path));
+      },
+      VariableDeclarator(path) { if (path.node.init) write(path, path.node.id); },
+      AssignmentExpression(path) { write(path, path.node.left); },
+      UpdateExpression(path) { write(path, path.node.argument); },
+      'ForInStatement|ForOfStatement'(path) {
+        if (path.isForInStatement() || path.isForOfStatement()) write(path, path.node.left);
       },
     });
   } catch (error) {
@@ -127,6 +161,106 @@ function removeBlocked(item: Script, units: ReadonlyMap<t.Node, Unit>, blocked: 
   return { ...item, body };
 }
 
+function blockedUnits(ordered: readonly Unit[]): Set<Unit> {
+  const blocked = new Set<Unit>();
+  const dependents = new Map<Unit, Unit[]>();
+  for (const unit of ordered) {
+    for (const { provider } of unit.reads.values()) {
+      if (!provider) blocked.add(unit);
+      else {
+        const list = dependents.get(provider);
+        if (list) list.push(unit);
+        else dependents.set(provider, [unit]);
+      }
+    }
+  }
+  // 函数提升和闭包会产生反向边或循环。Set 迭代也处理本轮新增的依赖者。
+  for (const unit of blocked) for (const dependent of dependents.get(unit) ?? []) blocked.add(dependent);
+  return blocked;
+}
+
+function requireIndependentEffects(blocked: ReadonlySet<Unit>, auditMissing: ReadonlySet<t.Identifier>): void {
+  const dropped = new Set([...blocked].map(unit => unit.path!.node));
+  const checked = new Set<t.Node>();
+  const pending: { path: NodePath; unit: Unit }[] = [];
+  for (const unit of blocked) {
+    if (!unit.path!.isFunctionDeclaration()) pending.push({ path: unit.path!, unit });
+  }
+
+  function fail(node: t.Node): never {
+    const start = node.loc?.start;
+    throw new CompileError('compile', start?.line ?? 1, '无法安全隔离可能改写其他计算的代码', start && start.column + 1);
+  }
+
+  function hasMissingArgument(args: readonly t.Node[]): boolean {
+    return args.some(arg => t.isIdentifier(arg) && auditMissing.has(arg));
+  }
+
+  while (pending.length) {
+    const { path: execution, unit } = pending.pop()!;
+    if (checked.has(execution.node)) continue;
+    checked.add(execution.node);
+
+    function write(target: t.Node, site: NodePath): void {
+      if (t.isIdentifier(target)) {
+        const binding = site.scope.getBinding(target.name);
+        for (let owner = binding?.path; owner; owner = owner.parentPath ?? undefined) {
+          if (owner === execution || (dropped.has(owner.node) && !owner.isFunctionDeclaration())) return;
+        }
+        fail(target);
+      } else if (t.isMemberExpression(target) || t.isOptionalMemberExpression(target)) fail(target);
+      else if (t.isObjectPattern(target)) {
+        for (const property of target.properties) write(t.isObjectProperty(property) ? property.value : property.argument, site);
+      } else if (t.isArrayPattern(target)) {
+        for (const element of target.elements) if (element) write(element, site);
+      } else if (t.isRestElement(target)) write(target.argument, site);
+      else if (t.isAssignmentPattern(target)) write(target.left, site);
+      else if (t.isVariableDeclaration(target)) {
+        for (const declaration of target.declarations) write(declaration.id, site);
+      }
+    }
+
+    if (execution.isVariableDeclarator() && execution.node.init) write(execution.node.id, execution);
+    execution.traverse({
+      Function(path) { path.skip(); },
+      VariableDeclarator(path) { if (path.node.init) write(path.node.id, path); },
+      AssignmentExpression(path) { write(path.node.left, path); },
+      UpdateExpression(path) { write(path.node.argument, path); },
+      'ForInStatement|ForOfStatement'(path) {
+        if (path.isForInStatement() || path.isForOfStatement()) write(path.node.left, path);
+      },
+      UnaryExpression(path) { if (path.node.operator === 'delete') write(path.node.argument, path); },
+      'CallExpression|OptionalCallExpression'(path) {
+        if (!path.isCallExpression() && !path.isOptionalCallExpression()) return;
+        // 无绑定的直接实参会在调用前报错。仍继续遍历接收者和其他实参内的副作用。
+        if (hasMissingArgument(path.node.arguments)) return;
+        const callee = path.get('callee') as NodePath;
+        let callable: NodePath | undefined = callee;
+        let owner = unit;
+        if (callee.isIdentifier()) {
+          const name = callee.node.name;
+          const provider = unit.reads.get(name)?.provider;
+          const existing = provider?.path?.scope.getBinding(name);
+          const binding = callee.scope.getBinding(name) ?? existing;
+          callable = binding?.constant ? binding.path : undefined;
+          if (provider && binding === existing) owner = provider;
+          if (callable?.isVariableDeclarator()) {
+            const init = callable.get('init');
+            callable = init.isFunction() ? init : undefined;
+          }
+        }
+        // 只跟进能确定目标的函数。未知调用可能通过别名改变保留的结果。
+        if (!callable?.isFunction()) fail(path.node);
+        pending.push({ path: callable, unit: owner });
+      },
+      NewExpression(path) {
+        if (!hasMissingArgument(path.node.arguments)) fail(path.node);
+      },
+      TaggedTemplateExpression(path) { fail(path.node); },
+    });
+  }
+}
+
 export function isolateDependencies(items: SourceItem[], source: string, protocol: ModelProtocol): {
   items: SourceItem[]; issues: DependencyIssue[]; discardedChecks: number;
 } {
@@ -134,7 +268,6 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
   const available = new Map<string, Unit>();
   const ordered: Unit[] = [];
   const auditMissing = new Set<t.Identifier>();
-  const candidateCalls = new Map<t.CallExpression, Unit>();
   const scripts = new Map<Script, Map<t.Node, Unit>>();
   for (const item of items) {
     if (item.kind !== 'script') continue;
@@ -145,32 +278,22 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
         start, end, source: content, missing: [], provides: [], reads: [],
       });
     } else if (item.body.length) {
-      scripts.set(item, analyzeScript(item, available, ordered, auditMissing, candidateCalls));
+      scripts.set(item, analyzeScript(item, available, ordered, auditMissing));
     }
   }
 
-  if (!auditMissing.size && !candidateCalls.size) return { items, issues, discardedChecks: 0 };
+  if (!auditMissing.size) return { items, issues, discardedChecks: 0 };
 
   // 以同一权限编译器审计完整脚本，再丢弃审计生成的程序。
-  const unsupported = new Map<Unit, t.Node>();
-  const audit = new ScriptScope('babel', {
-    auditMissing,
-    auditUnsupported(node) {
-      const unit = candidateCalls.get(node);
-      if (!unit) throw new Error('缺少数据运算所属的脚本声明');
-      const site = t.isMemberExpression(node.callee) ? node.callee.property : node;
-      const earlier = unsupported.get(unit);
-      if (!earlier || (site.start ?? Infinity) < (earlier.start ?? Infinity)) unsupported.set(unit, site);
-    },
-  });
+  const audit = new ScriptScope({ auditMissing });
   for (const item of scripts.keys()) audit.add(item.body);
-  if (!auditMissing.size && !unsupported.size) return { items, issues, discardedChecks: 0 };
 
-  const blocked = new Set<Unit>();
+  const blocked = blockedUnits(ordered);
+  requireIndependentEffects(blocked, auditMissing);
   const byStatement = new Map<t.Statement, DependencyIssue>();
   for (const unit of ordered) {
+    if (!blocked.has(unit)) continue;
     const missing: string[] = [];
-    const unsupportedSite = unsupported.get(unit);
     let firstUnavailable: t.Identifier | undefined;
     let rootCause: t.Identifier | undefined;
     for (const [name, { provider, site }] of unit.reads) {
@@ -180,13 +303,12 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
         missing.push(name);
       }
     }
-    const site = unsupportedSite ?? rootCause ?? firstUnavailable;
+    const site = rootCause ?? firstUnavailable;
     if (!site) continue;
-    blocked.add(unit);
-    const kind = unsupportedSite ? 'unsupported' : rootCause ? 'missing' : 'blocked';
+    const kind = rootCause ? 'missing' : 'blocked';
     let issue = byStatement.get(unit.statement);
     if (!issue) issue = statementIssue(unit.statement, site, kind, source, protocol);
-    else if ((kind === 'unsupported' && issue.kind !== 'unsupported') || (kind === 'missing' && issue.kind === 'blocked')) {
+    else if (kind === 'missing' && issue.kind === 'blocked') {
       issue.kind = kind;
       if (site.loc) {
         issue.line = site.loc.start.line;

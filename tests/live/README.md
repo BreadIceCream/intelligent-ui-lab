@@ -15,6 +15,14 @@ node tests/live/run.mjs --offline browser-smoke --protocol cfg --browser TEMP
 
 ### 自然错误专项
 
+原生计算专项在公开八题外增加 GROUP（分组去重）、SCHEDULE（排班循环）和 RANGE（输入解析和中位数）。这些题保留在测试工具中，未进入生成指令。离线验证通过后，可在授权范围内运行：
+
+```sh
+node tests/live/run.mjs --live <新批次名> --protocol cfg --natural GROUP SCHEDULE RANGE TEMP FILTER LAB QUOTE OPS POWER CAFE PLAN
+```
+
+真实回答独立留证。用 `node tests/live/replay.mjs <批次名> <题号...>` 复核用户操作。首个绑定和最终快照的时间由服务端采集，不能直接等同首个可见交互时间。
+
 先通过离线回归。启用真实模式与模型修复后，用独立批次名运行以下命令。每题一次主生成，按 `IUI_REPAIR_MAX_REQUESTS` 限制额外请求次数。普通首次生成对照仍拒绝额外调用。
 
 ```sh

@@ -11,8 +11,7 @@ import { checkSourceSize, compileItems, parse } from './program';
 import { findRepairTargets, type RepairTarget } from './repair-targets';
 
 export { CompileError, type CompileDiagnostic } from './diagnostic';
-export { dataCapabilityText } from './data-intrinsics';
-export { conversionNames, mathCapabilityText } from './expression-babel';
+export { nativeGlobals } from './native-policy';
 export { makeModelRecord, type RepairTarget, type RepairTargetInput } from './repair-targets';
 
 function translateSourceError(error: unknown): never {
@@ -170,9 +169,7 @@ export class SourceCompiler {
           const syntax = issue.kind === 'syntax';
           (result.diagnostics ??= []).push({
             stage: syntax ? 'parse' : 'compile', line: issue.line, column: issue.column,
-            message: syntax ? '完整代码块语法无效，已隔离'
-              : issue.kind === 'unsupported' ? '数据方法或参数形式暂不支持，已隔离'
-              : '计算引用了未声明的值，已隔离',
+            message: syntax ? '完整代码块语法无效，已隔离' : '计算引用了未声明的值，已隔离',
           });
         }
         if (repaired.repairs.length) {
@@ -188,7 +185,7 @@ export class SourceCompiler {
       for (;;) {
         try {
           // 重新构造完整草案，失败节点已经登记的输出、动作、ID 不得进入下一次尝试。
-          program = compileItems(items, this.answerId, undefined, identities, reservedChecks);
+          program = compileItems(items, this.answerId, identities, reservedChecks);
           break;
         } catch (error) {
           if (!this.options.recover || !(error instanceof CompileError) ||
@@ -202,7 +199,7 @@ export class SourceCompiler {
           if (error.stage === 'validate' && error.message === '必须是非空字符串' && error.element) {
             this.#labelFaults.set(offset, error.element);
           }
-          if (error.message === '该引用必须是已声明的值') {
+          if (error.message.startsWith('该引用必须是已声明的值')) {
             let fence: number | undefined;
             for (const item of items) {
               if (item.kind === 'markdown' && item.maskedLiveFence && item.maskedLiveFence < error.line) {

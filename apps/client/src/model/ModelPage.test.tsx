@@ -132,26 +132,53 @@ it('offers the evaluation prompt only in a blank live draft and submits only the
   await status('已完成');
 });
 
-it('keeps all eight editable case drafts local and only sends the active question on submission', async () => {
+it.each(labCases)('loads the registered $title question and checks locally', item => {
+  const { fetch } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  select('测试用例', item.title);
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' }).value).toBe(item.question);
+  expect(screen.getByText(item.expected)).toBeDefined();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('keeps eight separate drafts, restores one and retains custom input', () => {
+  const { fetch } = mockAnswerTransport();
+  render(<ModelPage />);
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
+  select('回答来源', '真实模式');
+  enterQuestion('自定义草稿');
+  expect(labCases).toHaveLength(8);
+  const picker = screen.getByRole('combobox', { name: '测试用例' });
+  const choose = (name: string) => {
+    fireEvent.click(picker);
+    fireEvent.click(within(screen.getByRole('listbox')).getByText(name));
+  };
+  for (const item of labCases) {
+    choose(item.title);
+    fireEvent.change(field, { target: { value: item.title + ' 的草稿' } });
+  }
+  choose('自定义问题');
+  expect(field.value).toBe('自定义草稿');
+  for (const item of labCases) {
+    choose(item.title);
+    expect(field.value).toBe(item.title + ' 的草稿');
+  }
+  click('恢复原文');
+  expect(field.value).toBe(labCases.at(-1)!.question);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('only sends the active question on submission and retains the answer label', async () => {
   const { fetch, connections } = mockAnswerTransport();
   render(<ModelPage />);
   const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
   expect(screen.queryByRole('combobox', { name: '测试用例' })).toBeNull();
   select('回答来源', '真实模式');
-  enterQuestion('保留自定义问题');
-  expect(labCases).toHaveLength(8);
-  for (const item of labCases) {
-    select('测试用例', item.title);
-    expect(field.value).toBe(item.question);
-    expect(screen.getByText(item.expected)).toBeDefined();
-    enterQuestion(item.title + ' 的草稿');
-  }
-  select('测试用例', '自定义问题');
-  expect(field.value).toBe('保留自定义问题');
+  select('测试用例', labCases[1].title);
+  enterQuestion(labCases[1].title + ' 的草稿');
   const first = labCases[0];
   select('测试用例', first.title);
-  expect(field.value).toBe(first.title + ' 的草稿');
-  click('恢复原文');
   expect(field.value).toBe(first.question);
   enterQuestion('当前编辑版');
   select('回答来源', '离线模拟');

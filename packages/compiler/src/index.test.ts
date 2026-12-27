@@ -1,6 +1,8 @@
 import { validateProgram } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
 import { CompileError, compileSource, SourceCompiler } from './index';
+import { RuntimeController } from '../../runtime/src/controller';
+import { createQuickJSEngine } from '../../runtime/src/quickjs';
 
 const js = (...lines: string[]) => ['```js live', ...lines, '```'].join('\n');
 const setup = js('const [n, setN] = useState(2);');
@@ -57,16 +59,37 @@ describe('Markdown + JavaScript + JSX', () => {
   it.each([
     'process.exit()', 'window.document', 'globalThis', 'fetch("no")', 'import("x")', 'eval("x")',
     'n.constructor', 'n["constructor"]', 'n = 1', 'n++', 'new Date()', 'unknown + 1',
-    'Math.random()', '1e309', 'useState(3)', '() => document.cookie',
+    'Math.random()', 'useState(3)', '() => document.cookie',
   ])('rejects forbidden JS %s statically', expr => {
     const code = js('const [n, setN] = useState(2);', 'const result = ' + expr + ';');
     expect(() => compileSource(code, 'demo', 'legacy')).toThrow(CompileError);
+  });
+
+  it('permits local native numeric sentinels but never commits non-finite output', async () => {
+    const controller = new RuntimeController('finite', await createQuickJSEngine());
+    try {
+      const declarations = js('const bound = 1e309;');
+      const program = compileSource(declarations + '\n<Value value={Math.min(bound, 4)} />', 'finite', 'legacy');
+      expect(await controller.apply(program)).toEqual({ status: 'committed' });
+      const before = controller.getSnapshot().tree;
+      const invalid = compileSource(declarations + '\n<Value value={bound} />', 'finite', 'legacy');
+      expect(await controller.apply({ ...invalid, version: 2 })).toMatchObject({ status: 'rejected' });
+      expect(controller.getSnapshot().tree).toBe(before);
+      expect(controller.getSnapshot().version).toBe(1);
+    } finally { controller.dispose(); }
   });
 
   it('statically compiles calculations without running them', () => {
     const p = compileSource([js('const result = 1 / 0;'), '<Value value={result} />'].join('\n'), 'demo', 'legacy');
     expect(p.source).toContain('/ 0');
     expect(p.outputs).toEqual(['result']);
+  });
+
+  it('checks actual program bindings across blocks and allows repeated loop-local bindings', () => {
+    const loop = js('for (let i = 0; i < 2; i++) {}');
+    expect(() => compileSource([loop, loop].join('\n'), 'loop', 'legacy')).not.toThrow();
+    expect(() => compileSource([setup, js('for (var n = 0; n < 2; n++) {}')].join('\n'), 'loop', 'legacy'))
+      .toThrow('同一作用域不能重复声明变量');
   });
 
   it('rejects duplicate state and invalid hook shapes', () => {

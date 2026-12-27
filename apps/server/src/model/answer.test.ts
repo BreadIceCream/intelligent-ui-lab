@@ -185,7 +185,7 @@ function channel() {
 }
 
 it.each([
-  ['```js live\nconst rows = [[1]].map(([[n]]) => n);\n```', 'compile', '参数解构只允许绑定简单标识符。'],
+  ['```js live\nconst rows = [[1]].map(async ([n]) => n);\n```', 'compile', '只允许同步计算。'],
   ['# 说明\n```js live\nconst [counter, setCounter] = useState(', 'parse', '执行块缺少结束围栏。'],
   ['# 说明\n' + '中'.repeat(22000), 'input', '原文超过 64 KiB 的 UTF-8 大小上限。'],
 ])('reports a safe cause and location for fatal diagnostics (%#)', async (source, stage, message) => {

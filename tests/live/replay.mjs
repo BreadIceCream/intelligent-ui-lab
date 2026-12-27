@@ -294,7 +294,7 @@ try {
       }
       // These checks describe what the recorded response actually rendered. A missing
       // control or result is kept as unresolved/false, never filled in from the prompt.
-      const naturalIds = ['QUOTE', 'OPS', 'POWER', 'CAFE', 'PLAN'];
+      const naturalIds = ['QUOTE', 'OPS', 'POWER', 'CAFE', 'PLAN', 'GROUP', 'SCHEDULE', 'RANGE'];
       if (naturalIds.includes(id)) {
         const numericEvidence = (step, numbers) => {
           const state = item.steps.find(entry => entry.step === step);
@@ -316,6 +316,7 @@ try {
             if (await choice.count() !== 1) throw new Error('无法唯一识别目标控件');
             if (role === 'checkbox' || role === 'radio') await choice.check();
             else await choice.click();
+            await page.waitForTimeout(350);
           });
         }
         async function naturalNumber(label, value, name) {
@@ -348,6 +349,51 @@ try {
             await button.click();
             await page.waitForTimeout(250);
           });
+        }
+        if (id === 'GROUP') {
+          naturalCheck('groupInitialContains190And5And3', 'initial', [190, 5, 3]);
+          await naturalNumber(/最低.*(?:金额|单笔)|门槛/, 30, 'group-threshold-30');
+          naturalCheck('group30Contains150And3And2', 'group-threshold-30', [150, 3, 2]);
+          await naturalNumber(/最低.*(?:金额|单笔)|门槛/, 70, 'group-threshold-70');
+          const empty = item.steps.find(entry => entry.step === 'group-threshold-70');
+          item.checks.groupEmptyMessage = empty ? /没有|无匹配|暂无|空/.test(empty.text) : null;
+          await naturalButton('group-reset', /恢复默认|重置/);
+          naturalCheck('groupResetContains190And5And3', 'group-reset', [190, 5, 3]);
+        }
+        if (id === 'SCHEDULE') {
+          naturalCheck('scheduleInitialContains20And19And1', 'initial', [20, 19, 1]);
+          const machineCount = /机器.*(?:数|台)|(?:机器数|机器|台数)/;
+          if (await preview.getByRole('combobox', { name: machineCount }).count() === 1)
+            await naturalSelect('schedule-machines-3', machineCount, /^(?:3|3台|3 台)$/);
+          else await naturalNumber(machineCount, 3, 'schedule-machines-3');
+          naturalCheck('schedule3Contains13And0', 'schedule-machines-3', [13, 0]);
+          if (await preview.getByRole('combobox', { name: machineCount }).count() === 1)
+            await naturalSelect('schedule-machines-1', machineCount, /^(?:1|1台|1 台)$/);
+          else await naturalNumber(machineCount, 1, 'schedule-machines-1');
+          naturalCheck('schedule1Contains39', 'schedule-machines-1', [39]);
+        }
+        if (id === 'RANGE') {
+          naturalCheck('rangeInitialContains6And8_83And9_5', 'initial', [6, 8.83, 9.5]);
+          await naturalChoice('range-deduplicate', 'checkbox', /去重|移除重复/);
+          naturalCheck('rangeDedupContains5And8_2And7', 'range-deduplicate', [5, 8.2, 7]);
+          const readings = () => preview.getByRole('textbox', { name: /读数|输入|文本|数据|数字/ });
+          await tryAction('range-input-9-x-1', async () => {
+            const input = readings();
+            if (await input.count() !== 1) throw new Error('无法唯一识别读数输入框');
+            await input.fill('9,x,,1');
+            await page.waitForTimeout(250);
+          });
+          naturalCheck('rangeInputContains2And5', 'range-input-9-x-1', [2, 5]);
+          await tryAction('range-input-empty', async () => {
+            const input = readings();
+            if (await input.count() !== 1) throw new Error('无法唯一识别读数输入框');
+            await input.fill('x,,');
+            await page.waitForTimeout(250);
+          });
+          const empty = item.steps.find(entry => entry.step === 'range-input-empty');
+          item.checks.rangeEmptyMessage = empty ? /重新输入|没有有效|无有效|请输入/.test(empty.text) : null;
+          await naturalButton('range-reset', /恢复默认|重置/);
+          naturalCheck('rangeResetContains6And8_83And9_5', 'range-reset', [6, 8.83, 9.5]);
         }
         if (id === 'QUOTE') {
           naturalCheck('initialContains1580', 'initial', [1580]);

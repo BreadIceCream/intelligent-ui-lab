@@ -1,4 +1,5 @@
 import variant from '@jitl/quickjs-singlefile-browser-release-sync';
+import { nativeGlobalNames } from '@iui/protocol';
 import {
   DefaultIntrinsics, Scope, newQuickJSWASMModuleFromVariant,
   type QuickJSContext, type QuickJSHandle, type QuickJSWASMModule,
@@ -18,8 +19,8 @@ const guestTools = `
   "use strict";
   const compile = Function;
   const { parse, stringify } = JSON;
-  const { create, getPrototypeOf, getOwnPropertyDescriptor, hasOwn, is } = Object;
-  const { apply, ownKeys } = Reflect;
+  const { create, defineProperty, freeze, getPrototypeOf, getOwnPropertyDescriptor, hasOwn, is } = Object;
+  const { apply, deleteProperty, ownKeys } = Reflect;
   const { isFinite } = Number;
   const { isArray, prototype: arrayPrototype } = Array;
   const objectPrototype = Object.prototype;
@@ -36,6 +37,45 @@ const guestTools = `
     brandChecks.push(getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength").get);
   }
   const brandArguments = [create(null)];
+
+  // 可信编译入口只留在闭包内。切断四类函数的构造器和异步结果的 Promise 构造器。
+  const functionPrototypes = [
+    compile.prototype, getPrototypeOf(async function () {}),
+    getPrototypeOf(function* () {}), getPrototypeOf(async function* () {}),
+  ];
+  for (const prototype of [...functionPrototypes, Promise.prototype]) {
+    defineProperty(prototype, "constructor", { value: undefined, writable: false, configurable: false });
+  }
+
+  // 迭代器等可以由字面量或普通数据方法获得，未必能从全局构造器枚举到。
+  const iterator = [].values();
+  const primordialRoots = [globals, ...functionPrototypes, Promise.prototype, internalErrorPrototype,
+    getPrototypeOf(iterator), getPrototypeOf(iterator.map(value => value)), getPrototypeOf(""[Symbol.iterator]()),
+    getPrototypeOf(new Map().entries()), getPrototypeOf(new Set().values()), getPrototypeOf("".matchAll(/./g)),
+    getPrototypeOf((function* () {})()), getPrototypeOf((async function* () {})()),
+  ];
+
+  // Reflect 留给旧回放生成的原生方法助手。其余未登记的环境入口从客体全局移除。
+  const visibleGlobals = new Set(${JSON.stringify([...nativeGlobalNames, 'Reflect'])});
+  for (const key of ownKeys(globals)) {
+    if (!visibleGlobals.has(key) && !deleteProperty(globals, key)) throw new TypeError("无法限制全局对象");
+  }
+  if (!deleteProperty(Math, "random")) throw new TypeError("无法限制随机数入口");
+
+  // 只在模型运行前遍历可信对象，按属性描述符取值，冻结内建而不冻结程序自己的局部数据。
+  const seen = new Set();
+  while (primordialRoots.length) {
+    const object = primordialRoots.pop();
+    if (object === null || (typeof object !== "object" && typeof object !== "function") || seen.has(object)) continue;
+    seen.add(object);
+    primordialRoots.push(getPrototypeOf(object));
+    for (const key of ownKeys(object)) {
+      const descriptor = getOwnPropertyDescriptor(object, key);
+      if (hasOwn(descriptor, "value")) primordialRoots.push(descriptor.value);
+      else primordialRoots.push(descriptor.get, descriptor.set);
+    }
+    freeze(object);
+  }
 
   return {
     run(source, state) {
@@ -157,6 +197,7 @@ function evaluate(
     const runtime = scope.manage(wasm.newRuntime());
     runtime.setMemoryLimit(memoryLimit);
     runtime.setMaxStackSize(stackLimit);
+    runtime.removeModuleLoader();
     // Proxy 的反射操作可能触发客体代码，枚举返回值时不允许这类对象。
     const context = scope.manage(runtime.newContext({ intrinsics: { ...DefaultIntrinsics, Proxy: false } }));
     const setup = context.evalCode(guestTools, 'runtime-bootstrap.js');

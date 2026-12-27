@@ -1,5 +1,4 @@
 import { parse, parseExpression } from '@babel/parser';
-import * as t from '@babel/types';
 import { expect, it } from 'vitest';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
 import { ScriptScope } from './expression';
@@ -7,8 +6,8 @@ import { SourceCompiler } from './index';
 
 const add = (scope: ScriptScope, source: string) => scope.add(parse(source, { sourceType: 'module' }).program.body);
 
-it.each(['legacy', 'babel'] as const)('低层编译器 %s 统一处理参数、局部和顶层浅层绑定', async compiler => {
-  const scope = new ScriptScope(compiler);
+it('把参数、局部和顶层解构绑定连接到同一个状态', async () => {
+  const scope = new ScriptScope();
   add(scope, `
 const [scale, setScale] = useState(2);
 const [name, , stock] = ["梨", 0, scale + 1], { "unit-label": unit } = { "unit-label": "箱" };
@@ -20,7 +19,7 @@ const summary = summarize([name, stock, unit], { delta: 3 });`);
   const expression = scope.expression(parseExpression('summary'));
   const source = scope.source(new Map([['summary', expression]]));
   expect(Object.fromEntries(scope.states)).toEqual({ scale: 2 });
-  expect(() => scope.expression(parseExpression('total'))).toThrow('该引用必须是已声明的值');
+  expect(() => scope.expression(parseExpression('total'))).toThrow();
   const action = scope.action(parseExpression('() => { const { next } = { next: scale + 2 }; setScale(next); }'));
   const engine = await createQuickJSEngine();
   try {
@@ -32,55 +31,64 @@ const summary = summarize([name, stock, unit], { delta: 3 });`);
   }
 });
 
-it('对同一数据模式的所有字段复用一次初始化求值', () => {
+it('对同一数据模式的所有字段复用一次初始化求值', async () => {
   const scope = new ScriptScope();
-  add(scope, 'function data() { return { first: 1, second: 2 }; } const { first, second } = data();');
-  const result = parse(scope.source(new Map()), { allowReturnOutsideFunction: true });
-  const values = result.program.body.flatMap(statement => t.isVariableDeclaration(statement)
-    ? statement.declarations.map(declaration => declaration.init) : []);
-  const calls = values.filter(value => t.isCallExpression(value) && !t.isIdentifier(value.callee, { name: '$read' }));
-  expect(calls).toHaveLength(1);
-  expect(values.filter(value => t.isCallExpression(value) && t.isIdentifier(value.callee, { name: '$read' }))).toHaveLength(2);
-});
-
-it.each([
-  ['const [quantity] = [quantity];', '该引用必须是已声明的值'],
-  ['const item = 1; function f() { const [before] = [item]; const { item } = { item: 2 }; return before; }', '该引用必须是已声明的值'],
-  ['const [head, ...rest] = [1, 2];', 'const 解构只允许绑定简单标识符'],
-  ['const [head = 1] = [2];', 'const 解构只允许绑定简单标识符'],
-  ['const [[head]] = [[1]];', 'const 解构只允许绑定简单标识符'],
-  ['const { first: { value } } = { first: { value: 1 } };', 'const 解构只允许绑定简单标识符'],
-  ['const { ...data } = { value: 1 };', '对象 const 解构只允许静态字段'],
-  ['const key = "value"; const { [key]: name } = { value: 1 };', '对象 const 解构只允许静态字段'],
-  ['const { constructor: data } = {};', '禁止读取或声明保留字段'],
-  ['const { "__proto__": data } = {};', '禁止读取或声明保留字段'],
-  ['const { label: useState } = { label: 1 };', '不能使用保留的变量名'],
-  ['const [quantity] = useState(2);', '状态声明需要'],
-  ['const { quantity } = useState(2);', '状态声明需要'],
-  ['const [quantity, setQuantity] = useState({});', '状态初值需要'],
-  ['function f() { const [quantity, setQuantity] = useState(2); return quantity; }', '状态声明只允许在计算块顶层'],
-])('拒绝越界绑定 %s', (source, message) => {
-  expect(() => add(new ScriptScope(), source)).toThrow(message);
-});
-
-it('运行时仍要求数组接收者和自身字段，空对象模式也检查 null', async () => {
+  add(scope, `
+function summarize() {
+  let calls = 0;
+  function data() { calls++; return { first: calls, nested: [calls + 1, 8] }; }
+  const { first, nested: [second, ...rest], missing = 4 } = data();
+  return [first, second, ...rest, missing, calls].join(',');
+}
+const summary = summarize();`);
+  const outputs = new Map([['summary', scope.expression(parseExpression('summary'))]]);
   const engine = await createQuickJSEngine();
   try {
-    for (const script of [
-      'const [value] = { 0: 1 };', 'const { toString } = {};', 'const [, value] = [1];', 'const {} = null;',
-    ]) {
-      const scope = new ScriptScope();
-      add(scope, script);
-      await expect(engine.evaluate(scope.source(new Map()), {}, [])).rejects.toThrow();
-    }
+    await expect(engine.evaluate(scope.source(outputs), {}, ['summary'])).resolves.toEqual({ summary: '1,2,8,4,1' });
   } finally {
     engine.dispose();
   }
 });
 
-it('数组模式的跳项计入计算预算', () => {
+it.each([
+  'const { constructor: data } = {};',
+  'const { "__proto__": data } = {};',
+  'const { label: useState } = { label: 1 };',
+  'const [quantity] = useState(2);',
+  'const { quantity } = useState(2);',
+  'const [quantity, setQuantity] = useState({});',
+  'function f() { const [quantity, setQuantity] = useState(2); return quantity; }',
+])('拒绝越权字段和非法状态绑定 %s', source => {
+  expect(() => add(new ScriptScope(), source)).toThrow(expect.objectContaining({ stage: 'compile', line: 1 }));
+});
+
+it('遵循原生解构的迭代器和缺省值规则', async () => {
+  const engine = await createQuickJSEngine();
+  try {
+    for (const script of [
+      'const [value] = { 0: 1 };', 'const {} = null;',
+    ]) {
+      const scope = new ScriptScope();
+      add(scope, script);
+      await expect(engine.evaluate(scope.source(new Map()), {}, [])).rejects.toThrow();
+    }
+    const scope = new ScriptScope();
+    add(scope, 'const [letter] = "梨"; const [, missing = 3] = [1]; const { toString: inherited } = {};');
+    const outputs = new Map([
+      ['letter', scope.expression(parseExpression('letter'))],
+      ['missing', scope.expression(parseExpression('missing'))],
+      ['inherited', scope.expression(parseExpression('typeof inherited'))],
+    ]);
+    await expect(engine.evaluate(scope.source(outputs), {}, [...outputs.keys()]))
+      .resolves.toEqual({ letter: '梨', missing: 3, inherited: 'function' });
+  } finally {
+    engine.dispose();
+  }
+});
+
+it('限制大型数组的计算语法节点总数', () => {
   const scope = new ScriptScope();
-  expect(() => add(scope, `const [${','.repeat(8200)} value] = [0];`))
+  expect(() => add(scope, `const values = [${Array<string>(8200).fill('0').join(',')}];`))
     .toThrow(expect.objectContaining({ stage: 'compile', message: '计算语法最多允许 8192 个节点' }));
 });
 

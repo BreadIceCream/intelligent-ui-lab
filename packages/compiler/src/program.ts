@@ -5,7 +5,7 @@ import {
   type Diagnostic, type ProgramSnapshot, type UINode,
 } from '@iui/protocol';
 import { CompileError, CompileLimitError } from './diagnostic';
-import { ScriptScope, type ExpressionCompiler } from './expression';
+import { ScriptScope } from './expression';
 import { maxTemplateDepth, maxTemplateNodes, type IdentityPlan } from './identity';
 
 const maxSourceBytes = 64 * 1024;
@@ -76,7 +76,7 @@ function literal(node: Expression, depth = 0): unknown {
       if (depth > maxTemplateDepth) limit(at(node), '计算语法最多允许 64 层嵌套');
       const values = node.elements.map(item => {
         if (!item) fail(at(node), '数组不能含空项');
-        if (item.type === 'SpreadElement') fail(at(item), '数组不能使用展开操作');
+        if (item.type === 'SpreadElement') return undefined;
         return literal(item, depth + 1);
       });
       if (!values.includes(undefined)) return values;
@@ -124,12 +124,12 @@ function validationSite(
 }
 
 export function compileItems(
-  items: SourceItem[], answerId: string, expressionCompiler?: ExpressionCompiler, identities?: IdentityPlan,
+  items: SourceItem[], answerId: string, identities?: IdentityPlan,
   reservedChecks = 0,
 ): ProgramSnapshot {
   const root = { id: 'root', type: 'Box', props: {}, children: [] as DraftNode[] };
   const sites = new Map<string, NodeSite>([[root.id, { line: 1 }]]);
-  const scope = new ScriptScope(expressionCompiler, { reservedChecks });
+  const scope = new ScriptScope({ reservedChecks });
   const draft: DraftProgram = { targets: [], bindings: [] };
   const outputs = new Map<string, string>();
 

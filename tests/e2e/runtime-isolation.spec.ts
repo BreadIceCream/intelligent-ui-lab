@@ -236,8 +236,15 @@ test('D3 宿主、存储和网络标记不可读写且诊断脱敏', async ({ pa
   }
   candidate.source = "globalThis.runtimeSecurityMarker = 'OVERWRITTEN'; return { fahrenheit: state.s1 * 1.8 + 32 };";
   await submit(a, candidate);
-  await expect(version(a)).toHaveText('V3');
+  await expect(a.getByRole('alert')).toBeVisible();
+  await expect(a.getByRole('alert')).not.toContainText('PRIVATE_HOST_MARKER');
+  await expect(version(a)).toHaveText('V2');
+  await expect(slider(a)).toHaveValue('20');
   expect(await page.evaluate(() => ({ marker: (window as typeof window & { runtimeSecurityMarker?: string }).runtimeSecurityMarker, storage: localStorage.getItem('runtimeSecurityMarker'), cookie: document.cookie.includes('runtimeSecurityMarker=PRIVATE_HOST_MARKER') }))).toEqual({ marker: 'PRIVATE_HOST_MARKER', storage: 'PRIVATE_HOST_MARKER', cookie: true });
+  candidate.source = 'return { fahrenheit: state.s1 * 1.8 + 32 };';
+  await submit(a, candidate);
+  await expect(version(a)).toHaveText('V3');
+  await expect(a.getByRole('alert')).toHaveCount(0);
   await setTemperature(page, a, 25);
   expect((await json(a, 'runtime-outputs')).fahrenheit).toBe(77);
 });

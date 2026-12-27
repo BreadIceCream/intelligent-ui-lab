@@ -14,7 +14,11 @@ describe.each(modelProtocols)('%s 原生数据能力组合', protocol => {
   it('通过词法作用域、标准方法和解构联动到同一个状态', async () => {
     const source = blocks(protocol, [
       'const [n, setN] = useState(1);',
-      'const readings = ["4", "-2", "0", "3"].map(Number).filter(Boolean).map(Math.abs);',
+      'const readings = (() => {',
+      '  const list = ["4", "-2", "0"].map(Number).filter(Boolean).map(Math.abs);',
+      '  list.push(3);',
+      '  return list.reverse();',
+      '})();',
       'const sorted = readings.toSorted((a, b) => a - b);',
       'const [, middle] = sorted;',
       'const { first: firstReading } = { first: sorted.at(0) };',
@@ -36,9 +40,9 @@ describe.each(modelProtocols)('%s 原生数据能力组合', protocol => {
     } finally { runtime.dispose(); }
   });
 
-  it.each(['list.reverse()', 'list.push(2)', 'list.map(fetch)', 'list.map(setN)', 'list.map(Math.random)',
-    'list.constructor(1)', 'list.unknown(() => window.location)', 'list.unknown(() => setN(0))'])(
-    '隔离模式不能掩盖越权或写入 %s', expression => {
+  it.each(['list.map(fetch)', 'list.map(setN)', 'list.map(Math.random)', 'list.constructor(1)',
+    'list.unknown(() => window.location)', 'list.unknown(() => setN(0))', '(n = 2)'])(
+    '隔离模式不能掩盖越权调用或直接写入状态 %s', expression => {
       const source = blocks(protocol, 'const [n,setN] = useState(1); const list = [1,2]; const bad = ' + expression + ';',
         '<Text content="仍须校验整个声明" />');
       const result = new SourceCompiler('guard', { protocol, recover: true }).replace(source, true);
@@ -46,4 +50,24 @@ describe.each(modelProtocols)('%s 原生数据能力组合', protocol => {
       expect(result.snapshot).toBeUndefined();
     },
   );
+
+  it('由 QuickJS 处理未知实例方法调用，并保留上次可交互结果', async () => {
+    const source = blocks(protocol, [
+      'const [n, setN] = useState(1);',
+      'const list = [1, 2];',
+      'const value = n > 1 ? list.unknown() : list.at(0);',
+    ].join('\n'), '<Slider label="门槛" value={n} onChange={setN} />', '<Value value={value} />');
+    const program = compileSource(source, 'unknown-method', protocol);
+    const runtime = new RuntimeController(program.answerId, await createQuickJSEngine());
+    try {
+      await expect(runtime.apply(program)).resolves.toEqual({ status: 'committed' });
+      const previous = runtime.getSnapshot();
+      const { nodeId, eventId } = program.bindings[0];
+      await expect(runtime.dispatch({ type: 'change', nodeId, eventId, value: 2 }, program.version))
+        .resolves.toMatchObject({ status: 'rejected', diagnostic: { phase: 'evaluation' } });
+      expect(runtime.getSnapshot()).toMatchObject({ state: previous.state, outputs: previous.outputs, tree: previous.tree });
+    } finally {
+      runtime.dispose();
+    }
+  });
 });

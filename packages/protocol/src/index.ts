@@ -18,3 +18,4 @@ export { targetKind } from './program-targets';
 export { collectionOutputKinds, isCollectionKind } from './program-targets';
 export { fillCollectionSamples } from './collection-samples';
 export type { CollectionKind, CollectionValue } from './types';
+export { nativeGlobalNames } from './native-globals';
