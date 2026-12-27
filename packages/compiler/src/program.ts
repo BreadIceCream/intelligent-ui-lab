@@ -1,10 +1,11 @@
-import type { Expression, JSXAttribute, JSXElement, Node } from '@babel/types';
+import type { Expression, JSXAttribute, JSXElement, JSXExpressionContainer, Node } from '@babel/types';
 import { parseSource, SourceError, type SourceItem } from '@iui/parser';
 import {
   componentMetadata, fillCollectionSamples, isCollectionKind, validateProgram,
   type Diagnostic, type ProgramSnapshot, type UINode,
 } from '@iui/protocol';
 import { CompileError, CompileLimitError } from './diagnostic';
+import { literal } from './expression-rules';
 import { ScriptScope } from './expression';
 import { pendingViews } from './native-policy';
 import { maxTemplateDepth, maxTemplateNodes, type IdentityPlan } from './identity';
@@ -63,29 +64,6 @@ function compileAttribute<T>(attribute: JSXAttribute, compile: () => T): T {
   }
 }
 
-// Only literal data goes straight into the UI template. Expressions run in QuickJS.
-function literal(node: Expression, depth = 0): unknown {
-  switch (node.type) {
-    case 'StringLiteral':
-    case 'BooleanLiteral':
-    case 'NumericLiteral': return node.value;
-    case 'NullLiteral': return null;
-    case 'UnaryExpression':
-      if (node.operator === '-' && node.argument.type === 'NumericLiteral') return -node.argument.value;
-      break;
-    case 'ArrayExpression': {
-      if (depth > maxTemplateDepth) limit(at(node), '计算语法最多允许 64 层嵌套');
-      const values = node.elements.map(item => {
-        if (!item) fail(at(node), '数组不能含空项');
-        if (item.type === 'SpreadElement') return undefined;
-        return literal(item, depth + 1);
-      });
-      if (!values.includes(undefined)) return values;
-    }
-  }
-  return undefined;
-}
-
 function validationSite(
   error: Diagnostic,
   sites: ReadonlyMap<string, NodeSite>,
@@ -126,13 +104,15 @@ function validationSite(
 
 export function compileItems(
   items: SourceItem[], answerId: string, identities?: IdentityPlan,
-  reservedChecks = 0, waiting?: Set<JSXElement>,
+  reservedChecks = 0, waiting?: Set<JSXElement | JSXExpressionContainer>, skipped?: ReadonlySet<number>,
 ): ProgramSnapshot {
   const root = { id: 'root', type: 'Box', props: {}, children: [] as DraftNode[] };
   const sites = new Map<string, NodeSite>([[root.id, { line: 1 }]]);
   const scope = new ScriptScope({ reservedChecks });
   const draft: DraftProgram = { targets: [], bindings: [] };
   const outputs = new Map<string, string>();
+  const views: NonNullable<ProgramSnapshot['views']> = [];
+  const viewNodes: JSXExpressionContainer[] = [];
 
   function makeNode(type: string, site: NodeSite, id = `n${sites.size}`): DraftNode {
     if (sites.size >= maxTemplateNodes) limit(site, `模板最多 ${maxTemplateNodes} 个节点`);
@@ -200,7 +180,9 @@ export function compileItems(
       }
       if (!field.target) fail(at(attribute), `${key} 不允许动态绑定`);
       dynamic.add(key);
-      if (expr.type === 'Identifier' && scope.states.has(expr.name)) {
+      // 集合状态经过目标字段的派生输出通道，仍逐项验证类型与形状。
+      if (expr.type === 'Identifier' && scope.states.has(expr.name)
+        && !(isCollectionKind(field.target) && Array.isArray(scope.states.get(expr.name)))) {
         if (isCollectionKind(field.target)) fail(at(attribute), `${key} 的集合属性需要派生值`);
         props[key] = scope.states.get(expr.name);
         draft.targets.push({ nodeId, prop: key, state: expr.name });
@@ -225,10 +207,23 @@ export function compileItems(
     }
     if (container) {
       node.children = [];
+      let slot = 0;
       for (const child of jsx.children) {
         if (child.type === 'JSXElement') {
           const item = element(child, depth + 1);
           if (item) node.children.push(item);
+        } else if (child.type === 'JSXExpressionContainer') {
+          if (child.expression.type === 'JSXEmptyExpression') continue;
+          // 动态位置不随前面等待声明的兄弟节点数改变。index 仅决定当次插入顺序。
+          const id = nodeId + '_v' + slot++;
+          if (waiting?.has(child) || (child.start != null && skipped?.has(child.start))) continue;
+          try {
+            views.push(scope.view(child.expression, id, nodeId, node.children.length));
+            viewNodes.push(child);
+          } catch (error) {
+            if (error instanceof CompileError) error.viewOffset = child.start ?? undefined;
+            throw error;
+          }
         } else if (child.type !== 'JSXText' || child.value.trim()) fail(at(child), '容器中的文本请使用 Text 组件');
       }
     } else if (!start.selfClosing) {
@@ -270,16 +265,21 @@ export function compileItems(
 
   const result = validateProgram({
     schemaVersion: 1, answerId, version: 1, root, ...draft,
+    ...(views.length ? { views } : {}),
     states: Object.fromEntries(scope.states), source: scope.source(outputs), outputs: [...outputs.keys()],
   });
   if (!result.ok) {
-    const { line, column, element } = validationSite(result.error, sites, root, draft, items.at(-1)?.line ?? 1);
+    const view = /^\$\.views\[(\d+)\]/.exec(result.error.path);
+    const origin = view ? viewNodes[Number(view[1])] : undefined;
+    const { line, column, element }: NodeSite = origin ? at(origin) :
+      validationSite(result.error, sites, root, draft, items.at(-1)?.line ?? 1);
     const { message } = result.error;
     if (message === '程序快照超过 256 KiB 的 UTF-8 大小上限' || message.startsWith('程序数据嵌套过深')) {
       throw new CompileLimitError('validate', line, message, column);
     }
     const error = new CompileError('validate', line, message, column);
     error.element = element;
+    error.viewOffset = origin?.start ?? undefined;
     throw error;
   }
   return result.program;

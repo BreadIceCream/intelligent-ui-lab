@@ -1,6 +1,8 @@
 import { maxTemplateDepth, maxTemplateNodes, readProgramInput } from './program-input';
 import { controlTarget, recordOutputKind, rejectCollectionState, targetKind, type TargetKind } from './program-targets';
-import type { Diagnostic, ProgramSnapshot, Scalar, UINode } from './types';
+import { lookupState, readStateValue, readStateWrites } from './state-data';
+import type { Diagnostic, ProgramSnapshot, Scalar, StateValue, UINode } from './types';
+import { readViews } from './validate-views';
 import { validateTree } from './validate-tree';
 import {
   ValidationError, atField, atIndex, checkFields, fail, readArray, readEventId, readNonEmptyString, readObject, readString,
@@ -29,12 +31,11 @@ function readScalar(value: unknown, site: Site): Scalar {
   return fail(site, '只能使用字符串、布尔值或有限数值');
 }
 
-function readStates(input: unknown, site: Site): Record<string, Scalar> {
-  return Object.fromEntries(Object.entries(readObject(input, site)).map(([name, value]) => {
-    const field = atField(site, name);
-    if (name === '$event') fail(field, '不能使用保留的状态名');
-    return [readName(name, field), readScalar(value, field)];
-  }));
+function readStates(input: unknown, site: Site): Record<string, StateValue> {
+  const states = readStateValue(input, site);
+  if (typeof states !== 'object' || Array.isArray(states)) fail(site, '必须是普通对象');
+  for (const name of Object.keys(states)) readNonEmptyString(name, atField(site, name));
+  return states;
 }
 
 function readOutputs(input: unknown, site: Site): Set<string> {
@@ -72,15 +73,8 @@ function lookupNode(nodeId: string, nodes: Map<string, IndexedNode>, site: Site)
   return indexed.node;
 }
 
-function lookupState(name: string, states: Record<string, Scalar>, site: Site): Scalar {
-  if (!Object.hasOwn(states, name)) {
-    fail(site, '引用的状态未声明');
-  }
-  return states[name];
-}
-
 function readTargets(
-  input: unknown, site: Site, nodes: Map<string, IndexedNode>, states: Record<string, Scalar>, outputs: Set<string>,
+  input: unknown, site: Site, nodes: Map<string, IndexedNode>, states: Record<string, StateValue>, outputs: Set<string>,
 ): { targets: ProgramTarget[]; targetIndex: TargetIndex } {
   const targetIndex: TargetIndex = new Map();
   const outputKinds = new Map<string, TargetKind>();
@@ -134,26 +128,18 @@ function readTargets(
   return { targets, targetIndex };
 }
 
-function readAction(input: unknown, state: string, states: Record<string, Scalar>, site: Site) {
+function readAction(input: unknown, state: string, states: Record<string, StateValue>, site: Site) {
   const data = readObject(input, site);
   checkFields(data, ['source', 'writes'], site);
   const source = readString(data.source, atField(site, 'source'));
   const writesSite = atField(site, 'writes');
-  const writes = new Set<string>();
-  for (const [index, item] of readArray(data.writes, writesSite).entries()) {
-    const itemSite = atIndex(writesSite, index);
-    const name = readName(item, itemSite);
-    lookupState(name, states, itemSite);
-    if (writes.has(name)) fail(itemSite, '写入状态不能重复');
-    writes.add(name);
-  }
-  if (writes.size === 0) fail(writesSite, '必须声明至少一个写入状态');
-  if (!writes.has(state)) fail(writesSite, '写入状态必须包含当前控件绑定的状态');
-  return { source, writes: [...writes] };
+  const writes = readStateWrites(data.writes, states, writesSite);
+  if (!writes.includes(state)) fail(writesSite, '写入状态必须包含当前控件绑定的状态');
+  return { source, writes };
 }
 
 function readBindings(
-  input: unknown, site: Site, nodes: Map<string, IndexedNode>, states: Record<string, Scalar>, targets: TargetIndex,
+  input: unknown, site: Site, nodes: Map<string, IndexedNode>, states: Record<string, StateValue>, targets: TargetIndex,
 ): ProgramBinding[] {
   const boundNodes = new Set<string>();
   const bindings = readArray(input, site).map((item, index): ProgramBinding => {
@@ -213,7 +199,7 @@ export function validateProgram(input: unknown): { ok: true; program: ProgramSna
   try {
     const site = { path: '$' };
     const data = readObject(readProgramInput(input, site), site);
-    checkFields(data, ['schemaVersion', 'answerId', 'version', 'states', 'source', 'outputs', 'root', 'targets', 'bindings'], site);
+    checkFields(data, ['schemaVersion', 'answerId', 'version', 'states', 'source', 'outputs', 'root', 'targets', 'bindings', 'views'], site);
     if (data.schemaVersion !== 1) {
       fail(atField(site, 'schemaVersion'), '仅支持程序格式版本 1');
     }
@@ -234,9 +220,13 @@ export function validateProgram(input: unknown): { ok: true; program: ProgramSna
     indexTree(tree.tree, rootSite, 1, nodes);
     const { targets, targetIndex } = readTargets(data.targets, atField(site, 'targets'), nodes, states, outputs);
     const bindings = readBindings(data.bindings, atField(site, 'bindings'), nodes, states, targetIndex);
+    const views = Object.hasOwn(data, 'views') ? readViews(data.views, atField(site, 'views'), nodes, states) : undefined;
     return {
       ok: true,
-      program: { schemaVersion: 1, answerId, version, states, source, outputs: [...outputs], root: tree.tree, targets, bindings },
+      program: {
+        schemaVersion: 1, answerId, version, states, source, outputs: [...outputs], root: tree.tree, targets, bindings,
+        ...(views === undefined ? {} : { views }),
+      },
     };
   } catch (error) {
     if (error instanceof ValidationError) {

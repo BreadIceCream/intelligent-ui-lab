@@ -169,7 +169,7 @@ function readDate(value: unknown, site: Site): string {
   return value;
 }
 
-function readHttpsLink(value: unknown, site: Site): string {
+export function readHttpsLink(value: unknown, site: Site): string {
   const href = readString(value, site);
   const authority = /^https:\/\/([^/?#]+)/i.exec(href)?.[1];
   if (!authority || authority.includes('@') || /[\s\\\u0000-\u001f\u007f]/u.test(href)) {

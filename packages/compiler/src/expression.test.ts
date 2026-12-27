@@ -168,7 +168,11 @@ it.each([
   'const value = Math.random();',
   'const value = ({ n: 1 }).constructor;',
   'const value = { __proto__: null };',
-  'const [value, setValue] = useState([]);',
+  'const [value, setValue] = useState([null]);',
+  'const [value, setValue] = useState([, 1]);',
+  'const [value, setValue] = useState({ field: Infinity });',
+  'const [value, setValue] = useState({ ["field"]: 1 });',
+  'const [value, setValue] = useState({ constructor: 1 });',
   'const [$event, setEvent] = useState(1);',
   'const [value, setValue] = useState(1); const invalid = setValue(2);',
   'const deep = ' + '!'.repeat(65) + 'false;',
@@ -198,6 +202,25 @@ it('constrains the event arity and lets QuickJS handle updater parameter default
       .resolves.toEqual({ count: 7 });
     await expect(engine.evaluate(button.action!.source, { count: 2 }, button.action!.writes))
       .resolves.toEqual({ count: 3 });
+  } finally {
+    engine.dispose();
+  }
+});
+
+it('updates structured state and rejects incompatible or invalid intermediate data', async () => {
+  const scope = new ScriptScope();
+  script(scope, 'const [items, setItems] = useState([{ id: "a", name: "甲" }]);');
+  const edit = scope.action(parseExpression('() => setItems(prev => [...prev, { id: "b", name: "乙" }])')).action!;
+  const drift = scope.action(parseExpression('() => { setItems({}); setItems([]); }')).action!;
+  const invalid = scope.action(parseExpression('() => { setItems([{ name: null }]); setItems([]); }')).action!;
+  const engine = await createQuickJSEngine();
+  try {
+    const initial = Object.fromEntries(scope.states);
+    await expect(engine.evaluate(edit.source, initial, edit.writes, { items: 'data' })).resolves.toEqual({
+      items: [{ id: 'a', name: '甲' }, { id: 'b', name: '乙' }],
+    });
+    await expect(engine.evaluate(drift.source, initial, drift.writes, { items: 'data' })).rejects.toThrow();
+    await expect(engine.evaluate(invalid.source, initial, invalid.writes, { items: 'data' })).rejects.toThrow();
   } finally {
     engine.dispose();
   }

@@ -148,7 +148,6 @@ it('keeps eight separate drafts, restores one and retains custom input', () => {
   const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
   select('回答来源', '真实模式');
   enterQuestion('自定义草稿');
-  expect(labCases).toHaveLength(8);
   const picker = screen.getByRole('combobox', { name: '测试用例' });
   const choose = (name: string) => {
     fireEvent.click(picker);

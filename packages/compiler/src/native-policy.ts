@@ -1,6 +1,6 @@
 import traverse, { type Binding, type NodePath, type Scope } from '@babel/traverse';
 import * as t from '@babel/types';
-import { nativeGlobalNames } from '@iui/protocol';
+import { componentMetadata, nativeGlobalNames, type UINode } from '@iui/protocol';
 import { CompileLimitError } from './diagnostic';
 import { fail } from './expression-rules';
 
@@ -31,12 +31,14 @@ type NativeContext = {
   declared?: Set<string>;
   hooks?: ReadonlySet<t.CallExpression>;
   writes?: Set<string>;
+  view?: (node: t.JSXElement) => void;
+  events?: ReadonlyMap<t.Expression, { writes: Set<string>; directState?: string }>;
   auditMissing?: ReadonlySet<t.Identifier>;
   check: (node: t.Node, depth: number) => void;
 };
 
 function internalName(name: string): boolean {
-  return name === '$event' || name.startsWith('$iui');
+  return name === '$event' || name === '$target' || name.startsWith('$iui');
 }
 
 function checkBudget(body: t.Statement[], check: NativeContext['check']): void {
@@ -112,12 +114,30 @@ function checkReference(path: NodePath<t.Identifier>, context: NativeContext, wr
   if (internalName(name) || name === 'arguments') fail(path.node, '不能访问保留的内部变量');
 
   const state = context.setters.get(name);
+  const event = context.events?.get(path.node);
+  if (event) {
+    const expected = event.directState;
+    if (!expected || state !== expected || binding || path.scope.getBinding(expected)) {
+      fail(path.node, '直接 setter 必须对应控件绑定的状态');
+    }
+    event.writes.add(state);
+    return;
+  }
   if (state !== undefined && (!binding || hookBinding(binding, context))) {
     const call = path.parentPath;
-    if (context.writes && call?.isCallExpression() && call.node.callee === path.node &&
+    if (call?.isCallExpression() && call.node.callee === path.node &&
         call.node.arguments.length === 1 && t.isExpression(call.node.arguments[0])) {
-      written.add(state);
-      return;
+      if (context.writes) {
+        written.add(state);
+        return;
+      }
+      if (context.events) {
+        const handler = path.findParent(parent => parent.isExpression() && context.events!.has(parent.node));
+        if (handler?.isExpression()) {
+          context.events.get(handler.node)!.writes.add(state);
+          return;
+        }
+      }
     }
     fail(path.node, 'setter 仅可在事件中直接传入一个参数调用');
   }
@@ -137,8 +157,12 @@ function checkSyntax(path: NodePath<t.Node>, context: NativeContext): void {
   const { node } = path;
   if (t.isImport(node) || t.isImportExpression(node) || t.isImportDeclaration(node) || t.isExportDeclaration(node) ||
       t.isMetaProperty(node) || t.isThisExpression(node) || t.isSuper(node) || t.isWithStatement(node) ||
-      t.isDebuggerStatement(node) || t.isJSXElement(node) || t.isJSXFragment(node)) {
+      t.isDebuggerStatement(node) || (t.isJSXElement(node) && !context.view) || t.isJSXFragment(node)) {
     fail(node, '不允许模块、宿主或动态界面语法');
+  }
+  if (t.isJSXElement(node) && context.view) {
+    if (path.findParent(parent => parent.isJSXAttribute())) fail(node, '属性和事件中不能嵌套 JSX');
+    context.view(node);
   }
   if (t.isAwaitExpression(node) || t.isYieldExpression(node) || (t.isFunction(node) && (node.async || node.generator)) ||
       (t.isForOfStatement(node) && node.await) || (t.isVariableDeclaration(node) && node.kind === 'await using')) {
@@ -173,7 +197,8 @@ function checkSyntax(path: NodePath<t.Node>, context: NativeContext): void {
 }
 
 // 只推迟视图中的普通自由引用。控件标签、局部回调绑定和对象键不构成待解析的声明。
-export function pendingViews(root: t.JSXElement, declared: (name: string) => boolean, pending: Set<t.JSXElement>) {
+type PendingView = t.JSXElement | t.JSXExpressionContainer;
+export function pendingViews(root: t.JSXElement, declared: (name: string) => boolean, pending: Set<PendingView>) {
   try {
     visit(t.file(t.program([t.expressionStatement(root)])), {
       ReferencedIdentifier(path) {
@@ -181,8 +206,17 @@ export function pendingViews(root: t.JSXElement, declared: (name: string) => boo
         const { name } = path.node;
         if (declared(name) || nativeGlobals.has(name) || deniedNativeReferences.has(name) ||
             internalName(name) || path.scope.getBinding(name)) return;
-        const owner = path.findParent(parent => parent.isJSXElement());
-        if (owner?.isJSXElement()) pending.add(owner.node);
+        let owner: PendingView | undefined;
+        for (let parent: NodePath | null = path.parentPath; parent; parent = parent.parentPath) {
+          if (!owner && parent.isJSXElement()) owner = parent.node;
+          if (parent.isJSXExpressionContainer() && parent.parentPath?.isJSXElement()) {
+            const host = parent.parentPath.node;
+            const tag = host.openingElement.name;
+            owner = t.isJSXIdentifier(tag) && Object.hasOwn(componentMetadata, tag.name) &&
+              componentMetadata[tag.name as UINode['type']].container ? parent.node : host;
+          }
+        }
+        if (owner) pending.add(owner);
       },
     });
   } catch (error) {

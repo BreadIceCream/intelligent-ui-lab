@@ -132,3 +132,12 @@ export function readEventId(value: unknown, site: Site): string {
   }
   return value;
 }
+
+export function jsonStringBytes(value: string): number {
+  let bytes = 0;
+  for (const character of JSON.stringify(value)) {
+    const codePoint = character.codePointAt(0)!;
+    bytes += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}

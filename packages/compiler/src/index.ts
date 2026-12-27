@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { JSXElement } from '@babel/types';
+import type { JSXElement, JSXExpressionContainer } from '@babel/types';
 import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type SourceItem } from '@iui/parser';
 import { applyRepairRecords, modelProtocols, type ModelProtocol, type ProgramSnapshot, type RepairRecord } from '@iui/protocol';
 import { repairAttributes } from './attributes-recovery';
@@ -182,23 +182,23 @@ export class SourceCompiler {
       if (!final && items.length === 0 && this.#version === 0) return result;
 
       let program: ProgramSnapshot;
-      const waiting = !final && this.options.recover ? new Set<JSXElement>() : undefined;
+      const waiting = !final && this.options.recover ? new Set<JSXElement | JSXExpressionContainer>() : undefined;
       for (;;) {
         try {
           // 重新构造完整草案，失败节点已经登记的输出、动作、ID 不得进入下一次尝试。
           waiting?.clear();
-          program = compileItems(items, this.answerId, identities, reservedChecks, waiting);
+          program = compileItems(items, this.answerId, identities, reservedChecks, waiting, this.#skipped);
           break;
         } catch (error) {
           if (!this.options.recover || !(error instanceof CompileError) ||
               error instanceof CompileLimitError || error.stage === 'input') throw error;
-          const offset = error.element?.start;
+          const offset = error.viewOffset ?? error.element?.start;
           if (offset == null || this.#skipped.has(offset)) throw error;
           if (this.#skipped.size >= maxSkippedElements) {
             throw new CompileLimitError('compile', error.line, '局部组件错误超过恢复上限', error.column);
           }
           this.#skipped.add(offset);
-          if (error.stage === 'validate' && error.message === '必须是非空字符串' && error.element) {
+          if (error.viewOffset === undefined && error.stage === 'validate' && error.message === '必须是非空字符串' && error.element) {
             this.#labelFaults.set(offset, error.element);
           }
           if (error.message.startsWith('该引用必须是已声明的值')) {

@@ -24,13 +24,22 @@ describe('QuickJS WASM', () => {
     });
   });
 
-  it('保持宿主状态独立、副本可写且每次执行均有全新的局部变量', async () => {
-    const state = Object.freeze({ s1: 30, zero: -0 });
+  it('深冻结客体状态并保留可写的局部数据及全新的执行作用域', async () => {
+    const state = { s1: 30, rows: [{ value: -0 }] };
     await expect(engine.evaluate(
-      'state.s1 = 40; const localOnly = true; return { celsius: state.s1, zero: state.zero };',
+      'state.s1 = 40; return { celsius: state.s1 };', state, ['celsius'],
+    )).rejects.toMatchObject({ code: 'execution' });
+    await expect(engine.evaluate(
+      'state.rows[0].value = 40; return { celsius: state.rows[0].value };', state, ['celsius'],
+    )).rejects.toMatchObject({ code: 'execution' });
+    await expect(engine.evaluate(`
+      const localOnly = { ...state.rows[0] };
+      localOnly.value = 40;
+      return { celsius: localOnly.value, zero: state.rows[0].value };
+    `,
       state, ['celsius', 'zero'],
     )).resolves.toEqual({ celsius: 40, zero: -0 });
-    expect(state.s1).toBe(30);
+    expect(state).toEqual({ s1: 30, rows: [{ value: -0 }] });
     await expect(engine.evaluate(
       'return { isolated: typeof localOnly === "undefined", celsius: state.s1 };', state, ['isolated', 'celsius'],
     )).resolves.toEqual({ isolated: true, celsius: 30 });
@@ -114,15 +123,92 @@ describe('QuickJS WASM', () => {
     )).rejects.toMatchObject({ code: 'limit' });
   });
 
-  it('集合输出授权不开放集合状态或状态访问器', async () => {
-    const arrayState: unknown = { s1: [1] };
-    await expect(engine.evaluate('return { x: [1] };', arrayState as Values, ['x'], { x: 'number[]' }))
-      .rejects.toMatchObject({ code: 'execution' });
+  it('从结构化状态计算集合与授权数据，并拒绝读取嵌套状态访问器', async () => {
+    const source = 'return { x: state.rows.map(row => row.amount), y: { rows: state.rows } };';
+    const state = { rows: [{ amount: -0 }, { amount: 2 }] };
+    await expect(engine.evaluate(source, state, ['x', 'y'], { x: 'number[]', y: 'data' }))
+      .resolves.toEqual({ x: [-0, 2], y: state });
+    await expect(engine.evaluate(source, state, ['x', 'y'], { x: 'number[]' }))
+      .rejects.toMatchObject({ code: 'output' });
     const getter = vi.fn(() => 1);
-    const state = Object.defineProperty({}, 's1', { get: getter, enumerable: true });
-    await expect(engine.evaluate('return { x: [1] };', state, ['x'], { x: 'number[]' }))
+    const invalid = { rows: [Object.defineProperty({}, 'amount', { get: getter, enumerable: true })] };
+    await expect(engine.evaluate(source, invalid, ['x', 'y'], { x: 'number[]', y: 'data' }))
       .rejects.toMatchObject({ code: 'execution' });
     expect(getter).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'return { x: [1, , 3] };',
+    'return { x: [null] };',
+    'return { x: { value: Infinity } };',
+    'return { x: { value: () => true } };',
+    'return { x: { [Object.getOwnPropertySymbols(Array.prototype)[0]]: 1 } };',
+    'return { x: { get value() { throw new Error("getter"); } } };',
+    'return { x: Object.defineProperty({}, "value", {value: 1}) };',
+    'return { x: { ["__proto__"]: 1 } };',
+    'return { x: { $event: 1 } };',
+    'return { x: Object.create({ custom: true }) };',
+    'return { x: Object.setPrototypeOf(new Map(), null) };',
+    'const x = new Set(); Reflect.setPrototypeOf(x, Object.prototype); return { x };',
+    'const x = new Map(); x.__proto__ = null; return { x };',
+    'return { x: Reflect.construct(Map, [], Object) };',
+    'return { x: Object.setPrototypeOf((async () => 1)(), null) };',
+    'const x = {}; x.value = [x]; return { x };',
+  ])('拒绝非法的结构化输出 %#', async source => {
+    await expect(engine.evaluate(source, {}, ['x'], { x: 'data' })).rejects.toMatchObject({ code: 'output' });
+  });
+
+  it.each([
+    { x: Array(4096).fill(0) },
+    { x: '汉'.repeat(21843) },
+    { x: [[Infinity]] },
+    { x: [{ constructor: true }] },
+    { x: Object.setPrototypeOf(new Map(), null) },
+  ])('拒绝超预算或非法的结构化输入 %#', async state => {
+    await expect(engine.evaluate('return {};', state as Values, [])).rejects.toMatchObject({ code: 'execution' });
+  });
+
+  it('在输入和开放数据输出中限制深度、条目数和 UTF-8 字节', async () => {
+    const near = Array(4095).fill(0) as number[];
+    await expect(engine.evaluate('return { x: state.x };', { x: near }, ['x'], { x: 'data' }))
+      .resolves.toEqual({ x: near });
+    const nested = Array.from({ length: 31 }).reduce<Values[string]>(value => [value], 0);
+    await expect(engine.evaluate('return { x: state.x };', { x: nested }, ['x'], { x: 'data' }))
+      .resolves.toEqual({ x: nested });
+    await expect(engine.evaluate('return {};', { x: [nested] }, [])).rejects.toMatchObject({ code: 'execution' });
+    await expect(engine.evaluate('return { x: [state.x] };', { x: nested }, ['x'], { x: 'data' }))
+      .rejects.toMatchObject({ code: 'limit' });
+    await expect(engine.evaluate('return { x: [state.x] };', { x: near }, ['x'], { x: 'data' }))
+      .rejects.toMatchObject({ code: 'limit' });
+    await expect(engine.evaluate('return { x: ["汉".repeat(21843)] };', {}, ['x'], { x: 'data' }))
+      .rejects.toMatchObject({ code: 'limit' });
+  });
+
+  it('按标准 JSON 大小校验状态并在传输时保留负零', async () => {
+    const state = { text: 'a'.repeat(65516), zero: -0 };
+    expect(JSON.stringify(state).length).toBe(65536);
+    await expect(engine.evaluate('return { untouched: Object.is(state.zero, -0) };', state, ['untouched']))
+      .resolves.toEqual({ untouched: true });
+  });
+
+  it('在执行预算内复制并返回 256 行独立记录', async () => {
+    const rows = Array.from({ length: 256 }, (_, amount) => ({ amount }));
+    await expect(engine.evaluate(
+      'return { rows: state.rows.map(row => ({ ...row })) };', { rows }, ['rows'], { rows: 'data' },
+    ))
+      .resolves.toEqual({ rows });
+  });
+
+  it('条目上限附近的计算必须完整提交或明确超时，后续求值仍然可用', async () => {
+    const rows = Array.from({ length: 2047 }, (_, amount) => ({ amount }));
+    const result = await engine.evaluate(
+      'return { rows: state.rows.map(row => ({ ...row })) };', { rows }, ['rows'], { rows: 'data' },
+    ).catch((error: unknown) => {
+      expect(error).toMatchObject({ code: 'timeout' });
+      return undefined;
+    });
+    if (result) expect(result).toEqual({ rows });
+    await expect(engine.evaluate('return { count: 3 };', {}, ['count'])).resolves.toEqual({ count: 3 });
   });
 
   it('对程序异常只返回脱敏诊断', async () => {

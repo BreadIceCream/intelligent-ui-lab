@@ -50,6 +50,26 @@ it.each(modelProtocols)('%s waits for late view references without losing earlie
   } finally { runtime.dispose(); }
 });
 
+it.each(modelProtocols)('%s keeps sibling controls and keyed views while a list is waiting or invalid', protocol => {
+  const view = '<Box><Slider label="数量" value={qty} onChange={setQty} />' +
+    '{later.map(r => <Text key={r.id} content={r.title}/>)}' +
+    '{qty > 0 && <Text content="先出现"/>}</Box>';
+  for (const missing of [true, false]) {
+    const [start, end] = phases(protocol, view, missing ? 'const other = 1;' : 'const later = [{id:1,title:"到达"}];');
+    const stream = new SourceCompiler('link', { protocol, recover: true });
+    const initial = stream.append(start).snapshot!;
+    expect(initial?.bindings).toHaveLength(1);
+    expect(initial.views).toHaveLength(1);
+    const update = stream.append(end);
+    const terminal = stream.finish();
+    const current = terminal.snapshot ?? update.snapshot ?? initial;
+    expect(current.bindings).toEqual(initial.bindings);
+    expect(current.views).toHaveLength(missing ? 1 : 2);
+    expect(current.views?.at(-1)?.id).toBe(initial.views![0].id);
+    expect(stream.hasUnresolvedErrors).toBe(missing);
+  }
+});
+
 it.each(modelProtocols)('%s reports references still missing at end and keeps unrelated nodes', protocol => {
   const [first, tail] = phases(protocol, '<Box><Text content="保留" /><Value value={neverDeclared} /></Box>', 'const x = 1;');
   const compiler = new SourceCompiler('missing', { recover: true, protocol });

@@ -56,7 +56,7 @@ it.each([
   'const { label: useState } = { label: 1 };',
   'const [quantity] = useState(2);',
   'const { quantity } = useState(2);',
-  'const [quantity, setQuantity] = useState({});',
+  'const [quantity, setQuantity] = useState({ value: null });',
   'function f() { const [quantity, setQuantity] = useState(2); return quantity; }',
 ])('拒绝越权字段和非法状态绑定 %s', source => {
   expect(() => add(new ScriptScope(), source)).toThrow(expect.objectContaining({ stage: 'compile', line: 1 }));

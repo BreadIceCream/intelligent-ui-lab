@@ -1,10 +1,11 @@
 import { collectionOutputKinds, validateTree, type Diagnostic, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import { EngineError, type CollectionOutputKinds, type ExecutionEngine, type OutputValues, type Values } from './engine';
 import { readOutputValues } from './output-values';
+import { ViewError, viewBuilder, type Draft, type ViewBinding } from './dynamic-views';
 
 type MaterializationError = { ok: false; phase: 'evaluation' | 'output' | 'tree'; diagnostic: Diagnostic };
 type Evaluated<Result> = { ok: true; outputs: Result } | MaterializationError;
-export type MaterializedTree = { ok: true; outputs: OutputValues; tree: UINode };
+export type MaterializedTree = { ok: true; outputs: OutputValues; tree: UINode; bindings: Map<string, ViewBinding> };
 export type Materialization = MaterializedTree | MaterializationError;
 
 function outputError(message: string, path = '$.outputs'): MaterializationError {
@@ -19,7 +20,7 @@ function applyTargets(program: ProgramSnapshot, state: Readonly<Values>, outputs
     overrides.set(target.nodeId, properties);
   }
 
-  function visit(node: UINode): unknown {
+  function visit(node: UINode): Draft {
     const props: Record<string, unknown> = { ...node.props, ...overrides.get(node.id) };
     const mapped = { id: node.id, type: node.type, props };
     // 模板与输出已校验。只为激活的分支构造当前视图，重新显示时从原模板完整生成。
@@ -75,12 +76,28 @@ export async function materialize(
   engine: ExecutionEngine,
   program: ProgramSnapshot,
   state: Readonly<Values>,
+  prior: ReadonlyMap<string, ViewBinding>,
+  nextEvent: () => string,
 ): Promise<Materialization> {
   const result = await evaluateOutputs(engine, program.source, state, program.outputs, collectionOutputKinds(program));
   if (!result.ok) return result;
 
-  const rendered = validateTree(applyTargets(program, state, result.outputs));
+  const root = applyTargets(program, state, result.outputs);
+  const builder = viewBuilder(root, prior, nextEvent);
+  for (const view of program.views ?? []) {
+    if (!builder.visible(view)) continue;
+    const value = await evaluateOutputs(engine, view.source, state, ['view'], { view: 'data' });
+    if (!value.ok) return value;
+    try {
+      builder.add(view, value.outputs.view);
+    } catch (error) {
+      if (!(error instanceof ViewError)) throw error;
+      return { ok: false, phase: 'tree', diagnostic: { path: '$.views', nodeId: view.parentId, message: error.message } };
+    }
+  }
+  builder.finish();
+  const rendered = validateTree(root);
   return rendered.ok
-    ? { ok: true, outputs: result.outputs, tree: rendered.tree }
+    ? { ok: true, outputs: result.outputs, tree: rendered.tree, bindings: builder.bindings }
     : { ok: false, phase: 'tree', diagnostic: { ...rendered.error, path: '$.root' + rendered.error.path.slice(1) } };
 }

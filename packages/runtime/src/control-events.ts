@@ -77,11 +77,14 @@ function numericViolation(node: Extract<UINode, { type: 'Slider' | 'Stepper' }>,
   return candidate.ok ? undefined : candidate.error.message;
 }
 
-export function resolveControlEvent(program: ProgramSnapshot, tree: UINode, event: UIEvent): EventWrite {
+export function resolveControlEvent(program: ProgramSnapshot, tree: UINode, event: UIEvent,
+  dynamic?: ProgramSnapshot['bindings'][number]): EventWrite {
   const { nodeId, eventId, type } = event;
   const node = findNode(tree, nodeId);
   if (node === undefined) return invalid('$.event.nodeId', '节点不在当前结果树中', nodeId);
-  const binding = program.bindings.find((item) => item.nodeId === nodeId && item.eventId === eventId);
+  const binding = dynamic
+    ? (dynamic.nodeId === nodeId && dynamic.eventId === eventId ? dynamic : undefined)
+    : program.bindings.find((item) => item.nodeId === nodeId && item.eventId === eventId);
   if (binding === undefined) return invalid('$.event.eventId', '事件与当前节点的绑定不匹配', nodeId);
   if ('disabled' in node.props && node.props.disabled) return invalid('$.event.nodeId', '控件已禁用', nodeId);
   const accepted = { ok: true, binding } as const;

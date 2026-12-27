@@ -1,5 +1,5 @@
 import type { Scalar } from './types';
-import { atField, atIndex, fail, readArray, readObject, type Site } from './validation-data';
+import { atField, atIndex, fail, jsonStringBytes, readArray, readObject, type Site } from './validation-data';
 
 export const maxTemplateDepth = 64;
 export const maxTemplateNodes = 1024;
@@ -20,12 +20,7 @@ function chargeString(value: string, budget: Budget, site: Site): void {
   if (value.length + 2 > budget.remaining) {
     fail(site, '程序快照超过 256 KiB 的 UTF-8 大小上限');
   }
-  let bytes = 0;
-  for (const character of JSON.stringify(value)) {
-    const codePoint = character.codePointAt(0)!;
-    bytes += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
-  }
-  charge(bytes, budget, site);
+  charge(jsonStringBytes(value), budget, site);
 }
 
 function isArray(value: object, site: Site): boolean {

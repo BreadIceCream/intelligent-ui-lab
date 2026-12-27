@@ -1,11 +1,11 @@
 import variant from '@jitl/quickjs-singlefile-browser-release-sync';
-import { nativeGlobalNames } from '@iui/protocol';
+import { maxStateDepth, maxStateEntries, nativeGlobalNames, reservedStateNames } from '@iui/protocol';
 import {
   DefaultIntrinsics, Scope, newQuickJSWASMModuleFromVariant,
   type QuickJSContext, type QuickJSHandle, type QuickJSWASMModule,
 } from 'quickjs-emscripten-core';
-import { EngineError, outputBudget, type CollectionOutputKinds, type ExecutionEngine, type OutputValues, type Values } from './engine';
-import { readCollectionKinds, readStateValues } from './output-values';
+import { EngineError, outputBudget, type CollectionOutputKinds, type ExecutionEngine, type OutputValues } from './engine';
+import { parseGuestData, readCollectionKinds, readOutputValues, readStateSnapshot } from './output-values';
 
 const memoryLimit = 16 * 1024 * 1024;
 // 512 KiB 会先触及 V8 的 Wasm 调用栈。256 KiB 让 QuickJS 能主动报错并释放运行时。
@@ -29,14 +29,43 @@ const guestTools = `
   const isView = ArrayBuffer.isView;
   const internalErrorPrototype = InternalError.prototype;
   const globals = globalThis;
+  const reservedNames = new Set(${JSON.stringify(reservedStateNames)});
+  const maxDepth = ${maxStateDepth};
+  const maxEntries = ${maxStateEntries};
   const brandChecks = [
     Map.prototype.has, Set.prototype.has, WeakMap.prototype.has, WeakSet.prototype.has,
     getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get,
+    Promise.prototype.then,
   ];
   if (typeof SharedArrayBuffer === "function") {
     brandChecks.push(getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength").get);
   }
   const brandArguments = [create(null)];
+  const prototypeOverrides = new WeakSet();
+
+  // 内建对象只有通过改原型或指定新构造目标，才能伪装成普通记录。
+  // 记录这些操作，避免逐个对普通行进行会抛出异常的内部槽探测。
+  function trackPrototypeChange(holder, key, locateObject) {
+    const method = getOwnPropertyDescriptor(holder, key).value;
+    defineProperty(holder, key, {
+      value(...args) {
+        const result = apply(method, this, args);
+        const object = locateObject(args, result);
+        if (typeof object === "object" && object !== null) prototypeOverrides.add(object);
+        return result;
+      },
+    });
+  }
+  trackPrototypeChange(Object, "setPrototypeOf", args => args[0]);
+  trackPrototypeChange(Reflect, "setPrototypeOf", args => args[0]);
+  trackPrototypeChange(Reflect, "construct", (_args, result) => result);
+  const { set: legacySetPrototype } = getOwnPropertyDescriptor(objectPrototype, "__proto__");
+  defineProperty(objectPrototype, "__proto__", {
+    set(prototype) {
+      apply(legacySetPrototype, this, [prototype]);
+      if (typeof this === "object" && this !== null) prototypeOverrides.add(this);
+    },
+  });
 
   // 可信编译入口只留在闭包内。切断四类函数的构造器和异步结果的 Promise 构造器。
   const functionPrototypes = [
@@ -77,36 +106,55 @@ const guestTools = `
     freeze(object);
   }
 
+  function freezeState(value) {
+    if (typeof value !== "object" || value === null) return value;
+    for (const key of ownKeys(value)) freezeState(getOwnPropertyDescriptor(value, key).value);
+    return freeze(value);
+  }
+
+  function isRecord(value) {
+    if (typeof value !== "object" || value === null || value === globals) return false;
+    const prototype = getPrototypeOf(value);
+    if (prototype !== objectPrototype && prototype !== null) return false;
+    if (isArray(value) || isView(value) || hasOwn(value, "constructor") || hasOwn(value, stringTag)) return false;
+    if (apply(objectTag, value, []) !== "[object Object]") return false;
+    if (!prototypeOverrides.has(value)) return true;
+    for (let index = 0; index < brandChecks.length; index++) {
+      try {
+        apply(brandChecks[index], value, brandArguments);
+        return false;
+      } catch {
+        // 无对应内部槽的普通对象会被这些内建方法拒绝。
+      }
+    }
+    return true;
+  }
+
   return {
     run(source, state) {
-      return compile("state", '"use strict";\\n' + parse(source))(parse(state));
+      return compile("state", '"use strict";\\n' + parse(source))(freezeState(parse(state)));
     },
     pack(result, declared, kinds, limit) {
-      if (typeof result !== "object" || result === null || result === globals) return undefined;
-      const prototype = getPrototypeOf(result);
-      if (prototype !== objectPrototype && prototype !== null) return undefined;
-      if (isView(result) || hasOwn(result, stringTag) ||
-          (prototype && hasOwn(prototype, stringTag))) return undefined;
-      if (apply(objectTag, result, []) !== "[object Object]") return undefined;
-      for (let index = 0; index < brandChecks.length; index++) {
-        try {
-          apply(brandChecks[index], result, brandArguments);
-          return undefined;
-        } catch {
-          // 无对应内部槽的普通对象会被这些内建方法拒绝。
-        }
-      }
-
+      if (!isRecord(result)) return undefined;
       const expected = parse(declared);
       const collections = parse(kinds);
       if (ownKeys(result).length !== expected.length) return undefined;
       const seen = create(null);
       const overBudget = create(null);
-      let json = "";
+      const parents = new Set();
+      const chunks = [];
+      let length = 0;
+      let entries = 0;
 
       function append(text) {
-        if (json.length + text.length > limit) throw overBudget;
-        json += text;
+        length += text.length;
+        if (length > limit) throw overBudget;
+        chunks.push(text);
+      }
+
+      function countEntries(count) {
+        entries += count;
+        if (entries > maxEntries) throw overBudget;
       }
 
       function dataField(object, key) {
@@ -118,31 +166,57 @@ const guestTools = `
         const type = typeof value;
         if ((expectedType && type !== expectedType) ||
             (type !== "string" && type !== "boolean" && (type !== "number" || !isFinite(value)))) return false;
-        if (type === "string" && value.length > limit - json.length) throw overBudget;
+        if (type === "string" && value.length > limit - length) throw overBudget;
         append(is(value, -0) ? "-0" : stringify(value));
         return true;
       }
 
-      function array(value, itemKind) {
+      function array(value, readItem, structured = false) {
         if (!isArray(value) || getPrototypeOf(value) !== arrayPrototype) return false;
-        const length = getOwnPropertyDescriptor(value, "length").value;
-        if (length > limit - json.length) throw overBudget;
-        if (ownKeys(value).length !== length + 1) return false;
+        const size = getOwnPropertyDescriptor(value, "length").value;
+        if (size > limit - length) throw overBudget;
+        if (structured) countEntries(size);
+        if (ownKeys(value).length !== size + 1) return false;
         append("[");
-        for (let index = 0; index < length; index++) {
+        for (let index = 0; index < size; index++) {
           if (index > 0) append(",");
-          const item = dataField(value, index);
-          if (!(itemKind === "string[]" ? array(item, "string") : scalar(item, itemKind))) return false;
+          if (!readItem(dataField(value, index))) return false;
         }
         append("]");
         return true;
+      }
+
+      function data(value, depth) {
+        if (depth > maxDepth) throw overBudget;
+        if (typeof value !== "object" || value === null) return scalar(value);
+        if (parents.has(value)) return false;
+        parents.add(value);
+        try {
+          if (isArray(value)) return array(value, item => data(item, depth + 1), true);
+          if (!isRecord(value)) return false;
+          const keys = ownKeys(value);
+          countEntries(keys.length);
+          append("{");
+          for (let index = 0; index < keys.length; index++) {
+            const key = keys[index];
+            if (typeof key !== "string" || reservedNames.has(key)) return false;
+            if (index > 0) append(",");
+            scalar(key);
+            append(":");
+            if (!data(dataField(value, key), depth + 1)) return false;
+          }
+          append("}");
+          return true;
+        } finally {
+          parents.delete(value);
+        }
       }
 
       try {
         append("{");
         for (let index = 0; index < expected.length; index++) {
           const key = expected[index];
-          if (typeof key !== "string" || hasOwn(seen, key)) return undefined;
+          if (typeof key !== "string" || reservedNames.has(key) || hasOwn(seen, key)) return undefined;
           seen[key] = true;
           if (index > 0) append(",");
           scalar(key);
@@ -151,15 +225,19 @@ const guestTools = `
           const kind = collections !== null && hasOwn(collections, key) ? collections[key] : undefined;
           let valid;
           switch (kind) {
-            case "number[]": valid = array(value, "number"); break;
-            case "string[]": valid = array(value, "string"); break;
-            case "string[][]": valid = array(value, "string[]"); break;
+            case "number[]": valid = array(value, item => scalar(item, "number")); break;
+            case "string[]": valid = array(value, item => scalar(item, "string")); break;
+            case "string[][]": valid = array(value, row => array(row, item => scalar(item, "string"))); break;
+            case "data":
+              countEntries(1);
+              valid = data(value, 1);
+              break;
             default: valid = scalar(value);
           }
           if (!valid) return undefined;
         }
         append("}");
-        return json;
+        return chunks.join("");
       } catch (error) {
         if (error === overBudget) return false;
         throw error;
@@ -177,16 +255,10 @@ const guestTools = `
 })()
 `;
 
-function serializeState(state: Readonly<Values>): string {
-  const entries = Object.entries(state).map(([name, value]) =>
-    JSON.stringify(name) + ':' + (Object.is(value, -0) ? '-0' : JSON.stringify(value)));
-  return '{' + entries.join(',') + '}';
-}
-
 function evaluate(
   wasm: QuickJSWASMModule,
   source: string,
-  state: Readonly<Values>,
+  state: string,
   outputs: readonly string[],
   collections: CollectionOutputKinds | undefined,
   discardModule: () => void,
@@ -210,7 +282,7 @@ function evaluate(
     const pack = scope.manage(context.getProp(tools, 'pack'));
     const errorKind = scope.manage(context.getProp(tools, 'errorKind'));
     const guestSource = scope.manage(context.newString(JSON.stringify(source)));
-    const guestState = scope.manage(context.newString(serializeState(state)));
+    const guestState = scope.manage(context.newString(state));
     const guestOutputs = scope.manage(context.newString(JSON.stringify(outputs)));
     const guestCollections = scope.manage(context.newString(JSON.stringify(collections ?? null)));
     const guestLimit = scope.manage(context.newNumber(outputBudget));
@@ -250,7 +322,10 @@ function evaluate(
     if (type !== 'string') throw new EngineError('output');
     const json = context.getString(packed);
     if (encoder.encode(json).byteLength > outputBudget) throw new EngineError('limit');
-    return JSON.parse(json) as OutputValues;
+    const parsed = parseGuestData(json);
+    const checked = readOutputValues(parsed, outputs, collections);
+    if (!checked.ok) throw new EngineError(checked.code);
+    return parsed as OutputValues;
   } catch (error) {
     const stackTrap = error instanceof Error &&
       (error.message === 'Maximum call stack size exceeded' || error.message === 'too much recursion');
@@ -289,7 +364,7 @@ export async function createQuickJSEngine(): Promise<ExecutionEngine> {
   return {
     async evaluate(source, state, outputs, collections) {
       try {
-        const snapshot = readStateValues(state);
+        const snapshot = readStateSnapshot(state);
         if (snapshot === undefined) throw new EngineError('execution');
         const kinds = collections === undefined ? undefined : readCollectionKinds(collections, outputs);
         if (collections !== undefined && kinds === undefined) throw new EngineError('output');
@@ -306,7 +381,7 @@ export async function createQuickJSEngine(): Promise<ExecutionEngine> {
           }
         } while (loading !== current);
 
-        return evaluate(wasm, source, snapshot, outputs, kinds, () => { current = undefined; });
+        return evaluate(wasm, source, snapshot.json, outputs, kinds, () => { current = undefined; });
       } catch (error) {
         if (error instanceof EngineError) throw error;
         throw new EngineError('execution');

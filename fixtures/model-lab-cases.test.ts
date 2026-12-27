@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
 import standard from '../tests/live/cases.json';
+import dynamic from '../tests/live/dynamic.json';
 import natural from '../tests/live/natural.json';
 import temperature from '../tests/live/temperature.json';
 
-// 仅向客户端发布已公开的八道题。题库变动时用 -u 同步，避免打包其他评测题。
+// 仅向客户端发布已公开的题目。题库变动时用 -u 同步，避免打包其他评测题。
 const titles = {
   TEMP: '温度换算',
   FILTER: '库存筛选',
@@ -13,10 +14,13 @@ const titles = {
   POWER: '露营电源',
   CAFE: '咖啡店点单',
   PLAN: '展会排期',
+  DYNORDER: '文具采购单',
+  DYNTASK: '搬家检查表',
+  DYNFILTER: '借阅筛选',
 };
 
 it('keeps each public lab input identical to its registered evaluation question', async () => {
-  const all = [temperature, ...standard, ...natural];
+  const all = [temperature, ...standard, ...natural, ...dynamic];
   const cases = Object.entries(titles).map(([id, title]) => {
     const matches = all.filter(item => item.id === id);
     expect(matches).toHaveLength(1);

@@ -1,9 +1,11 @@
 import { compileSource, nativeGlobals } from '@iui/compiler';
 import { componentTypes, iconNames, imageAssets, type UINode } from '@iui/protocol';
 import { expect, it, vi } from 'vitest';
+import dynamicCases from '../../../../tests/live/dynamic.json';
 import { buildInstructions } from './prompt';
 
 const fence = '```';
+const exampleHeading = /\n\n(?:通用交互示例|集合派生示例|动态视图示例)\n/u;
 const components = {
   DatePicker: '<DatePicker label="计划执行日期" min="2026-01-01" value={day} onChange={setDay} />',
   Show: '<Show when={flag}><Text content={day} /></Show>',
@@ -92,7 +94,7 @@ it('includes shared defaults, allowed values and the distinction between event a
 
 it('compiles the actual mixed-source example in the SDK instructions', () => {
   const prompt = buildInstructions('legacy');
-  const [, example] = prompt.split(/\n(?:通用交互示例|集合派生示例)\n/u);
+  const [, example] = prompt.split(exampleHeading);
   expect(example).toBeDefined();
   const snapshot = compileSource(example, 'prompt-example', 'legacy');
   expect(snapshot.root.children?.map(node => node.type)).toEqual(['Markdown', 'Checkbox', 'Box']);
@@ -109,7 +111,7 @@ it('compiles the actual mixed-source example in the SDK instructions', () => {
 });
 
 it('compiles the chart and table collection example in the SDK instructions', () => {
-  const [, example] = buildInstructions('legacy').split('\n集合派生示例\n');
+  const [, , example] = buildInstructions('legacy').split(exampleHeading);
   expect(example).toBeDefined();
   const snapshot = compileSource(example, 'prompt-collection', 'legacy');
   const [slider, chart, table] = snapshot.root.children ?? [];
@@ -121,6 +123,25 @@ it('compiles the chart and table collection example in the SDK instructions', ()
     { nodeId: chart.id, prop: 'values', output: expect.any(String) },
     { nodeId: table.id, prop: 'rows', output: 'rows' },
   ]);
+});
+
+it.each(['cfg', 'legacy', 'json'] as const)('compiles the keyed dynamic view example in %s', protocol => {
+  const prompt = buildInstructions(protocol);
+  const [, , , example] = prompt.split(exampleHeading);
+  expect(example).toBeDefined();
+  const snapshot = compileSource(example, 'prompt-dynamic-view', protocol);
+  expect(snapshot.states).toEqual({ items: [{ id: 'a', name: '样本' }], preview: false });
+  expect(snapshot.root.children?.map(node => node.type)).toEqual(['Box']);
+  expect(snapshot.views).toHaveLength(1);
+  expect(snapshot.views?.[0].templates).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'Row' }),
+    expect.objectContaining({ type: 'Input' }),
+    expect.objectContaining({ type: 'Text' }),
+  ]));
+  for (const { question, expected } of dynamicCases) {
+    expect(prompt).not.toContain(question);
+    expect(prompt).not.toContain(expected);
+  }
 });
 
 it.each(['js', 'jsx', 'JSX', 'iui', 'text'])('keeps ordinary %s fenced code as prose', language => {
@@ -154,7 +175,7 @@ it('builds versioned instructions without SDK settings, secrets or evaluation to
     vi.stubEnv('OPENAI_BASE_URL', 'https://example.test/prompt-marker');
     const prompt = buildInstructions('legacy');
     expect(prompt).toBe(baseline);
-    expect(prompt).toMatch(/^Intelligent UI 输出指令 v9\n/u);
+    expect(prompt).toMatch(/^Intelligent UI 输出指令 v10\n/u);
     expect(prompt).not.toMatch(/OPENAI_|test-model-|https?:\/\/|温度|摄氏|华氏|松饼|食谱|配料|阶梯|计价|留出题/u);
   } finally {
     vi.unstubAllEnvs();
@@ -167,7 +188,7 @@ it.each(['cfg', 'json'] as const)('gives %s its own format and keeps the shared 
   expect(entries(prompt)).toEqual(entries(buildInstructions('legacy')));
   expect(prompt).not.toMatch(/```|围栏/u);
   expect(prompt).toContain('每个 jsx 块可含一个或多个并列的顶层组件');
-  const [, interaction, collection] = prompt.split(/\n(?:通用交互示例|集合派生示例)\n/u);
+  const [, interaction, collection, dynamicView] = prompt.split(exampleHeading);
   if (protocol === 'cfg') {
     expect(prompt).toContain('一次 render_ui 工具调用');
     expect(Array.from(interaction.matchAll(/^@@(md|js|jsx)$/gmu), ([, kind]) => kind))
@@ -175,11 +196,14 @@ it.each(['cfg', 'json'] as const)('gives %s its own format and keeps the shared 
     expect(Array.from(collection.matchAll(/^@@(md|js|jsx)$/gmu), ([, kind]) => kind))
       .toEqual(['js', 'jsx', 'js', 'jsx', 'jsx']);
     expect(collection).toMatch(/<Table [^\n]+\n@@end\n$/u);
+    expect(Array.from(dynamicView.matchAll(/^@@(md|js|jsx)$/gmu), ([, kind]) => kind))
+      .toEqual(['js', 'jsx']);
   } else {
     const interactionBlocks = JSON.parse(interaction).blocks;
     const collectionBlocks = JSON.parse(collection).blocks;
     expect(interactionBlocks.map(Object.keys)).toEqual([['md'], ['js'], ['jsx'], ['js'], ['jsx']]);
     expect(collectionBlocks.map(Object.keys)).toEqual([['js'], ['jsx'], ['js'], ['jsx'], ['jsx']]);
     expect(collectionBlocks[4].jsx).toContain('<Table');
+    expect(JSON.parse(dynamicView).blocks.map(Object.keys)).toEqual([['js'], ['jsx']]);
   }
 });

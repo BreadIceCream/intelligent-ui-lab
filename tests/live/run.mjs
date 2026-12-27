@@ -16,6 +16,7 @@ const withBrowser = args[0] === '--browser';
 const ids = withBrowser ? args.slice(1) : args;
 const live = mode === '--live';
 const cases = JSON.parse(readFileSync(new URL('./cases.json', import.meta.url), 'utf8'));
+cases.push(...JSON.parse(readFileSync(new URL('./dynamic.json', import.meta.url), 'utf8')));
 if (natural) cases.push(...JSON.parse(readFileSync(new URL('./natural.json', import.meta.url), 'utf8')));
 cases.push(JSON.parse(readFileSync(new URL('./temperature.json', import.meta.url), 'utf8')));
 if ((!live && mode !== '--offline') || !/^[a-z0-9][a-z0-9_-]{0,50}$/i.test(run ?? '') ||
@@ -200,8 +201,12 @@ async function capture({ id, question, expected }, url) {
         }
         if (message.type === 'program.snapshot') {
           meta.firstProgram ??= ms;
-          if (message.program.bindings.length) meta.firstBinding ??= ms;
-          if (message.program.targets.length) meta.firstComputed ??= ms;
+          const views = message.program.views ?? [];
+          if (message.program.bindings.length || views.some(view => view.templates.some(t => t.writes?.length))) {
+            meta.firstBinding ??= ms;
+          }
+          if (message.program.targets.length || views.length) meta.firstComputed ??= ms;
+          if (views.length) meta.firstView ??= ms;
           meta.versions++;
         }
       }
@@ -256,7 +261,10 @@ async function capture({ id, question, expected }, url) {
             e.message.version === message.program.version)?.message.repairs ?? [];
         }
         if (result.status !== 'committed') rejected.push({ version: message.program.version, result });
-        record('runtime', { version: message.program.version, result });
+        const views = message.program.views?.map(({ id, parentId, templates }) => ({
+          id, parentId, templates: templates.map(t => t.type), controls: templates.filter(t => t.writes?.length).length,
+        }));
+        record('runtime', { version: message.program.version, views, result });
       }
     }
     if (live && raw) {

@@ -16,6 +16,8 @@ cases.push(JSON.parse(await readFile(resolve('tests/live/temperature.json'), 'ut
 // Natural cases are opt-in by explicit ID; the existing default set stays unchanged.
 const naturalCases = JSON.parse(await readFile(resolve('tests/live/natural.json'), 'utf8'));
 cases.push(...naturalCases.filter(item => selected.includes(item.id)));
+const dynamicCases = JSON.parse(await readFile(resolve('tests/live/dynamic.json'), 'utf8'));
+cases.push(...dynamicCases.filter(item => selected.includes(item.id)));
 const protocolLabels = { cfg: 'C · Custom Tools + CFG', legacy: 'A · 现有 Markdown', json: 'B · Structured Outputs' };
 const chosen = selected.length ? cases.filter(item => selected.includes(item.id)) : cases;
 if (chosen.length !== (selected.length || cases.length)) throw new Error('Unknown or duplicate case ID');
@@ -221,6 +223,155 @@ try {
           await capture(`${name}-unresolved`).catch(() => {});
         }
         await save(id);
+      }
+      if (id === 'DYNORDER') {
+        const names = () => preview.getByRole('textbox', { name: /品名|商品名称|商品名/ });
+        const itemContainer = input => input.locator('xpath=ancestor::*[(contains(concat(" ", normalize-space(@class), " "), " iui-row ") or contains(concat(" ", normalize-space(@class), " "), " iui-card ")) and .//button[contains(., "删除")]][1]');
+        const numberField = (row, label) => row.getByRole('spinbutton', { name: label }).or(row.getByRole('textbox', { name: label }));
+        item.observations.orderInitialInputs = await names().evaluateAll(els => els.map(el => el.value));
+        await tryAction('order-edit-pencil', async () => {
+          const pencil = names();
+          const index = (await pencil.evaluateAll(els => els.map(el => el.value))).indexOf('铅笔');
+          if (index < 0) throw new Error('无法唯一识别铅笔品名输入框');
+          await pencil.nth(index).fill('彩色铅笔');
+          await page.waitForTimeout(350);
+          if (await pencil.nth(index).inputValue() !== '彩色铅笔') throw new Error('品名未保留');
+        });
+        await tryAction('order-add', async () => {
+          const add = preview.getByRole('button', { name: /新增|添加/ });
+          if (await add.count() !== 1) throw new Error('无法唯一识别新增按钮');
+          await add.click();
+          await page.waitForTimeout(350);
+        });
+        item.checks.orderAdded = (await names().evaluateAll(els => els.map(el => el.value))).includes('新商品');
+        await tryAction('order-edit-new', async () => {
+          const input = names();
+          const index = (await input.evaluateAll(els => els.map(el => el.value))).indexOf('新商品');
+          if (index < 0) throw new Error('未找到新商品');
+          const row = itemContainer(input.nth(index));
+          const quantity = numberField(row, /数量/);
+          const price = numberField(row, /单价/);
+          if (await quantity.count() !== 1 || await price.count() !== 1) throw new Error('无法唯一识别数量与单价输入框');
+          await input.nth(index).fill('直尺');
+          await quantity.fill('3');
+          await price.fill('5');
+          await page.waitForTimeout(350);
+        });
+        const edited = item.steps.find(step => step.step === 'order-edit-new');
+        item.checks.orderEditedTotal = edited ? /25(?:\.0+)?\s*元/.test(edited.text) : null;
+        await tryAction('order-move-up', async () => {
+          const input = names();
+          const index = (await input.evaluateAll(els => els.map(el => el.value))).indexOf('直尺');
+          if (index < 1) throw new Error('未找到可上移的直尺');
+          const row = itemContainer(input.nth(index));
+          const button = row.getByRole('button', { name: /上移|上一行/ });
+          if (await button.count() !== 1) throw new Error('无法唯一识别该行上移按钮');
+          await button.click();
+          await page.waitForTimeout(350);
+          const values = await input.evaluateAll(els => els.map(el => el.value));
+          item.checks.orderMoved = values.indexOf('直尺') === index - 1 && values.includes('彩色铅笔');
+        });
+        await tryAction('order-edit-moved', async () => {
+          const input = names();
+          const index = (await input.evaluateAll(els => els.map(el => el.value))).indexOf('直尺');
+          if (index < 0) throw new Error('未找到直尺');
+          const row = itemContainer(input.nth(index));
+          const quantity = numberField(row, /数量/);
+          if (await quantity.count() !== 1) throw new Error('无法唯一识别直尺数量');
+          await quantity.fill('4');
+          await page.waitForTimeout(350);
+        });
+        const moved = item.steps.find(step => step.step === 'order-edit-moved');
+        item.checks.orderMovedTotal = moved ? /30(?:\.0+)?\s*元/.test(moved.text) : null;
+        await tryAction('order-delete-eraser', async () => {
+          const input = names();
+          const index = (await input.evaluateAll(els => els.map(el => el.value))).indexOf('橡皮');
+          if (index < 0) throw new Error('未找到橡皮');
+          const row = itemContainer(input.nth(index));
+          const button = row.getByRole('button', { name: /删除/ });
+          if (await button.count() !== 1) throw new Error('无法唯一识别该行删除按钮');
+          await button.click();
+          await page.waitForTimeout(350);
+          item.checks.orderDeleted = !(await input.evaluateAll(els => els.map(el => el.value))).includes('橡皮');
+        });
+        const deleted = item.steps.find(step => step.step === 'order-delete-eraser');
+        item.checks.orderDeletedTotal = deleted ? /26(?:\.0+)?\s*元/.test(deleted.text) : null;
+      }
+      if (id === 'DYNTASK') {
+        await tryAction('tasks-check-book', async () => {
+          const check = preview.getByRole('checkbox', { name: /书籍/ });
+          if (await check.count() !== 1) throw new Error('无法唯一识别书籍复选框');
+          await check.check();
+          await page.waitForTimeout(350);
+          item.checks.taskBookChecked = await check.isChecked();
+        });
+        await tryAction('tasks-check-meter', async () => {
+          const check = preview.getByRole('checkbox', { name: /抄电表/ });
+          if (await check.count() !== 1) throw new Error('无法唯一识别抄电表复选框');
+          await check.check();
+          await page.waitForTimeout(350);
+          item.checks.taskMeterChecked = await check.isChecked();
+        });
+        const bothChecked = item.steps.find(step => step.step === 'tasks-check-meter');
+        item.checks.taskBothCounts = bothChecked ? /全表完成[：:]?\s*2\s*\/\s*4/.test(bothChecked.text) && /打包组\s*(?:已完成\s*)?1\s*\/\s*2/.test(bothChecked.text) && /交接组\s*(?:已完成\s*)?1\s*\/\s*2/.test(bothChecked.text) : null;
+        await tryAction('tasks-uncheck-book', async () => {
+          const check = preview.getByRole('checkbox', { name: /书籍/ });
+          if (await check.count() !== 1) throw new Error('无法唯一识别书籍复选框');
+          await check.uncheck();
+          await page.waitForTimeout(350);
+          item.checks.taskBookUnchecked = !await check.isChecked();
+        });
+        const unchecked = item.steps.find(step => step.step === 'tasks-uncheck-book');
+        item.checks.taskUncheckCounts = unchecked ? /全表完成[：:]?\s*1\s*\/\s*4/.test(unchecked.text) && /打包组\s*(?:已完成\s*)?0\s*\/\s*2/.test(unchecked.text) && /交接组\s*(?:已完成\s*)?1\s*\/\s*2/.test(unchecked.text) : null;
+        for (const name of ['抄电表', '还钥匙']) {
+          await tryAction(`tasks-delete-${name}`, async () => {
+            const check = preview.getByRole('checkbox', { name: new RegExp(name) });
+            if (await check.count() !== 1) throw new Error('无法唯一识别任务');
+            const row = check.locator('xpath=ancestor::*[contains(@class,"iui-row")][1]');
+            const button = row.getByRole('button', { name: /删除/ });
+            if (await button.count() !== 1) throw new Error('无法唯一识别任务删除按钮');
+            await button.click();
+            await page.waitForTimeout(350);
+          });
+        }
+        const taskEmpty = item.steps.find(step => step.step === 'tasks-delete-还钥匙');
+        const taskDeleted = item.steps.find(step => step.step === 'tasks-delete-抄电表');
+        item.checks.taskDeletedCounts = taskDeleted ? /全表完成[：:]?\s*0\s*\/\s*3/.test(taskDeleted.text) && /交接组\s*(?:已完成\s*)?0\s*\/\s*1/.test(taskDeleted.text) : null;
+        item.checks.taskEmptyGroup = taskEmpty ? /交接/.test(taskEmpty.text) && /本组暂无任务/.test(taskEmpty.text) : null;
+      }
+      if (id === 'DYNFILTER') {
+        await tryAction('filter-search', async () => {
+          const search = preview.getByRole('textbox', { name: /搜索|书名/ });
+          if (await search.count() !== 1) throw new Error('无法唯一识别搜索框');
+          await search.fill('卡夫卡');
+          await page.waitForTimeout(350);
+        });
+        const searched = item.steps.find(step => step.step === 'filter-search');
+        item.checks.filterSearch = searched ? /海边的卡夫卡/.test(searched.text) && !/小王子/.test(searched.text) && !/月亮与六便士/.test(searched.text) : null;
+        await tryAction('filter-unreturned', async () => {
+          const choice = preview.getByRole('checkbox', { name: /只看未还|未还/ }).or(preview.getByRole('switch', { name: /只看未还|未还/ })).or(preview.getByRole('radio', { name: /^(?:只看)?未还$/ }));
+          if (await choice.count() !== 1) throw new Error('无法唯一识别未还筛选');
+          await choice.check();
+          await page.waitForTimeout(350);
+        });
+        const filtered = item.steps.find(step => step.step === 'filter-unreturned');
+        item.checks.filterCombined = filtered ? /没有匹配的图书/.test(filtered.text) && !/海边的卡夫卡/.test(filtered.text) : null;
+        await tryAction('filter-empty', async () => {
+          const search = preview.getByRole('textbox', { name: /搜索|书名/ });
+          if (await search.count() !== 1) throw new Error('无法唯一识别搜索框');
+          await search.fill('不存在的书');
+          await page.waitForTimeout(350);
+        });
+        const empty = item.steps.find(step => step.step === 'filter-empty');
+        item.checks.filterEmpty = empty ? /没有匹配的图书/.test(empty.text) : null;
+        await tryAction('filter-reset', async () => {
+          const reset = preview.getByRole('button', { name: /清空筛选/ });
+          if (await reset.count() !== 1) throw new Error('无法唯一识别清空筛选按钮');
+          await reset.click();
+          await page.waitForTimeout(350);
+        });
+        const reset = item.steps.find(step => step.step === 'filter-reset');
+        item.checks.filterReset = reset ? /小王子/.test(reset.text) && /海边的卡夫卡/.test(reset.text) && /月亮与六便士/.test(reset.text) : null;
       }
       if (id === 'LAB') {
         for (const [name, label] of [['analysis-cost', /费用占比/], ['analysis-flow', /任务流/]]) {

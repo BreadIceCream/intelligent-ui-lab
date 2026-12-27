@@ -1,6 +1,8 @@
 # 模型输出指令
 
-`buildInstructions(protocol)` 根据显式协议生成中文版 v9 指令，传给 Responses 请求的 `instructions`。问题原样放在 `input`。三组共享组件目录、默认值和计算语义，按协议分别编码外层说明与固定示例。
+`buildInstructions(protocol)` 根据显式协议生成中文版 v10 指令，传给 Responses 请求的 `instructions`。问题原样放在 `input`。三组共享组件目录、默认值和计算语义，按协议分别编码外层说明与固定示例。
+
+v10 说明数组和对象状态、函数式 setter、容器内的动态子表达式和稳定键。示例在容器内以 `map` 生成可编辑的条目，由行事件更新对应记录，再用条件表达式切换预览。每种输出协议都编译实际发给模型的示例。留出题独立登记在[模型评测](../../../../docs/model-evaluation.md#动态界面专项)。
 
 v8 描述标准同步 JavaScript、局部执行生命周期、可访问的全局入口与 UI 契约。可用的原型方法随引擎提供。模型不能访问模块、宿主或动态执行入口。
 
@@ -20,4 +22,4 @@ v5 补充浅层解构和金额展示建议。v4 补充动态集合绑定规则�
 
 调整注册组件时同步更新共享契约和组件样本。改动模型可见契约或示例时递增指令版本。示例只展示通用交互，留出题及答案独立保存。
 
-在工作区根目录运行 `pnpm exec vitest run apps/server/src/model/prompt.test.ts`，可检查 39 类组件覆盖、实际示例编译、默认值、普通围栏及配置隔离。
+在工作区根目录运行 `pnpm exec vitest run apps/server/src/model/prompt.test.ts`，可检查组件目录覆盖、实际示例编译、默认值、普通围栏及配置隔离。

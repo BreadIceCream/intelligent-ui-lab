@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { WorkerEngine, type WorkerTransport } from './worker-engine';
 
-it('通过真实 Worker 入口和 QuickJS 往返三种集合，并在拒绝非法结果后继续执行', async () => {
+it('通过真实 Worker 入口和 QuickJS 往返集合与结构化数据，并在拒绝非法结果后继续执行', async () => {
   const workerScope = globalThis as unknown as Pick<WorkerTransport, 'onmessage'>;
   const transport: WorkerTransport = {
     onmessage: null,
@@ -27,6 +27,15 @@ it('通过真实 Worker 入口和 QuickJS 往返三种集合，并在拒绝非�
     `, { count: 4 }, ['labels', 'values', 'rows'], { labels: 'string[]', values: 'number[]', rows: 'string[][]' });
     await import('./worker-entry');
     await expect(initial).resolves.toEqual({ labels: ['一', '二'], values: [4, 8], rows: [['一', '4'], ['二', '8']] });
+    await expect(engine.evaluate(
+      'return { x: state.rows.map(row => ({ ...row, total: row.count * 2 })) };',
+      { rows: [{ name: '第一行', count: -0 }] }, ['x'], { x: 'data' },
+    )).resolves.toEqual({ x: [{ name: '第一行', count: -0, total: -0 }] });
+    const target = JSON.stringify(['dynamic-view', 'member-1']);
+    await expect(engine.evaluate(
+      'return { x: JSON.parse(state.$target)[1] + ":" + state.$event };',
+      { $target: target, $event: '新名称' }, ['x'],
+    )).resolves.toEqual({ x: 'member-1:新名称' });
     await expect(engine.evaluate('return { x: [3] };', {}, ['x'])).rejects.toMatchObject({ code: 'output' });
     await expect(engine.evaluate('return { x: [["汉".repeat(21850)]] };', {}, ['x'], { x: 'string[][]' }))
       .rejects.toMatchObject({ code: 'limit' });

@@ -44,7 +44,7 @@
 
 ## 模型实验用例
 
-模型实验页的 [八道公开题](model-lab-cases.json) 由 [题库对照测试](model-lab-cases.test.ts) 从实测样本中选取。调整公开题目后运行 `pnpm test fixtures/model-lab-cases.test.ts -u` 同步。预期结果仅供用户查看，未公开的评测题不打包到客户端。
+模型实验页的[公开题](model-lab-cases.json)由[题库对照测试](model-lab-cases.test.ts)从评测题库选取。调整公开题目后运行 `pnpm test fixtures/model-lab-cases.test.ts -u` 同步。预期结果仅供用户查看，未公开的评测题不打包到客户端。
 
 ## 自定义属性
 

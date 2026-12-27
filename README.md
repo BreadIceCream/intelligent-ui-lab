@@ -6,6 +6,8 @@
 
 ## Phase 5 模型实验
 
+在[模型实验](http://localhost:5173/#model)的真实模式中选择文具采购单、搬家检查表或借阅筛选，可试用[动态列表和结构化状态](docs/dynamic-views.md)。生成后可以在本地编辑、删除和重排记录。示例与实测结果见[动态界面专项](docs/model-evaluation.md)。
+
 项目将模型给出的同步 JavaScript 保留到客户端 QuickJS 执行。服务端处理协议、权限、UI 状态和组件绑定。参见[原生回答程序设计](docs/native-runtime.md)及[编译接口](packages/compiler/README.md)。
 
 页面默认使用 **C · Custom Tools + CFG**。文法只控制 Markdown、JavaScript、JSX 块的边界。选择 A 可对照原来的围栏混排，B 使用严格 JSON。每次提交必须指定协议，失败后不自动切换。详见[请求与示例](apps/server/README.md)和[同题实验](tests/live/README.md)。

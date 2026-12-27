@@ -141,7 +141,7 @@ describe('程序声明和节点目标', () => {
     { input: snapshot({ states: [] }), path: '$.states', message: '普通对象' },
     { input: snapshot({ states: { n: Infinity } }), path: '$.states.n', message: '有限数值' },
     { input: snapshot({ states: { n: null } }), path: '$.states.n', message: '有限数值' },
-    { input: snapshot({ states: { n: { initial: 1 } } }), path: '$.states.n', message: '有限数值' },
+    { input: snapshot({ states: { n: { initial: null } } }), path: '$.states.n.initial', message: '有限数值' },
     { input: snapshot({ states: JSON.parse('{"__proto__": 1}') }), path: '$.states.__proto__', message: '保留' },
     { input: snapshot({ outputs: ['listed', 'listed'] }), path: '$.outputs[1]', message: '不能重复' },
     { input: snapshot({ outputs: ['constructor'] }), path: '$.outputs[0]', message: '保留' },
@@ -205,13 +205,13 @@ describe('集合派生输出', () => {
     });
   });
 
-  test('集合只能由输出派生，状态维持标量', () => {
+  test('静态集合属性只能由输出派生', () => {
     const targets = [{ nodeId: 'chart', prop: 'values', state: 'n' }];
     expect(validateProgram({ ...input, states: { n: 1 }, targets })).toMatchObject({
       ok: false, error: { path: '$.targets[0].state', nodeId: 'chart' },
     });
     expect(validateProgram({ ...input, states: { n: [1] }, targets })).toMatchObject({
-      ok: false, error: { path: '$.states.n' },
+      ok: false, error: { path: '$.targets[0].state', nodeId: 'chart' },
     });
   });
 
@@ -220,6 +220,77 @@ describe('集合派生输出', () => {
       ...input, root: node('chart', 'BarChart', { label: '样本', labels, values: [1] }), targets: [series],
     })).toMatchObject({
       ok: false, error: { path: '$.root.props.values', nodeId: 'chart' },
+    });
+  });
+});
+
+describe('结构化状态与动态视图声明', () => {
+  const states = { tasks: [{ id: 'a', done: false }], count: 0 };
+  const root = box('root', [node('summary', 'Text', { content: '任务' })]);
+  const view = {
+    id: 'task-view', parentId: 'root', index: 1, source: 'return state.tasks;',
+    templates: [
+      { type: 'Row', props: { gap: 'sm' }, dynamic: [] },
+      { type: 'Checkbox', props: { label: '完成' }, dynamic: ['checked'], writes: ['tasks', 'count'] },
+      { type: 'Slider', props: { label: '评分', min: 50, max: 60 }, dynamic: ['value'], writes: ['tasks'] },
+    ],
+  };
+
+  test('接收可插入静态子节点之后的视图，保留声明顺序并复制输入', () => {
+    const input = snapshot({ states, root, views: [view] });
+    const result = validateProgram(input);
+    expect(result).toStrictEqual({ ok: true, program: input });
+    if (result.ok) {
+      expect(result.program.states.tasks).not.toBe(states.tasks);
+      expect(result.program.views?.[0].templates).not.toBe(view.templates);
+    }
+  });
+
+  test('点击动作可写结构化状态，静态标量属性不能直接绑定它', () => {
+    const action = { source: 'return { tasks: [] };', writes: ['tasks'] };
+    const input = snapshot({
+      states, root: node('clear', 'Button', { label: '清除', onClick: 'clear' }),
+      bindings: [{ nodeId: 'clear', eventId: 'clear', state: 'tasks', action }],
+    });
+    expect(validateProgram(input).ok).toBe(true);
+    expect(validateProgram(snapshot({ states, root, targets: [{ nodeId: 'summary', prop: 'content', state: 'tasks' }] })))
+      .toMatchObject({ ok: false, error: { path: '$.targets[0].state' } });
+  });
+
+  test.each([
+    [{ ...view, parentId: 'summary' }, '$.views[0].parentId'],
+    [{ ...view, parentId: 'missing' }, '$.views[0].parentId'],
+    [{ ...view, index: 2 }, '$.views[0].index'],
+    [{ ...view, index: 0.5 }, '$.views[0].index'],
+    [{ ...view, templates: [{ type: 'Markdown', props: { content: 'x' }, dynamic: [] }] }, '$.views[0].templates[0].type'],
+    [{ ...view, templates: [{ type: 'Image', props: { alt: '' }, dynamic: ['asset'] }] }, '$.views[0].templates[0].dynamic[0]'],
+    [{ ...view, templates: [{ type: 'Checkbox', props: { label: '完成', onChange: 'edit' }, dynamic: ['checked'] }] }, '$.views[0].templates[0].props.onChange'],
+    [{ ...view, templates: [{ type: 'Value', props: { source: 'slider' }, dynamic: ['value'] }] }, '$.views[0].templates[0].props.source'],
+    [{ ...view, templates: [{ type: 'Text', props: { content: 'x', id: 'id' }, dynamic: [] }] }, '$.views[0].templates[0].props.id'],
+    [{ ...view, templates: [{ type: 'Text', props: { content: 'x' }, dynamic: ['content'] }] }, '$.views[0].templates[0].props.content'],
+    [{ ...view, templates: [{ type: 'Text', props: { size: 'xl' }, dynamic: ['content'] }] }, '$.views[0].templates[0].props.size'],
+    [{ ...view, templates: [{ type: 'Link', props: { href: 'http://example.com' }, dynamic: ['label'] }] }, '$.views[0].templates[0].props.href'],
+    [{ ...view, templates: [{ type: 'Checkbox', props: { label: '完成' }, dynamic: ['checked'] }] }, '$.views[0].templates[0].writes'],
+    [{ ...view, templates: [{ ...view.templates[1], writes: ['unknown'] }] }, '$.views[0].templates[0].writes[0]'],
+    [{ ...view, templates: [{ ...view.templates[1], writes: ['tasks', 'tasks'] }] }, '$.views[0].templates[0].writes[1]'],
+    [{ ...view, templates: [{ ...view.templates[0], writes: ['tasks'] }] }, '$.views[0].templates[0].writes'],
+  ])('拒绝 %s 中的非法视图声明', (invalid, path) => {
+    expect(validateProgram(snapshot({ states, root, views: [invalid] }))).toMatchObject({ ok: false, error: { path } });
+  });
+
+  test('允许同一插入位置的多个视图，拒绝重复视图 ID', () => {
+    expect(validateProgram(snapshot({ states, root, views: [view, { ...view, id: 'other' }] })).ok).toBe(true);
+    expect(validateProgram(snapshot({ states, root, views: [view, view] }))).toMatchObject({
+      ok: false, error: { path: '$.views[1].id' },
+    });
+  });
+
+  test('对完整状态表采用累计大小与条目预算', () => {
+    expect(validateProgram(snapshot({ states: { a: '界'.repeat(12000), b: '界'.repeat(12000) } }))).toMatchObject({
+      ok: false, error: { message: expect.stringContaining('64 KiB') },
+    });
+    expect(validateProgram(snapshot({ states: { a: Array(2048).fill(true), b: Array(2048).fill(true) } }))).toMatchObject({
+      ok: false, error: { message: expect.stringContaining('4096 个条目') },
     });
   });
 });

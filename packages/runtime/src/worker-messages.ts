@@ -1,7 +1,7 @@
 import {
   isEngineErrorCode, type CollectionOutputKinds, type EngineErrorCode, type OutputValues, type Values,
 } from './engine';
-import { readCollectionKinds, readStateValues } from './output-values';
+import { readCollectionKinds, readStateSnapshot } from './output-values';
 
 export type WorkerRequest = {
   type: 'evaluate';
@@ -75,11 +75,11 @@ export function readRequest(value: unknown): WorkerRequest | undefined {
   if (!hasFields(message, ...fields)) return;
   const { type, id, source } = message;
   if (type !== 'evaluate' || !isRequestId(id) || typeof source !== 'string') return;
-  const state = readStateValues(message.state);
+  const snapshot = readStateSnapshot(message.state);
   const outputs = readOutputNames(message.outputs);
-  if (state === undefined || outputs === undefined) return;
+  if (snapshot === undefined || outputs === undefined) return;
 
-  const request: WorkerRequest = { type, id, source, state, outputs };
+  const request: WorkerRequest = { type, id, source, state: snapshot.values, outputs };
   if (!hasCollections) return request;
   const collections = readCollectionKinds(message.collections, outputs);
   if (collections !== undefined) return { ...request, collections };

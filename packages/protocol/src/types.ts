@@ -131,17 +131,34 @@ export type Diagnostic = { path: string; message: string; nodeId?: string };
 export type ValidationResult = { ok: true; tree: UINode } | { ok: false; error: Diagnostic };
 
 export type Scalar = string | number | boolean;
+export type StateValue = Scalar | StateValue[] | { [key: string]: StateValue };
 export type CollectionKind = 'number[]' | 'string[]' | 'string[][]';
 export type CollectionValue = number[] | string[] | string[][];
+
+export type ViewTemplate = {
+  type: UINode['type'];
+  props: Record<string, unknown>;
+  dynamic: string[];
+  writes?: string[];
+};
+
+export type DynamicView = {
+  id: string;
+  parentId: string;
+  index: number;
+  source: string;
+  templates: ViewTemplate[];
+};
 
 export type ProgramSnapshot = {
   schemaVersion: 1;
   answerId: string;
   version: number;
-  states: Record<string, Scalar>;
+  states: Record<string, StateValue>;
   source: string;
   outputs: string[];
   root: UINode;
+  views?: DynamicView[];
   targets: Array<
     | { nodeId: string; prop: string; state: string; output?: never }
     | { nodeId: string; prop: string; output: string; state?: never }

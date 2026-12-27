@@ -93,7 +93,7 @@ describe('Markdown + JavaScript + JSX', () => {
   });
 
   it('rejects duplicate state and invalid hook shapes', () => {
-    for (const line of ['const [n, reset] = useState(1);', 'const [obj, set] = useState({});',
+    for (const line of ['const [n, reset] = useState(1);', 'const [obj, set] = useState({ value: null });',
       'const [other, setN] = useState(false);', 'if (n) useState(3);']) {
       expect(() => compileSource(setup + '\n' + js(line), 'demo', 'legacy')).toThrow(CompileError);
     }

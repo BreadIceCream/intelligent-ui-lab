@@ -1,8 +1,8 @@
-import { validateProgram, type Diagnostic, type ProgramSnapshot, type Scalar, type UIEvent, type UINode } from '@iui/protocol';
+import { validateProgram, type Diagnostic, type ProgramSnapshot, type StateValue, isStateValue, sameStateKind, type UIEvent, type UINode } from '@iui/protocol';
 import { readControlEvent, resolveControlEvent, type EventInput } from './control-events';
 import type { ExecutionEngine, OutputValues, Values } from './engine';
 import { evaluateOutputs, materialize, type MaterializedTree } from './materialize';
-import { isScalar } from './output-values';
+import type { ViewBinding } from './dynamic-views';
 
 export type RuntimeDiagnostic = Readonly<Diagnostic & {
   answerId: string;
@@ -75,7 +75,7 @@ function mergeState(initial: Readonly<Values>, current: Readonly<Values>) {
     }
 
     const retained = current[id];
-    if (typeof retained !== typeof initialValue) return { ok: false, stateId: id } as const;
+    if (!sameStateKind(retained, initialValue)) return { ok: false, stateId: id } as const;
     state[id] = retained;
   }
   return { ok: true, state } as const;
@@ -85,6 +85,9 @@ export class RuntimeController {
   private snapshot: RuntimeSnapshot;
   private disposed = false;
   private writeTail = Promise.resolve();
+  private viewBindings = new Map<string, ViewBinding>();
+  private eventSerial = 0;
+  private nextEvent = () => 'dynamic_' + ++this.eventSerial;
   private readonly listeners = new Set<() => void>();
   private readonly cancellations = new Set<() => void>();
 
@@ -131,7 +134,7 @@ export class RuntimeController {
         });
       }
 
-      const trial = await this.runEvaluation(() => materialize(this.engine, program, merged.state), signal);
+      const trial = await this.runEvaluation(() => materialize(this.engine, program, merged.state, this.viewBindings, this.nextEvent), signal);
       if (this.disposed || signal?.aborted || program.version <= this.snapshot.version || trial === undefined) return { status: 'ignored' };
       if (this.writeTail !== writes || !this.isCurrent(baseline)) continue;
       if (!trial.ok) return this.reject(trial.phase, program.version, trial.diagnostic);
@@ -140,9 +143,11 @@ export class RuntimeController {
     }
   }
 
-  setState(stateId: string, value: Scalar): Promise<RuntimeResult> {
+  setState(stateId: string, value: StateValue): Promise<RuntimeResult> {
     if (this.disposed) return Promise.resolve({ status: 'ignored' });
-    return this.enqueueWrite(() => this.writeState(stateId, value));
+    // 入队前固定输入，避免外部在异步求值期间更改对象。
+    const copy = isStateValue(value) ? structuredClone(value) : undefined;
+    return this.enqueueWrite(() => this.writeState(stateId, copy));
   }
 
   dispatch(event: UIEvent, version: number): Promise<RuntimeResult> {
@@ -159,6 +164,7 @@ export class RuntimeController {
     this.disposed = true;
     this.listeners.clear();
     this.snapshot = emptySnapshot(this.answerId);
+    this.viewBindings.clear();
     for (const cancel of this.cancellations) cancel();
     this.cancellations.clear();
     this.engine.dispose();
@@ -179,17 +185,20 @@ export class RuntimeController {
     if (!input.ok) return this.reject('event', version, input.diagnostic);
 
     const { event } = input;
-    const write = resolveControlEvent(program, tree, event);
+    const dynamic = this.viewBindings.get(event.nodeId);
+    const write = resolveControlEvent(program, tree, event, dynamic);
     if (!write.ok) return this.reject('event', version, write.diagnostic);
     const { action, state, value } = write.binding;
-    if (action !== undefined) return this.writeAction(baseline, action, state, event);
+    if (action !== undefined) return this.writeAction(baseline, action, state, event, dynamic?.target);
     return this.writeState(state, event.type === 'click' ? value : event.value, event);
   }
 
-  private async writeAction(baseline: RuntimeSnapshot, action: EventAction, stateId: string, event: UIEvent): Promise<RuntimeResult> {
+  private async writeAction(baseline: RuntimeSnapshot, action: EventAction, stateId: string, event: UIEvent, target?: string): Promise<RuntimeResult> {
     const { state, version } = baseline;
-    const input = event.type === 'click' ? state : { ...state, $event: event.value };
-    const result = await this.runEvaluation(() => evaluateOutputs(this.engine, action.source, input, action.writes));
+    const input = { ...state, ...(event.type === 'click' ? {} : { $event: event.value }), ...(target ? { $target: target } : {}) };
+    const kinds: Record<string, 'data'> = Object.create(null);
+    for (const id of action.writes) if (typeof state[id] === 'object') kinds[id] = 'data';
+    const result = await this.runEvaluation(() => evaluateOutputs(this.engine, action.source, input, action.writes, kinds));
     if (this.disposed || !this.isCurrent(baseline) || result === undefined) return { status: 'ignored' };
 
     const site = { path: '$.event.action', nodeId: event.nodeId, stateId };
@@ -199,15 +208,15 @@ export class RuntimeController {
       if (id === '$event' || !Object.hasOwn(state, id)) {
         return this.reject('state', version, { ...site, message: '动作只能写入已声明的状态' });
       }
-      if (typeof value !== typeof state[id]) {
-        return this.reject('state', version, { ...site, stateId: id, message: '写入值必须符合声明的标量类型' });
+      if (!sameStateKind(value, state[id])) {
+        return this.reject('state', version, { ...site, stateId: id, message: '写入值必须符合声明的状态类型' });
       }
     }
 
     return this.commitWrite(baseline, { ...state, ...result.outputs }, stateId, event);
   }
 
-  private async writeState(stateId: string, value: Scalar | undefined, event?: UIEvent): Promise<RuntimeResult> {
+  private async writeState(stateId: string, value: StateValue | undefined, event?: UIEvent): Promise<RuntimeResult> {
     if (this.disposed) return { status: 'ignored' };
     const baseline = this.snapshot;
     const { program, version, state } = baseline;
@@ -218,9 +227,9 @@ export class RuntimeController {
     if (!Object.hasOwn(state, stateId)) {
       return this.reject('state', version, { ...site, message: '状态未声明' });
     }
-    if (!isScalar(value) || typeof value !== typeof state[stateId]) {
+    if (value === undefined || !sameStateKind(value, state[stateId])) {
       return this.reject('state', version, {
-        ...site, message: '写入值必须符合声明的标量类型',
+        ...site, message: '写入值必须符合声明的状态类型',
       });
     }
 
@@ -230,7 +239,8 @@ export class RuntimeController {
   private async commitWrite(baseline: RuntimeSnapshot, nextState: Values, stateId: string, event?: UIEvent): Promise<RuntimeResult> {
     const { program, version, stateRevision } = baseline;
     if (program === null) return { status: 'ignored' };
-    const trial = await this.runEvaluation(() => materialize(this.engine, program, nextState));
+    if (!isStateValue(nextState)) return this.reject('state', version, { path: '$.states', stateId, message: '状态超出数据预算' });
+    const trial = await this.runEvaluation(() => materialize(this.engine, program, nextState, this.viewBindings, this.nextEvent));
     if (this.disposed || !this.isCurrent(baseline) || trial === undefined) return { status: 'ignored' };
     if (!trial.ok) {
       const diagnostic = { ...trial.diagnostic, stateId };
@@ -265,10 +275,11 @@ export class RuntimeController {
     program: ProgramSnapshot,
     state: Values,
     stateRevision: number,
-    { outputs, tree }: MaterializedTree,
+    { outputs, tree, bindings }: MaterializedTree,
     event?: UIEvent,
   ): RuntimeResult {
     const { eventCount, lastEvent } = this.snapshot;
+    this.viewBindings = bindings;
     this.publish(freezeData({
       answerId: this.answerId, version: program.version, stateRevision,
       eventCount: event === undefined ? eventCount : eventCount + 1, lastEvent: event ?? lastEvent,

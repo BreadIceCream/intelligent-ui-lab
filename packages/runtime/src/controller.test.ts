@@ -1,4 +1,4 @@
-import type { Scalar, UINode } from '@iui/protocol';
+import type { StateValue, UINode } from '@iui/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { dualAnswerReplay, failureReplay, runtimeFailureCases, temperatureReplay } from '../../../fixtures/runtime';
 import { RuntimeController, type RuntimeSnapshot } from './controller';
@@ -247,7 +247,7 @@ describe('RuntimeController', () => {
     });
     const controller = new RuntimeController(v1.answerId, engine);
     await controller.apply(v4);
-    const revisions: Array<[number, Scalar]> = [];
+    const revisions: Array<[number, StateValue]> = [];
     controller.subscribe(() => {
       const { state, stateRevision } = controller.getSnapshot();
       revisions.push([stateRevision, state.s1]);

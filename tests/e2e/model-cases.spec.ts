@@ -52,7 +52,6 @@ async function selectCase(page: Page, title: string) {
 
 for (const width of [1280, 375]) {
   test(`真实模式测试用例、草稿和生成锁定 ${width}px`, async ({ page }, testInfo) => {
-    expect(cases).toHaveLength(8);
     const network = await offlineStream(page);
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/#model');

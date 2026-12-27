@@ -6,9 +6,10 @@ export type { ModelRequest, ModelProtocol, RepairRecord, RepairStatus } from './
 export { applyRepairRecords } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';
 export type {
-  BadgeTone, Diagnostic, IconName, ImageAspectRatio, ImageAsset, ImageFit, ProgramSnapshot, Scalar, Spacing, TextColor,
-  UIEvent, UINode, ValidationResult,
+  BadgeTone, Diagnostic, DynamicView, IconName, ImageAspectRatio, ImageAsset, ImageFit, ProgramSnapshot, Scalar, Spacing,
+  StateValue, TextColor, UIEvent, UINode, ValidationResult, ViewTemplate,
 } from './types';
+export { isReservedStateName, isStateValue, maxStateBytes, maxStateDepth, maxStateEntries, reservedStateNames, sameStateKind } from './state-data';
 export { validateTree } from './validate-tree';
 export { validateProgram } from './validate-program';
 export { isAnswerId, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';

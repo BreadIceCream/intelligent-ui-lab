@@ -274,6 +274,44 @@ describe('WorkerEngine', () => {
     engine.dispose();
   });
 
+  it('发送结构化输入快照并复制授权结果中的嵌套值', async () => {
+    const { engine, workers } = createHarness();
+    const state = { rows: [{ cost: -0 }] };
+    const pending = engine.evaluate(source, state, ['cost'], { cost: 'data' });
+    const [worker] = workers;
+    state.rows[0].cost = 77;
+    worker.receive({ type: 'ready' });
+    expect(worker.postMessage.mock.calls[0][0].state).toEqual({ rows: [{ cost: -0 }] });
+
+    const reply = { cost: [{ total: -0 }] };
+    worker.receive({ type: 'result', id: 1, values: reply });
+    reply.cost[0].total = 77;
+    expect(await pending).toEqual({ cost: [{ total: -0 }] });
+    expect(worker.terminate).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it('拒绝伪造回复中的嵌套属性访问器或保留字段', async () => {
+    const { engine, workers } = createHarness();
+    const getter = vi.fn(() => 1);
+    const pending = expect(engine.evaluate(source, {}, ['cost'], { cost: 'data' })).rejects.toMatchObject({ code: 'worker' });
+    const [worker] = workers;
+    worker.receive({ type: 'ready' });
+    worker.receive({
+      type: 'result', id: 1, values: { cost: [Object.defineProperty({}, 'value', { get: getter, enumerable: true })] },
+    });
+    await pending;
+    expect(getter).not.toHaveBeenCalled();
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+
+    const next = expect(engine.evaluate(source, {}, ['cost'], { cost: 'data' })).rejects.toMatchObject({ code: 'worker' });
+    workers[1].receive({ type: 'ready' });
+    workers[1].receive({ type: 'result', id: 2, values: { cost: { ['__proto__']: true } } });
+    await next;
+    expect(workers[1].terminate).toHaveBeenCalledTimes(1);
+    engine.dispose();
+  });
+
   it.each([
     { collections: undefined, cost: [1] },
     { collections: { cost: 'number[]' }, cost: [Infinity] },

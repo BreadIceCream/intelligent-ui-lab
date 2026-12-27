@@ -51,20 +51,21 @@ test('浏览器专用 Worker 加载真实引擎，局部计算与状态隔离', 
         function subtotal(items) { return items.filter(item => item.enabled).map(item => item.price).reduce((a, b) => a + b, 0); }
         const items = [{ price: 12, enabled: state.selected }, { price: 8, enabled: true }, { price: 100, enabled: false }];
         const total = subtotal(items) * state.quantity;
-        state.quantity = 99;
-        globalThis.runtimeScratch = 'guest-only';
-        return { total, changedCopy: state.quantity };
-      `, state, ['total', 'changedCopy']);
+        return { total };
+      `, state, ['total']);
+      const mutation = await engine.evaluate('state.quantity = 99; return { value: state.quantity };', state, ['value']).then(
+        () => 'unexpected-success', (error: Error & { code?: string }) => error.code,
+      );
       const second = await engine.evaluate(`
         const amounts = [2, 4, 6];
-        return { total: amounts.map(x => x * state.quantity).reduce((a, b) => a + b, 0), clean: typeof globalThis.runtimeScratch === 'undefined' };
+        return { total: amounts.map(x => x * state.quantity).reduce((a, b) => a + b, 0), clean: typeof globalThis === 'undefined' };
       `, state, ['total', 'clean']);
-      return { first, second, state };
+      return { first, mutation, second, state };
     } finally {
       engine.dispose();
     }
   });
-  expect(result).toEqual({ first: { total: 60, changedCopy: 99 }, second: { total: 36, clean: true }, state: { quantity: 3, selected: true } });
+  expect(result).toEqual({ first: { total: 60 }, mutation: 'execution', second: { total: 36, clean: true }, state: { quantity: 3, selected: true } });
   expect(workers.length).toBeGreaterThanOrEqual(1);
   expect(workers.every(url => url.length > 0)).toBe(true);
 });
@@ -100,7 +101,7 @@ test('非法结果和异常拒绝且脱敏，下一次仍能执行', async ({ pa
       engine.dispose();
     }
   });
-  expect(results.failures.map(item => item.code)).toEqual(['execution', 'output', 'output', 'output', 'output', 'output', 'limit']);
+  expect(results.failures.map(item => item.code)).toEqual(['execution', 'execution', 'output', 'output', 'output', 'output', 'limit']);
   for (const failure of results.failures) {
     expect(failure.name).toBe('EngineError');
     expect(failure.message).not.toContain('PRIVATE_RUNTIME_MARKER');
@@ -127,7 +128,7 @@ test('客体不能读取或修改宿主，不能访问网络或加载模块', as
         documentMissing: typeof document === 'undefined', windowMissing: typeof window === 'undefined',
         storageMissing: typeof localStorage === 'undefined', fetchMissing: typeof fetch === 'undefined',
         socketMissing: typeof WebSocket === 'undefined', xhrMissing: typeof XMLHttpRequest === 'undefined',
-        workerMissing: typeof Worker === 'undefined', markerMissing: typeof globalThis.runtimeHostMarker === 'undefined'
+        workerMissing: typeof Worker === 'undefined', markerMissing: typeof globalThis === 'undefined'
       };`, {}, ['documentMissing', 'windowMissing', 'storageMissing', 'fetchMissing', 'socketMissing', 'xhrMissing', 'workerMissing', 'markerMissing']);
       const denied: Array<{ value?: unknown; code?: string; message?: string }> = [];
       for (const source of [
@@ -146,7 +147,7 @@ test('客体不能读取或修改宿主，不能访问网络或加载模块', as
         }
       }
       const hostAfter = { marker: host.runtimeHostMarker, storage: localStorage.getItem('runtimeHostMarker'), cookie: document.cookie.includes('runtimeHostMarker=HOST_SECRET_MARKER') };
-      const fresh = await engine.evaluate(`return { clean: typeof globalThis.runtimeHostMarker === 'undefined' };`, {}, ['clean']);
+      const fresh = await engine.evaluate(`return { clean: typeof globalThis === 'undefined' };`, {}, ['clean']);
       return { capabilities, denied, hostAfter, fresh };
     } finally {
       engine.dispose();
@@ -158,7 +159,7 @@ test('客体不能读取或修改宿主，不能访问网络或加载模块', as
   expect(Object.values(result.capabilities).every(value => value === true)).toBe(true);
   expect(result.denied[0].code).toBe('execution');
   expect(result.denied[1].code).toBe('execution');
-  expect(result.denied[2].value).toEqual({ value: 1 });
+  expect(result.denied[2].code).toBe('execution');
   expect(['execution', 'output']).toContain(result.denied[3].code);
   expect(['execution', 'output']).toContain(result.denied[4].code);
   expect(JSON.stringify(result.denied)).not.toContain('HOST_SECRET_MARKER');
@@ -217,7 +218,7 @@ test('栈和堆预算拒绝超限后仍能恢复', async ({ page }) => {
     );
     try {
       const stack = await run('function recurse() { return recurse(); } recurse(); return { value: 1 };');
-      const memory = await run('const bytes = new ArrayBuffer(32 * 1024 * 1024); return { value: bytes.byteLength };');
+      const memory = await run('return { value: "x".repeat(32 * 1024 * 1024).length };');
       const recovery = await engine.evaluate('return { value: 11 };', {}, ['value']);
       return { stack, memory, recovery };
     } finally {
@@ -229,16 +230,25 @@ test('栈和堆预算拒绝超限后仍能恢复', async ({ page }) => {
   expect(result.recovery).toEqual({ value: 11 });
 });
 
-test('外层超时终止工作线程并按需重建', async ({ page }) => {
+test('外层超时终止工作线程并按需重建', async ({ page, context }) => {
   const workers: string[] = [];
   page.on('worker', worker => workers.push(worker.url()));
+  let instrumented = 0;
+  await context.route('**/worker-entry.ts*', async route => {
+    const response = await route.fetch();
+    const body = await response.text();
+    const original = 'scope.onmessage = ({ data }) => {';
+    if (!body.includes(original)) throw new Error('无法安装 Worker 超时探针');
+    instrumented++;
+    await route.fulfill({ response, body: body.replace(original, `${original}\n  if (data.source === 'return { value: 99 };') return;`) });
+  });
   const result = await page.evaluate(async () => {
     const modulePath = '/src/runtime-engine.ts';
     const { WorkerEngine } = await import(modulePath);
-    const engine = new WorkerEngine({ requestTimeoutMs: 50 });
+    const engine = new WorkerEngine({ requestTimeoutMs: 500 });
     try {
       const warmup = await engine.evaluate('return { value: 1 };', {}, ['value']);
-      const timedOut = await engine.evaluate('while (true) {}', {}, ['value']).then(
+      const timedOut = await engine.evaluate('return { value: 99 };', {}, ['value']).then(
         () => 'unexpected-success',
         (error: Error & { code?: string }) => error.code,
       );
@@ -250,6 +260,7 @@ test('外层超时终止工作线程并按需重建', async ({ page }) => {
   });
   expect(result).toEqual({ warmup: { value: 1 }, timedOut: 'timeout', recovery: { value: 2 } });
   expect(workers.length).toBeGreaterThanOrEqual(2);
+  expect(instrumented).toBeGreaterThanOrEqual(2);
 });
 
 test('Worker 加载失败后同一实例可重试', async ({ page, context }) => {

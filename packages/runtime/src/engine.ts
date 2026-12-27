@@ -1,8 +1,8 @@
-import type { CollectionKind, CollectionValue, Scalar } from '@iui/protocol';
+import type { CollectionKind, StateValue } from '@iui/protocol';
 
-export type Values = Record<string, Scalar>;
-export type OutputValues = Record<string, Scalar | CollectionValue>;
-export type CollectionOutputKinds = Readonly<Record<string, CollectionKind>>;
+export type Values = Record<string, StateValue>;
+export type OutputValues = Record<string, StateValue>;
+export type CollectionOutputKinds = Readonly<Record<string, CollectionKind | 'data'>>;
 
 export const outputBudget = 64 * 1024;
 
