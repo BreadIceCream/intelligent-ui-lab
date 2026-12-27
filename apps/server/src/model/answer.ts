@@ -1,4 +1,5 @@
-import { SourceCompiler, type CompileDiagnostic, type CompileResult } from '@iui/compiler';
+import type { CompileDiagnostic, CompileResult } from '@iui/compiler';
+import { RepairCoordinator } from './repair/coordinator';
 import { componentMetadata, maxModelSourceBytes, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import type { openSse } from '../sse';
 import { readModelConfig } from './config';
@@ -89,12 +90,11 @@ export async function runAnswer(
   const { answerId } = request;
   const envelope = { schemaVersion: 1, answerId } as const;
   const { protocol } = request;
-  const compiler = new SourceCompiler(answerId, { recover: true, protocol });
+  let coordinator: RepairCoordinator | undefined;
   const stop = new AbortController();
   const signal = AbortSignal.any([channel.signal, stop.signal]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let latest: ProgramSnapshot | undefined;
-  let hadRecoverableError = false;
 
   async function sendDiagnostic(diagnostic: CompileDiagnostic, recoverable: boolean) {
     const { stage, line, column } = diagnostic;
@@ -106,7 +106,6 @@ export async function runAnswer(
 
   async function publish(result: CompileResult) {
     for (const diagnostic of result.diagnostics ?? []) {
-      hadRecoverableError = true;
       await sendDiagnostic(diagnostic, true);
     }
     if (result.diagnostic) {
@@ -114,11 +113,13 @@ export async function runAnswer(
       throw new OutputError(result.diagnostic.stage === 'protocol' ? '模型输出不符合所选协议。' : '模型输出未通过编译。');
     }
     if (result.snapshot) {
+      // 试编译使用独立的编译器，外部版本只由已发布的序列决定。
+      const program = { ...result.snapshot, version: (latest?.version ?? 0) + 1 };
       if (request.mode === 'live' && result.repairs?.length) {
-        await channel.send({ ...envelope, type: 'repair.records', version: result.snapshot.version, repairs: result.repairs });
+        await channel.send({ ...envelope, type: 'repair.records', version: program.version, repairs: result.repairs });
       }
-      await channel.send({ ...envelope, type: 'program.snapshot', program: result.snapshot });
-      latest = result.snapshot;
+      await channel.send({ ...envelope, type: 'program.snapshot', program });
+      latest = program;
     }
   }
 
@@ -127,25 +128,28 @@ export async function runAnswer(
     const settings = request.mode === 'live' ? await readModelConfig() : undefined;
     const deadline = settings?.enabled ? settings.timeoutMs ?? timeoutMs : timeoutMs;
     timer = setTimeout(() => stop.abort(), deadline);
+    const work = new RepairCoordinator(request, settings, signal, m => channel.send(m), () => latest, publish);
+    coordinator = work;
     let source = '';
     let lastCompile = -Infinity;
     for await (const delta of streamModel(request, signal, settings, onUsage)) {
-      signal.throwIfAborted();
-      source += delta;
-      // 超限片段只交给编译器报告，不能绕过原文预算或延后到下一片段。
-      if (request.mode === 'live' && delta && Buffer.byteLength(source) <= maxModelSourceBytes) {
-        await channel.send({ ...envelope, type: 'model.delta', delta });
-        signal.throwIfAborted();
-        // JSON 块可能在一个独立的右花括号后停顿，必须在等待下一段之前发布。
-        const boundary = protocol === 'json' && delta.includes('}');
-        if (!boundary && !shouldCompile(delta, source.length - compiler.source.length, performance.now() - lastCompile)) continue;
-      }
-      lastCompile = performance.now();
-      await publish(compiler.replace(source));
+      await work.enqueue(async () => {
+        source += delta;
+        if (request.mode === 'live' && delta && Buffer.byteLength(source) <= maxModelSourceBytes) {
+          await channel.send({ ...envelope, type: 'model.delta', delta });
+          signal.throwIfAborted();
+          const boundary = protocol === 'json' && delta.includes('}');
+          if (!boundary && !shouldCompile(delta, source.length - work.session.length, performance.now() - lastCompile)) return;
+        }
+        lastCompile = performance.now();
+        await work.compile(source);
+      });
     }
     signal.throwIfAborted();
     if (!source.trim()) throw new OutputError('模型未返回可显示的内容。');
-    await publish(compiler.replace(source, true));
+    await work.enqueue(() => work.compile(source, true));
+    await work.drain();
+    const hadRecoverableError = work.session.incomplete;
     signal.throwIfAborted();
     if (!latest?.root.children?.length || (hadRecoverableError && !isRenderable(latest.root))) {
       throw new OutputError('模型未返回可显示的内容。');
@@ -154,6 +158,7 @@ export async function runAnswer(
       ? { ...envelope, type: 'answer.error', message: '部分组件无法显示。', partial: true }
       : { ...envelope, type: 'answer.complete' });
   } catch (error) {
+    await coordinator?.close();
     if (!channel.signal.aborted) {
       const message = stop.signal.aborted ? '模型请求超时。'
         : error instanceof ModelError || error instanceof OutputError ? error.message : '模型生成失败。';

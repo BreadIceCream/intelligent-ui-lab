@@ -1,0 +1,137 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { CompileDiagnostic } from '@iui/compiler';
+import { applyRepairRecords, validateProgram, type ProgramSnapshot, type RepairRecord, type UINode } from '@iui/protocol';
+
+function lineStarts(source: string): number[] {
+  return [0, ...Array.from(source.matchAll(/\r\n|[\r\n\u2028\u2029]/gu), match => match.index + match[0].length)];
+}
+
+function position(starts: readonly number[], offset: number) {
+  let first = 0;
+  let last = starts.length;
+  while (first + 1 < last) {
+    const middle = (first + last) >>> 1;
+    if (starts[middle] > offset) last = middle;
+    else first = middle;
+  }
+  return { line: first + 1, column: offset - starts[first] + 1 };
+}
+
+function replacementSpans(records: readonly RepairRecord[]) {
+  let shift = 0;
+  return records.map(record => {
+    const start = record.start + shift;
+    const end = start + record.replacement.length;
+    shift = end - record.end;
+    return { start, end, shift, originalStart: record.start };
+  });
+}
+
+export function mergeRecords(raw: string, model: readonly RepairRecord[], local: readonly RepairRecord[]): RepairRecord[] {
+  if (model.some(record => record.method !== 'model') || local.some(record => record.method !== 'local')) {
+    throw new Error('修复记录类型不匹配');
+  }
+  const candidate = applyRepairRecords(raw, model);
+  const expected = applyRepairRecords(candidate, local);
+  const spans = replacementSpans(model);
+  const lines = lineStarts(raw);
+  const rebased = local.map(record => {
+    let shift = 0;
+    for (const span of spans) {
+      if (record.end <= span.start) break;
+      // 跨过已删除的原文也会与模型记录重叠，不能合并为相互独立的修复。
+      if (record.start < span.end) throw new Error('本地修复与模型替换范围重叠');
+      shift = span.shift;
+    }
+    const start = record.start - shift;
+    return { ...record, start, end: record.end - shift, ...position(lines, start) };
+  });
+  const merged = [...model, ...rebased].sort((left, right) => left.start - right.start);
+  if (applyRepairRecords(raw, merged) !== expected) throw new Error('合并后的修复记录不能重放候选源码');
+  return merged;
+}
+
+export function originalDiagnostic(raw: string, model: readonly RepairRecord[], diagnostic: CompileDiagnostic): CompileDiagnostic {
+  if (!model.length) return diagnostic;
+  const candidate = applyRepairRecords(raw, model);
+  const starts = lineStarts(candidate);
+  const start = starts[diagnostic.line - 1];
+  if (start === undefined) return diagnostic;
+  const offset = start + (diagnostic.column ?? 1) - 1;
+  let original = offset;
+  for (const span of replacementSpans(model)) {
+    if (offset < span.start) break;
+    if (offset < span.end) {
+      original = span.originalStart;
+      break;
+    }
+    original = offset - span.shift;
+  }
+  const { line, column } = position(lineStarts(raw), original);
+  return { ...diagnostic, line, ...(diagnostic.column === undefined ? {} : { column }) };
+}
+
+type Target = ProgramSnapshot['targets'][number];
+const generatedOutput = /^\$out\d+_*$/u;
+
+function indexNodes(root: UINode): Map<string, UINode> {
+  const nodes = new Map<string, UINode>();
+  function visit(node: UINode) {
+    nodes.set(node.id, node);
+    node.children?.forEach(visit);
+  }
+  visit(root);
+  return nodes;
+}
+
+function retainsTree(node: UINode, candidates: ReadonlyMap<string, UINode>): boolean {
+  const candidate = candidates.get(node.id);
+  if (!candidate || candidate.type !== node.type || !isDeepStrictEqual(candidate.props, node.props)) return false;
+  const children = node.children ?? [];
+  let next = 0;
+  for (const child of candidate.children ?? []) {
+    if (child.id === children[next]?.id) next++;
+  }
+  return next === children.length && children.every(child => retainsTree(child, candidates));
+}
+
+function targetKey({ nodeId, prop }: Target): string {
+  return JSON.stringify([nodeId, prop]);
+}
+
+function retainsTargets(before: ProgramSnapshot, after: ProgramSnapshot, existing: ReadonlyMap<string, UINode>): boolean {
+  const targets = new Map(after.targets.filter(target => existing.has(target.nodeId)).map(target => [targetKey(target), target]));
+  if (before.targets.length !== targets.size) return false;
+  const mappedOutputs = new Map<string, string>();
+  const originalOutputs = new Map<string, string>();
+  return before.targets.every(target => {
+    const candidate = targets.get(targetKey(target));
+    if (!candidate || candidate.state !== target.state) return false;
+    const { output } = target;
+    const next = candidate.output;
+    if (output === undefined || next === undefined) return output === next;
+    if (output !== next && (!generatedOutput.test(output) || !generatedOutput.test(next))) return false;
+    if ((mappedOutputs.get(output) ?? next) !== next || (originalOutputs.get(next) ?? output) !== output) return false;
+    mappedOutputs.set(output, next);
+    originalOutputs.set(next, output);
+    return true;
+  });
+}
+
+export function preservesProgram(before: ProgramSnapshot | undefined, after: ProgramSnapshot): boolean {
+  const validated = validateProgram(after);
+  if (!validated.ok) return false;
+  if (!before) return true;
+  const candidate = validated.program;
+  if (candidate.answerId !== before.answerId || candidate.root.id !== before.root.id ||
+      !isDeepStrictEqual(candidate.states, before.states) || !retainsTree(before.root, indexNodes(candidate.root))) return false;
+  const existing = indexNodes(before.root);
+  const bindings = new Map(candidate.bindings.filter(binding => existing.has(binding.nodeId)).map(binding => [binding.nodeId, binding]));
+  if (bindings.size !== before.bindings.length || !retainsTargets(before, candidate, existing)) return false;
+  return before.bindings.every(binding => {
+    const retained = bindings.get(binding.nodeId);
+    // 补回纯声明可能改变编译器生成的事件前导代码与局部编号。事件原文受修复目标边界保护。
+    return retained?.eventId === binding.eventId && retained.state === binding.state &&
+      Object.is(retained.value, binding.value) && isDeepStrictEqual(retained.action?.writes, binding.action?.writes);
+  });
+}

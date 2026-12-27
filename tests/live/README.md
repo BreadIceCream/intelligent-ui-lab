@@ -13,6 +13,8 @@ node tests/live/run.mjs --offline browser-smoke --protocol cfg --browser TEMP
 
 ## 真实请求
 
+首次生成对照保持 `IUI_ENABLE_MODEL_REPAIR=0`。修复专项使用固定的残缺温度换算与缺标签的湿度滑块，单独记录请求格式、响应、用量、各次试算与交互结果。先运行 `node tests/live/repair.mjs --offline repair-a`。离线通过且已授权后，`node tests/live/repair.mjs --live repair-b` 在真实模式可用时明确发起一次付费修复请求。此命令独立于网页自动修复开关，未配置时使用主模型和专项默认值，不更改本地设置。批次名不可重复使用，证据见 `test-results/<批次名>/repair.ndjson`。
+
 需要项目根目录的本机配置和真实请求授权。以下命令会产生模型调用费用，每个题号提交一次，按顺序发送。选择未用过的批次名，保留首轮证据。上游网络故障或非 200 响应会中止后续付费请求，已经写出的事件仍可用于排查。
 
 ```sh

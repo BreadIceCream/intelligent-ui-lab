@@ -248,6 +248,23 @@
 
 .model-answer .stream-error[data-partial='true'] { color: var(--iui-warning); }
 
+.model-repair-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem var(--iui-space-sm);
+  margin-block-start: var(--iui-space-sm);
+  padding: var(--iui-space-sm);
+  border-radius: var(--iui-radius-sm);
+  background: var(--iui-subtle-surface);
+  color: var(--iui-secondary);
+  font: var(--iui-font-small);
+}
+.model-repair-progress strong { color: var(--iui-text); }
+.model-repair-progress:is([data-status='failed'], [data-status='timeout'], [data-status='rejected']) strong {
+  color: var(--iui-warning);
+}
+
 .model-diagnostics {
   margin-block-start: var(--iui-space-lg);
 }

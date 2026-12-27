@@ -4,7 +4,15 @@
 
 ## 离线模拟
 
-三组均通过官方 SDK 解析事件。C 强制单次 `render_ui`，核对工具名、条目、增量、完成输入及最终输出。文法要求每个块以 LF 分隔首行、非空正文和结束行，最后也有 LF，正文不含连续两个 @。B 使用严格 JSON Schema，A 使用普通文本。C 收到工具输入后直接交给编译器，不执行服务端工具，也不请求第二轮。SDK 终态返回的用量只交给可选的服务端评测回调。
+三组均通过官方 SDK 解析事件。C 强制单次 `render_ui`，核对工具名、条目、增量、完成输入及最终输出。文法要求每个块以 LF 分隔首行、非空正文和结束行，最后也有 LF，正文不含连续两个 @。B 使用严格 JSON Schema，A 使用普通文本。C 直接编译工具输入，无工具结果回传。主请求用量只交给服务端评测回调。
+
+## 独立修复请求
+
+仅真实模式且 `IUI_ENABLE_MODEL_REPAIR=1` 时生效。默认继承主模型，超时 20000 ms，输出 2048 token，目标上限 3 个。可用 `IUI_REPAIR_MODEL`、`IUI_REPAIR_TIMEOUT_MS`、`IUI_REPAIR_MAX_OUTPUT_TOKENS`、`IUI_REPAIR_MAX_TARGETS` 调整。配置错误时关闭修复。总时限仍约束整次回答。
+
+已闭合的单条纯数值 const 表达式缺末尾操作数或组件缺静态 label 可立即请求，缺失名等到主流结束再判定。每次回答只发起一批，后续问题继续隔离。请求包含当前问题、目标片段、可用名、必要依赖及原因，不发送整份回答、运行状态和历史。严格 JSON Schema 只允许返回本批 id 及 replacement，null 表示放弃。关闭工具和重试，不执行返回代码。
+
+流中的 `repair.status` 先报告 pending，结束为 failed、timeout、rejected 或 candidate。候选之后依次发送同一版本的 `repair.records` 和 `program.snapshot`，后续快照携带累计记录。客户端试算通过才标记生效。修复额外用量在可用时随状态发送，耗时为毫秒。
 
 本地 `#model` 页面提供固定场景。模拟模式使用占位密钥，通过 SDK 的 `fetch` 注入返回本地 SSE 数据。响应包含创建、消息内容、文本增量和相应终态，并在 UTF-8 字符内部切分数据。 [Node SDK 的 fetch 注入](https://github.com/openai/openai-node#customizing-the-fetch-client)
 

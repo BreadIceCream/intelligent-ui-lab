@@ -1,0 +1,118 @@
+import { applyRepairRecords, modelProtocols, type ModelProtocol } from '@iui/protocol';
+import { describe, expect, it } from 'vitest';
+import { createQuickJSEngine } from '../../runtime/src/quickjs';
+import { compileSource, makeModelRecord, SourceCompiler } from './index';
+
+type Block = { js: string } | { jsx: string };
+function encode(protocol: ModelProtocol, blocks: Block[], final = true): string {
+  if (protocol === 'json') return `{"blocks":[${blocks.map(block => JSON.stringify(block)).join(',')}${final ? ']}' : ''}`;
+  if (protocol === 'cfg') return blocks.map(block => 'js' in block
+    ? `@@js\n${block.js}\n@@end\n` : `@@jsx\n${block.jsx}\n@@end\n`).join('');
+  return blocks.map(block => 'js' in block ? `\`\`\`js live\r\n${block.js}\r\n\`\`\`\r\n` : `${block.jsx}\r\n`).join('');
+}
+
+const setup = { js: 'const [celsius, setCelsius] = useState(20); const unrelated = "secret 用户值";' };
+const bad = { js: 'const fahrenheit = celsius * 1.8 + ;' };
+const value = { jsx: '<Value value={fahrenheit} unit="°F" />' };
+const slider = { jsx: '<Slider label="温度" value={celsius} onChange={setCelsius} />' };
+
+describe.each(modelProtocols)('%s 可验证的修复目标', protocol => {
+  it('完整闭合后提供最小表达式上下文，修复保留后续块和动态依赖', async () => {
+    const blocks = [setup, slider, bad];
+    const original = (final: boolean, ...tail: Block[]) => encode(protocol, [...blocks, ...tail], final)
+      .replace('celsius * 1.8 +', protocol === 'json' ? '\\u0063elsius * 1.8 +' : 'celsius * 1.8 +');
+    const compiler = new SourceCompiler('temperature', { protocol, recover: true });
+    const partial = original(false);
+    expect(compiler.append(partial).snapshot?.bindings).toHaveLength(1);
+    const [target] = compiler.repairTargets(false);
+    expect(target.input).toMatchObject({
+      kind: 'expression', source: 'celsius * 1.8 +', available: ['celsius'], required: ['celsius'],
+    });
+    expect(JSON.stringify(target.input)).not.toMatch(/secret|setCelsius|useState|unrelated/);
+
+    const complete = original(true, value, { jsx: '<Text content="生成后的说明 😀" />' });
+    compiler.append(complete.slice(partial.length));
+    expect(compiler.repairTargets(true)[0].input.id).toBe(target.input.id);
+    expect(compiler.unresolvedCount).toBe(2);
+    const record = makeModelRecord(target, 'celsius * 1.8 + 32', protocol)!;
+    expect(record).toMatchObject({ method: 'model', code: 'model.replace' });
+    expect(complete.slice(record.start, record.end)).toEqual(protocol === 'json' ? '\\u0063elsius * 1.8 +' : target.input.source);
+    const effective = applyRepairRecords(complete, [record]);
+    expect(effective).toContain('celsius * 1.8 + 32 ;');
+    expect(effective).toContain('生成后的说明 😀');
+    if (protocol === 'legacy') expect(effective).toContain('+ 32 ;\r\n```');
+    const candidate = compileSource(effective, 'temperature', protocol);
+    const runtime = await createQuickJSEngine();
+    try {
+      await expect(runtime.evaluate(candidate.source, { celsius: 30 }, candidate.outputs)).resolves.toEqual({ fahrenheit: 86 });
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it('仅补必要静态 label，保留节点、事件和其他属性', () => {
+    const original = encode(protocol, [setup, { jsx: '<Slider value={celsius} onChange={setCelsius} unit="°C" />' }, value]);
+    const compiler = new SourceCompiler('temperature', { protocol, recover: true });
+    compiler.append(original);
+    const [target] = compiler.repairTargets(false);
+    expect(target.input).toEqual(expect.objectContaining({ kind: 'label', source: '<Slider>', available: ['celsius'], required: [] }));
+    expect(original.slice(target.start, target.end)).toBe('Slider');
+    const label = '温度 “当前” "℃" 😀';
+    const record = makeModelRecord(target, label, protocol)!;
+    const effective = applyRepairRecords(original, [record]);
+    expect(effective).toContain('onChange={setCelsius}');
+    const recovered = new SourceCompiler('temperature', { protocol, recover: true }).replace(effective, true).snapshot!;
+    expect(recovered.root.children?.[0]).toMatchObject({ type: 'Slider', props: { label, unit: '°C', value: 20 } });
+    expect(recovered.bindings[0]).toMatchObject({ nodeId: 'n1', eventId: 'e1', state: 'celsius' });
+    for (const invalid of ['多行\n标签', '<Text />', '', '长'.repeat(81)]) expect(makeModelRecord(target, invalid, protocol)).toBeUndefined();
+  });
+});
+
+it('仅主流结束时允许替换单个找不到的计算项', () => {
+  const protocol = 'cfg';
+  const original = encode(protocol, [setup, { js: 'const fahrenheit = celsius * 1.8 + offset;' }, value]);
+  const compiler = new SourceCompiler('temperature', { protocol, recover: true });
+  compiler.append(original);
+  expect(compiler.repairTargets(false)).toEqual([]);
+  const [target] = compiler.repairTargets(true);
+  expect(target.input).toMatchObject({ source: 'celsius * 1.8 + offset', available: ['celsius'], required: ['celsius'] });
+  expect(makeModelRecord(target, 'celsius * 1.8 + 32', protocol)).toBeDefined();
+  expect(makeModelRecord(target, 'celsius * 1.8 + unrelated', protocol)).toBeUndefined();
+});
+
+it.each([
+  '86', 'celsius * 0 + 86', 'celsius * 1.8 + celsius', 'celsius * 1.8 + Math.random()',
+  'celsius * 1.8 + fetch("example.invalid")', 'celsius * 1.8 + (celsius = 32)',
+  'celsius * 1.8 + (0 / 0)', 'celsius * 1.8 + (1 / 0)', 'celsius * 1.8 + 1e3080',
+  'celsius * 1.8 + 32; const added = 1', 'celsius * 1.8 + 32 // comment', '0 '.repeat(510),
+])('拒绝越界候选 %s', candidate => {
+  const protocol = 'cfg';
+  const compiler = new SourceCompiler('temperature', { protocol, recover: true });
+  compiler.append(encode(protocol, [setup, bad]));
+  const [target] = compiler.repairTargets(false);
+  expect(makeModelRecord(target, candidate, protocol)).toBeUndefined();
+});
+
+it('避免补零形成除零或消除动态读数，并允许有限带符号的字面量', () => {
+  const protocol = 'cfg';
+  const compiler = new SourceCompiler('temperature', { protocol, recover: true });
+  compiler.append(encode(protocol, [setup, { js: 'const scale = celsius / ;' }]));
+  const [target] = compiler.repairTargets(false);
+  expect(makeModelRecord(target, 'celsius / -0', protocol)).toBeUndefined();
+  expect(makeModelRecord(target, 'celsius / -2', protocol)).toBeDefined();
+  compiler.replace(encode(protocol, [setup, { js: 'const scale = celsius * ;' }]));
+  const [product] = compiler.repairTargets(false);
+  expect(makeModelRecord(product, 'celsius * 0', protocol)).toBeUndefined();
+});
+
+it('不暴露未闭合块、无法单独定位的声明及无效事件的标签', () => {
+  const protocol = 'legacy';
+  const compiler = new SourceCompiler('temperature', { protocol, recover: true });
+  compiler.append(encode(protocol, [setup]) + '```js live\r\n' + bad.js);
+  expect(compiler.repairTargets(false)).toEqual([]);
+  const unsupported = encode(protocol, [setup, { js: `${bad.js} const other = 1;` },
+    { jsx: '<Slider value={celsius} onChange={missingSetter} />' },
+    { jsx: '<Link href="javascript:alert(1)" />' }]);
+  compiler.replace(unsupported, true);
+  expect(compiler.repairTargets(true)).toEqual([]);
+});

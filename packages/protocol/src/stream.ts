@@ -19,6 +19,8 @@ export type RepairRecord = {
   line: number;
   column: number;
 };
+const repairStatuses = ['pending', 'candidate', 'failed', 'timeout', 'rejected'] as const;
+export type RepairStatus = typeof repairStatuses[number];
 export type ModelRequest = { answerId: string; question: string; protocol: ModelProtocol } & (
   | { mode: 'mock'; scenario: typeof modelScenarios[number] }
   | { mode: 'live' }
@@ -34,6 +36,7 @@ export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'answer.start' }
   | { type: 'model.delta'; delta: string }
   | { type: 'repair.records'; version: number; repairs: RepairRecord[] }
+  | { type: 'repair.status'; status: RepairStatus; count: number; elapsedMs: number; inputTokens?: number; outputTokens?: number }
   | { type: 'program.snapshot'; program: ProgramSnapshot }
   | { type: 'diagnostic'; stage: string; line: number; message: string; column?: number; recoverable?: boolean }
   | { type: 'answer.paused' }
@@ -77,6 +80,10 @@ function text(value: unknown, max: number): value is string {
 
 function positiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function nonnegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 function readRepairs(raw: unknown): RepairRecord[] | null {
@@ -169,6 +176,16 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
       if (!fields('version', 'repairs') || !positiveInteger(input.version)) return null;
       const repairs = readRepairs(input.repairs);
       return repairs && { ...base, type, repairs, version: input.version };
+    }
+    case 'repair.status': {
+      const { status, count, elapsedMs, inputTokens, outputTokens } = input;
+      const usage = {
+        ...(nonnegativeInteger(inputTokens) ? { inputTokens } : {}),
+        ...(nonnegativeInteger(outputTokens) ? { outputTokens } : {}),
+      };
+      return fields('status', 'count', 'elapsedMs', ...Object.keys(usage)) &&
+        member(repairStatuses, status) && positiveInteger(count) && count <= 3 && nonnegativeInteger(elapsedMs)
+        ? { ...base, type, status, count, elapsedMs, ...usage } : null;
     }
     case 'diagnostic': {
       const { stage, line, message, column, recoverable } = input;

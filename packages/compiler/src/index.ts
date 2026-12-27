@@ -8,8 +8,10 @@ export type { DependencyIssue } from './dependencies';
 import { createIdentityPlan } from './identity';
 import { CompileError, CompileLimitError, type CompileDiagnostic } from './diagnostic';
 import { checkSourceSize, compileItems, parse } from './program';
+import { findRepairTargets, type RepairTarget } from './repair-targets';
 
 export { CompileError, type CompileDiagnostic } from './diagnostic';
+export { makeModelRecord, type RepairTarget, type RepairTargetInput } from './repair-targets';
 
 function translateSourceError(error: unknown): never {
   if (error instanceof SourceError) {
@@ -92,13 +94,19 @@ export class SourceCompiler {
   readonly #skipped = new Set<number>();
   #lastFenceHint?: number;
   #issues: DependencyIssue[] = [];
+  #repairItems: SourceItem[] = [];
+  readonly #labelFaults = new Map<number, JSXElement>();
 
   get issues(): readonly DependencyIssue[] {
     return this.#issues;
   }
 
   get hasUnresolvedErrors(): boolean {
-    return !!(this.#skipped.size || this.#issues.length);
+    return this.unresolvedCount > 0;
+  }
+
+  get unresolvedCount(): number {
+    return this.#skipped.size + this.#issues.length;
   }
 
   constructor(private readonly answerId: string, private readonly options: { recover?: boolean; protocol: ModelProtocol }) {
@@ -108,6 +116,11 @@ export class SourceCompiler {
 
   get source(): string {
     return this.#source;
+  }
+
+  repairTargets(final: boolean): RepairTarget[] {
+    if (!this.options.recover || !this.hasUnresolvedErrors || !this.#repairItems.length) return [];
+    return findRepairTargets(this.#repairItems, this.#issues, this.#labelFaults.values(), this.#source, this.#protocol, final);
   }
 
   append(text: string): CompileResult {
@@ -126,6 +139,8 @@ export class SourceCompiler {
       if (!fullText.startsWith(this.#source)) {
         this.#skipped.clear();
         this.#issues = [];
+        this.#repairItems = [];
+        this.#labelFaults.clear();
         this.#lastFenceHint = undefined;
         this.#blockParser = undefined;
         this.#lastCompiledBlockCount = undefined;
@@ -143,6 +158,7 @@ export class SourceCompiler {
         const repaired = repairAttributes(items, fullText, protocol);
         const isolated = isolateDependencies(repaired.items, fullText, protocol);
         items = isolated.items;
+        this.#repairItems = items;
         reservedChecks = isolated.discardedChecks;
         const seen = new Set(this.#issues.map(issue => issue.key));
         this.#issues = isolated.issues;
@@ -179,6 +195,9 @@ export class SourceCompiler {
             throw new CompileLimitError('compile', error.line, '局部组件错误超过恢复上限', error.column);
           }
           this.#skipped.add(offset);
+          if (error.stage === 'validate' && error.message === '必须是非空字符串' && error.element) {
+            this.#labelFaults.set(offset, error.element);
+          }
           if (error.message === '该引用必须是已声明的值') {
             let fence: number | undefined;
             for (const item of items) {
@@ -205,6 +224,7 @@ export class SourceCompiler {
       return { ...result, snapshot: { ...program, version: ++this.#version } };
     } catch (error) {
       if (error instanceof CompileError) {
+        this.#repairItems = [];
         return { ...result, diagnostic: describe(error) };
       }
       throw error;

@@ -1,0 +1,91 @@
+import type { CompileResult } from '@iui/compiler';
+import type { ModelRequest, ProgramSnapshot, StreamMessage } from '@iui/protocol';
+import type { ModelConfig } from '../config';
+import type { ModelUsage } from '../provider';
+import { RepairProviderError, requestRepair } from './provider';
+import { RepairSession } from './session';
+
+type Progress = Extract<StreamMessage, { type: 'repair.status' }>;
+type Write = () => Promise<void>;
+
+/** 只有更新编译状态和发送 SSE 需要互斥。两个上游请求可同时推进。 */
+export class RepairCoordinator {
+  readonly session: RepairSession;
+  #tail: Promise<void> = Promise.resolve();
+  #job?: Promise<void>;
+  #closed = false;
+
+  constructor(
+    private readonly request: ModelRequest,
+    private readonly config: ModelConfig | undefined,
+    private readonly signal: AbortSignal,
+    private readonly send: (message: Progress) => Promise<void>,
+    private readonly latest: () => ProgramSnapshot | undefined,
+    private readonly publish: (result: CompileResult) => Promise<void>,
+  ) {
+    this.session = new RepairSession(request);
+  }
+
+  enqueue(write: Write) {
+    this.#tail = this.#tail.then(() => {
+      this.signal.throwIfAborted();
+      if (!this.#closed) return write();
+    });
+    return this.#tail;
+  }
+
+  async compile(raw: string, final = false) {
+    const result = this.session.compile(raw, final);
+    await this.publish(result);
+    const settings = this.config;
+    if (this.#job || this.request.mode !== 'live' || !settings?.enabled || !settings.repair ||
+        !settings.apiKey || !settings.model || !this.session.incomplete) return;
+    const config = settings.repair;
+    const targets = this.session.targets(config.maxTargets);
+    if (!targets.length) return;
+    const count = targets.length;
+    const start = performance.now();
+    const status = (status: Progress['status'], n: number, usage?: ModelUsage) => this.send({
+      schemaVersion: 1, type: 'repair.status', answerId: this.request.answerId, status, count: n,
+      elapsedMs: Math.round(performance.now() - start),
+      ...(usage && { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens }),
+    });
+    await status('pending', count);
+    this.signal.throwIfAborted();
+    const timeout = AbortSignal.timeout(config.timeoutMs);
+    const cancel = AbortSignal.any([this.signal, timeout]);
+    // 不在当前写入任务里等待网络。上游暂停时，修复完成也能独立发出下一版。
+    const run = async () => {
+      let response;
+      try {
+        response = await requestRepair(config, settings.apiKey, this.request.question, targets.map(t => t.input), cancel);
+        cancel.throwIfAborted();
+      } catch (error) {
+        if (this.signal.aborted || this.#closed) return;
+        const failure = error instanceof RepairProviderError ? error : undefined;
+        const reason = timeout.aborted || failure?.kind === 'timeout' ? 'timeout'
+          : failure && ['invalidOutput', 'invalidInput', 'refused', 'incomplete'].includes(failure.kind) ? 'rejected' : 'failed';
+        return this.enqueue(() => status(reason, count, failure?.usage));
+      }
+      await this.enqueue(async () => {
+        const candidate = this.session.accept(targets, response.repairs, this.latest());
+        if (!candidate) return status('rejected', count, response.usage);
+        await status('candidate', candidate.count, response.usage);
+        await this.publish(candidate.result);
+      });
+    };
+    this.#job = run();
+    // SSE 写失败由同一条队列和 drain 传播；在主流暂停期间也需挂接拒绝处理器。
+    void this.#job.catch(() => {});
+  }
+
+  async drain() {
+    await this.#job;
+    await this.#tail;
+  }
+
+  async close() {
+    this.#closed = true;
+    await this.#tail.catch(() => {});
+  }
+}

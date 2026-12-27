@@ -74,8 +74,10 @@ async function installStream(page: Page) {
       { type: 'answer.start' },
       { type: 'model.delta', delta: original },
       { type: 'program.snapshot', program: initial.snapshot },
+      { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 },
     ].map(event).join('');
     const suffix = [
+      { type: 'repair.status', status: 'candidate', count: 1, elapsedMs: 320 },
       { type: 'repair.records', version: fixed.snapshot!.version, repairs: [repair] },
       { type: 'program.snapshot', program: fixed.snapshot },
       { type: 'answer.complete' },

@@ -51,6 +51,25 @@ it('checks ordered repair spans, limits, exact fields and non-accessor arrays', 
     expect(parse({ ...message, repairs })).toBeNull();
   }
 });
+
+it('limits model repair status to a bounded count, duration and aggregate usage', () => {
+  const message = { ...base, type: 'repair.status', status: 'pending', count: 3, elapsedMs: 0 };
+  expect(parse(message)).toEqual(message);
+  for (const status of ['pending', 'candidate', 'failed', 'timeout', 'rejected']) {
+    const result = { ...message, status, count: 1, elapsedMs: 480, inputTokens: 0, outputTokens: 5 };
+    expect(parse(result)).toEqual(result);
+  }
+  expect(parse({ ...message, inputTokens: 3 })).toEqual({ ...message, inputTokens: 3 });
+  expect(parse({ ...message, outputTokens: 2 })).toEqual({ ...message, outputTokens: 2 });
+  for (const invalid of [
+    { status: 'applied' }, { count: 4 }, { count: 0 }, { count: 1.5 }, { count: '1' },
+    { elapsedMs: -1 }, { elapsedMs: 0.5 }, { elapsedMs: null }, { elapsedMs: Number.MAX_SAFE_INTEGER + 1 },
+    { inputTokens: -1 }, { inputTokens: undefined }, { outputTokens: NaN }, { outputTokens: Infinity },
+    { error: 'provider-specific text' }, { get outputTokens() { throw new Error('getter ran'); } },
+  ]) {
+    expect(parse(Object.defineProperties({ ...message }, Object.getOwnPropertyDescriptors(invalid)))).toBeNull();
+  }
+});
 const program = temperatureReplay[1];
 
 it('accepts the finite replay matrix and rejects arbitrary source', () => {

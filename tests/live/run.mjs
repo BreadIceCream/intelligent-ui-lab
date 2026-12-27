@@ -66,7 +66,11 @@ async function capture({ id, question, expected }, url) {
     components: componentTypes.length, expected,
     question, started: new Date().toISOString(), calls: 0, versions: 0, chars: 0 };
   const events = [];
-  if (live) meta.timeoutMs = (await readModelConfig()).timeoutMs ?? defaultLiveTimeoutMs;
+  if (live) {
+    const settings = await readModelConfig();
+    if (settings.repair) throw Error('首次生成对照要求关闭 IUI_ENABLE_MODEL_REPAIR。修复专项使用 tests/live/repair.mjs。');
+    meta.timeoutMs = settings.timeoutMs ?? defaultLiveTimeoutMs;
+  }
   let submitted = false;
   let start = performance.now();
   const now = () => Math.round(performance.now() - start);

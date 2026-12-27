@@ -4,15 +4,36 @@ import { parseEnv } from 'node:util';
 // Resolve from this server module, even when Vite starts inside apps/client.
 const projectFile = new URL('../../../../.env', import.meta.url);
 
+export const maxRepairTargets = 3;
+const maxTimerMs = 2_147_483_647;
+
+export type RepairConfig = {
+  model: string;
+  timeoutMs: number;
+  maxOutputTokens: number;
+  maxTargets: number;
+};
+
 export type ModelConfig =
   | { enabled: false; reason?: 'invalidLimit' | 'invalidTimeout' }
-  | { enabled: true; model: string; apiKey: string; maxOutputTokens?: number; timeoutMs?: number };
+  | { enabled: true; model: string; apiKey: string; maxOutputTokens?: number; timeoutMs?: number; repair?: RepairConfig };
 
 function optionalPositiveInteger(raw: string | undefined, max = Number.MAX_SAFE_INTEGER) {
   const value = raw?.trim();
   if (!value) return undefined;
   const number = Number(value);
   return /^\d+$/u.test(value) && Number.isSafeInteger(number) && number > 0 && number <= max ? number : null;
+}
+
+function readRepairConfig(values: NodeJS.Dict<string>, mainModel: string): RepairConfig | undefined {
+  if (values.IUI_ENABLE_MODEL_REPAIR !== '1') return;
+  const model = values.IUI_REPAIR_MODEL?.trim() || mainModel;
+  const timeoutMs = optionalPositiveInteger(values.IUI_REPAIR_TIMEOUT_MS, maxTimerMs);
+  const maxOutputTokens = optionalPositiveInteger(values.IUI_REPAIR_MAX_OUTPUT_TOKENS);
+  const maxTargets = optionalPositiveInteger(values.IUI_REPAIR_MAX_TARGETS, maxRepairTargets);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(model) || timeoutMs === null
+      || maxOutputTokens === null || maxTargets === null) return;
+  return { model, timeoutMs: timeoutMs ?? 20_000, maxOutputTokens: maxOutputTokens ?? 2048, maxTargets: maxTargets ?? maxRepairTargets };
 }
 
 export async function readModelConfig(file: URL = projectFile): Promise<ModelConfig> {
@@ -22,14 +43,17 @@ export async function readModelConfig(file: URL = projectFile): Promise<ModelCon
     const maxOutputTokens = optionalPositiveInteger(values.OPENAI_MAX_OUTPUT_TOKENS);
     if (maxOutputTokens === null) return { enabled: false, reason: 'invalidLimit' };
     // Larger delays overflow Node's signed 32-bit timers.
-    const timeoutMs = optionalPositiveInteger(values.OPENAI_TIMEOUT_MS, 2_147_483_647);
+    const timeoutMs = optionalPositiveInteger(values.OPENAI_TIMEOUT_MS, maxTimerMs);
     if (timeoutMs === null) return { enabled: false, reason: 'invalidTimeout' };
+    const model = values.OPENAI_MODEL?.trim() ?? '';
+    const repair = readRepairConfig(values, model);
     return {
       enabled: true,
       apiKey: values.OPENAI_API_KEY?.trim() ?? '',
-      model: values.OPENAI_MODEL?.trim() ?? '',
+      model,
       maxOutputTokens,
       timeoutMs,
+      ...(repair && { repair }),
     };
   } catch {
     // Missing or unreadable local settings must never enable a paid request.

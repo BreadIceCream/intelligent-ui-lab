@@ -211,6 +211,10 @@ Renderer 将 `n2` 作为稳定的组件 key，并把数字事件交给当前回�
 
 ## 5. 版本、安全与恢复
 
+真实回答的主生成和局部修复共享一条 SSE 连接。Server 的 [RepairCoordinator](../apps/server/src/model/repair/coordinator.ts) 在已确认块边界后异步启动一次有时限的独立请求。主生成可以继续发出增量，修复也可在主流停顿时发布。两路只在更新编译状态和写 SSE 时排队。主流结束后等候在途修复，取消时终止两路。
+
+[RepairSession](../apps/server/src/model/repair/session.ts) 对照最新已编译前缀重新检查目标；模型只能给出候选值。Babel 校验原表达式结构和变量，Server 从原文构造新版本，校验已有节点、绑定、写权限及状态。修复记录用原始 UTF-16 坐标，主生成的原始文本不会改变。客户端用当前输入试算，成功才提交新版本和记录。修复动作不回传用户操作。
+
 开发与预览共用 Node HTTP 处理器。`POST /api/replay` 仅接收回答 ID、固定场景、切分方式，`POST /api/resume` 只接收回答 ID。每个 SSE 事件以空行收尾，data 是带 `schemaVersion: 1`、`answerId`、`type` 的 JSON。[Shared 消息校验](../packages/protocol/src/stream.ts)要求外层和内层归属一致，嵌套快照通过原有校验。Client 串行应用，取消时放弃未提交候选，保留本地交互。
 
 | 消息或异常 | 处理原则 |

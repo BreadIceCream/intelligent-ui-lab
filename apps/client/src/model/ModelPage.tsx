@@ -1,5 +1,5 @@
 import { Select } from '@iui/components';
-import type { ModelProtocol, ModelRequest } from '@iui/protocol';
+import type { ModelProtocol, ModelRequest, RepairStatus } from '@iui/protocol';
 import { ArrowUp, Square } from 'lucide-react';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { RuntimeTree } from '../runtime/RuntimeTree';
@@ -37,6 +37,15 @@ const statuses: Record<AnswerPhase, string> = {
   failed: '生成失败',
 };
 
+const repairStatuses: Record<RepairStatus | 'applied', string> = {
+  pending: '正在请求模型修复',
+  candidate: '正在校验模型修复',
+  applied: '模型修复已生效',
+  failed: '模型修复失败',
+  timeout: '模型修复超时',
+  rejected: '模型修复未通过校验',
+};
+
 const diagnosticStages: Readonly<Record<string, string>> = {
   input: '输入检查',
   protocol: '输出协议',
@@ -72,7 +81,7 @@ export function ModelPage() {
     unavailableMessage: '服务器暂时无法开始生成。请重试。',
     interruptedMessage: '连接在生成完成前中断。',
   });
-  const { phase, controller, version, recovery, entries, error } = answer;
+  const { phase, controller, version, recovery, modelRepair, entries, error } = answer;
   const running = phase === 'running';
   const mode = sources[source];
   const mock = mode === 'mock';
@@ -146,7 +155,7 @@ export function ModelPage() {
         <p className="model-source-note">
           {mock
             ? '离线模拟由所选场景决定输出。问题会传给本地 SDK 作为输入。'
-            : '真实模式需由服务端启用并配置模型和凭据。提交会发送问题，可能产生费用。'}
+            : '真实模式需由服务端启用并配置模型和凭据。提交会发送问题，可能产生费用。启用模型修复后，每次回答最多额外发起一次付费请求。'}
         </p>
         <div className="model-composer">
           <div className="model-question-label">
@@ -205,6 +214,16 @@ export function ModelPage() {
           </div>
           <p className="stream-status" data-testid="model-status" data-phase={displayPhase} role="status">{statuses[displayPhase]}</p>
         </div>
+        {modelRepair && (
+          <div className="model-repair-progress" data-testid="model-repair-status" data-status={modelRepair.status}
+            role="status" aria-atomic="true">
+            <strong>{repairStatuses[modelRepair.status]}</strong>
+            <span>{modelRepair.count} 个目标</span>
+            {modelRepair.status !== 'pending' && modelRepair.elapsedMs !== undefined && <span>耗时 {modelRepair.elapsedMs} ms</span>}
+            {modelRepair.inputTokens !== undefined && <span>输入 {modelRepair.inputTokens} token</span>}
+            {modelRepair.outputTokens !== undefined && <span>输出 {modelRepair.outputTokens} token</span>}
+          </div>
+        )}
         <div className="model-panes">
           {compare && <ModelSource key={controller?.answerId} text={answer.rawText} running={running}
             lines={lines} selected={selected} recovery={recovery} version={version}

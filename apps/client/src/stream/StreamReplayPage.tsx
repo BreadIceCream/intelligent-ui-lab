@@ -36,6 +36,7 @@ const statusLabels: Record<AnswerPhase, string> = {
 const messageLabels: Record<StreamMessage['type'], string> = {
   'model.delta': '模型原文',
   'repair.records': '修复记录',
+  'repair.status': '修复状态',
   'answer.start': '开始生成',
   'program.snapshot': '程序快照',
   diagnostic: '编译诊断',

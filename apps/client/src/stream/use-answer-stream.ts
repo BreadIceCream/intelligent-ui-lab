@@ -1,4 +1,4 @@
-import { applyRepairRecords, maxModelSourceBytes, type RepairRecord, type StreamMessage } from '@iui/protocol';
+import { applyRepairRecords, maxModelSourceBytes, type RepairRecord, type RepairStatus, type StreamMessage } from '@iui/protocol';
 import type { RuntimeResult } from '@iui/runtime';
 import { useEffect, useRef, useState } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
@@ -24,11 +24,20 @@ export interface AnswerRecovery {
   repairs: readonly RepairRecord[];
 }
 
+interface ModelRepairProgress {
+  status: RepairStatus | 'applied';
+  count: number;
+  elapsedMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
 interface AnswerView {
   phase: AnswerPhase;
   rawText: string;
   version: number;
   recovery: AnswerRecovery | null;
+  modelRepair: ModelRepairProgress | null;
   controller: RuntimeController | null;
   entries: readonly MessageEntry[];
   error: string | null;
@@ -38,6 +47,7 @@ interface Session {
   controller: RuntimeController;
   transport: AbortController;
   phase: AnswerPhase;
+  modelRepair: ModelRepairProgress | null;
 }
 
 interface StreamOptions {
@@ -48,7 +58,7 @@ interface StreamOptions {
 }
 
 const emptyView: AnswerView = {
-  phase: 'idle', controller: null, rawText: '', version: 0, recovery: null, entries: [], error: null,
+  phase: 'idle', controller: null, rawText: '', version: 0, recovery: null, modelRepair: null, entries: [], error: null,
 };
 
 function post(url: string, payload: object, signal: AbortSignal) {
@@ -77,11 +87,12 @@ export function useAnswerStream<Request extends { answerId: string }>({
 
   function update(session: Session, entry?: MessageEntry, error: string | null = null,
     committed?: Pick<AnswerView, 'version' | 'recovery'>) {
-    const { phase, controller } = session;
+    const { phase, controller, modelRepair } = session;
     setView((current) => current.controller === controller ? {
       ...current,
       ...committed,
       phase,
+      modelRepair,
       entries: entry ? [...current.entries, entry] : current.entries,
       error,
     } : current);
@@ -93,6 +104,12 @@ export function useAnswerStream<Request extends { answerId: string }>({
 
   function finish(session: Session, phase: AnswerPhase, entry?: MessageEntry, error?: string) {
     if (!listening(session)) return;
+    const { modelRepair } = session;
+    if (modelRepair?.status === 'pending' || modelRepair?.status === 'candidate') {
+      session.modelRepair = phase === 'cancelled' ? null : {
+        ...modelRepair, status: 'failed', elapsedMs: modelRepair.status === 'candidate' ? modelRepair.elapsedMs : undefined,
+      };
+    }
     session.phase = phase;
     session.transport.abort();
     update(session, entry, error);
@@ -109,6 +126,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
     let started = false;
     let phaseOnError: AnswerPhase = 'interrupted';
     let pending: { version: number; recovery: AnswerRecovery } | undefined;
+    let receivedCandidate = false;
 
     try {
       const response = await post(url, { ...request, answerId }, signal);
@@ -118,6 +136,9 @@ export function useAnswerStream<Request extends { answerId: string }>({
         if (message.type === 'answer.start' ? started : !started) throw new StreamReadError('流消息顺序无效。');
         if (pending && (message.type !== 'program.snapshot' || message.program.version !== pending.version)) {
           throw new StreamReadError('修复记录与程序快照不匹配。');
+        }
+        if (session.modelRepair?.status === 'candidate' && !pending && message.type !== 'repair.records') {
+          throw new StreamReadError('模型修复候选缺少对应记录。');
         }
 
         switch (message.type) {
@@ -145,6 +166,9 @@ export function useAnswerStream<Request extends { answerId: string }>({
             if (!live) throw new StreamReadError('当前来源不接受模型修复记录。');
             const { version, repairs } = message;
             if (version <= controller.getSnapshot().version) throw new StreamReadError('修复记录对应的版本已过期。');
+            if (!receivedCandidate && repairs.some(({ method }) => method === 'model')) {
+              throw new StreamReadError('模型修复记录缺少对应候选。');
+            }
             try {
               const effectiveText = applyRepairRecords(rawText, repairs);
               pending = { version, recovery: { effectiveText, repairs } };
@@ -153,13 +177,34 @@ export function useAnswerStream<Request extends { answerId: string }>({
             }
             break;
           }
+          case 'repair.status': {
+            if (!live) throw new StreamReadError('当前来源不接受模型修复状态。');
+            const { status, count, elapsedMs, inputTokens, outputTokens } = message;
+            const previous = session.modelRepair;
+            if (status === 'pending' ? previous !== null : previous?.status !== 'pending' || count > previous.count) {
+              throw new StreamReadError('模型修复状态顺序无效。');
+            }
+            receivedCandidate = status === 'candidate';
+            session.modelRepair = { status, count, elapsedMs, inputTokens, outputTokens };
+            update(session);
+            break;
+          }
           case 'program.snapshot': {
+            const { version } = message.program;
+            const repair = receivedCandidate ? session.modelRepair : null;
+            if (repair && version > controller.getSnapshot().version &&
+                pending?.recovery.repairs.filter(({ method }) => method === 'model').length !== repair.count) {
+              throw new StreamReadError('模型修复候选与程序快照不匹配。');
+            }
             const result = await controller.apply(message.program, signal);
             if (!listening(session)) return;
+            if (repair && result.status === 'committed') session.modelRepair = { ...repair, status: 'applied' };
+            if (repair && result.status === 'rejected' && repair.status !== 'applied') {
+              session.modelRepair = { ...repair, status: 'rejected' };
+            }
             const detail = result.status === 'rejected'
               ? `${result.diagnostic.phase} ${result.diagnostic.path} ${result.diagnostic.message}`
               : undefined;
-            const { version } = message.program;
             const committed = result.status === 'committed' ? { version, recovery: pending?.recovery ?? null } : undefined;
             pending = undefined;
             update(session, { type: message.type, version, result: result.status, detail }, null, committed);
@@ -203,6 +248,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
       controller: new RuntimeController(answerId, new WorkerEngine()),
       transport: new AbortController(),
       phase: 'running',
+      modelRepair: null,
     };
     active.current = session;
     setView({ ...emptyView, phase: session.phase, controller: session.controller });

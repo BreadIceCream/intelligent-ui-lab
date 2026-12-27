@@ -1,0 +1,198 @@
+import { expect, test, type Page } from '@playwright/test';
+import { SourceCompiler } from '../../packages/compiler/src';
+
+const question = '展示温度换算与后续内容。';
+const block = (kind: 'md' | 'js' | 'jsx', content: string) => `@@${kind}\n${content}\n@@end\n`;
+const bad = 'const fahrenheit = celsius * 1.8 + ;';
+const corrected = 'const fahrenheit = celsius * 1.8 + 32;';
+const prefix = [
+  block('js', 'const [celsius, setCelsius] = useState(20);'),
+  block('jsx', '<Slider label="摄氏温度" value={celsius} onChange={setCelsius} />'),
+  block('js', bad),
+  block('jsx', '<Value value={fahrenheit} unit="°F" />'),
+].join('');
+const suffix = block('md', '修复等待期间到达的独立正文。');
+const original = prefix + suffix;
+const effective = original.replace(bad, corrected);
+const start = original.indexOf(bad);
+const before = original.slice(0, start);
+const repair = {
+  method: 'model' as const, code: 'model.replace', start, end: start + bad.length, replacement: corrected,
+  line: before.split('\n').length, column: before.length - before.lastIndexOf('\n'),
+};
+const preview = (page: Page) => page.getByTestId('model-preview');
+const slider = (page: Page) => preview(page).getByRole('slider', { name: '摄氏温度' });
+const raw = (page: Page) => page.getByTestId('model-raw');
+
+type Outcome = 'candidate' | 'failed';
+async function installStream(page: Page, outcome: Outcome) {
+  const requests: Array<Record<string, unknown>> = [];
+  const forbidden: string[] = [];
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch.bind(window);
+    const releases: Array<(() => void) | undefined> = [];
+    (window as any).__releaseModelRepair = (index: number) => releases[index]?.();
+    window.fetch = async (input, init) => {
+      const response = await nativeFetch(input, init);
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+      if (url.pathname !== '/api/answer') return response;
+      const chunks = (await response.text()).split('<!--TEST-GATE-->');
+      if (chunks.length !== 4) throw new Error('Expected four local SSE segments');
+      const gates = [0, 1, 2].map(index => new Promise<void>(resolve => { releases[index] = resolve; }));
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(encoder.encode(chunks[0]));
+          for (let index = 0; index < 3; index++) {
+            await gates[index];
+            // A cancelled response may already have closed its reader; still attempt every late segment.
+            try { controller.enqueue(encoder.encode(chunks[index + 1])); } catch {}
+            (window as any).__modelRepairAttempted = index + 1;
+          }
+          try { controller.close(); } catch {}
+        },
+      }), { status: response.status, headers: response.headers });
+    };
+  });
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://127.0.0.1:4173' || url.pathname.startsWith('/api/')) {
+      forbidden.push(url.href);
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.route('**/api/answer', async route => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    requests.push(body);
+    expect(body).toMatchObject({ mode: 'live', protocol: 'cfg', question });
+    const answerId = body.answerId as string;
+    const compiler = new SourceCompiler(answerId, { protocol: 'cfg', recover: true });
+    const initial = compiler.append(prefix);
+    const continued = compiler.append(suffix);
+    const fixed = compiler.replace(effective, true);
+    expect(initial.snapshot).toBeDefined();
+    expect(initial.diagnostics?.length).toBeGreaterThan(0);
+    expect(continued.snapshot).toBeDefined();
+    expect(fixed.snapshot).toBeDefined();
+    const event = (message: object) => `data: ${JSON.stringify({ schemaVersion: 1, answerId, ...message })}\n\n`;
+    const first = [
+      { type: 'answer.start' },
+      { type: 'model.delta', delta: prefix },
+      ...initial.diagnostics!.map(diagnostic => ({ type: 'diagnostic', ...diagnostic, recoverable: true })),
+      { type: 'program.snapshot', program: initial.snapshot },
+      { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 },
+    ].map(event).join('');
+    const second = [
+      { type: 'model.delta', delta: suffix },
+      ...(continued.diagnostics ?? []).map(diagnostic => ({ type: 'diagnostic', ...diagnostic, recoverable: true })),
+      { type: 'program.snapshot', program: continued.snapshot },
+    ].map(event).join('');
+    const status = { type: 'repair.status', status: outcome, count: 1, elapsedMs: 1234,
+      ...(outcome === 'candidate' ? { inputTokens: 120, outputTokens: 25 } : {}) };
+    const last = outcome === 'candidate' ? [
+      { type: 'repair.records', version: fixed.snapshot!.version, repairs: [repair] },
+      { type: 'program.snapshot', program: fixed.snapshot },
+      { type: 'answer.complete' },
+    ] : [
+      { type: 'answer.error', message: '部分组件无法显示。', partial: true },
+    ];
+    await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: [first, second, event(status), last.map(event).join('')].join('<!--TEST-GATE-->') });
+  });
+  return { requests, forbidden };
+}
+
+async function submit(page: Page) {
+  await page.goto('/#model');
+  await page.getByRole('combobox', { name: '回答来源' }).click();
+  await page.getByRole('option', { name: '真实模式', exact: true }).click();
+  await page.getByRole('textbox', { name: '问题' }).fill(question);
+  await page.getByRole('button', { name: '提交问题', exact: true }).click();
+}
+async function release(page: Page, index: number) {
+  await page.evaluate(index => (window as any).__releaseModelRepair(index), index);
+}
+
+for (const width of [1280, 375]) {
+  test(`等待模型修复期间继续交互并提交候选 ${width}px`, async ({ page }, testInfo) => {
+    const network = await installStream(page, 'candidate');
+    await page.setViewportSize({ width, height: 900 });
+    await submit(page);
+    await expect(raw(page)).toHaveText(prefix);
+    await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'pending');
+    await expect(slider(page)).toHaveValue('20');
+    await slider(page).focus();
+    for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+    await expect(slider(page)).toHaveValue('30');
+    await slider(page).evaluate(el => { (window as any).__modelRepairSlider = el; });
+    await release(page, 0);
+    await expect(raw(page)).toHaveText(original);
+    await expect(preview(page).getByText('修复等待期间到达的独立正文。')).toBeVisible();
+    await expect(preview(page).locator('.iui-value')).toHaveCount(0);
+    await release(page, 1);
+    await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'candidate');
+    await release(page, 2);
+    await expect(page.getByTestId('model-status')).toHaveText('已完成');
+    await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'applied');
+    await expect(slider(page)).toHaveValue('30');
+    expect(await slider(page).evaluate(el => el === (window as any).__modelRepairSlider)).toBe(true);
+    await expect(slider(page)).toBeFocused();
+    await expect(preview(page).locator('.iui-value')).toHaveText('86 °F');
+    await expect(raw(page)).toHaveText(original);
+    await page.getByRole('tab', { name: '有效源码' }).click();
+    await expect(page.getByTestId('model-effective-source')).toHaveText(effective);
+    await page.getByRole('tab', { name: '修复记录' }).click();
+    const records = page.getByTestId('model-repair-records');
+    await expect(records).toContainText('应用模型修复');
+    await expect(records).toContainText(bad);
+    await expect(records).toContainText(corrected);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    expect(network.requests).toHaveLength(1);
+    expect(network.forbidden).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath(`model-repair-${width}.png`), fullPage: true, animations: 'disabled' });
+  });
+}
+
+test('修复失败时保留独立交互和部分结果', async ({ page }) => {
+  const network = await installStream(page, 'failed');
+  await submit(page);
+  await expect(slider(page)).toHaveValue('20');
+  await slider(page).focus();
+  await page.keyboard.press('ArrowRight');
+  await release(page, 0);
+  await expect(preview(page).getByText('修复等待期间到达的独立正文。')).toBeVisible();
+  await release(page, 1);
+  await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'failed');
+  await release(page, 2);
+  await expect(page.getByTestId('model-status')).toHaveText('部分完成');
+  await expect(slider(page)).toHaveValue('21');
+  await expect(preview(page).locator('.iui-value')).toHaveCount(0);
+  await expect(raw(page)).toHaveText(original);
+  await slider(page).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(slider(page)).toHaveValue('22');
+  expect(network.requests).toHaveLength(1);
+  expect(network.forbidden).toEqual([]);
+});
+
+test('取消后迟到的候选不提交，新会话清除旧状态', async ({ page }) => {
+  const network = await installStream(page, 'candidate');
+  await submit(page);
+  await expect(slider(page)).toHaveValue('20');
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(page.getByTestId('model-status')).toHaveText('已取消');
+  await release(page, 0);
+  await release(page, 1);
+  await release(page, 2);
+  await expect.poll(() => page.evaluate(() => (window as any).__modelRepairAttempted)).toBe(3);
+  await expect(page.getByTestId('model-status')).toHaveText('已取消');
+  await expect(preview(page).locator('.iui-value')).toHaveCount(0);
+  await expect(page.getByTestId('model-repair-entry')).toHaveCount(0);
+  await page.getByRole('button', { name: '提交问题', exact: true }).click();
+  await expect(slider(page)).toHaveValue('20');
+  await expect(raw(page)).toHaveText(prefix);
+  await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'pending');
+  await expect(page.getByTestId('model-repair-entry')).toHaveCount(0);
+  expect(network.requests).toHaveLength(2);
+  expect(network.requests[0].answerId).not.toBe(network.requests[1].answerId);
+  expect(network.forbidden).toEqual([]);
+});

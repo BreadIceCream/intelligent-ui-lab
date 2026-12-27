@@ -24,3 +24,40 @@ it('resolves the project file independently of the client working directory', as
   vi.mocked(readFile).mockRejectedValueOnce(new Error('private filesystem error'));
   expect(await readModelConfig()).toEqual({ enabled: false });
 });
+
+const live = 'IUI_ENABLE_LIVE=1\nOPENAI_MODEL=model-a\nOPENAI_API_KEY=local-canary';
+const repair = live + '\nIUI_ENABLE_MODEL_REPAIR=1';
+
+it('keeps the optional repair configuration off unless both switches are enabled', async () => {
+  vi.mocked(readFile)
+    .mockResolvedValueOnce(live)
+    .mockResolvedValueOnce(live + '\nIUI_ENABLE_MODEL_REPAIR=0\nIUI_REPAIR_MODEL=model-b')
+    .mockResolvedValueOnce('IUI_ENABLE_LIVE=0\nIUI_ENABLE_MODEL_REPAIR=1');
+  expect(await readModelConfig()).not.toHaveProperty('repair');
+  expect(await readModelConfig()).not.toHaveProperty('repair');
+  expect(await readModelConfig()).toEqual({ enabled: false });
+});
+
+it('reads separate repair budgets and inherits the main model when the repair model is blank', async () => {
+  vi.mocked(readFile)
+    .mockResolvedValueOnce(`${repair}\nIUI_REPAIR_MODEL="  "\nIUI_REPAIR_TIMEOUT_MS="  "`)
+    .mockResolvedValueOnce(`${repair}\nIUI_REPAIR_MODEL=model-b\nIUI_REPAIR_TIMEOUT_MS=9000\nIUI_REPAIR_MAX_OUTPUT_TOKENS=512\nIUI_REPAIR_MAX_TARGETS=2`);
+  expect(await readModelConfig()).toMatchObject({
+    enabled: true, model: 'model-a', timeoutMs: undefined, maxOutputTokens: undefined,
+    repair: { model: 'model-a', timeoutMs: 20_000, maxOutputTokens: 2048, maxTargets: 3 },
+  });
+  expect(await readModelConfig()).toMatchObject({
+    enabled: true, model: 'model-a', repair: { model: 'model-b', timeoutMs: 9000, maxOutputTokens: 512, maxTargets: 2 },
+  });
+});
+
+it.each([
+  'IUI_REPAIR_MODEL="bad model"', 'IUI_REPAIR_TIMEOUT_MS=2147483648', 'IUI_REPAIR_TIMEOUT_MS=0',
+  'IUI_REPAIR_MAX_OUTPUT_TOKENS=48e1', 'IUI_REPAIR_MAX_OUTPUT_TOKENS=0', 'IUI_REPAIR_MAX_TARGETS=4',
+  'IUI_REPAIR_MAX_TARGETS=-1', 'IUI_REPAIR_MAX_TARGETS=1.5',
+])('only disables repair for invalid %s', async option => {
+  vi.mocked(readFile).mockResolvedValueOnce(`${repair}\n${option}\nOPENAI_TIMEOUT_MS=60000\nOPENAI_MAX_OUTPUT_TOKENS=1024`);
+  const result = await readModelConfig();
+  expect(result).toMatchObject({ enabled: true, model: 'model-a', timeoutMs: 60_000, maxOutputTokens: 1024 });
+  expect(result).not.toHaveProperty('repair');
+});
