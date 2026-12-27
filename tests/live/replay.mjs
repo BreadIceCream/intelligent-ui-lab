@@ -88,8 +88,10 @@ try {
       await page.getByRole('button', { name: '提交问题', exact: true }).click();
       await page.waitForFunction(() => /^(已完成|部分完成|生成失败|已中断)$/.test(document.querySelector('[data-testid="model-status"]')?.textContent?.trim() ?? ''), null, { timeout: 90000 });
       const preview = page.getByTestId('model-preview');
+      await page.getByRole('button', { name: '打开模型响应' }).click();
       const raw = page.getByTestId('model-raw');
       const actual = await raw.count() ? await raw.textContent() : '';
+      await page.getByRole('button', { name: '关闭模型响应' }).click();
       item.checks.rawEqualsDeltas = actual === original;
       item.observations.rawLength = actual?.length ?? 0;
       item.observations.expectedRawLength = original.length;

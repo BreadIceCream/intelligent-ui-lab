@@ -53,6 +53,12 @@ flowchart TB
 2. 若工具支持且符合 UI 契约，却被项目拦截，修正造成误拒的通用规则。若涉及宿主访问、动态执行、状态写入或资源预算，保留必要限制，并在设计中说明拒绝依据。[全局能力清单](../packages/protocol/src/native-globals.ts) 限制可访问的入口，不枚举每个对象可调用的标准方法。
 3. 验收时加入原始失败用例、另一种等价写法和越权反例。重构或优化还要用相同输入比较计算结果、可见界面、事件目标、状态与失败回滚，确认行为一致后再比较性能。
 
+#### 执行模型的取舍
+
+项目采用原生计算和声明式快照。Babel 保留语法树与词法绑定，QuickJS 按照 JavaScript 语义执行同步计算。逐方法翻译会让项目维护一套与引擎可能分离的调用规则，曾使 `filter(Boolean)`、局部解构等合法写法遭到误拒。把整个界面和闭包留在常驻虚拟机则需要独立处理流式程序替换、状态迁移与失败回滚。[早期评测](model-evaluation.md#早期编译与恢复实验)
+
+隔离上下文按次创建。客户端持有回答状态和最后一次有效程序。动态子项由组件工厂生成，事件按稳定路径在新的上下文中重建回调。这样可以在后续快照到达或候选失败时保留输入，并按原始程序回放。项目从 OpenAI 的工程文章借鉴服务端编译、客户端执行和平台渲染的职责划分，QuickJS 与快照格式是本项目的实现选择。[OpenAI Intelligent UI 工程文章](https://openai.com/index/how-we-built-intelligent-ui/)
+
 ### 2.1 Server 负责生成、校验和编译
 
 | 模块 | 职责 |
@@ -76,12 +82,15 @@ flowchart TB
 
 [组件元数据](../packages/protocol/src/component-metadata.ts) 将组件用途、容器能力、字段、默认行为、动态绑定和事件提供给两端。Server 依此编排模型指令和编译控件，Client 注册表按类型映射 React 实现。默认与自定义预设均参加目录一致性检查。[组件参考](component-reference.md) 由目录生成。跨字段规则（例如滑块步长是否合法）仍由专用校验逻辑处理。
 
+新增属性优先沿用 React 和主流组件库中含义相符的名称与取值。例如输入控件沿用 [React 的 `value` 和 `onChange`](https://react.dev/reference/react-dom/components/textarea)，本项目的回调直接接收新值。含义相同的枚举优先引用共享定义，例如 `Button` 和 `CopyButton` 共用按钮变体。含义不同的同名属性保留各自的取值，例如 `Text.weight` 表示字重，`Divider.weight` 表示线宽。[MUI Button](https://mui.com/material-ui/api/button/) 与 [Divider](https://mui.com/material-ui/api/divider/) 的 `variant` 也各有适用范围。扩展枚举时同时验证模型指令、静态与动态绑定、客户端主题和异常值恢复。
+
 Shared 只放跨端定义、可序列化数据结构及平台无关的校验逻辑。Server 和 Client 均可依赖 Shared，Shared 不反向引入任何一端。组件契约描述可用能力，Client 的组件注册表将名称映射到真实视图。
 
 ### 2.3 Client 负责执行、状态和呈现
 
 | 模块 | 职责 |
 | --- | --- |
+| ModelPage、ModelSource | 单轮聊天展示实际提交的问题和流式回答。真实模式按需打开右侧栏对照原文、有效源码和修复记录 |
 | Stream Receiver | 校验回答归属、协议版本和消息结构，过滤过期或重复的程序快照 |
 | Runtime、Sandbox | TypeScript 控制器经 ExecutionEngine 接口将计算交给专用 Worker 内的 QuickJS WASM，验证结果后发布 UI 树 |
 | State Store、Event Dispatcher | 按回答隔离状态与事件。将组件事件转换成类型明确的载荷，更新状态后重新求值 |
@@ -91,7 +100,7 @@ Shared 只放跨端定义、可序列化数据结构及平台无关的校验逻�
 
 ## 3. 组件与默认样式
 
-数值展示统一由 Client 处理。非整数默认四舍五入保留两位，整数默认不补零。显式设置 Value 的 precision 时，所有读数固定显示指定的 0 至 6 位小数。例子中 16.8 显示为 16.80，1.005 显示为 1.01。进度、控件和图表按原始数值计算。文本、表格字符串及复制内容保持原样。
+数值展示统一由 Client 处理。非整数默认四舍五入保留两位，整数默认不补零。`Value` 的 `precision` 可固定显示 0 至 6 位小数，例如 16.8 显示为 16.80，1.005 显示为 1.01。`tone="accent"` 使用主题强调色，数值、精度和单位沿用同一规则。进度、控件和图表按原始数值计算。文本、表格字符串及复制内容保持原样。
 
 以下为 A 组混排输入。滑块的默认范围、语义属性和实际外观分别由不同模块处理。
 
@@ -116,7 +125,7 @@ const [c, setC] = useState(20);
 
 ### 组件默认视觉规范
 
-实现以[设计令牌](../packages/design-system/src/styles.css)和[组件实现](../packages/components/src/)为准。参考 [OpenAI UI 指南](https://developers.openai.com/plugins/concepts/ui-guidelines)和 [Apps SDK UI](https://openai.github.io/apps-sdk-ui/)，本地尺寸与主题取值见[视觉规范和截图拆解](visual-primitives.md)。组件类别、选择建议和样本见[组件目录](component-inventory.md)。
+实现以[设计令牌](../packages/design-system/src/styles.css)和[组件实现](../packages/components/src/)为准。尺寸、主题取值和截图依据见[组件选型的默认视觉规范](component-inventory.md#默认视觉规范)。
 
 - 视觉层级从主标题、分组标题到正文逐级递减。默认主题与自定义预设均需验证浅色、深色、窄屏和放大文字。
 - 鼠标、触屏和键盘分别验证。点击不留焦点外圈，Tab 导航需要可见提示，焦点规则也适用于弹层。
@@ -191,15 +200,17 @@ Server 通过 [Babel 的作用域分析](../packages/compiler/src/native-policy.
 
 以订单汇总为例。模型声明最低金额状态，代码用 Map 分组和 Set 去重，局部数组可以直接 sort。JSX 的 Table.rows 绑定字符串矩阵。用户移动滑块后，客户端将最新状态副本传入新的 QuickJS 上下文，验证求值结果后提交表格。计算内的集合随上下文释放。模型不能直接获得 DOM、宿主网络或持久化句柄。
 
-已知缺失声明和相关依赖可在编译期隔离。普通 JavaScript 的类型错误和调用错误由引擎判断。客户端拒绝失败的候选事务，继续展示已提交的版本。没有上一版时，不能保证部分脚本仍能显示。参见[设计取舍](native-runtime.md)。
+已知缺失声明和相关依赖可在编译期隔离。普通 JavaScript 的类型错误和调用错误由引擎判断。客户端拒绝失败的候选事务，继续展示已提交的版本。生成失败前如果已有有效快照，客户端仍可展示并操作该版本。
 
 ### 模型修复与提交
 
-恢复模式只对 Shared 声明可降级的视觉字面量做确定性修复，静态节点和动态列表子项使用同一套规则。严格入口仍拒绝非法源文。已闭合块的局部故障可以隔离；无法验证的事件、资源或业务计算不能猜测。详见[故障归因](natural-recovery-evaluation.md)。
+恢复模式只对 Shared 声明可降级的视觉字面量做确定性修复，静态节点和动态列表子项使用同一套规则。严格入口仍拒绝非法源文。已闭合块的局部故障可以隔离。事件、资源和业务计算仍需完整验证。[故障归因与恢复案例](model-evaluation.md#故障归因与恢复案例)
 
 真实回答的主生成和局部修复共享一条 SSE 连接。Server 的 [RepairCoordinator](../apps/server/src/model/repair/coordinator.ts) 在已确认块边界后异步启动修复，每条回答的批次数上限由 IUI_REPAIR_MAX_REQUESTS 配置，任一时刻只允许一批在途。按原始区间去重，候选数量按本批报告，修复记录跨批累计。主生成可以继续发出增量，修复也可在主流停顿时发布。两路只在更新编译状态和写 SSE 时排队。主流结束后等候修复完成，取消时终止两路。
 
 [RepairSession](../apps/server/src/model/repair/session.ts) 对照最新已编译前缀重新检查目标；模型只能给出候选值。Babel 校验原表达式结构和变量，Server 从原文构造新版本，校验已有节点、绑定、写权限及状态。修复记录用原始 UTF-16 坐标，主生成的原始文本不会改变。客户端用当前输入试算，成功才提交新版本和记录。修复动作不回传用户操作。
+
+真实模式中的源码侧栏默认收起。切换原文与有效源码或定位修复记录都在同一轮回答内完成，不会重新挂载回答或发起模型请求。
 
 ### 客户端执行边界
 
@@ -207,7 +218,17 @@ TypeScript 控制器持有每条回答的程序、状态、绑定和最后有效
 
 例如图表传入 `values={[64, rate]}`，Babel 负责解析整个数组。项目编译器识别纯字面量和需要求值的表达式。后者由 ScriptScope 核对引用与权限，按组件元数据建立绑定目标。模板占位只用于静态校验，消费者不应直接渲染。QuickJS 按标准 JavaScript 语义计算数组。运行时按目标字段验证集合输出，图表的 `values` 必须是稠密的有限数值数组。Worker 与宿主执行数据边界校验，单次求值结果不超过 64 KiB。注入真实值后再校验整个 UI 树。一旦数值或表格形状不合法，状态和界面都不提交。
 
-执行隔离、数据上限和方案取舍见[原生运行时](native-runtime.md)。脚本的语法和字段校验不能证明计算符合用户意图。验收时还要实际操作控件，核对结果和失败后的恢复能力。
+QuickJS 在专用 Worker 中按次创建隔离上下文。运行时先捕获内部编译入口，再移除动态代码和模块能力并冻结可达内建对象。局部数据可以修改，状态与结果通过有界纯数据通道传递。控件事件载荷仍为标量，函数与引擎句柄留在隔离环境。
+
+| 对象 | 限制 | 实现 |
+| --- | --- | --- |
+| 原始回答 | UTF-8 最多 64 KiB | [内容输入](../packages/compiler/src/program.ts) |
+| 程序快照 | 最多 256 KiB。静态模板最多 1024 个节点、64 层 | [程序输入校验](../packages/protocol/src/program-input.ts) |
+| 单次 QuickJS 求值 | 16 MiB 内存、256 KiB 栈、100 ms 执行时限 | [QuickJS 适配](../packages/runtime/src/quickjs.ts) |
+| Worker | 启动时限默认 5 秒，单个请求 1 秒，必要时终止并按需重建 | [Worker 引擎](../packages/runtime/src/worker-engine.ts) |
+| 状态与结构化输出 | 分别受 64 KiB、32 层、4096 条目约束。动态结果计入输出预算 | [状态校验](../packages/protocol/src/state-data.ts) · [输出校验](../packages/runtime/src/output-values.ts) |
+
+容量上限和执行时限同时生效。Worker 时限还包含通信等开销。程序验收需实际操作控件，核对业务计算与失败后的恢复。复核旧答时，用原始输入按目标版本重新编译再比较结果。[动态视图与性能](dynamic-views.md#交互性能与等价性)
 
 ## 6. 代码目录
 

@@ -112,9 +112,11 @@ for (const width of [1280, 375]) {
     await slider(page).evaluate(el => { (window as any).__nativeSlider = el; });
     await page.evaluate(() => (window as any).__releaseNativeProgram());
     await expect(page.getByTestId('model-status')).toHaveText('已完成');
-    await expect(page.getByTestId('model-raw')).toHaveText(prefix + suffix);
     expect(await slider(page).evaluate(el => el === (window as any).__nativeSlider)).toBe(true);
     await expect(slider(page)).toBeFocused();
+    await page.getByRole('button', { name: '打开模型响应' }).click();
+    await expect(page.getByTestId('model-raw')).toHaveText(prefix + suffix);
+    await page.getByRole('button', { name: '关闭模型响应' }).click();
     await expect(slider(page)).toHaveValue('21');
     const table = preview(page).getByRole('table', { name: '原生计算结果' });
     await expect(table.locator('tbody tr')).toHaveText(['甲25', '乙21']);

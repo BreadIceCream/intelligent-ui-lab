@@ -48,7 +48,7 @@
 
 ## 自定义属性
 
-对照[全部组件契约](../docs/component-reference.md)和[逐图说明](../docs/visual-primitives.md)查看字段范围。日期使用 YYYY-MM-DD。Show 控制子树是否出现，Carousel 支持任意子节点。CopyButton 和 Link 的用户操作在客户端处理，不派发程序事件。Formula、DonutChart、Diagram、GeoMap 分别展示数学式、占比、分层连线和离线位置。
+对照[全部组件契约](../docs/component-reference.md)和[逐图说明](../docs/component-inventory.md#12-张界面参考的拆解)查看字段范围。日期使用 YYYY-MM-DD。Show 控制子树是否出现，Carousel 支持任意子节点。CopyButton 和 Link 的用户操作在客户端处理，不派发程序事件。Formula、DonutChart、Diagram、GeoMap 分别展示数学式、占比、分层连线和离线位置。
 
 在单项预览中切换“默认”和“自定义”，通过检查器查看实际 JSON。[预设定义](primitives.ts)保留相同内容、事件与数据。大部分组件调整根节点属性，Show 只控制是否显示，自定义预设通过内部卡片展示状态色。旧树不需要迁移。以下字段均可省略。省略时组件保留上下文对应的原有样式，显式传 `false`、`0` 和不提供字段是不同输入。`null` 不表示清除属性，请直接删除该字段。
 

@@ -111,13 +111,18 @@ async function submit(page: Page) {
 async function release(page: Page, index: number) {
   await page.evaluate(index => (window as any).__releaseModelRepair(index), index);
 }
+async function checkRaw(page: Page, expected: string) {
+  await page.getByRole('button', { name: '打开模型响应' }).click();
+  await expect(raw(page)).toHaveText(expected);
+  await page.getByRole('button', { name: '关闭模型响应' }).click();
+}
 
 for (const width of [1280, 375]) {
   test(`等待模型修复期间继续交互并提交候选 ${width}px`, async ({ page }, testInfo) => {
     const network = await installStream(page, 'candidate');
     await page.setViewportSize({ width, height: 900 });
     await submit(page);
-    await expect(raw(page)).toHaveText(prefix);
+    await checkRaw(page, prefix);
     await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'pending');
     await expect(slider(page)).toHaveValue('20');
     await slider(page).focus();
@@ -125,7 +130,8 @@ for (const width of [1280, 375]) {
     await expect(slider(page)).toHaveValue('30');
     await slider(page).evaluate(el => { (window as any).__modelRepairSlider = el; });
     await release(page, 0);
-    await expect(raw(page)).toHaveText(original);
+    await checkRaw(page, original);
+    await slider(page).focus();
     await expect(preview(page).getByText('修复等待期间到达的独立正文。')).toBeVisible();
     await expect(preview(page).locator('.iui-value')).toHaveCount(0);
     await release(page, 1);
@@ -137,6 +143,7 @@ for (const width of [1280, 375]) {
     expect(await slider(page).evaluate(el => el === (window as any).__modelRepairSlider)).toBe(true);
     await expect(slider(page)).toBeFocused();
     await expect(preview(page).locator('.iui-value')).toHaveText('86 °F');
+    await page.getByRole('button', { name: '打开模型响应' }).click();
     await expect(raw(page)).toHaveText(original);
     await page.getByRole('tab', { name: '有效源码' }).click();
     await expect(page.getByTestId('model-effective-source')).toHaveText(effective);
@@ -166,7 +173,7 @@ test('修复失败时保留独立交互和部分结果', async ({ page }) => {
   await expect(page.getByTestId('model-status')).toHaveText('部分完成');
   await expect(slider(page)).toHaveValue('21');
   await expect(preview(page).locator('.iui-value')).toHaveCount(0);
-  await expect(raw(page)).toHaveText(original);
+  await checkRaw(page, original);
   await slider(page).focus();
   await page.keyboard.press('ArrowRight');
   await expect(slider(page)).toHaveValue('22');
@@ -180,6 +187,7 @@ test('取消后迟到的候选不提交，新会话清除旧状态', async ({ pa
   await expect(slider(page)).toHaveValue('20');
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(page.getByTestId('model-status')).toHaveText('已取消');
+  expect(network.requests).toHaveLength(1);
   await release(page, 0);
   await release(page, 1);
   await release(page, 2);
@@ -189,7 +197,7 @@ test('取消后迟到的候选不提交，新会话清除旧状态', async ({ pa
   await expect(page.getByTestId('model-repair-entry')).toHaveCount(0);
   await page.getByRole('button', { name: '提交问题', exact: true }).click();
   await expect(slider(page)).toHaveValue('20');
-  await expect(raw(page)).toHaveText(prefix);
+  await checkRaw(page, prefix);
   await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'pending');
   await expect(page.getByTestId('model-repair-entry')).toHaveCount(0);
   expect(network.requests).toHaveLength(2);
@@ -312,6 +320,7 @@ test('三批模型修复累计生效并保留原有交互', async ({ page }, tes
   await expect(page.getByTestId('model-status')).toHaveText('已完成');
   await expect(preview(page).locator('.iui-value')).toHaveText(['86 °F', '60 双倍', '31 加一']);
   await expect(preview(page).getByText('独立正文保留。')).toBeVisible();
+  await page.getByRole('button', { name: '打开模型响应' }).click();
   await expect(raw(page)).toHaveText(source);
   await page.getByRole('tab', { name: '有效源码' }).click();
   await expect(page.getByTestId('model-effective-source')).toHaveText(broken.reduce((text, value, i) => text.replace(value, fixed[i]), source));

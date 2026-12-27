@@ -40,7 +40,7 @@ node tests/live/rebuild-view.mjs native-cfg-02 native-view-03 OPS PLAN LAB
 node tests/live/replay.mjs native-view-03 OPS PLAN LAB
 ```
 
-首轮、复验与重放的区别见[自然错误验收报告](../../docs/natural-recovery-evaluation.md)。
+首轮、复验与重放的区别见[模型评测的故障归因](../../docs/model-evaluation.md#故障归因与恢复案例)。
 
 如本机保留首轮自然错误记录，可运行 `node tests/live/check-computation.mjs`，用现有编译器对 LAB、OPS、PLAN 的原始 CFG 前缀做严格和增量编译。测试额外追加最小读数控件核对状态联动，不能把这些读数算作真实模型生成的完整界面。
 

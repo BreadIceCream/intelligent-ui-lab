@@ -89,6 +89,11 @@ async function changeTemperature(page: Page) {
   await page.keyboard.press('ArrowRight');
   await expect(slider(page)).toHaveValue('21');
 }
+async function checkRaw(page: Page, expected: string) {
+  await page.getByRole('button', { name: '打开模型响应' }).click();
+  await expect(raw(page)).toHaveText(expected);
+  await page.getByRole('button', { name: '关闭模型响应' }).click();
+}
 
 for (const [width, scheme] of [[1280, 'light'], [375, 'dark']] as const) {
   test(`真实模式原文与交互结果对照 ${width}px ${scheme}`, async ({ page }, testInfo) => {
@@ -97,29 +102,26 @@ for (const [width, scheme] of [[1280, 'light'], [375, 'dark']] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await openLive(page);
     await expect(page.getByTestId('model-status')).toHaveText('正在生成');
-    await expect(raw(page)).toHaveText(first);
+    await checkRaw(page, first);
     await changeTemperature(page);
-    await expect(raw(page)).toHaveText(first);
+    await checkRaw(page, first);
     await release(page);
     await expect(page.getByTestId('model-status')).toHaveText('已完成');
+    await page.getByRole('button', { name: '打开模型响应' }).click();
     await expect(raw(page)).toHaveText(first + second);
     expect(await page.evaluate(() => (window as any).__modelClipboard)).toEqual([]);
     await page.getByRole('button', { name: '复制原文' }).click();
     await expect.poll(() => page.evaluate(() => (window as any).__modelClipboard)).toEqual([first + second]);
+    const original = (await raw(page).boundingBox())!;
+    const rendered = (await preview(page).boundingBox())!;
+    if (width === 1280) expect(original.x).toBeGreaterThan(rendered.x);
+    await page.getByRole('button', { name: '关闭模型响应' }).click();
     await expect(slider(page)).toHaveValue('21');
     await expect(preview(page).locator('.iui-value')).toHaveText('69.8 °F');
     await slider(page).focus();
     await page.keyboard.press('ArrowRight');
     await expect(preview(page).locator('.iui-value')).toHaveText('71.6 °F');
-    await expect(raw(page)).toHaveText(first + second);
-    const original = (await raw(page).boundingBox())!;
-    const rendered = (await preview(page).boundingBox())!;
-    if (width === 1280) {
-      expect(original.x + original.width).toBeLessThanOrEqual(rendered.x + 1);
-      expect(Math.abs(original.y - rendered.y)).toBeLessThan(100);
-    } else {
-      expect(original.y + original.height).toBeLessThanOrEqual(rendered.y + 1);
-    }
+    await checkRaw(page, first + second);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     expect(network.requests).toHaveLength(1);
     expect(network.forbidden).toEqual([]);
@@ -130,23 +132,23 @@ for (const [width, scheme] of [[1280, 'light'], [375, 'dark']] as const) {
 test('失败保留部分原文及可操作预览，重试清除旧回答', async ({ page }) => {
   const network = await installLocalStream(page, true);
   await openLive(page);
-  await expect(raw(page)).toHaveText(first);
+  await checkRaw(page, first);
   await changeTemperature(page);
   await release(page);
   await expect(page.getByTestId('model-status')).toHaveText('生成失败');
   await expect(page.getByTestId('model-error')).toContainText('模拟编译失败');
-  await expect(raw(page)).toHaveText(first + partial);
+  await checkRaw(page, first + partial);
   await expect(slider(page)).toHaveValue('21');
   await slider(page).focus();
   await page.keyboard.press('ArrowRight');
   await expect(slider(page)).toHaveValue('22');
-  await expect(raw(page)).toHaveText(first + partial);
+  await checkRaw(page, first + partial);
   await page.getByRole('button', { name: '提交问题', exact: true }).click();
-  await expect(raw(page)).toHaveText(retry);
+  await checkRaw(page, retry);
   await expect(slider(page)).toHaveValue('20');
   await release(page);
   await expect(page.getByTestId('model-status')).toHaveText('已完成');
-  await expect(raw(page)).toHaveText(retry + second);
+  await checkRaw(page, retry + second);
   await expect(preview(page).locator('.iui-value')).toHaveText('68.0 °F');
   expect(network.requests).toHaveLength(2);
   expect(network.requests[0].answerId).not.toBe(network.requests[1].answerId);

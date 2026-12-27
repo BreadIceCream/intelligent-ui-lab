@@ -1,0 +1,131 @@
+import { expect, test, type Page } from '@playwright/test';
+import { compileSource } from '../../packages/compiler/src';
+
+const question = '第一行\n第二行';
+const first = `${Array.from({ length: 35 }, (_, i) => `第 ${i + 1} 段回答内容。`).join('\n\n')}\n\n\`\`\`js live\nconst [temperature, setTemperature] = useState(20);\n\`\`\`\n<Slider label="摄氏温度" value={temperature} onChange={setTemperature} />\n`;
+const second = '\n```js live\nconst fahrenheit = temperature * 1.8 + 32;\n```\n<Value value={fahrenheit} unit="°F" precision={1} />\n';
+const preview = (page: Page) => page.getByTestId('model-preview');
+
+async function installStream(page: Page) {
+  const requests: Array<Record<string, unknown>> = [];
+  const blocked: string[] = [];
+  await page.addInitScript(() => {
+    const fetchOriginal = window.fetch.bind(window);
+    let release: (() => void) | undefined;
+    (window as any).__releaseChat = () => release?.();
+    window.fetch = async (input, init) => {
+      const response = await fetchOriginal(input, init);
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+      if (url.pathname !== '/api/answer') return response;
+      const chunks = (await response.text()).split('<!--CHAT-GATE-->');
+      if (chunks.length !== 2) throw new Error('Expected local stream with a gate');
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(encoder.encode(chunks[0]));
+          await new Promise<void>(resolve => { release = resolve; });
+          controller.enqueue(encoder.encode(chunks[1]));
+          controller.close();
+        },
+      }), { status: response.status, headers: response.headers });
+    };
+  });
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://127.0.0.1:4173' || url.pathname.startsWith('/api/')) {
+      blocked.push(url.href);
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.route('**/api/answer', async route => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    requests.push(body);
+    const answerId = body.answerId as string;
+    const event = (message: object) => `data: ${JSON.stringify({ schemaVersion: 1, answerId, ...message })}\n\n`;
+    const prefix = [{ type: 'answer.start' }, { type: 'model.delta', delta: first }, { type: 'program.snapshot', program: compileSource(first, answerId, 'legacy') }].map(event).join('');
+    const suffix = [{ type: 'model.delta', delta: second }, { type: 'program.snapshot', program: { ...compileSource(first + second, answerId, 'legacy'), version: 2 } }, { type: 'answer.complete' }].map(event).join('');
+    await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: `${prefix}<!--CHAT-GATE-->${suffix}` });
+  });
+  return { requests, blocked };
+}
+
+for (const width of [1280, 375]) {
+  test(`聊天输入与回答侧栏在 ${width}px 保留流中交互`, async ({ page }, testInfo) => {
+    const network = await installStream(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/#model');
+    await expect(page.getByRole('textbox', { name: '问题' })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`chat-empty-${width}.png`), fullPage: true, animations: 'disabled' });
+    await page.getByRole('combobox', { name: '回答来源' }).click();
+    await page.getByRole('option', { name: '真实模式', exact: true }).click();
+    await page.getByRole('combobox', { name: '输出协议' }).click();
+    await page.getByRole('option', { name: 'A · 现有 Markdown', exact: true }).click();
+    const field = page.getByRole('textbox', { name: '问题' });
+    const form = field.locator('xpath=ancestor::form[1]');
+    for (const name of ['回答来源', '测试用例', '输出协议']) await expect(form.getByRole('combobox', { name })).toBeVisible();
+    await field.fill('第一行');
+    await field.press('End');
+    await field.press('Shift+Enter');
+    await field.pressSequentially('第二行');
+    await expect(field).toHaveValue(question);
+    await field.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true, keyCode: 229 });
+    await field.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', repeat: true });
+    expect(network.requests).toHaveLength(0);
+    await field.press('Enter');
+    await expect.poll(() => network.requests.length).toBe(1);
+    expect(network.requests[0]).toMatchObject({ mode: 'live', protocol: 'legacy', question });
+    await expect(page.getByTestId('model-user-message')).toHaveCount(1);
+    await expect(page.getByTestId('model-user-message')).toHaveText(question);
+    await expect(page.getByTestId('model-status')).toHaveText('正在生成');
+    const slider = preview(page).getByRole('slider', { name: '摄氏温度' });
+    await expect(slider).toHaveValue('20');
+    const scrolling = await preview(page).evaluate(node => {
+      let current: HTMLElement | null = node as HTMLElement;
+      while (current && !(current.scrollHeight > current.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(current).overflowY))) current = current.parentElement;
+      if (!current) return false;
+      current.scrollTop = 0;
+      return current.scrollHeight > current.clientHeight;
+    });
+    expect(scrolling).toBe(true);
+    await expect(field).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`chat-message-${width}.png`), fullPage: true, animations: 'disabled' });
+    await slider.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(slider).toHaveValue('21');
+    await slider.evaluate(el => { (window as any).__chatSlider = el; });
+    const open = page.getByRole('button', { name: '打开模型响应' });
+    await expect(open).toBeVisible();
+    await expect(page.getByTestId('model-raw')).not.toBeVisible();
+    await open.click();
+    const raw = page.getByTestId('model-raw');
+    await expect(raw).toHaveText(first);
+    await expect(raw).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`chat-sidebar-${width}.png`), fullPage: true, animations: 'disabled' });
+    if (width === 1280) {
+      const responseBox = (await raw.boundingBox())!;
+      const answerBox = (await preview(page).boundingBox())!;
+      expect(responseBox.x).toBeGreaterThan(answerBox.x);
+    }
+    await page.getByRole('button', { name: '关闭模型响应' }).click();
+    await expect(open).toBeFocused();
+    await expect(raw).not.toBeVisible();
+    expect(await slider.evaluate(el => el === (window as any).__chatSlider)).toBe(true);
+    await page.evaluate(() => (window as any).__releaseChat());
+    await expect(page.getByTestId('model-status')).toHaveText('已完成');
+    await expect(slider).toHaveValue('21');
+    await expect(preview(page).locator('.iui-value')).toHaveText('69.8 °F');
+    await page.screenshot({ path: testInfo.outputPath(`chat-answer-${width}.png`), fullPage: true, animations: 'disabled' });
+    await open.click();
+    await expect(raw).toHaveText(first + second);
+    await page.keyboard.press('Escape');
+    await expect(open).toBeFocused();
+    await expect(raw).not.toBeVisible();
+    await expect(field).toBeVisible();
+    await field.fill('新的草稿');
+    await expect(page.getByTestId('model-user-message')).toHaveText(question);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    expect(network.requests).toHaveLength(1);
+    expect(network.blocked).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath(`chat-${width}.png`), fullPage: true, animations: 'disabled' });
+  });
+}

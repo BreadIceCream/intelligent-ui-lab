@@ -214,7 +214,9 @@ it('validates the trimmed question and requires a separate, explicit live submis
   const question = '问'.repeat(500);
   enterQuestion(`  ${question}\n`);
   click('提交问题');
-  click('提交问题');
+  // 生成中发送键已换为取消键，直接向表单派发第二次提交，验证请求锁。
+  expect(screen.getByRole('button', { name: '取消' })).toBeDefined();
+  fireEvent.submit(screen.getByRole('textbox', { name: '问题' }).closest('form')!);
   expect(fetch).toHaveBeenCalledTimes(1);
   const [offline] = connections;
   expect(offline.request).toEqual({ answerId: expect.any(String), mode: 'mock', protocol: 'cfg', scenario: 'prose', question });
@@ -406,6 +408,7 @@ it('compares original text and committed repairs through streaming and partial c
   select('回答来源', '真实模式');
   enterQuestion('展示控件');
   click('提交问题');
+  click('打开模型响应');
   const [connection] = connections;
 
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource },
@@ -471,6 +474,7 @@ it('continues generating during model repair and marks only a committed candidat
   expect(screen.getByText(/可能产生额外费用，修复请求次数上限由服务端配置决定/)).toBeDefined();
   enterQuestion('展示控件');
   click('提交问题');
+  click('打开模型响应');
   const [connection] = connections;
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2),
     { type: 'diagnostic', stage: 'compile', line: 2, recoverable: true, message: '已有生成诊断。' }, repairPending);
@@ -510,6 +514,7 @@ it('tracks three batches and preserves cumulative fixes when the last batch fail
   select('回答来源', '真实模式');
   enterQuestion('展示控件');
   click('提交问题');
+  click('打开模型响应');
   const [connection] = connections;
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2),
     { type: 'diagnostic', stage: 'compile', line: 2, recoverable: true, message: '已有生成诊断。' }, repairPending);
@@ -555,6 +560,7 @@ it('lets a later cumulative snapshot apply a previously rejected batch and keeps
   select('回答来源', '真实模式');
   enterQuestion('展示控件');
   click('提交问题');
+  click('打开模型响应');
   const [connection] = connections;
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2),
     repairPending, repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] },
@@ -599,6 +605,7 @@ it('rejects cumulative records that replace a previously announced model edit', 
   select('回答来源', '真实模式');
   enterQuestion('展示控件');
   click('提交问题');
+  click('打开模型响应');
   const [connection] = connections;
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, repairPending,
     repairCandidate, { type: 'repair.records', version: 2, repairs: [modelRepair] }, connection.snapshot(2));
@@ -617,6 +624,7 @@ it('shows runtime rejection and keeps the previous interactive preview when a re
   select('回答来源', '真实模式');
   enterQuestion('展示控件');
   click('提交问题');
+  click('打开模型响应');
   const [connection] = connections;
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2), repairPending);
   const slider = await screen.findByRole<HTMLInputElement>('slider');
@@ -639,6 +647,7 @@ it.each(['failed', 'timeout', 'rejected'])('retains the partial preview when the
   select('回答来源', '真实模式');
   enterQuestion('展示控件');
   click('提交问题');
+  click('打开模型响应');
   const [connection] = connections;
   connection.send({ type: 'answer.start' }, connection.snapshot(2), repairPending);
   const slider = await screen.findByRole('slider');
@@ -665,6 +674,7 @@ it('clears an in-flight model repair on cancel and drops later results after ret
   expect(screen.queryByTestId('model-repair-status')).toBeNull();
   expect(screen.getByRole('slider')).toBeDefined();
   click('提交问题');
+  click('打开模型响应');
   await act(async () => connection.send(repairCandidate, { type: 'repair.records', version: 4, repairs: [modelRepair] }, connection.snapshot(4)));
   connections[1].send({ type: 'answer.start' }, { type: 'model.delta', delta: '另一个回答' }, { type: 'answer.complete' });
   await status('已完成');
@@ -690,6 +700,7 @@ it('rejects model records without an announced candidate', async () => {
   select('回答来源', '真实模式');
   enterQuestion('展示控件');
   click('提交问题');
+  click('打开模型响应');
   connections[0].send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource },
     { type: 'repair.records', version: 2, repairs: [modelRepair] }, connections[0].snapshot(2));
   expect(await screen.findByText(/模型修复记录缺少对应候选/)).toBeDefined();
@@ -702,6 +713,7 @@ it('retains the previous recovery when a newer snapshot is rejected and clears i
   select('回答来源', '真实模式');
   enterQuestion('展示控件');
   click('提交问题');
+  click('打开模型响应');
   const [first] = connections;
   first.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource },
     { type: 'repair.records', version: 2, repairs: [visualRepair] }, first.snapshot(2));
@@ -719,6 +731,7 @@ it('retains the previous recovery when a newer snapshot is rejected and clears i
   await status('已取消');
   expect(effective.getAttribute('aria-selected')).toBe('true');
   click('提交问题');
+  click('打开模型响应');
   expect(screen.queryByRole('tablist')).toBeNull();
   expect(screen.queryByTestId('model-raw')).toBeNull();
   await act(async () => first.send({ type: 'repair.records', version: 4, repairs: [visualRepair] }, first.snapshot(4)));
@@ -739,6 +752,7 @@ it.each([
   select('回答来源', '真实模式');
   enterQuestion('展示控件');
   click('提交问题');
+  click('打开模型响应');
   const [connection] = connections;
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2));
   const slider = await screen.findByRole('slider');

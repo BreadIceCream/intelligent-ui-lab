@@ -200,6 +200,7 @@
 .iui-value[data-emphasis='true'][data-size='lg'] { font-size: 2.25rem; }
 .iui-value[data-emphasis='true'] .iui-value-unit { font-size: 0.875rem; }
 .iui-value[data-tone='neutral'] { color: var(--iui-text); }
+.iui-value[data-tone='accent'] { color: var(--iui-accent); }
 .iui-value[data-tone='success'] { color: var(--iui-success); }
 .iui-value[data-tone='warning'] { color: var(--iui-warning); }
 :is(.iui-value, .iui-text)[data-weight='normal'] { font-weight: 400; }

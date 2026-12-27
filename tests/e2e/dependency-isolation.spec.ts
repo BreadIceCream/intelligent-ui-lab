@@ -94,7 +94,9 @@ for (const width of [1280, 375]) {
     await page.getByRole('option', { name: '真实模式', exact: true }).click();
     await page.getByRole('textbox', { name: '问题' }).fill(question);
     await page.getByRole('button', { name: '提交问题', exact: true }).click();
+    await page.getByRole('button', { name: '打开模型响应' }).click();
     await expect(page.getByTestId('model-raw')).toHaveText(prefix);
+    await page.getByRole('button', { name: '关闭模型响应' }).click();
     await expect(slider(page)).toHaveValue('20');
     await slider(page).focus();
     await page.keyboard.press('ArrowRight');
@@ -102,7 +104,6 @@ for (const width of [1280, 375]) {
     await slider(page).evaluate(el => { (window as any).__isolationSlider = el; });
     await page.evaluate(() => (window as any).__releaseIsolation());
     await expect(page.getByTestId('model-status')).toHaveText('部分完成');
-    await expect(page.getByTestId('model-raw')).toHaveText(full);
     await expect(page.getByTestId('model-diagnostic-entry').first()).toBeVisible();
     await expect(preview(page).getByText('后续正文仍然可见。')).toBeVisible();
     await expect(preview(page).getByText(/不应显示/)).toHaveCount(0);
@@ -110,6 +111,10 @@ for (const width of [1280, 375]) {
     expect(await slider(page).evaluate(el => el === (window as any).__isolationSlider)).toBe(true);
     await expect(slider(page)).toBeFocused();
     await expect(preview(page).locator('.iui-value')).toHaveText('42 %');
+    await page.getByRole('button', { name: '打开模型响应' }).click();
+    await expect(page.getByTestId('model-raw')).toHaveText(full);
+    await page.getByRole('button', { name: '关闭模型响应' }).click();
+    await slider(page).focus();
     await page.keyboard.press('ArrowRight');
     await expect(preview(page).locator('.iui-value')).toHaveText('44 %');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

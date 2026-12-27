@@ -25,7 +25,9 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement, window: 
   const rect = trigger.getBoundingClientRect();
   if (rect.bottom < viewportTop || rect.top > viewportBottom) return false;
 
-  const width = Math.min(rect.width, Math.max(0, viewportWidth - 2 * inset));
+  // 工具栏内触发器可能很窄，弹层仍要给完整的选项留出空间。
+  const minRem = Number(window.getComputedStyle(trigger).getPropertyValue('--iui-menu-min-rem')) || 0;
+  const width = Math.min(Math.max(rect.width, minRem * rootFontSize), Math.max(0, viewportWidth - 2 * inset));
   const alignRight = window.getComputedStyle(trigger).direction === 'rtl';
   const alignedLeft = alignRight ? rect.right - width : rect.left;
   const safeLeft = viewportLeft + inset;

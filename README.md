@@ -33,15 +33,19 @@ pnpm dev
 | [实验评估](http://localhost:5173/#lab) | 将任务数从 100 调至 110，成本从 $16.80 变为 $18.48，切换分析视图并复制摘要 | 固定程序 |
 | [程序回放](http://localhost:5173/#runtime) | 逐版查看程序、状态、派生值和事件，观察错误回滚 | 固定快照 |
 | [流式回放](http://localhost:5173/#stream) | 暂停、继续、按字符或字节分块，验证中断期间的操作 | 本地 HTTP 与 SSE |
-| [模型实验](http://localhost:5173/#model) | 提交问题，查看交互结果。真实模式可对照原始响应、有效源码和修复位置 | 默认离线，可选真实模型 |
+| [模型实验](http://localhost:5173/#model) | 在单轮聊天中提交问题，边生成边操作回答 | 默认离线，可选真实模型 |
 
-**离线模拟由所选场景决定。** 在模型实验中选择「野餐采购」，输入任意非空问题并提交。点击「再加一份」，应付金额从 30 元变为 45 元。也可以选择「局部错误」或「中途断流」，查看哪些内容仍能操作。
+模型实验的底部输入框内提供三个选择器，分别用于回答来源、模拟场景或测试用例、输出协议。按 `Enter` 发送，按 `Shift+Enter` 换行。聊天区展示本次提交的问题和流式回答，再次发送会开始新的一轮。
+
+在「离线模拟」中选择「野餐采购」，输入任意非空问题并提交。点击「再加一份」，应付金额从 30 元变为 45 元。「局部错误」或「中途断流」场景可用于检查哪些内容仍能操作。
 
 ## 接入真实模型
 
 1. 在项目根目录将 [`.env.example`](.env.example) 复制为 `.env`。已经有该文件时直接编辑，避免覆盖密钥。
 2. 设置 `IUI_ENABLE_LIVE=1`，填写 `OPENAI_MODEL` 和 `OPENAI_API_KEY`。模型需要支持流式 Responses 和所选输出协议。
-3. 打开[模型实验](http://localhost:5173/#model)，切换到「真实模式」，从 11 道用例中选一道或输入自己的问题，点击「提交问题」。选择「自定义问题」时，在空输入框按 Tab 可填入 Agent Evaluation Lab 示例。
+3. 打开[模型实验](http://localhost:5173/#model)，在输入框内切换到「真实模式」，从 11 道用例中选一道或输入自己的问题，按 `Enter` 或点击发送。选择「自定义问题」时，在空输入框按 `Tab` 可填入 Agent Evaluation Lab 示例。
+
+真实模式的源码侧栏默认收起。点击「模型响应」查看同一轮回答的原文。存在已应用的修复时，可切换到「有效源码」与「修复记录」。点击诊断中的位置可定位到对应原文。桌面侧栏在回答右侧，窄屏以覆盖面板打开，按 `Esc` 或点击关闭按钮返回聊天。
 
 | 试用问题 | 重点观察 |
 | --- | --- |
@@ -106,10 +110,10 @@ pnpm test:e2e --workers=2
 
 | 我想了解 | 从这里开始 |
 | --- | --- |
-| 模块职责和技术取舍 | [架构设计](docs/architecture.md) · [原生 JavaScript 运行时](docs/native-runtime.md) |
-| 如何组合和扩展界面 | [组件选型](docs/component-inventory.md) · [属性参考](docs/component-reference.md) · [视觉设计](docs/visual-primitives.md) |
+| 模块职责和技术取舍 | [架构设计](docs/architecture.md) · [开发原则](docs/architecture.md#2-职责与依赖) |
+| 如何组合和扩展界面 | [组件选型与视觉规范](docs/component-inventory.md) · [属性参考](docs/component-reference.md) |
 | 如何编写动态列表 | [动态视图与结构化状态](docs/dynamic-views.md) · [编译器接口](packages/compiler/README.md) |
 | 如何贡献和验收 | [开发流程](docs/development-workflow.md) · [验收标准](docs/acceptance-criteria.md) · [OpenSpec 规格](openspec/specs/) |
-| 如何复现模型问题 | [模型评测](docs/model-evaluation.md) · [故障归因案例](docs/natural-recovery-evaluation.md) |
+| 如何复现模型问题 | [模型评测](docs/model-evaluation.md) · [故障归因与恢复案例](docs/model-evaluation.md#故障归因与恢复案例) |
 
 提交变更时请说明可复现的输入、预期行为、受影响的模块和实际验证结果。涉及模型时，请将首轮结果、修复和离线重放分别记录。

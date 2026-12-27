@@ -49,6 +49,53 @@ async function selectCase(page: Page, title: string) {
   await selector(page).click();
   await page.getByRole('option', { name: title, exact: true }).click();
 }
+async function checkPopovers(page: Page, expected: string, costScreenshot?: string) {
+  const checkpoints = page.getByRole('button', { name: '验收要点', exact: true });
+  const cost = page.getByRole('button', { name: '可能产生费用', exact: true });
+  const expectedPanel = page.locator('#model-expected');
+  const costPanel = page.locator('#model-cost');
+  const positions = async () => Promise.all([checkpoints, cost, question(page)].map(locator => locator.boundingBox()));
+  const before = await positions();
+  expect(before.every(Boolean)).toBe(true);
+  await checkpoints.click();
+  await expect(expectedPanel).toBeVisible();
+  await expect(expectedPanel).toContainText(expected);
+  await expect(costPanel).not.toBeVisible();
+  expect(await positions()).toEqual(before);
+  const withinViewport = async (locator: typeof expectedPanel) => {
+    const box = (await locator.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height + 1);
+  };
+  await withinViewport(expectedPanel);
+  await cost.click();
+  await expect(expectedPanel).not.toBeVisible();
+  await expect(costPanel).toBeVisible();
+  await expect(costPanel).toContainText(/费用/);
+  expect(await positions()).toEqual(before);
+  await withinViewport(costPanel);
+  if (costScreenshot) await page.screenshot({ path: costScreenshot, fullPage: true, animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(costPanel).not.toBeVisible();
+  expect(await positions()).toEqual(before);
+  await checkpoints.click();
+  await expect(expectedPanel).toBeVisible();
+  await page.mouse.click(2, 60);
+  await expect(expectedPanel).not.toBeVisible();
+  expect(await positions()).toEqual(before);
+  await cost.click();
+  await expect(costPanel).toBeVisible();
+  await page.mouse.click(2, 60);
+  await expect(costPanel).not.toBeVisible();
+  await checkpoints.click();
+  await expect(expectedPanel).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(expectedPanel).not.toBeVisible();
+  expect(await positions()).toEqual(before);
+}
 
 for (const width of [1280, 375]) {
   test(`真实模式测试用例、草稿和生成锁定 ${width}px`, async ({ page }, testInfo) => {
@@ -86,7 +133,8 @@ for (const width of [1280, 375]) {
     await expect(question(page)).toHaveValue(`${longest.question}\n草稿 ${cases.indexOf(longest) + 1}`);
     await page.getByRole('button', { name: '恢复原文' }).click();
     await expect(question(page)).toHaveValue(longest.question);
-    await page.getByText('验收要点', { exact: true }).click();
+    await checkPopovers(page, longest.expected, testInfo.outputPath(`case-cost-${width}.png`));
+    await page.getByRole('button', { name: '验收要点', exact: true }).click();
     await expect(page.getByText(longest.expected, { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`case-long-${width}.png`), fullPage: true, animations: 'disabled' });
@@ -104,6 +152,7 @@ for (const width of [1280, 375]) {
     await expect(page.getByTestId('model-status')).toHaveText('已完成');
     await expect(selector(page)).toBeEnabled();
     await expect(question(page)).toHaveValue(`${longest.question}\n编辑后提交`);
+    await checkPopovers(page, longest.expected);
     const answerHeading = page.locator('.model-answer-heading');
     await expect(answerHeading.getByText(longest.title, { exact: true })).toBeVisible();
     const other = cases.find(item => item.id !== longest.id)!;

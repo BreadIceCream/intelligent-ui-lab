@@ -95,6 +95,11 @@ async function submit(page: Page) {
   await page.getByRole('textbox', { name: '问题' }).fill(question);
   await page.getByRole('button', { name: '提交问题', exact: true }).click();
 }
+async function checkRaw(page: Page, expected: string) {
+  await page.getByRole('button', { name: '打开模型响应' }).click();
+  await expect(raw(page)).toHaveText(expected);
+  await page.getByRole('button', { name: '关闭模型响应' }).click();
+}
 
 for (const width of [1280, 375]) {
   test(`局部恢复、定位和动态集合在 ${width}px 保持联动`, async ({ page }, testInfo) => {
@@ -103,7 +108,7 @@ for (const width of [1280, 375]) {
     page.on('worker', worker => workers.push(worker.url()));
     await page.setViewportSize({ width, height: 900 });
     await submit(page);
-    await expect(raw(page)).toHaveText(first);
+    await checkRaw(page, first);
     await expect(slider(page)).toHaveValue('20');
     await slider(page).focus();
     await page.keyboard.press('ArrowRight');
@@ -112,7 +117,7 @@ for (const width of [1280, 375]) {
     await page.screenshot({ path: testInfo.outputPath(`model-recovery-before-${width}.png`), fullPage: true, animations: 'disabled' });
     await page.evaluate(() => (window as any).__releaseRecovery());
     await expect(page.getByTestId('model-status')).toHaveText('部分完成');
-    await expect(raw(page)).toHaveText(full);
+    await checkRaw(page, full);
     await expect(preview(page).getByText('错误之后的内容', { exact: true })).toBeVisible();
     await expect(preview(page).getByText('无效属性', { exact: true })).toHaveCount(0);
     await expect(slider(page)).toHaveValue('21');
@@ -138,6 +143,7 @@ for (const width of [1280, 375]) {
       await page.keyboard.press('Enter');
       await expect(raw(page)).toBeFocused();
       await expect(raw(page).locator(`.model-raw-highlight[data-line="${line}"]`)).toContainText(bad);
+      await page.getByRole('button', { name: '关闭模型响应' }).click();
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     expect(workers.length).toBeGreaterThan(0);
@@ -146,7 +152,7 @@ for (const width of [1280, 375]) {
     await page.screenshot({ path: testInfo.outputPath(`model-recovery-${width}.png`), fullPage: true, animations: 'disabled' });
 
     await page.getByRole('button', { name: '提交问题', exact: true }).click();
-    await expect(raw(page)).toHaveText(first);
+    await checkRaw(page, first);
     await expect(entries).toHaveCount(0);
     await expect(slider(page)).toHaveValue('20');
     await page.screenshot({ path: testInfo.outputPath(`model-recovery-reset-${width}.png`), fullPage: true, animations: 'disabled' });

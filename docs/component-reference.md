@@ -189,7 +189,7 @@
 | `precision` | number | 否 | — | 是 | 0–6，固定小数位数，整数也补零。省略时整数不补零，非整数默认 2 位 |
 | `unit` | string | 否 | — | 是 | — |
 | `prefix` | string | 否 | — | 是 | — |
-| `tone` | neutral / success / warning | 否 | — | 是 | — |
+| `tone` | neutral / accent / success / warning | 否 | — | 是 | — |
 | `emphasis` | boolean | 否 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `weight` | normal / medium / semibold | 否 | — | 是 | — |
