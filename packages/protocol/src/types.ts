@@ -98,7 +98,7 @@ export type UINode =
   | ContainerNode<'Box', BoxProps>
   | ContainerNode<'Row', LayoutProps & AlignmentProps & { justify?: (typeof justifications)[number]; wrap?: boolean }>
   | ContainerNode<'Grid', LayoutProps & { columns?: (typeof gridColumns)[number] }>
-  | ContainerNode<'Card', BoxProps>
+  | ContainerNode<'Card', BoxProps & { title?: string }>
   | ContainerNode<'List', DensityProps & { ordered: boolean; marker?: (typeof listMarkers)[number] }>
   | ContainerNode<'Disclosure', SizeProps & { label: string; defaultOpen: boolean; variant?: (typeof disclosureVariants)[number] }>
   | ContainerNode<'Show', { when: boolean }>

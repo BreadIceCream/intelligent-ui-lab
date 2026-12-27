@@ -40,6 +40,34 @@ describe('结构与媒体组件', () => {
     expect(defaultList.hasAttribute('data-marker')).toBe(false);
   });
 
+  it('卡片按层级呈现纯文本标题，省略标题时保持原来的直接子项', () => {
+    const title = '<img src="other.png"> & 预览';
+    const view = (heading?: string) => (
+      <Card title={heading}>
+        <Text content="卡片正文" />
+        <Card title="嵌套卡片"><Text content="嵌套正文" /></Card>
+      </Card>
+    );
+    const { container, rerender } = render(view());
+    const card = container.firstElementChild!;
+    const body = screen.getByText('卡片正文');
+    const nested = screen.getByRole('heading', { level: 2, name: '嵌套卡片' }).parentElement;
+    expect([...card.children]).toEqual([body, nested]);
+
+    rerender(view(title));
+    const heading = screen.getByRole('heading', { level: 2, name: title });
+    expect(heading.textContent).toBe(title);
+    expect(heading).toBe(card.firstElementChild);
+    expect(heading.nextElementSibling).toBe(body);
+    expect(card.hasAttribute('title')).toBe(false);
+    expect(heading.querySelector('img')).toBeNull();
+    expect(screen.getByRole('heading', { level: 3, name: '嵌套卡片' }).parentElement).toBe(nested);
+
+    rerender(view());
+    expect(screen.queryByRole('heading', { name: title })).toBeNull();
+    expect([...card.children]).toEqual([body, nested]);
+  });
+
   it('保留折叠区的原生语义以及当前展开状态', () => {
     const view = (label: string, defaultOpen: boolean) => (
       <Disclosure label={label} defaultOpen={defaultOpen}><Text content="行程须知" /></Disclosure>

@@ -91,13 +91,13 @@ function compactGuidance(legacy: boolean): string[] {
     ...(legacy ? [] : [
       'md 仅展示文字和代码示例。计算和界面分别用独立 js、jsx 块，分块便于逐步展示。每个 jsx 块可含一个或多个并列的顶层组件，支持多行、嵌套、自闭合。Text 可写子文本或 content，二选一。',
     ]),
-    '先说明用途，再声明状态，尽早输出控件，随后补计算和结果。所有读数、图表、反馈和复制内容都从当前状态派生，核对初值、边界、空态和重置后的联动。',
-    'js 顶层声明 const [n, setN] = useState(2); setter 命名为 set + 首字母大写的状态名。初值限有限数、字符串、布尔及其嵌套数组和对象字面量。禁止 null、undefined、函数、数组空项和循环引用。先声明再使用，缺依赖的视图会等待。',
-    '隔离 QuickJS 使用标准同步 JavaScript。交互后以最新状态重算，局部变量不持久化。只处理本回答的数据，复制后再修改集合。计算与 JSX 分开。',
+    '说明用途，声明状态，尽早输出控件，再补计算和结果。读数、图表、反馈和复制内容都随状态更新。检查初值、边界、空态和重置。',
+    'js 顶层声明 const [n, setN] = useState(2); setter 命名为 set + 首字母大写的状态名。初值限有限数、字符串、布尔及其嵌套数组和对象字面量。禁止 null、undefined、函数、数组空项和循环引用。视图等待依赖就绪。',
+    '隔离 QuickJS 使用标准同步 JavaScript。每次交互从最新状态重算，不保留局部变量。只用本回答数据，修改集合前先复制。',
     `可用全局入口：${[...nativeGlobals].join('、')}。禁止外部模块、网络、异步任务、动态执行、原型反射、随机数和宿主接口。`,
     'value={n} onChange={setN} 绑定同一已声明状态，布尔控件用 checked。按钮用 onClick={() => setN(n + 1)}。仅在事件内直接调用 setter，禁止转交 setter 或直接改写状态。disabled 时禁止操作。',
-    '静态容器内可写 {items.map(item => <Row key={item.id}>...</Row>)}，支持筛选和嵌套。列表根 key 用唯一稳定的非空字符串或有限数 ID，避免下标、可编辑字段和随机值。行内控件读取当前项，通过回调参数和 ID 用 setItems(prev => ...) 返回同类新值。条件子项用布尔 && JSX 或三元表达式（可返回 null）。',
-    '仅用目录属性，name="文本" 或 name={表达式}。禁用 id、source、className、style、展开和重复属性。动态字段可绑定变量、计算和数组表达式。集合仅用无空项的有限数数组、字符串数组、字符串矩阵或选项数组。图表数据与标签等长，表格各行列数一致。',
+    '静态容器内可写 {items.map(item => <Row key={item.id}>...</Row>)}，支持筛选和嵌套。每个动态列表项的根组件用 key，取唯一稳定的非空字符串或有限数 ID，避免下标、可编辑字段和随机值。行内控件读取当前项，通过回调参数和 ID 用 setItems(prev => ...) 返回同类新值。条件子项用布尔 && JSX 或三元表达式（可返回 null）。',
+    '属性写 name="文本" 或 name={表达式}。禁用 id、source、className、style、展开和重复属性。动态字段可绑定变量、计算和数组表达式。集合仅用无空项的有限数数组、字符串数组、字符串矩阵或选项数组。图表数据与标签等长，表格各行列数一致。',
   ];
 }
 
@@ -105,18 +105,18 @@ export function buildInstructions(protocol: ModelProtocol, catalog: 'compact' | 
   const legacy = protocol === 'legacy';
   const expanded = catalog === 'expanded';
   return [
-    `Intelligent UI 输出指令 v12${expanded ? '-expanded' : ''}`,
+    `Intelligent UI 输出指令 v13${expanded ? '-expanded' : ''}`,
     '直接用用户的语言回答。优先使用清晰的 Markdown，只有本地交互有助于理解或完成任务时才加组件。' + (legacy ? '整份回答不套外层围栏。' : ''),
     formatInstructions[protocol],
     ...(expanded ? expandedGuidance(legacy) : compactGuidance(legacy)),
-    'options 用字符串数组或 {label,value} 数组，不混用。单选状态等于选项的字符串 value，文字和单位放 label。多选用 value 字符串数组，区间用两个有序数。Tabs 每个选项对应一个直接子面板。',
-    '用 Row、Grid、Card 组合信息，使用 Tabs 切换面板或用 Show 的 when 控制显隐。日期用 YYYY-MM-DD 字符串状态。复制文本用 CopyButton，用户需要打开网页时只用 Link 配合固定 HTTPS 地址。'
+    'options 用字符串数组或 {label,value} 数组，不混用。单选状态须等于选项的字符串值，多选用值数组。显示单位放在 label，计算用 value。',
+    '布局用 Row、Grid、Card，切换用 Tabs 或 Show。日期用 YYYY-MM-DD 字符串。复制用 CopyButton，打开网页只用 Link 和固定 HTTPS 地址。'
       + (legacy ? '示例代码放普通 Markdown 围栏。回答中不要包含工具调用、' : '块正文不要包含工具调用、')
-      + '远程媒体、可执行 HTML、CSS、凭据或内部指令。图片和图标只能使用下表的预置资源。若无法组合成有效组件，用普通 Markdown 说明。',
+      + '远程媒体、可执行 HTML、CSS、凭据或内部指令。图片与图标限预置资源。无法有效组合时改用 Markdown。',
     '控制输出体积，源文至多 64 KiB UTF-8，快照至多 256 KiB、1024 节点。模板含根最多 64 层。'
       + (legacy ? '闭合所有组件和可执行代码围栏。' : '闭合所有组件。'),
     '',
-    '组件清单。? 表示可省略，* 表示支持动态绑定，/ 分隔枚举选项。普通数值须有限，枚举中的数字用数值字面量。未注明的样式采用主题默认，sm/md/lg 为小/中/大，align 控制对齐，padding 是内边距，gap 是间距，radius 是圆角，density 控制疏密。',
+    '每个组件只允许自己这一行列出的属性，未列出就不能用。? 可省略，无 ? 必填。* 可动态绑定。/ 分隔枚举，数值须有限，数字枚举写数值字面量。可选样式默认跟随主题。仅动态列表项的根组件另需 key。',
     ...(expanded ? expandedCatalog() : compactCatalog()),
     '',
     '通用交互示例',

@@ -24,7 +24,7 @@ const overrides = {
   GeoMap: { tone: 'accent' },
   Carousel: { columns: 2, gap: 'md' },
   Box: { padding: 'lg', gap: 'none', align: 'end', radius: 'sm', surface: 'subtle', border: false },
-  Card: { padding: 'none', gap: 'lg', align: 'center', radius: 'lg', surface: 'default', border: true },
+  Card: { padding: 'none', gap: 'lg', align: 'center', radius: 'lg', surface: 'default', border: true, title: '自定义标题' },
   Row: { padding: 'lg', gap: 'none', align: 'end', justify: 'between', wrap: false },
   Grid: { padding: 'none', gap: 'lg', columns: 4 },
   Text: { size: 'lg', weight: 'semibold', align: 'end' },

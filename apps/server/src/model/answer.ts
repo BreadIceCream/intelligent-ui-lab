@@ -27,6 +27,7 @@ const safeValidationErrors = new Set([
 ]);
 
 function isRenderable(node: UINode): boolean {
+  if (node.type === 'Card' && node.props.title?.trim()) return true;
   if (node.children) return node.type === 'Disclosure' || node.children.some(isRenderable);
   return !('content' in node.props) || node.props.content.trim() !== '';
 }
@@ -53,7 +54,11 @@ function safeDiagnosticMessage({ stage, message }: CompileDiagnostic): string {
       if (message === '局部组件错误超过恢复上限') return '局部组件错误超过恢复上限。';
       if (message.startsWith('未知组件 ') || message === '只能使用注册的组件名') return '组件名称未注册。';
       if (message.startsWith('重复属性 ')) return '同一组件的属性不能重复。';
-      if (/^不支持的属性 |^不支持展开或命名空间属性$/u.test(message)) return '组件使用了不受支持的属性。';
+      if (message.startsWith('不支持的属性 ')) {
+        const name = message.slice('不支持的属性 '.length);
+        return propertyNames.has(name) ? `当前组件不支持 ${name} 属性。` : '组件使用了不受支持的属性。';
+      }
+      if (message === '不支持展开或命名空间属性') return '组件使用了不受支持的属性。';
       if (message.endsWith(' 不允许动态绑定')) {
         const property = message.split(' ', 1)[0];
         return propertyNames.has(property) ? `${property} 属性不支持动态绑定。` : '此属性不支持动态绑定。';

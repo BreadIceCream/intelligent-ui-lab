@@ -216,6 +216,21 @@ it.each(['<PrivateIdentifier />\n', '<Card>\n  <PrivateIdentifier />\n</Card>\n'
   },
 );
 
+it('keeps a visible card heading and only names attributes from the shared catalog', async () => {
+  vi.mocked(streamModel).mockImplementationOnce(async function* () {
+    yield '<Card title="保留的卡片">\n<Box title="私密文字" />\n<Box privateOption="另一个值" />\n</Card>\n';
+  });
+  const output = channel();
+  await runAnswer(request, output);
+  const diagnostics = output.log.filter(event => event.type === 'diagnostic');
+  expect(diagnostics).toMatchObject([
+    { line: 2, message: '当前组件不支持 title 属性。' },
+    { line: 3, message: '组件使用了不受支持的属性。' },
+  ]);
+  expect(JSON.stringify(diagnostics)).not.toMatch(/privateOption|私密文字|另一个值/);
+  expect(output.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+});
+
 it('relays all live text, publishes multiple safe diagnostics with a snapshot and keeps later content', async () => {
   const chunks = [
     '```js live\nconst [n, setN] = useState(2);\n```\n<Card>\n  <Slider label="数量" value={n} onChange={setN} />\n',

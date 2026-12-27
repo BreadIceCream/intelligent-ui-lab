@@ -333,7 +333,8 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
           ? readOptionalProps(props, propSite, { ...layout, align, justify: choice(justifications), wrap: readBoolean })
           : readOptionalProps(props, propSite, { ...layout, align, radius, surface: choice(surfaces), border: readBoolean });
       const children = readChildren(data.children, site, context, depth);
-      return { id, type, props: layoutProps, children };
+      const titledProps = type === 'Card' ? readOptionalProps(props, propSite, { title: readNonEmptyString }) : {};
+      return { id, type, props: { ...layoutProps, ...titledProps }, children };
     }
     case 'List': {
       const style = readOptionalProps(props, propSite, { density, marker: choice(listMarkers) });

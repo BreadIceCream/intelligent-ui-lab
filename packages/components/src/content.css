@@ -8,6 +8,10 @@
   color: var(--iui-text);
 }
 
+.iui-card-title:is(h4, h5, h6) {
+  font: var(--iui-font-section-heading, var(--iui-font-heading-sm));
+}
+
 .iui-list {
   min-inline-size: 0;
   margin: 0;

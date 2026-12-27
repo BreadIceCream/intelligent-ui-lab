@@ -5,7 +5,7 @@ import {
 import type { SourceItem } from '@iui/parser';
 import {
   componentMetadata, ignoredRecoveryAttributes, normalizeVisualValue, type ComponentDefinition, type ModelProtocol,
-  type RepairRecord, type Scalar, type UINode,
+  type ComponentField, type RepairRecord, type Scalar, type UINode,
 } from '@iui/protocol';
 import { CompileLimitError } from './diagnostic';
 
@@ -13,6 +13,46 @@ type Attribute = JSXElement['openingElement']['attributes'][number];
 type Edit = { code: RepairRecord['code']; value?: Scalar };
 
 const maxRepairs = 64;
+
+function isVisualLiteralDomain(field: ComponentField): boolean {
+  const { required, kind, values, recovery, rule } = field;
+  if (required || rule !== undefined) return false;
+  switch (recovery?.kind) {
+    case 'boolean': return kind === 'boolean' && values === undefined;
+    case 'choice': return kind === 'string' && !!values?.length && values.every(value => typeof value === 'string');
+    // 数值与本地图标不参与跨组件恢复，即使它们是已登记的选项。
+    default: return false;
+  }
+}
+
+function sameDomain(first: ComponentField, next: ComponentField): boolean {
+  if (first.kind !== next.kind) return false;
+  const firstValues = first.values, nextValues = next.values;
+  if (firstValues === nextValues) return true;
+  return firstValues !== undefined && nextValues !== undefined && firstValues.length === nextValues.length &&
+    firstValues.every(value => nextValues.includes(value)) && nextValues.every(value => firstValues.includes(value));
+}
+
+function misplacedVisualFields(): Map<string, ComponentField | null> {
+  const fields = new Map<string, ComponentField | null>();
+  for (const component of Object.values(componentMetadata)) {
+    for (const [prop, field] of Object.entries(component.fields)) {
+      const first = fields.get(prop);
+      // 任一组件的声明不兼容时，该属性名不再允许跨组件省略。
+      if (first === null) continue;
+      if (!isVisualLiteralDomain(field) || (first && !sameDomain(first, field))) fields.set(prop, null);
+      else if (first === undefined) fields.set(prop, field);
+    }
+  }
+  return fields;
+}
+
+const misplacedFields = misplacedVisualFields();
+
+function matchesVisualLiteral(field: ComponentField, value: Scalar | null): boolean {
+  if (typeof value !== field.kind) return false;
+  return typeof value === 'boolean' || (typeof value === 'string' && field.values?.includes(value) === true);
+}
 
 function staticValue(attribute: JSXAttribute): Scalar | null | undefined {
   const { value } = attribute;
@@ -48,13 +88,15 @@ function planEdits(component: ComponentDefinition, attributes: readonly Attribut
     const ignored = !field && Object.hasOwn(ignoredRecoveryAttributes, key)
       ? ignoredRecoveryAttributes[key as keyof typeof ignoredRecoveryAttributes]
       : undefined;
-    if (!ignored && (!field?.recovery || field.required)) continue;
+    const misplaced = !field && component.container ? misplacedFields.get(key) : undefined;
+    if (!ignored && !misplaced && (!field?.recovery || field.required)) continue;
     const value = staticValue(first);
     if (value === undefined || (typeof value === 'number' && !Number.isFinite(value))) continue;
     if (duplicates.some(attribute => !Object.is(value, staticValue(attribute)))) continue;
 
     // 任意模板、对象、函数等仍走严格编译。className 只接受普通的类名列表。
     if (ignored === 'classList' && (typeof value !== 'string' || /[^a-zA-Z0-9_$\s-]/u.test(value))) continue;
+    if (!ignored && misplaced && !matchesVisualLiteral(misplaced, value)) continue;
     const edit = field ? normalizeVisualValue(field, value) : { code: 'visual.unrecognized' };
     // 保留资源类图标的全部原始属性，由严格入口诊断。
     if (!edit && field?.recovery?.kind === 'iconName' && (typeof value !== 'string' || !field.values?.includes(value))) continue;

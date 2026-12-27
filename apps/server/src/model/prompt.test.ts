@@ -30,7 +30,7 @@ const components = {
   Checkbox: '<Checkbox label="预览" checked={flag} onChange={setFlag} />',
   Select: '<Select label="方向" options={["左","右"]} value={selection} onChange={setSelection} />',
   Value: '<Value value={total} precision={0} />',
-  Card: '<Card surface="subtle" />',
+  Card: '<Card title={selection} surface="subtle" />',
   List: '<List ordered={true} marker="none" />',
   Disclosure: '<Disclosure label="更多" variant="card" />',
   Image: `<Image asset="${imageAssets[0]}" alt="配图" width="half" />`,
@@ -124,17 +124,28 @@ it.each(modelProtocols)('expands every compact %s field back to the shared contr
 
   const containers = /^容器 = (.+)$/mu.exec(catalog)![1].split(' ');
   expect(containers).toEqual(componentTypes.filter(type => componentMetadata[type].container));
-  const [, commonAndEntries] = catalog.split('\n公共属性\n');
+  expect(catalog).toContain('每个组件只允许自己这一行列出的属性，未列出就不能用');
+  expect(catalog).not.toContain('公共属性');
+  expect(catalog).toContain('仅动态列表项的根组件另需 key');
+  const [, typeAndEntries] = catalog.split('\n类型\n');
+  const [typeText, commonAndEntries] = typeAndEntries.split('\n字段词典\n');
+  const types = new Map(typeText.split('\n').map(line => {
+    const [name, description] = line.split(' = ');
+    expect(description).toBeTruthy();
+    return [name, description] as const;
+  }));
+  expect(types.get('图标名')).toBe(iconNames.join('/'));
+  expect(types.get('日期')).toContain('YYYY-MM-DD');
   const [commonText, entriesText] = commonAndEntries.split('\n组件与属性\n');
-  const common = new Map<string, [label: string, detail: string]>();
+  const common = new Map<string, string>();
   for (const line of commonText.split('\n')) {
-    const [labels, detail] = line.split(' = ');
+    const [names, detail] = line.split(' = ');
     expect(detail).toBeTruthy();
-    for (const label of labels.split(' ')) {
-      const [, field] = /^(\w+)\??\*?$/u.exec(label)!;
-      expect(common.has(field)).toBe(false);
-      expect(['tone', 'variant', 'weight', 'value', 'onChange']).not.toContain(field);
-      common.set(field, [label, detail]);
+    for (const name of names.split(' ')) {
+      expect(name).toMatch(/^\w+$/u);
+      expect(common.has(name)).toBe(false);
+      expect(['tone', 'variant', 'weight', 'value', 'onChange', 'title']).not.toContain(name);
+      common.set(name, detail);
     }
   }
 
@@ -146,10 +157,11 @@ it.each(modelProtocols)('expands every compact %s field back to the shared contr
     const { fields, control, use: intendedUse } = componentMetadata[componentTypes[index]];
     expect(use).toBe(intendedUse);
     const actual = parameters.split(/,(?=\w)/u).map(parameter => {
-      const literal = /^(\w+\??\*?) (.+)$/u.exec(parameter);
-      if (literal) return literal.slice(1);
-      referenced.add(parameter);
-      return common.get(parameter);
+      const [, label, field, literal] = /^((\w+)\??\*?)(?: (.+))?$/u.exec(parameter)!;
+      if (!literal) referenced.add(field);
+      const detail = literal ?? common.get(field);
+      expect(detail, `${name}.${field}`).toBeTruthy();
+      return [label, types.get(detail!) ?? detail];
     });
     const expected = Object.entries(fields).filter(([field]) => field !== 'source').map(([field, definition]) => {
       if (field === control?.event) {
@@ -167,6 +179,20 @@ it.each(modelProtocols)('expands every compact %s field back to the shared contr
     expect(actual, name).toEqual(expected);
   }
   expect(referenced).toEqual(new Set(common.keys()));
+});
+
+it.each(modelProtocols)('%s scopes optional fields to their owners even when types are reused', protocol => {
+  const instructions = buildInstructions(protocol);
+  const catalog = instructions.split('\n组件与属性\n')[1].split(exampleHeading)[0];
+  const row = (name: string) => catalog.split('\n').find(line => line.startsWith(name + ' '))!;
+  expect(row('Card')).toContain('title?* 非空字符串');
+  expect(row('Box')).not.toContain('title');
+  expect(row('Dialog')).toContain('title* 非空字符串');
+  expect(row('Alert')).toContain('title?* 非空字符串');
+  expect(row('Avatar')).toContain('name* 非空字符串');
+  expect(row('Icon')).toContain('name* 图标名');
+  expect(instructions.match(new RegExp(iconNames.join('/'), 'gu'))).toHaveLength(1);
+  expect(instructions).toContain('字段词典只解释类型，不授予属性');
 });
 
 it('compiles the actual mixed-source example in the SDK instructions', () => {
@@ -245,8 +271,8 @@ it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations i
 });
 
 it.each([
-  ['expanded', 'Intelligent UI 输出指令 v12-expanded'],
-  ['compact', 'Intelligent UI 输出指令 v12'],
+  ['expanded', 'Intelligent UI 输出指令 v13-expanded'],
+  ['compact', 'Intelligent UI 输出指令 v13'],
 ] as const)('builds versioned %s instructions without SDK settings, secrets or evaluation topics', (layout, heading) => {
   const instructions = () => layout === 'expanded' ? buildInstructions('legacy', 'expanded') : buildInstructions('legacy');
   const baseline = instructions();

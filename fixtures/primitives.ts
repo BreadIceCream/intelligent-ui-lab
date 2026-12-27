@@ -132,9 +132,8 @@ export const primitives = {
   Card: {
     id: 'card',
     type: 'Card',
-    props: {},
+    props: { title: '海岸手冲' },
     children: [
-      { id: 'card-title', type: 'Heading', props: { content: '海岸手冲' } },
       {
         id: 'card-description',
         type: 'Text',

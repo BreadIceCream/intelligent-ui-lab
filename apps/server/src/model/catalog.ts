@@ -1,7 +1,7 @@
 import { componentMetadata, componentTypes, type ComponentDefinition, type ComponentField, type UINode } from '@iui/protocol';
 
 type Parameter = { name: string; label: string; detail: string };
-const componentSpecificFields = new Set(['tone', 'variant', 'weight', 'value', 'onChange']);
+const componentSpecificFields = new Set(['tone', 'variant', 'weight', 'value', 'onChange', 'title']);
 
 function describeParameter(
   component: UINode['type'], name: string, field: ComponentField, control: ComponentDefinition['control'],
@@ -35,44 +35,45 @@ export function expandedCatalog(): string[] {
     `${component} [${container ? '容器' : '叶节点'}] ${parameters.map(describe).join('，')}。 ${use}`);
 }
 
+// 词典只复用同名字段的相同类型与约束。每个组件行保留所有属性名、可选性和绑定标记。
 export function compactCatalog(): string[] {
-  const attributes = new Map<string, Map<string, { parameter: Parameter; count: number }>>();
+  const attributes = new Map<string, Map<string, number>>();
   for (const { parameters } of entries) {
-    for (const parameter of parameters) {
-      const { name } = parameter;
+    for (const { name, detail } of parameters) {
       if (componentSpecificFields.has(name)) continue;
       let variants = attributes.get(name);
       if (!variants) attributes.set(name, variants = new Map());
-      const definition = describe(parameter);
-      const variant = variants.get(definition);
-      if (variant) variant.count++;
-      else variants.set(definition, { parameter, count: 1 });
+      variants.set(detail, (variants.get(detail) ?? 0) + 1);
     }
   }
 
-  const common = new Map<string, string[]>();
-  const commonDefinitions = new Set<string>();
-  for (const variants of attributes.values()) {
-    const [{ parameter, count }] = [...variants.values()].sort((left, right) => right.count - left.count);
+  // 长枚举/重复日期规则只写一次。类型名不充当属性名，其他字段不能借用它们。
+  const icons = componentMetadata.Icon.fields.name.description;
+  const date = describeParameter('DatePicker', 'value', componentMetadata.DatePicker.fields.value, undefined).detail;
+  const types = new Map([[icons, '图标名'], [date, '日期']]);
+  const short = (detail: string) => types.get(detail) ?? detail;
+  const lookup = new Map<string, string>();
+  const definitions = new Map<string, string[]>();
+  for (const [name, variants] of attributes) {
+    const [detail, count] = [...variants].sort((a, b) => b[1] - a[1])[0];
     if (count < 2) continue;
-    const { label, detail } = parameter;
-    commonDefinitions.add(describe(parameter));
-    const labels = common.get(detail);
-    if (labels) labels.push(label);
-    else common.set(detail, [label]);
+    lookup.set(name, detail);
+    const names = definitions.get(detail);
+    if (names) names.push(name);
+    else definitions.set(detail, [name]);
   }
 
   return [
     `容器 = ${entries.filter(entry => entry.container).map(entry => entry.component).join(' ')}`,
-    '其余为叶节点。仅列字段名时查公共属性。行内说明优先。',
-    '公共属性',
-    ...Array.from(common, ([detail, labels]) => `${labels.join(' ')} = ${detail}`),
+    '其余为叶节点。字段词典只解释类型，不授予属性。行内定义优先。',
+    '类型',
+    ...Array.from(types, ([detail, name]) => `${name} = ${detail}`),
+    '字段词典',
+    ...Array.from(definitions, ([detail, names]) => `${names.join(' ')} = ${short(detail)}`),
     '组件与属性',
     ...entries.map(({ component, parameters, use }) => {
-      const fields = parameters.map(parameter => {
-        const definition = describe(parameter);
-        return commonDefinitions.has(definition) ? parameter.name : definition;
-      });
+      const fields = parameters.map(({ name, label, detail }) =>
+        lookup.get(name) === detail ? label : `${label} ${short(detail)}`);
       return `${component} ${fields.join(',')}。 ${use}`;
     }),
   ];

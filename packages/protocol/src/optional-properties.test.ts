@@ -17,7 +17,7 @@ const chart = { label: '费用', labels: ['车费'], values: [10] };
 
 const cases: Record<(typeof componentTypes)[number], Case> = {
   Box: { base: {}, overrides: { padding: 'none', gap: 'lg', align: 'start', radius: 'none', surface: 'success', border: false } },
-  Card: { base: {}, overrides: { padding: 'lg', gap: 'none', align: 'end', radius: 'lg', surface: 'warning', border: true } },
+  Card: { base: {}, overrides: { padding: 'lg', gap: 'none', align: 'end', radius: 'lg', surface: 'warning', border: true, title: '分组标题' } },
   Row: { base: {}, overrides: { padding: 'lg', gap: 'none', align: 'center', justify: 'between', wrap: false } },
   Grid: { base: {}, overrides: { padding: 'none', gap: 'lg', columns: 4 } },
   Text: { base: { content: '文本', color: 'secondary' }, overrides: { size: 'lg', weight: 'semibold', align: 'end' } },
@@ -104,6 +104,20 @@ function node(type: keyof typeof cases, props: Record<string, unknown>) {
 }
 
 describe('可选语义属性', () => {
+  test('卡片标题和弹出层标题使用同一个非空文本契约', () => {
+    expect(componentMetadata.Card.fields.title).toEqual(componentMetadata.Popover.fields.title);
+    expect(componentMetadata.Card.fields.title).toMatchObject({ kind: 'string', required: false, target: 'string' });
+    expect(validateTree(node('Box', { title: '其他容器没有标题字段' }))).toMatchObject({
+      ok: false, error: { path: '$.props.title', message: '未声明的字段' },
+    });
+  });
+
+  test.each(['', ' \n ', 1, null, undefined])('拒绝卡片标题 %j', title => {
+    expect(validateTree(node('Card', { title }))).toMatchObject({
+      ok: false, error: { path: '$.props.title', message: '必须是非空字符串' },
+    });
+  });
+
   test.each(componentTypes)('%s 目录提供可校验的必填字段范例', (type) => {
     const fields = componentMetadata[type].fields;
     const props = Object.fromEntries(Object.entries(fields)

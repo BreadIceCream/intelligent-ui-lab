@@ -7,14 +7,20 @@ import {
   Target, Trash2, TrendingUp, Upload, User, Users, Wallet, Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { Children, useState, type ReactNode } from 'react';
+import { Children, createContext, useContext, useState, type ReactNode } from 'react';
 import './content.css';
 import './text-colors.css';
 
 type NodeProps<Type extends UINode['type']> = Extract<UINode, { type: Type }>['props'];
 type WithChildren<Props> = Props & { children: ReactNode };
 
-export function Card({ children, padding, gap, align, radius, surface, border }: WithChildren<NodeProps<'Card'>>) {
+const cardHeadingTags = ['h2', 'h3', 'h4', 'h5', 'h6'] as const;
+const CardHeadingDepth = createContext(0);
+
+export function Card({ children, padding, gap, align, radius, surface, border, title }: WithChildren<NodeProps<'Card'>>) {
+  const depth = useContext(CardHeadingDepth);
+  const Title = cardHeadingTags[depth];
+  const childDepth = title === undefined ? depth : Math.min(depth + 1, cardHeadingTags.length - 1);
   return (
     <div
       className="iui-box iui-card"
@@ -25,7 +31,8 @@ export function Card({ children, padding, gap, align, radius, surface, border }:
       data-surface={surface}
       data-border={border}
     >
-      {children}
+      {title !== undefined && <Title className="iui-heading iui-card-title" data-level={depth + 2}>{title}</Title>}
+      <CardHeadingDepth value={childDepth}>{children}</CardHeadingDepth>
     </div>
   );
 }

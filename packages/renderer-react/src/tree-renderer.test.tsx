@@ -6,6 +6,9 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import recipe from '../../../fixtures/recipe.json';
 import temperature from '../../../fixtures/temperature.json';
+import { SourceCompiler } from '../../compiler/src/index';
+import { RuntimeController, type RuntimeResult } from '../../runtime/src/index';
+import { createQuickJSEngine } from '../../runtime/src/quickjs';
 import { prepareTree, TreeRenderer } from './index';
 import { rendererRegistry } from './tree-renderer';
 
@@ -54,6 +57,61 @@ function readoutText(text: string) {
 describe('TreeRenderer', () => {
   it('registers exactly the node types declared by the protocol', () => {
     expect(Object.keys(rendererRegistry).sort()).toEqual([...componentTypes].sort());
+  });
+
+  it('updates a computed Card title and keeps the control and its binding across an append', async () => {
+    const compiler = new SourceCompiler('card-heading', { protocol: 'legacy' });
+    const first = compiler.append([
+      '```js live',
+      'const [name, setName] = useState("原稿");',
+      '```',
+      '<Card title={name.trim()}>',
+      '  <Input label="文稿名称" value={name} onChange={setName} />',
+      '  <Text content={"当前：" + name.trim()} />',
+      '</Card>',
+      '',
+    ].join('\n'));
+    expect(first.diagnostic).toBeUndefined();
+    const card = first.snapshot?.root.children?.find(child => child.type === 'Card');
+    expect(card).toBeDefined();
+    expect(first.snapshot?.targets).toContainEqual({ nodeId: card?.id, prop: 'title', output: expect.any(String) });
+
+    const controller = new RuntimeController('card-heading', await createQuickJSEngine());
+    function currentTree() {
+      const tree = controller.getSnapshot().tree;
+      if (!tree) throw new Error('缺少当前结果树');
+      return tree;
+    }
+    let write: Promise<RuntimeResult> | undefined;
+    const onEvent = vi.fn((event: UIEvent) => { write = controller.dispatch(event, controller.getSnapshot().version); });
+    try {
+      expect(await controller.apply(first.snapshot)).toEqual({ status: 'committed' });
+      const { rerender } = render(<TreeRenderer tree={currentTree()} onEvent={onEvent} />);
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: '文稿名称' });
+      expect(screen.getByRole('heading', { level: 2, name: '原稿' })).toBeTruthy();
+
+      fireEvent.change(input, { target: { value: '终稿' } });
+      expect(await write).toEqual({ status: 'committed' });
+      rerender(<TreeRenderer tree={currentTree()} onEvent={onEvent} />);
+      expect(screen.getByRole('heading', { level: 2, name: '终稿' })).toBeTruthy();
+      expect(screen.getByText('当前：终稿')).toBeTruthy();
+
+      fireEvent.change(input, { target: { value: ' ' } });
+      expect(await write).toMatchObject({ status: 'rejected', diagnostic: { path: '$.root.children[0].props.title' } });
+      expect(controller.getSnapshot().state.name).toBe('终稿');
+
+      const next = compiler.append('<Text content="补充内容" />\n');
+      expect(next.diagnostic).toBeUndefined();
+      expect(next.snapshot?.bindings).toEqual(first.snapshot?.bindings);
+      expect(await controller.apply(next.snapshot)).toEqual({ status: 'committed' });
+      rerender(<TreeRenderer tree={currentTree()} onEvent={onEvent} />);
+      expect(screen.getByRole('textbox', { name: '文稿名称' })).toBe(input);
+      expect(input.value).toBe('终稿');
+      expect(screen.getByRole('heading', { level: 2, name: '终稿' })).toBeTruthy();
+      expect(screen.getByText('补充内容')).toBeTruthy();
+    } finally {
+      controller.dispose();
+    }
   });
 
   it('isolates a display failure and retries after the leaf receives new content', () => {

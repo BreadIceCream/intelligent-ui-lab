@@ -44,19 +44,8 @@ function renderChildren(children: UINode[], { onEvent }: RenderContext) {
   return children.map((child) => <RenderNode key={child.id} node={child} onEvent={onEvent} />);
 }
 
-function renderPanel(View: typeof Box) {
-  return ({ props, children }: NodeOfType<'Box' | 'Card'>, context: RenderContext) => (
-    <View
-      padding={props.padding}
-      gap={props.gap}
-      align={props.align}
-      radius={props.radius}
-      surface={props.surface}
-      border={props.border}
-    >
-      {renderChildren(children, context)}
-    </View>
-  );
+function panelProps({ padding, gap, align, radius, surface, border }: NodeOfType<'Box'>['props']) {
+  return { padding, gap, align, radius, surface, border };
 }
 
 function numericControlProps({ id, props }: NodeOfType<'Slider' | 'Stepper' | 'NumberInput'>, { onEvent }: RenderContext) {
@@ -175,8 +164,10 @@ export const rendererRegistry: RendererRegistry = {
     <DatePicker label={props.label} value={props.value} min={props.min}
       max={props.max} size={props.size} disabled={props.disabled} onChange={(value) => onEvent({ type: 'input', nodeId: id, eventId: props.onChange, value })} />
   ),
-  Box: renderPanel(Box),
-  Card: renderPanel(Card),
+  Box: ({ props, children }, context) => <Box {...panelProps(props)}>{renderChildren(children, context)}</Box>,
+  Card: ({ props, children }, context) => (
+    <Card {...panelProps(props)} title={props.title}>{renderChildren(children, context)}</Card>
+  ),
   Row: ({ props, children }, context) => (
     <Row padding={props.padding} gap={props.gap} align={props.align} justify={props.justify} wrap={props.wrap}>
       {renderChildren(children, context)}

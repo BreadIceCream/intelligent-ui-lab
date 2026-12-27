@@ -42,6 +42,12 @@ describe('基础组件样本', () => {
     expect(primitives.Image.props).toEqual({ asset: 'coast', alt: '海岸线与海面' });
   });
 
+  test('卡片预览通过标题属性显示分组名称，子项不重复同一个标题', () => {
+    expect(primitives.Card.props.title).toBe('海岸手冲');
+    expect(customPrimitive('Card').props).toHaveProperty('title', '海岸手冲');
+    expect(primitives.Card.children).not.toContainEqual(expect.objectContaining({ type: 'Heading' }));
+  });
+
   test('原有选择器样本改用选项记录后，仍保留展示文字和提交值', () => {
     const original = {
       Select: ['细研磨', '中研磨', '粗研磨'],

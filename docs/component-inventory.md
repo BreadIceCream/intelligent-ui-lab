@@ -35,6 +35,12 @@
 - `Table` 启用 `sortable` 后，点击列头依次按升序、降序、原序显示。排序只作用于本地展示，原始行和其他视图不变。
 - 新交互以 [Base UI](https://base-ui.com/react/overview/quick-start) 和本项目的主题令牌实现。键盘检查参考 WAI 的[组合框](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/)、[双滑块](https://www.w3.org/WAI/ARIA/apg/patterns/slider-multithumb/)、[标签面板](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)和[模态对话框](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)模式。
 
+## 标题和字段归属
+
+`Card.title` 是可绑定的非空文本。普通卡片标题从二级开始，嵌套的有标题卡片逐级递进。省略时不占位置。需要自定义标题排列时，可省略 `title`，在卡片中组合 `Heading`、`Row` 和其他内容。
+
+每个组件只接受自己声明的属性。比如 `Dialog.title` 必填，`Card.title` 可选，`Box` 没有 `title`。字段词典只解释重复的类型与规则。遇到错误时，严格入口仍按目录拒绝。流式容错仅在确认错放的字段在所有声明处都是同一取值域的可选纯外观字段、且值为合法字符串枚举或布尔字面量时，才会在容器上省略该字段并记录原文位置。未知名称、行为、资源、事件和动态表达式不适用此规则。
+
 ## 资源和交互边界
 
 - 图片使用随应用打包的 `alpine`、`coast`。加载时保留比例，失败时显示替代文字。图标限[预置目录](component-reference.md#icon)中的 50 个名称，可根据状态切换。
