@@ -24,6 +24,8 @@ C、B 每个 JSX 块可含一个或多个并列的顶层元素。两组在每个
 
 模型 `diagnostic` 携带 `stage`、`line` 和固定中文原因 `message`。可定位时附 `column`，行号和列号均从 1 开始，列按 UTF-16 代码单元计算。`recoverable: true` 表示该组件可隔离，本次流仍可继续。同一次源文追加可以产生多条诊断及一份快照。只有成功收到上游完成事件、源文通过收尾编译且仍有可显示内容时，模型流才会以带 `partial: true` 的 `answer.error` 标记部分完成。两个新标记及列号均可省略，兼容旧的消息格式。
 
+真实模式的 `answer.complete` 和 `answer.error` 可附带 `usage`，其中 `inputTokens` 和 `outputTokens` 都是非负安全整数。两个计数都由上游返回且有效时才附带该对象，零值照常保留。模拟模式与固定源回放省略该字段。这里的计数只含主生成请求，每批修复的用量由 `repair.status` 单独报告。
+
 参见[模型流与配置](src/model/README.md)。运行 `pnpm test apps/server` 可复现 SDK、模型增量和本地 HTTP 测试。
 
 ## 固定源回放

@@ -3,7 +3,7 @@ export { ignoredRecoveryAttributes, type ComponentFieldRecovery } from './compon
 export { normalizeVisualValue } from './visual-recovery';
 export { isCalendarDate } from './calendar-date';
 export { maxModelSourceBytes, modelScenarios, modelProtocols, parseModelRequest } from './stream';
-export type { ModelRequest, ModelProtocol, RepairRecord, RepairStatus } from './stream';
+export type { AnswerUsage, ModelRequest, ModelProtocol, RepairRecord, RepairStatus } from './stream';
 export { applyRepairRecords } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';
 export type {

@@ -147,3 +147,24 @@ it('validates optional diagnostic locations and terminal flags without requiring
   expect(parse({ ...error, recoverable: true })).toBeNull();
   expect(parse({ ...base, type: 'answer.complete', partial: true })).toBeNull();
 });
+
+it.each([
+  { type: 'answer.complete' },
+  { type: 'answer.error', message: '中断' },
+  { type: 'answer.error', message: '部分组件无法显示。', partial: true },
+])('allows only complete main request usage on $type', payload => {
+  const message = { ...base, ...payload };
+  expect(parse(message)).toEqual(message);
+  const usage = { inputTokens: 0, outputTokens: Number.MAX_SAFE_INTEGER };
+  expect(parse({ ...message, usage })).toEqual({ ...message, usage });
+  for (const invalid of [
+    undefined, null, [], { inputTokens: 0 }, { outputTokens: 0 }, { ...usage, totalTokens: 1 },
+    { ...usage, inputTokens: -1 }, { ...usage, inputTokens: 0.5 }, { ...usage, inputTokens: '0' },
+    { ...usage, outputTokens: Number.MAX_SAFE_INTEGER + 1 }, { ...usage, outputTokens: Infinity },
+    { ...usage, get outputTokens() { throw new Error('getter ran'); } },
+  ]) {
+    expect(parse({ ...message, usage: invalid })).toBeNull();
+  }
+  expect(parse({ ...message, ...usage })).toBeNull();
+  expect(parse({ ...base, type: 'answer.start', usage })).toBeNull();
+});

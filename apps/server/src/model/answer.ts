@@ -1,6 +1,6 @@
 import type { CompileDiagnostic, CompileResult } from '@iui/compiler';
 import { RepairCoordinator } from './repair/coordinator';
-import { componentMetadata, maxModelSourceBytes, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
+import { componentMetadata, maxModelSourceBytes, type AnswerUsage, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import type { openSse } from '../sse';
 import { readModelConfig } from './config';
 import { ModelError, streamModel, type ModelUsage } from './provider';
@@ -94,6 +94,13 @@ export async function runAnswer(
   const signal = AbortSignal.any([channel.signal, stop.signal]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let latest: ProgramSnapshot | undefined;
+  let usage: AnswerUsage | undefined;
+  const terminalEnvelope = () => ({ ...envelope, ...(usage && { usage }) });
+
+  function recordUsage(report: ModelUsage) {
+    usage = { inputTokens: report.input_tokens, outputTokens: report.output_tokens };
+    onUsage?.(report);
+  }
 
   async function sendDiagnostic(diagnostic: CompileDiagnostic, recoverable: boolean) {
     const { stage, line, column } = diagnostic;
@@ -131,7 +138,7 @@ export async function runAnswer(
     coordinator = work;
     let source = '';
     let lastCompile = -Infinity;
-    for await (const delta of streamModel(request, signal, settings, onUsage)) {
+    for await (const delta of streamModel(request, signal, settings, request.mode === 'live' ? recordUsage : undefined)) {
       await work.enqueue(async () => {
         source += delta;
         if (request.mode === 'live' && delta && Buffer.byteLength(source) <= maxModelSourceBytes) {
@@ -154,14 +161,14 @@ export async function runAnswer(
       throw new OutputError('模型未返回可显示的内容。');
     }
     await channel.send(hadRecoverableError
-      ? { ...envelope, type: 'answer.error', message: '部分组件无法显示。', partial: true }
-      : { ...envelope, type: 'answer.complete' });
+      ? { ...terminalEnvelope(), type: 'answer.error', message: '部分组件无法显示。', partial: true }
+      : { ...terminalEnvelope(), type: 'answer.complete' });
   } catch (error) {
     await coordinator?.close();
     if (!channel.signal.aborted) {
       const message = stop.signal.aborted ? '模型请求超时。'
         : error instanceof ModelError || error instanceof OutputError ? error.message : '模型生成失败。';
-      await channel.send({ ...envelope, type: 'answer.error', message });
+      await channel.send({ ...terminalEnvelope(), type: 'answer.error', message });
     }
   } finally {
     clearTimeout(timer);

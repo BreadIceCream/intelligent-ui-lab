@@ -1,0 +1,235 @@
+import { type ProgramSnapshot, type StreamMessage, type UIEvent } from '@iui/protocol';
+import { RuntimeController } from '@iui/runtime';
+import { expect, it, vi } from 'vitest';
+import { compileSource } from '../../../../packages/compiler/src/index';
+import { createQuickJSEngine } from '../../../../packages/runtime/src/quickjs';
+import { ExperimentJournal, serializeReplay } from './journal';
+import { parseExperiment, replayExperiment } from './replay';
+import { experimentFormat, maxExperimentBytes, maxExperimentSteps, type ExperimentStep, type OperationResult } from './types';
+
+const answerId = 'test-replay';
+const envelope = { schemaVersion: 1, answerId } as const;
+const meta = { answerId, mode: 'live', protocol: 'legacy' } as const;
+
+function source(script: string, view: string) {
+  return ['```js live', script, '```', view].join('\n');
+}
+
+const sliderSource = source(
+  'const [days, setDays] = useState(7); const result = days === 5 ? Infinity : days;',
+  '<Slider label="天数" value={days} onChange={setDays} />\n<Value value={result} tone={days === 6 ? "unknown" : "accent"} />',
+);
+
+async function controller() {
+  return new RuntimeController(answerId, await createQuickJSEngine(), { recoverAppearance: true });
+}
+
+async function publish(journal: ExperimentJournal, runtime: RuntimeController, program: ProgramSnapshot) {
+  const result = await runtime.apply(program);
+  expect(result.status).toBe('committed');
+  journal.stream({ ...envelope, type: 'program.snapshot', program }, {
+    result, snapshot: runtime.getSnapshot(), durationMs: 0,
+  });
+}
+
+async function interact(journal: ExperimentJournal, runtime: RuntimeController, version: number, event: UIEvent) {
+  const result = await runtime.dispatch(event, version);
+  journal.input(event, version, { result, snapshot: runtime.getSnapshot(), durationMs: 0 });
+  return result;
+}
+
+function stream(message: StreamMessage): ExperimentStep {
+  return { kind: 'stream', atMs: 0, message };
+}
+
+it('replays interleaved versions and terminal interactions with no progress callback', async () => {
+  const original = await controller();
+  const replay = await controller();
+  const journal = new ExperimentJournal(meta);
+  const initial = compileSource(sliderSource, answerId, 'legacy');
+  const extended = { ...compileSource(sliderSource + '\n<Text>继续输入</Text>', answerId, 'legacy'), version: 2 };
+  const change = (program: ProgramSnapshot, value: number) => {
+    const { nodeId, eventId } = program.bindings[0];
+    return interact(journal, original, program.version, { type: 'change', nodeId, eventId, value });
+  };
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  try {
+    journal.stream({ ...envelope, type: 'answer.start' });
+    journal.stream({ ...envelope, type: 'model.delta', delta: sliderSource });
+    await publish(journal, original, initial);
+    await change(initial, 6);
+    const recoveries = original.getSnapshot().visualRecoveries;
+    expect(recoveries).toHaveLength(1);
+    await publish(journal, original, extended);
+    journal.stream({ ...envelope, type: 'answer.complete', usage: { inputTokens: 0, outputTokens: 62 } });
+    journal.finish('complete');
+    expect(await change(extended, 5)).toMatchObject({ status: 'rejected', diagnostic: { phase: 'output' } });
+    expect(original.getSnapshot().state.days).toBe(6);
+    expect(original.getSnapshot().visualRecoveries).toEqual(recoveries);
+    await change(extended, 7);
+
+    const record = parseExperiment(serializeReplay(journal.getSnapshot()));
+    expect(await replayExperiment(record, replay, new AbortController().signal)).toEqual({ operations: 5, mismatches: 0 });
+    expect(replay.getSnapshot()).toMatchObject({
+      version: 2, state: { days: 7 }, stateRevision: 2, eventCount: 2, diagnostic: null, visualRecoveryCount: 0,
+    });
+    expect(replay.getSnapshot().tree).toEqual(original.getSnapshot().tree);
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    original.dispose();
+    replay.dispose();
+  }
+});
+
+it('locates the current binding for a stable dynamic node even when the remembered counter differs', async () => {
+  const original = await controller();
+  const replay = await controller();
+  const journal = new ExperimentJournal(meta);
+  const program = compileSource(source(
+    'const [rows, setRows] = useState([{ id: 1, name: "甲" }]);',
+    '<List>{rows.map(row => <Button key={row.id} label={row.name} onClick={() => setRows([])} />)}</List>',
+  ), answerId, 'legacy');
+  try {
+    journal.stream({ ...envelope, type: 'answer.start' });
+    await publish(journal, original, program);
+    const button = original.getSnapshot().tree?.children?.[0].children?.[0];
+    if (button?.type !== 'Button') throw new Error('缺少动态按钮');
+    journal.finish('cancelled');
+    expect(await interact(journal, original, program.version, {
+      type: 'click', nodeId: button.id, eventId: button.props.onClick,
+    })).toEqual({ status: 'committed' });
+    const record = parseExperiment(serializeReplay(journal.getSnapshot()).replace(button.props.onClick, 'dynamic_400'));
+    const progress = vi.fn();
+    expect(await replayExperiment(record, replay, new AbortController().signal, progress)).toEqual({ operations: 2, mismatches: 0 });
+    expect(progress.mock.calls).toEqual([[1], [2]]);
+    expect(replay.getSnapshot().state.rows).toEqual([]);
+  } finally {
+    original.dispose();
+    replay.dispose();
+  }
+});
+
+function completeRecord(steps: readonly ExperimentStep[] = []) {
+  return {
+    ...meta, format: experimentFormat, phase: 'complete', elapsedMs: 0, truncated: false,
+    steps: [stream({ ...envelope, type: 'answer.start' }), ...steps, stream({ ...envelope, type: 'answer.complete' })],
+  };
+}
+
+function initialStep(): Extract<ExperimentStep, { kind: 'stream' }> & { result: OperationResult } {
+  const program = compileSource(sliderSource, answerId, 'legacy');
+  return {
+    kind: 'stream', atMs: 0, message: { ...envelope, type: 'program.snapshot', program },
+    result: {
+      status: 'committed', durationMs: 0, stateRevision: 0, eventCount: 0, changes: { days: 7 }, removed: [],
+      visualRecoveries: [], visualRecoveryCount: 0,
+    },
+  };
+}
+
+it('拒绝为离线模拟伪造的主请求用量', () => {
+  const frame = completeRecord();
+  const file = {
+    ...frame, mode: 'mock',
+    steps: [frame.steps[0], stream({ ...envelope, type: 'answer.complete', usage: { inputTokens: 1, outputTokens: 2 } })],
+  };
+  expect(() => parseExperiment(JSON.stringify(file))).toThrow(/用量/);
+});
+
+it('rejects unsupported, incomplete, oversized, reordered and mixed records before execution', () => {
+  const good = completeRecord();
+  const invalid = [
+    { ...good, format: 'iui-experiment-summary-v1' },
+    { ...good, truncated: true },
+    { ...good, phase: 'running' },
+    { ...good, steps: Array(maxExperimentSteps + 1).fill(null) },
+    { ...good, steps: [...good.steps].reverse() },
+    { ...good, steps: [...good.steps, stream({ ...envelope, type: 'diagnostic', line: 1, stage: 'input', message: '晚到' })] },
+    completeRecord([stream({ ...envelope, answerId: 'another', type: 'model.delta', delta: '错误回答' })]),
+    completeRecord([stream({ ...envelope, type: 'repair.records', version: 1, repairs: [
+      { method: 'local', code: 'visual.omit', start: 1, end: 2, replacement: '', line: 1, column: 2 },
+    ] })]),
+  ];
+  for (const record of invalid) expect(() => parseExperiment(JSON.stringify(record))).toThrow();
+  expect(() => parseExperiment('乱'.repeat(maxExperimentBytes / 2))).toThrow(/大小限制/);
+  expect(parseExperiment(JSON.stringify({ ...good, phase: 'interrupted', steps: [] })).steps).toEqual([]);
+});
+
+it('validates repair locations and requires the cumulative model repair in appended snapshots', () => {
+  const initial = initialStep();
+  if (initial.message.type !== 'program.snapshot') throw new Error('缺少初始程序');
+  const repairs = [{ method: 'model', code: 'model.replace', start: 2, end: 3, replacement: '新', line: 1, column: 3 }] as const;
+  const repairFrame = (version: number) => stream({
+    ...envelope, type: 'repair.records', version, repairs: [...repairs],
+  });
+  const firstSteps = [
+    stream({ ...envelope, type: 'model.delta', delta: '😀' }),
+    stream({ ...envelope, type: 'model.delta', delta: '旧' }),
+    stream({ ...envelope, type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 }),
+    stream({ ...envelope, type: 'repair.status', status: 'candidate', count: 1, elapsedMs: 1 }),
+    repairFrame(1), initial,
+  ];
+  const next: ExperimentStep = {
+    ...initial, message: { ...initial.message, program: { ...initial.message.program, version: 2 } },
+    result: { ...initial.result, changes: {} },
+  };
+  expect(parseExperiment(JSON.stringify(completeRecord([...firstSteps, repairFrame(2), next]))).steps).toHaveLength(10);
+  expect(() => parseExperiment(JSON.stringify(completeRecord([...firstSteps, next])))).toThrow(/缺少累计修复/);
+});
+
+it('rejects an unbound event or a state record with an unexpected payload', () => {
+  const initial = initialStep();
+  const record = completeRecord([initial, {
+    kind: 'input', atMs: 0, version: 1, event: { type: 'click', nodeId: 'missing', eventId: 'unknown' },
+    result: {
+      status: 'rejected', diagnostic: 'event', durationMs: 0, eventCount: 0, stateRevision: 0, changes: {}, removed: [],
+      visualRecoveryCount: 0, visualRecoveries: [],
+    },
+  }]);
+  expect(() => parseExperiment(JSON.stringify(record))).toThrow(/绑定不匹配/);
+  const tampered = { ...initial, result: { ...initial.result, changes: { days: 8 } } };
+  expect(() => parseExperiment(JSON.stringify(completeRecord([tampered])))).toThrow(/程序声明不一致/);
+});
+
+it('recalculates rather than applying recorded state, and reports the difference', async () => {
+  const runtime = await controller();
+  const initial = initialStep();
+  if (initial.message.type !== 'program.snapshot') throw new Error('缺少初始程序');
+  const { nodeId, eventId } = initial.message.program.bindings[0];
+  const record = parseExperiment(JSON.stringify(completeRecord([initial, {
+    kind: 'input', atMs: 0, version: 1, event: { type: 'change', nodeId, eventId, value: 8 },
+    result: {
+      status: 'committed', durationMs: 0, eventCount: 1, stateRevision: 1, changes: { days: 9 }, removed: [],
+      visualRecoveryCount: 0, visualRecoveries: [],
+    },
+  }])));
+  try {
+    expect(await replayExperiment(record, runtime, new AbortController().signal)).toEqual({ operations: 2, mismatches: 1 });
+    expect(runtime.getSnapshot().state.days).toBe(8);
+  } finally {
+    runtime.dispose();
+  }
+});
+
+it('cancels in-flight evaluation and disposes the independent session', async () => {
+  let enter = () => {};
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const engine = {
+    evaluate: vi.fn(() => {
+      enter();
+      return new Promise<never>(() => {});
+    }),
+    dispose: vi.fn(),
+  };
+  const runtime = new RuntimeController(answerId, engine);
+  const stop = new AbortController();
+  const record = parseExperiment(JSON.stringify(completeRecord([initialStep()])));
+  const running = replayExperiment(record, runtime, stop.signal);
+  await entered;
+  stop.abort();
+  await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+  expect(runtime.getSnapshot().version).toBe(0);
+  expect(engine.dispose).toHaveBeenCalledTimes(1);
+});

@@ -1,0 +1,263 @@
+import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { SourceCompiler } from '../../packages/compiler/src';
+
+const question = 'PRIVATE_QUESTION_MARKER 展示温度换算';
+const block = (kind: 'md' | 'js' | 'jsx', content: string) => `@@${kind}\n${content}\n@@end\n`;
+const bad = 'const fahrenheit = celsius * 1.8 + ;';
+const fixed = 'const fahrenheit = celsius === 100 ? 1 / 0 : celsius * 1.8 + 32;';
+const prefix = [
+  block('md', 'PRIVATE_SOURCE_MARKER 温度换算'),
+  block('js', 'const [celsius, setCelsius] = useState(20);'),
+  block('jsx', '<Slider label="摄氏温度" min={0} max={100} value={celsius} onChange={setCelsius} />'),
+  block('js', bad),
+  block('jsx', '<Value value={fahrenheit} unit="°F" />'),
+].join('');
+const suffix = block('md', '后续内容');
+const original = prefix + suffix;
+const effective = original.replace(bad, fixed);
+const start = original.indexOf(bad);
+const before = original.slice(0, start);
+const repair = { method: 'model' as const, code: 'model.replace', start, end: start + bad.length, replacement: fixed,
+  line: before.split('\n').length, column: before.length - before.lastIndexOf('\n') };
+const preview = (page: Page) => page.getByTestId('model-preview');
+const slider = (page: Page) => preview(page).getByRole('slider', { name: '摄氏温度' });
+
+test.use({ trace: 'on', acceptDownloads: true });
+
+async function installStream(page: Page) {
+  const requests: string[] = [];
+  const blocked: string[] = [];
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch.bind(window);
+    let release: (() => void) | undefined;
+    (window as any).__releaseExperiment = () => release?.();
+    window.fetch = async (input, init) => {
+      const response = await nativeFetch(input, init);
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+      if (url.pathname !== '/api/answer') return response;
+      const parts = (await response.text()).split('<!--EXPERIMENT-GATE-->');
+      if (parts.length !== 2) throw new Error('Expected two local stream segments');
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(encoder.encode(parts[0]));
+          await new Promise<void>(resolve => { release = resolve; });
+          controller.enqueue(encoder.encode(parts[1]));
+          controller.close();
+        },
+      }), { status: response.status, headers: response.headers });
+    };
+  });
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://127.0.0.1:4173' || url.pathname.startsWith('/api/')) {
+      blocked.push(url.href);
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.route('**/api/answer', async route => {
+    const request = route.request().postDataJSON() as { answerId: string; mode: string; protocol: string; question: string };
+    requests.push(new URL(route.request().url()).pathname);
+    expect(request).toMatchObject({ mode: 'live', protocol: 'cfg', question });
+    const compiler = new SourceCompiler(request.answerId, { protocol: 'cfg', recover: true });
+    const initial = compiler.append(prefix);
+    const continued = compiler.append(suffix);
+    const repaired = compiler.replace(effective, true);
+    expect(initial.snapshot).toBeDefined();
+    expect(initial.diagnostics?.length).toBeGreaterThan(0);
+    expect(continued.snapshot).toBeDefined();
+    expect(repaired.snapshot).toBeDefined();
+    const event = (message: object) => `data: ${JSON.stringify({ schemaVersion: 1, answerId: request.answerId, ...message })}\n\n`;
+    const first = [
+      { type: 'answer.start' }, { type: 'model.delta', delta: prefix },
+      ...initial.diagnostics!.map(diagnostic => ({ type: 'diagnostic', ...diagnostic, recoverable: true })),
+      { type: 'program.snapshot', program: initial.snapshot },
+      { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 },
+    ].map(event).join('');
+    const last = [
+      { type: 'model.delta', delta: suffix },
+      ...(continued.diagnostics ?? []).map(diagnostic => ({ type: 'diagnostic', ...diagnostic, recoverable: true })),
+      { type: 'program.snapshot', program: continued.snapshot },
+      { type: 'repair.status', status: 'candidate', count: 1, elapsedMs: 1234, inputTokens: 120, outputTokens: 25 },
+      { type: 'repair.records', version: repaired.snapshot!.version, repairs: [repair] },
+      { type: 'program.snapshot', program: repaired.snapshot },
+      { type: 'answer.complete', usage: { inputTokens: 123, outputTokens: 45 } },
+    ].map(event).join('');
+    await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: `${first}<!--EXPERIMENT-GATE-->${last}` });
+  });
+  return { requests, blocked };
+}
+
+for (const width of [1280, 375]) {
+  test(`运行记录导出与隔离回放 ${width}px`, async ({ page }, testInfo) => {
+    const network = await installStream(page);
+    const workers: string[] = [];
+    page.on('worker', worker => workers.push(worker.url()));
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/#model');
+    await page.getByRole('combobox', { name: '回答来源' }).click();
+    await page.getByRole('option', { name: '真实模式', exact: true }).click();
+    await page.getByRole('textbox', { name: '问题' }).fill(question);
+    await page.getByRole('button', { name: '提交问题', exact: true }).click();
+    await expect(slider(page)).toHaveValue('20');
+    await expect(page.getByTestId('model-status')).toHaveText('正在生成');
+    await slider(page).focus();
+    for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+    await expect(slider(page)).toHaveValue('30');
+    await page.evaluate(() => (window as any).__releaseExperiment());
+    await expect(page.getByTestId('model-status')).toHaveText('已完成');
+    await expect(preview(page).locator('.iui-value')).toHaveText('86 °F');
+    await expect(slider(page)).toBeFocused();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+    await expect(slider(page)).toHaveValue('35');
+    await expect(preview(page).locator('.iui-value')).toHaveText('95 °F');
+    await page.keyboard.press('End');
+    await expect(page.getByTestId('model-interaction-error')).toBeVisible();
+    await expect(slider(page)).toHaveValue('35');
+    await expect(preview(page).locator('.iui-value')).toHaveText('95 °F');
+    await slider(page).evaluate(el => { (window as any).__experimentSlider = el; });
+    await page.getByRole('button', { name: '打开模型响应' }).click();
+    await page.getByRole('button', { name: '运行记录', exact: true }).click();
+    const record = page.getByRole('region', { name: '运行记录' });
+    await expect(record).toBeVisible();
+    const usage = record.getByRole('table', { name: '主生成与合计 token 用量' });
+    await expect(usage.getByRole('row', { name: /^主生成/ }).getByRole('cell')).toHaveText(['123', '45']);
+    await expect(usage.getByRole('row', { name: /^总量/ }).getByRole('cell')).toHaveText(['243', '70']);
+    await record.locator('summary').filter({ hasText: '逐批修复' }).click();
+    const batch = record.getByRole('table', { name: '逐批修复 token 用量' }).getByRole('row', { name: /^第 1 批/ });
+    await expect(batch.getByRole('cell')).toHaveText(['120', '25']);
+    await record.locator('summary').filter({ hasText: '运行时序' }).click();
+    await record.getByRole('combobox', { name: '筛选步骤' }).selectOption({ label: '本地操作' });
+    const steps = record.getByRole('list', { name: '运行时序' }).locator(':scope > li');
+    await expect(steps).toHaveCount(16);
+    await expect(steps.nth(14)).toContainText('已提交');
+    await expect(steps.nth(15)).toContainText('已拒绝');
+    await expect(steps.nth(15)).toContainText('状态版本');
+    await steps.nth(14).locator('summary').click();
+    await expect(steps.nth(14)).toContainText('35');
+    await steps.nth(15).locator('summary').click();
+    await expect(steps.nth(15)).toContainText('100');
+    await page.screenshot({ path: testInfo.outputPath(`experiment-record-${width}.png`), fullPage: true, animations: 'disabled' });
+    const summaryPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: '导出脱敏摘要', exact: true }).click();
+    const summary = await summaryPromise;
+    const summaryPath = testInfo.outputPath('summary.json');
+    await summary.saveAs(summaryPath);
+    const summaryText = await readFile(summaryPath, 'utf8');
+    const summaryJson = JSON.parse(summaryText);
+    expect(summaryJson).toMatchObject({
+      format: 'iui-experiment-summary-v1', mode: 'live', protocol: 'cfg',
+      inputs: { committed: 15, rejected: 1 },
+      mainUsage: { inputTokens: 123, outputTokens: 45 }, totalUsage: { inputTokens: 243, outputTokens: 70 },
+    });
+    for (const privateText of ['PRIVATE_QUESTION_MARKER', 'PRIVATE_SOURCE_MARKER', 'setCelsius', 'celsius', 'fahrenheit']) expect(summaryText).not.toContain(privateText);
+    await page.getByRole('button', { name: '导出本地回放', exact: true }).click();
+    const confirmation = page.getByRole('group', { name: '本地回放导出确认' });
+    await expect(confirmation).toBeVisible();
+    await expect(confirmation).toContainText(/原文|敏感/);
+    const replayPromise = page.waitForEvent('download');
+    await confirmation.getByRole('button', { name: '确认导出', exact: true }).click();
+    const replayFile = await replayPromise;
+    const replayPath = testInfo.outputPath('replay.json');
+    await replayFile.saveAs(replayPath);
+    const replayText = await readFile(replayPath, 'utf8');
+    expect(replayText).toContain('PRIVATE_SOURCE_MARKER');
+    expect(replayText).toContain('setCelsius');
+    const file = page.locator('input[type="file"][aria-label="导入本地回放"]');
+    await file.setInputFiles(replayPath);
+    const replay = page.getByTestId('experiment-replay');
+    await expect(replay).toBeVisible();
+    await expect(replay).toContainText('回放完成', { timeout: 30000 });
+    await expect(page.getByTestId('replay-preview').locator('.iui-value')).toHaveText('95 °F');
+    await page.screenshot({ path: testInfo.outputPath(`experiment-replay-${width}.png`), fullPage: true, animations: 'disabled' });
+    expect(network.requests).toEqual(['/api/answer']);
+    expect(network.blocked).toEqual([]);
+    expect(workers.length).toBeGreaterThanOrEqual(2);
+    await page.getByRole('button', { name: '关闭回放' }).click();
+    await page.getByRole('button', { name: '关闭模型响应' }).click();
+    await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue(question);
+    await expect(slider(page)).toHaveValue('35');
+    expect(await slider(page).evaluate(el => el === (window as any).__experimentSlider)).toBe(true);
+    await expect(preview(page).locator('.iui-value')).toHaveText('95 °F');
+    await page.getByRole('button', { name: '打开模型响应' }).click();
+    await file.setInputFiles({ name: 'corrupt.json', mimeType: 'application/json', buffer: Buffer.from('{broken') });
+    await expect(replay.getByTestId('replay-error')).toBeVisible();
+    await expect(replay.getByTestId('replay-error')).not.toBeEmpty();
+    await expect(replay).not.toContainText('回放完成');
+    await page.getByRole('button', { name: '关闭回放' }).click();
+    await file.setInputFiles({ name: 'summary.json', mimeType: 'application/json', buffer: Buffer.from(summaryText) });
+    await expect(replay.getByTestId('replay-error')).toBeVisible();
+    await expect(replay.getByTestId('replay-error')).not.toBeEmpty();
+    await expect(replay).not.toContainText('回放完成');
+    await page.getByRole('button', { name: '关闭回放' }).click();
+    await page.getByRole('button', { name: '关闭模型响应' }).click();
+    await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue(question);
+    await expect(slider(page)).toHaveValue('35');
+    await expect(preview(page).locator('.iui-value')).toHaveText('95 °F');
+    expect(network.requests).toEqual(['/api/answer']);
+    expect(network.blocked).toEqual([]);
+  });
+}
+
+test('切换到离线模拟后运行记录不混入真实用量和操作', async ({ page }, testInfo) => {
+  const requests: string[] = [];
+  const blocked: string[] = [];
+  const source = [
+    block('js', 'const [celsius, setCelsius] = useState(20); const fahrenheit = celsius * 1.8 + 32;'),
+    block('jsx', '<Box><Slider label="摄氏温度" value={celsius} onChange={setCelsius} /><Value value={fahrenheit} unit="°F" /></Box>'),
+  ].join('');
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://127.0.0.1:4173' || url.pathname.startsWith('/api/')) {
+      blocked.push(url.href);
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.route('**/api/answer', async route => {
+    const request = route.request().postDataJSON() as { answerId: string; mode: string; protocol: string };
+    requests.push(request.mode);
+    const compiler = new SourceCompiler(request.answerId, { protocol: 'cfg' });
+    const compiled = compiler.append(source);
+    expect(compiled.snapshot).toBeDefined();
+    const messages = [
+      { type: 'answer.start' },
+      ...(request.mode === 'live' ? [{ type: 'model.delta', delta: source }] : []),
+      { type: 'program.snapshot', program: compiled.snapshot },
+      { type: 'answer.complete', ...(request.mode === 'live' ? { usage: { inputTokens: 123, outputTokens: 45 } } : {}) },
+    ];
+    const body = messages.map(message => `data: ${JSON.stringify({ schemaVersion: 1, answerId: request.answerId, ...message })}\n\n`).join('');
+    await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body });
+  });
+  await page.setViewportSize({ width: 375, height: 900 });
+  await page.goto('/#model');
+  await page.getByRole('combobox', { name: '回答来源' }).click();
+  await page.getByRole('option', { name: '真实模式', exact: true }).click();
+  await page.getByRole('textbox', { name: '问题' }).fill('先查看真实来源');
+  await page.getByRole('button', { name: '提交问题', exact: true }).click();
+  await expect(page.getByTestId('model-status')).toHaveText('已完成');
+  await slider(page).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(preview(page).locator('.iui-value')).toHaveText('69.80 °F');
+  await page.getByRole('button', { name: '打开模型响应' }).click();
+  await page.getByRole('button', { name: '运行记录', exact: true }).click();
+  const record = page.getByRole('region', { name: '运行记录' });
+  await expect(record.getByRole('table', { name: '主生成与合计 token 用量' }).getByRole('row', { name: /^主生成/ }).getByRole('cell')).toHaveText(['123', '45']);
+  await page.getByRole('button', { name: '关闭模型响应' }).click();
+  await page.getByRole('combobox', { name: '回答来源' }).click();
+  await page.getByRole('option', { name: '离线模拟', exact: true }).click();
+  await page.getByRole('textbox', { name: '问题' }).fill('模拟来源独立');
+  await page.getByRole('button', { name: '提交问题', exact: true }).click();
+  await expect(page.getByTestId('model-status')).toHaveText('已完成');
+  await expect(slider(page)).toHaveValue('20');
+  await expect(preview(page).locator('.iui-value')).toHaveText('68 °F');
+  await page.getByRole('button', { name: '打开运行记录' }).click();
+  await expect(page.getByRole('button', { name: '源码', exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('model-raw')).toHaveCount(0);
+  await expect(record).toContainText('离线模拟');
+  await expect(record.getByRole('table', { name: '主生成与合计 token 用量' }).getByRole('row', { name: /^主生成/ }).getByRole('cell')).toHaveText(['不适用', '不适用']);
+  await expect(record.locator('dl.experiment-facts > div').filter({ hasText: '本地操作' })).toContainText('已提交 0');
+  await page.screenshot({ path: testInfo.outputPath('experiment-mock-375.png'), fullPage: true, animations: 'disabled' });
+  expect(requests).toEqual(['live', 'mock']);
+  expect(blocked).toEqual([]);
+});

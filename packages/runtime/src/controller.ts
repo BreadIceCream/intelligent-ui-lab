@@ -32,7 +32,11 @@ export type RuntimeResult =
   | { status: 'ignored' }
   | { status: 'rejected'; diagnostic: RuntimeDiagnostic };
 
-export type RuntimeOptions = Readonly<{ recoverAppearance?: boolean }>;
+export type RuntimeOptions = Readonly<{
+  recoverAppearance?: boolean;
+  /** 在写队列内观察实际处理的交互，避免后续快照覆盖本次操作的状态。 */
+  onInteraction?: (event: UIEvent, version: number, result: RuntimeResult, snapshot: RuntimeSnapshot, durationMs: number) => void;
+}>;
 
 type StateDiagnostic = Diagnostic & { stateId?: string };
 type EventAction = NonNullable<ProgramSnapshot['bindings'][number]['action']>;
@@ -90,6 +94,7 @@ function mergeState(initial: Readonly<Values>, current: Readonly<Values>) {
 export class RuntimeController {
   private snapshot: RuntimeSnapshot;
   private readonly recoverAppearance: boolean;
+  private readonly onInteraction: RuntimeOptions['onInteraction'];
   private disposed = false;
   private writeTail = Promise.resolve();
   private viewBindings = new Map<string, ViewBinding>();
@@ -101,6 +106,7 @@ export class RuntimeController {
   constructor(readonly answerId: string, private readonly engine: ExecutionEngine, options: RuntimeOptions = {}) {
     this.snapshot = emptySnapshot(answerId);
     this.recoverAppearance = options.recoverAppearance ?? false;
+    this.onInteraction = options.onInteraction;
   }
 
   getSnapshot = (): RuntimeSnapshot => this.snapshot;
@@ -164,7 +170,20 @@ export class RuntimeController {
     }
 
     const input = readControlEvent(event);
-    return this.enqueueWrite(() => this.writeEvent(input, version));
+    const observe = this.onInteraction;
+    if (!observe || !input.ok) return this.enqueueWrite(() => this.writeEvent(input, version));
+    const started = performance.now();
+    return this.enqueueWrite(async () => {
+      const result = await this.writeEvent(input, version);
+      if (!this.disposed && result.status !== 'ignored') {
+        try {
+          observe(input.event, version, result, this.snapshot, performance.now() - started);
+        } catch {
+          // 观测器不参与事务，不能改变操作结果或阻塞下一次事件。
+        }
+      }
+      return result;
+    });
   }
 
   dispose(): void {

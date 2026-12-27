@@ -1,5 +1,6 @@
 import { applyRepairRecords, maxModelSourceBytes, type RepairRecord, type RepairStatus, type StreamMessage } from '@iui/protocol';
 import type { RuntimeResult } from '@iui/runtime';
+import type { ExperimentJournal } from '../experiment/journal';
 import { useEffect, useRef, useState } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
 import { readStreamMessages, StreamReadError } from './read-stream';
@@ -34,6 +35,7 @@ interface ModelRepairProgress {
 }
 
 interface AnswerView {
+  journal?: ExperimentJournal;
   phase: AnswerPhase;
   rawText: string;
   version: number;
@@ -45,13 +47,15 @@ interface AnswerView {
 }
 
 interface Session {
+  journal?: ExperimentJournal;
   controller: RuntimeController;
   transport: AbortController;
   phase: AnswerPhase;
   modelRepairs: readonly ModelRepairProgress[];
 }
 
-interface StreamOptions {
+interface StreamOptions<Request> {
+  createJournal?: (request: RequestOptions<Request>, answerId: string) => ExperimentJournal;
   url: string;
   resumeUrl?: string;
   recoverAppearance?: boolean;
@@ -78,8 +82,8 @@ function post(url: string, payload: object, signal: AbortSignal) {
 }
 
 export function useAnswerStream<Request extends { answerId: string }>({
-  url, resumeUrl, recoverAppearance = false, unavailableMessage, interruptedMessage,
-}: StreamOptions) {
+  url, resumeUrl, recoverAppearance = false, createJournal, unavailableMessage, interruptedMessage,
+}: StreamOptions<Request>) {
   const [view, setView] = useState(emptyView);
   const active = useRef<Session | null>(null);
 
@@ -109,7 +113,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
     return active.current === session && !session.transport.signal.aborted;
   }
 
-  function finish(session: Session, phase: AnswerPhase, entry?: MessageEntry, error?: string) {
+  function finish(session: Session, phase: Exclude<AnswerPhase, 'idle' | 'paused' | 'running'>, entry?: MessageEntry, error?: string) {
     if (!listening(session)) return;
     const modelRepair = session.modelRepairs.at(-1);
     if (modelRepair?.status === 'pending' || modelRepair?.status === 'candidate') {
@@ -119,6 +123,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
       }];
     }
     session.phase = phase;
+    session.journal?.finish(phase);
     session.transport.abort();
     update(session, entry, error);
   }
@@ -132,7 +137,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
     let sourceBytes = 0;
     let endsWithHighSurrogate = false;
     let started = false;
-    let phaseOnError: AnswerPhase = 'interrupted';
+    let phaseOnError: 'interrupted' | 'failed' = 'interrupted';
     let pending: { version: number; recovery: AnswerRecovery; modelRecords: readonly RepairRecord[] } | undefined;
     let acceptedRecords: readonly RepairRecord[] = [];
 
@@ -142,6 +147,9 @@ export function useAnswerStream<Request extends { answerId: string }>({
       for await (const message of readStreamMessages(response, answerId, unavailableMessage)) {
         if (!listening(session)) return;
         if (message.type === 'answer.start' ? started : !started) throw new StreamReadError('流消息顺序无效。');
+        if (!live && (message.type === 'answer.complete' || message.type === 'answer.error') && message.usage) {
+          throw new StreamReadError('当前来源不接受模型用量。');
+        }
         if (pending && (message.type !== 'program.snapshot' || message.program.version !== pending.version)) {
           throw new StreamReadError('修复记录与程序快照不匹配。');
         }
@@ -211,8 +219,10 @@ export function useAnswerStream<Request extends { answerId: string }>({
             if (acceptedRecords.length && !pending && version > controller.getSnapshot().version) {
               throw new StreamReadError('程序快照缺少累计模型修复记录。');
             }
+            const startedAt = performance.now();
             const result = await controller.apply(message.program, signal);
             if (!listening(session)) return;
+            session.journal?.stream(message, { result, snapshot: controller.getSnapshot(), durationMs: performance.now() - startedAt });
             if (candidate && pending) {
               acceptedRecords = pending.modelRecords;
               session.modelRepairs = [...session.modelRepairs.slice(0, -1), {
@@ -244,9 +254,11 @@ export function useAnswerStream<Request extends { answerId: string }>({
             update(session, { type: message.type });
             break;
           case 'answer.complete':
+            session.journal?.stream(message);
             finish(session, 'complete', { type: message.type });
             return;
           case 'answer.error': {
+            session.journal?.stream(message);
             const tree = controller.getSnapshot().tree;
             const hasPreview = tree !== null && (tree.children === undefined || tree.children.length > 0);
             const partial = message.partial && hasPreview;
@@ -255,6 +267,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
             return;
           }
         }
+        if (message.type !== 'program.snapshot') session.journal?.stream(message);
       }
       finish(session, 'interrupted', undefined, interruptedMessage);
     } catch (error) {
@@ -267,14 +280,21 @@ export function useAnswerStream<Request extends { answerId: string }>({
     release();
 
     const answerId = crypto.randomUUID();
+    const journal = createJournal?.(options, answerId);
     const session: Session = {
-      controller: new RuntimeController(answerId, new WorkerEngine(), { recoverAppearance }),
+      journal,
+      controller: new RuntimeController(answerId, new WorkerEngine(), {
+        recoverAppearance,
+        onInteraction: journal && ((event, version, result, snapshot, durationMs) => {
+          journal.input(event, version, { result, snapshot, durationMs });
+        }),
+      }),
       transport: new AbortController(),
       phase: 'running',
       modelRepairs: [],
     };
     active.current = session;
-    setView({ ...emptyView, phase: session.phase, controller: session.controller });
+    setView({ ...emptyView, journal, phase: session.phase, controller: session.controller });
     void consume(session, options);
     return true;
   }

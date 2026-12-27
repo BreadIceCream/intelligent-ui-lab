@@ -257,6 +257,7 @@ it('routes local SDK output through the compiler and refuses client routing over
   const events = await rest(stream(await send(mock), mock.answerId));
   expect(events[0].type).toBe('answer.start');
   expect(events.at(-1)?.type).toBe('answer.complete');
+  expect(events.at(-1)).not.toHaveProperty('usage');
   expect(versions(events).length).toBeGreaterThan(0);
   expect(events.some(event => event.type === 'model.delta')).toBe(false);
   const live = await rest(stream(await send({ answerId: 'off', mode: 'live', protocol: 'cfg', question: mock.question }), 'off'));
@@ -335,6 +336,53 @@ it.each([
     expect(wire).not.toContain(canary);
   }
   expect(respond).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { name: 'complete', outcome: 'completed', upstreamUsage: { input_tokens: 12, output_tokens: 5, total_tokens: 17 },
+    usage: { inputTokens: 12, outputTokens: 5 }, terminal: { type: 'answer.complete' } },
+  { name: 'zero', outcome: 'completed', upstreamUsage: { input_tokens: 0, output_tokens: 0 },
+    usage: { inputTokens: 0, outputTokens: 0 }, terminal: { type: 'answer.complete' } },
+  { name: 'unknown', outcome: 'completed', terminal: { type: 'answer.complete' } },
+  { name: 'missing a count', outcome: 'completed', upstreamUsage: { input_tokens: 12 }, terminal: { type: 'answer.complete' } },
+  { name: 'invalid counts', outcome: 'completed', upstreamUsage: { input_tokens: -1, output_tokens: 5 },
+    terminal: { type: 'answer.complete' } },
+  { name: 'failed upstream', outcome: 'failed', upstreamUsage: { input_tokens: 12, output_tokens: 0 },
+    usage: { inputTokens: 12, outputTokens: 0 }, terminal: { type: 'answer.error', message: '模型生成失败。' } },
+  { name: 'incomplete upstream', outcome: 'incomplete', upstreamUsage: { input_tokens: 12, output_tokens: 2 },
+    usage: { inputTokens: 12, outputTokens: 2 }, terminal: { type: 'answer.error', message: '模型未完成回答。' } },
+  { name: 'partially rendered', outcome: 'completed', upstreamUsage: { input_tokens: 12, output_tokens: 7 },
+    source: '标题\n\n<UnknownComponent />\n', usage: { inputTokens: 12, outputTokens: 7 },
+    terminal: { type: 'answer.error', message: '部分组件无法显示。', partial: true } },
+])('reports $name generation usage on the SSE terminal event and the existing callback', async scenario => {
+  const observeUsage = vi.fn();
+  const origin = await listen({ onUsage: observeUsage });
+  vi.mocked(readModelConfig).mockResolvedValueOnce({ enabled: true, model: 'offline', apiKey: 'fake-only' });
+  const upstreamMessages = [
+    { type: 'response.created', response: { usage: { input_tokens: 999, output_tokens: 999 } } },
+    { type: 'response.output_text.delta', delta: scenario.source ?? '标题\n' },
+    { type: `response.${scenario.outcome}`, response: { status: scenario.outcome, output: [], usage: scenario.upstreamUsage } },
+  ];
+  const upstream = vi.fn((request: Request) => {
+    expect(request.url).toBe('https://api.openai.com/v1/responses');
+    const frames = upstreamMessages.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    return new Response(frames.join(''), { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  const local = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+    const outbound = new Request(input, init);
+    return new URL(outbound.url).origin === origin ? local(input, init) : upstream(outbound);
+  });
+
+  const answerId = 'live-usage';
+  const response = await post(origin, '/api/answer', { answerId, mode: 'live', protocol: 'legacy', question: '测试' });
+  const messages = await rest(stream(response, answerId));
+  const { terminal, usage } = scenario;
+  expect(messages.at(-1)).toEqual({ schemaVersion: 1, answerId, ...terminal, ...(usage && { usage }) });
+  expect(messages.slice(0, -1).every(message => !('usage' in message))).toBe(true);
+  expect(observeUsage.mock.calls).toEqual(usage
+    ? [[answerId, { input_tokens: usage.inputTokens, output_tokens: usage.outputTokens }]] : []);
+  expect(upstream).toHaveBeenCalledOnce();
 });
 
 it('keeps the slider and renders the calculation after an invalid component in mock mode', async () => {

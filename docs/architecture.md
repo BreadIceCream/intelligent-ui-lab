@@ -190,7 +190,13 @@ sequenceDiagram
 | `answer.paused` | 固定流等待继续，本地交互仍有效 |
 | `repair.records`、`repair.status` | 按版本关联修复位置，独立展示修复进度 |
 | `diagnostic` | 展示错误阶段、位置与公开原因，可恢复错误允许后续内容继续 |
-| `answer.complete`、`answer.error` | 终止生成，保留最后有效结果。部分完成时错误携带 `partial: true` |
+| `answer.complete`、`answer.error` | 终止生成，保留最后有效结果。部分完成时错误携带 `partial: true`，主生成回执可附带 `usage.inputTokens` 和 `usage.outputTokens` |
+
+### 实验记录
+
+模型页为每次回答新建[内存记录](../apps/client/src/experiment/journal.ts)。流接收器登记合法消息，程序试算后附带结果，交互观察器在控制器写队列内登记完成或拒绝时的状态。观察失败不参与事务。生成结束后仍保留本轮本地输入。检查器从同一记录读取摘要、修复批次和可筛选的明细。详情与用量不写入模型指令。
+
+[离线导入](../apps/client/src/experiment/replay.ts)逐条重验消息、程序与操作，使用新 Worker 和控制器执行已记录的程序与控件事件。不能将记录中的状态作为宿主指令，不能替代当前回答。摘要只投影安全字段，完整文件的范围和上限见[模型评测](model-evaluation.md#页面检查器与本地回放)。
 
 ### 数据计算边界
 

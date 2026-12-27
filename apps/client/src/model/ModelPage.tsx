@@ -1,7 +1,10 @@
 import { Select } from '@iui/components';
 import type { ModelProtocol, ModelRequest, RepairStatus } from '@iui/protocol';
-import { ArrowDown, ArrowUp, Info, ListChecks, PanelRight, Square, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ArrowDown, ArrowUp, FileUp, Info, ListChecks, PanelRight, Square, X } from 'lucide-react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { ExperimentInspector } from '../experiment/ExperimentInspector';
+import { ExperimentJournal } from '../experiment/journal';
+import { ReplayDialog } from '../experiment/ReplayDialog';
 import labCases from '../../../../fixtures/model-lab-cases.json';
 import { RuntimeTree } from '../runtime/RuntimeTree';
 import { useAnswerStream, type AnswerPhase } from '../stream/use-answer-stream';
@@ -95,6 +98,11 @@ function useReadingPosition(answer: object | null, version: number) {
   return { thread, showJump, jump, track };
 }
 
+const LiveInspector = memo(function LiveInspector({ journal }: { journal: ExperimentJournal }) {
+  const record = useSyncExternalStore(journal.subscribe, journal.getSnapshot, journal.getSnapshot);
+  return <ExperimentInspector record={record} />;
+});
+
 export function ModelPage() {
   const [source, setSource] = useState<keyof typeof sources>('离线模拟');
   const [protocol, setProtocol] = useState<keyof typeof protocols>('C · Custom Tools + CFG');
@@ -112,6 +120,7 @@ export function ModelPage() {
   const [selected, setSelected] = useState<(SourceLocation & { diagnosticIndex?: number }) | null>(null);
   const answer = useAnswerStream<ModelRequest>({
     url: '/api/answer',
+    createJournal: ({ mode, protocol }, answerId) => new ExperimentJournal({ answerId, mode, protocol }),
     recoverAppearance: true,
     unavailableMessage: '服务器暂时无法开始生成。请重试。',
     interruptedMessage: '连接在生成完成前中断。',
@@ -122,6 +131,9 @@ export function ModelPage() {
   const mock = mode === 'mock';
   const compare = answerSettings?.source === '真实模式';
   const [inspecting, setInspecting] = useState(false);
+  const [showRun, setShowRun] = useState(false);
+  const [replayFile, setReplayFile] = useState<File | null>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
   const [narrow, setNarrow] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const closer = useRef<HTMLButtonElement>(null);
@@ -157,7 +169,7 @@ export function ModelPage() {
   }
 
   useLayoutEffect(() => {
-    if (!inspecting) return;
+    if (!inspecting || replayFile) return;
     if (!selected) closer.current?.focus({ preventScroll: true });
     function escape(event: KeyboardEvent) {
       if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('.model-hint-panel:popover-open')) {
@@ -166,10 +178,11 @@ export function ModelPage() {
     }
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
-  }, [inspecting, selected]);
+  }, [inspecting, selected, replayFile]);
 
   function locate(position: SourceLocation & { diagnosticIndex?: number }) {
     setInspecting(true);
+    setShowRun(false);
     setSourceView('raw');
     setSelected(position);
   }
@@ -197,6 +210,7 @@ export function ModelPage() {
       setFormError(null);
       setAnswerSettings({ source, protocol, caseTitle: activeCase?.title, question: input });
       setInspecting(false);
+      setShowRun(mock);
       questionField.current?.blur();
       setSourceView('raw');
       setSelected(null);
@@ -218,11 +232,11 @@ export function ModelPage() {
               {answerSettings && <span className="model-answer-label model-protocol" data-testid="model-protocol">{answerSettings.protocol}</span>}
             </div>
             <p className="stream-status" data-testid="model-status" data-phase={displayPhase} role="status">{statuses[displayPhase]}</p>
-            {compare && <button type="button" className="model-inspect" ref={opener}
-              aria-label="打开模型响应" aria-expanded={inspecting} aria-controls="model-inspector"
+            {answer.journal && <button type="button" className="model-inspect" ref={opener}
+              aria-label={compare ? '打开模型响应' : '打开运行记录'} aria-expanded={inspecting} aria-controls="model-inspector"
               onClick={() => { setSelected(null); setInspecting(!inspecting); }}>
               <PanelRight size={17} aria-hidden="true" />
-              <span>模型响应</span>
+              <span>{compare ? '模型响应' : '运行记录'}</span>
               {!!recovery?.repairs.length && <span className="model-fix-count">{recovery.repairs.length}</span>}
             </button>}
           </header>
@@ -357,6 +371,10 @@ export function ModelPage() {
                   <Select label="输出协议" value={protocol} options={protocolOptions} size="sm" disabled={running}
                     onChange={(value) => setProtocol(value as keyof typeof protocols)} />
                 </div>
+                <button type="button" className="model-import model-close" disabled={running}
+                  title="导入本地回放" aria-label="导入本地回放" onClick={() => filePicker.current?.click()}>
+                  <FileUp size={18} aria-hidden="true" />
+                </button>
               </div>
             </div>
             {formError && <p id="model-question-error" className="stream-error" role="alert">{formError}</p>}
@@ -397,19 +415,34 @@ export function ModelPage() {
         </div>
       </div>
 
-      {compare && (
+      <input ref={filePicker} type="file" accept=".json,application/json" hidden
+        aria-label="导入本地回放" disabled={running} onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file && !running) setReplayFile(file);
+        }} />
+      {replayFile && <ReplayDialog file={replayFile} close={() => setReplayFile(null)} />}
+      {answer.journal && (
         <aside id="model-inspector" className="model-inspector" hidden={!inspecting}
           role={overlay ? 'dialog' : 'complementary'} aria-modal={overlay || undefined} aria-label="回答检查器">
           <div className="model-inspector-bar">
-            <strong>回答检查器</strong>
+            {compare ? (
+              <div className="model-inspector-switch" role="group" aria-label="检查内容">
+                <button type="button" aria-pressed={!showRun} onClick={() => setShowRun(false)}>源码</button>
+                <button type="button" aria-pressed={showRun} onClick={() => setShowRun(true)}>运行记录</button>
+              </div>
+            ) : <strong>离线模拟</strong>}
             {version > 0 && <span className="stream-version">V{version}</span>}
-            <button type="button" className="model-close" ref={closer} onClick={closeInspector} aria-label="关闭模型响应">
+            <button type="button" className="model-close" ref={closer} onClick={closeInspector}
+              aria-label={compare ? '关闭模型响应' : '关闭运行记录'}>
               <X size={19} aria-hidden="true" />
             </button>
           </div>
-          <ModelSource key={controller?.answerId} text={answer.rawText} running={running}
-            lines={lines} selected={selected} recovery={recovery} version={version}
-            view={sourceView} onViewChange={setSourceView} onLocateRepair={locate} />
+          {showRun ? (inspecting && <LiveInspector journal={answer.journal} />) : (
+            <ModelSource key={controller?.answerId} text={answer.rawText} running={running}
+              lines={lines} selected={selected} recovery={recovery} version={version}
+              view={sourceView} onViewChange={setSourceView} onLocateRepair={locate} />
+          )}
         </aside>
       )}
     </main>

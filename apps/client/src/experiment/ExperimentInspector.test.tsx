@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+
+import type { StreamMessage } from '@iui/protocol';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ExperimentInspector } from './ExperimentInspector';
+import { experimentFormat, type ExperimentRecord, type ExperimentStep, type OperationResult } from './types';
+
+const base = { schemaVersion: 1, answerId: 'inspector-test' } as const;
+const raw = '<span id="private-generated">私有模型原文</span>';
+const input = '私有用户输入';
+const privateDiagnostic = 'internal stack trace';
+
+function stream(atMs: number, message: Omit<StreamMessage, keyof typeof base> & Record<string, unknown>, result?: OperationResult): ExperimentStep {
+  return { kind: 'stream', atMs, message: { ...base, ...message } as StreamMessage, result };
+}
+
+const commit = {
+  status: 'committed', durationMs: 8, stateRevision: 1, eventCount: 0,
+  changes: { note: '' }, removed: [], visualRecoveryCount: 0, visualRecoveries: [],
+} satisfies OperationResult;
+
+const steps: ExperimentStep[] = [
+  stream(0, { type: 'answer.start' }),
+  stream(2, { type: 'model.delta', delta: raw }),
+  stream(10, { type: 'program.snapshot', program: {
+    ...base, version: 1, states: { note: '' }, source: 'return {};', outputs: [],
+    root: { id: 'root', type: 'Box', props: {}, children: [] }, bindings: [], targets: [],
+  } }, commit),
+  {
+    kind: 'input', atMs: 12, version: 1,
+    event: { type: 'input', nodeId: 'input', eventId: 'note-change', value: input },
+    result: { ...commit, stateRevision: 2, eventCount: 1, changes: { note: input } },
+  },
+  stream(14, { type: 'diagnostic', stage: 'compile', line: 2, message: privateDiagnostic }),
+  stream(16, { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 }),
+  stream(20, { type: 'repair.status', status: 'timeout', count: 1, elapsedMs: 4, inputTokens: 9 }),
+  stream(25, { type: 'answer.error', partial: true, message: privateDiagnostic, usage: { inputTokens: 0, outputTokens: 0 } }),
+  {
+    kind: 'input', atMs: 31, version: 1,
+    event: { type: 'input', nodeId: 'input', eventId: 'note-change', value: 'rejected input' },
+    result: { ...commit, status: 'rejected', diagnostic: 'event', stateRevision: 2, eventCount: 1, changes: {} },
+  },
+];
+
+const record: ExperimentRecord = {
+  format: experimentFormat, answerId: base.answerId, mode: 'live', protocol: 'cfg', phase: 'partial', elapsedMs: 25,
+  truncated: false, steps,
+};
+
+function cells(table: HTMLElement, row: RegExp) {
+  return within(within(table).getByRole('row', { name: row })).getAllByRole('cell').map(cell => cell.textContent);
+}
+
+function readJson(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('separates measured zero, missing batch usage, partial totals and mock runs', async () => {
+  const { rerender } = render(<ExperimentInspector record={record} />);
+  const mainTable = screen.getByRole('table', { name: '主生成与合计 token 用量' });
+  expect(cells(mainTable, /^主生成/)).toEqual(['0', '0']);
+  expect(cells(mainTable, /^总量/)).toEqual(['未能确认', '未能确认']);
+  expect(cells(mainTable, /^已知用量/)).toEqual(['9', '0']);
+  fireEvent.click(screen.getByText('逐批修复'));
+  const repairs = await screen.findByRole('table', { name: '逐批修复 token 用量' });
+  expect(cells(repairs, /^第 1 批/)).toEqual(['9', '未返回']);
+  expect(within(repairs).getByText('修复超时 · 1 个目标')).toBeDefined();
+  expect(within(repairs).getByText('耗时 4 ms')).toBeDefined();
+
+  rerender(<ExperimentInspector record={{ ...record, answerId: 'other', mode: 'mock', steps: [] }} />);
+  const mockTable = screen.getByRole('table', { name: '主生成与合计 token 用量' });
+  expect(cells(mockTable, /^主生成/)).toEqual(['不适用', '不适用']);
+  expect(screen.queryByText('逐批修复')).toBeNull();
+  expect(screen.queryByText('已知用量（部分）')).toBeNull();
+});
+
+it('pages raw deltas, lets users find local operations, and shows safe diagnostics with before and after state', async () => {
+  const many = [steps[0], ...Array.from({ length: 1_000 }, () => steps[1]), ...steps.slice(2)];
+  render(<ExperimentInspector record={{ ...record, steps: many }} />);
+  const inspector = screen.getByRole('region', { name: '运行记录' });
+  expect(within(inspector).getByText('诊断记录').nextElementSibling?.textContent).toBe('2 条');
+  expect(within(inspector).getByText('本地操作').nextElementSibling?.textContent).toBe('已提交 1 · 已拒绝 1');
+  expect(within(inspector).getByText('程序快照').nextElementSibling?.textContent).toBe('已提交 1 · 已拒绝 0');
+  expect(screen.queryByRole('list', { name: '运行时序' })).toBeNull();
+  fireEvent.click(screen.getByText('运行时序'));
+  const timeline = await screen.findByRole('list', { name: '运行时序' });
+  expect(within(timeline).getAllByRole('listitem')).toHaveLength(20);
+  expect(screen.queryByText(raw)).toBeNull();
+  fireEvent.click(within(timeline).getAllByText('原始增量')[0]);
+  expect((await screen.findByText(raw)).textContent).toBe(raw);
+  expect(document.getElementById('private-generated')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+  expect(screen.getByText(/2 \/ \d+ 页/)).toBeDefined();
+  expect(screen.queryByText(raw)).toBeNull();
+
+  const filter = screen.getByRole('combobox', { name: '筛选步骤' });
+  fireEvent.change(filter, { target: { value: 'inputs' } });
+  const [accepted, rejected] = within(timeline).getAllByRole('listitem');
+  fireEvent.click(within(accepted).getByText('输入文本'));
+  const previous = await within(accepted).findByText('变化前');
+  expect(JSON.parse(previous.nextElementSibling!.textContent!)).toEqual({ note: '' });
+  expect(JSON.parse(within(accepted).getByText('变化后').nextElementSibling!.textContent!)).toEqual({ note: input });
+  expect(within(accepted).getByText('状态版本 2', { exact: false })).toBeDefined();
+
+  fireEvent.click(within(rejected).getByText('输入文本'));
+  expect(await within(rejected).findByText('操作校验')).toBeDefined();
+  expect(within(rejected).getByText('状态无变化。')).toBeDefined();
+  fireEvent.change(filter, { target: { value: 'diagnostics' } });
+  fireEvent.click(within(timeline).getByText('生成诊断'));
+  expect(await within(timeline).findByText('组件编译')).toBeDefined();
+  expect(screen.queryByText(privateDiagnostic)).toBeNull();
+});
+
+it('only downloads private data after confirmation and hides all exports in read-only mode', async () => {
+  const downloaded: string[] = [];
+  const createObjectURL = vi.fn((_blob: Blob) => 'blob:download');
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = createObjectURL;
+    static revokeObjectURL = vi.fn();
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    downloaded.push(this.download);
+  });
+  const { rerender } = render(<ExperimentInspector record={record} />);
+  fireEvent.click(screen.getByRole('button', { name: '导出脱敏摘要' }));
+  expect(downloaded).toEqual(['iui-experiment-summary.json']);
+  const summary = await readJson(createObjectURL.mock.calls[0][0]);
+  expect(summary).toContain('iui-experiment-summary-v1');
+  for (const secret of [input, raw, privateDiagnostic, 'note-change', base.answerId]) expect(summary).not.toContain(secret);
+
+  const local = screen.getByRole('button', { name: '导出本地回放' });
+  fireEvent.click(local);
+  const confirmation = screen.getByRole('group', { name: '本地回放导出确认' });
+  expect(confirmation.textContent).toContain('操作输入');
+  expect(confirmation.textContent).toContain('勿公开分享');
+  expect(createObjectURL).toHaveBeenCalledTimes(1);
+  const cancel = within(confirmation).getByRole('button', { name: '取消导出' });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(local);
+  expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(local);
+  fireEvent.click(screen.getByRole('button', { name: '确认导出' }));
+  expect(downloaded).toEqual(['iui-experiment-summary.json', 'iui-experiment-replay.json']);
+  expect(document.activeElement).toBe(local);
+  const replay = JSON.parse(await readJson(createObjectURL.mock.calls[1][0]));
+  expect(replay.steps[1].message.delta).toBe(raw);
+  expect(replay.steps[3].event.value).toBe(input);
+
+  rerender(<ExperimentInspector record={record} readOnly />);
+  expect(screen.queryByRole('button', { name: /^导出/ })).toBeNull();
+  expect(screen.getByRole('region', { name: '运行记录' })).toBeDefined();
+});
+
+it('flags truncated records and disables only the private replay download', () => {
+  render(<ExperimentInspector record={{ ...record, truncated: true }} />);
+  expect(screen.getByRole('status').textContent).toContain('记录达到上限');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '导出本地回放' }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '导出脱敏摘要' }).disabled).toBe(false);
+});

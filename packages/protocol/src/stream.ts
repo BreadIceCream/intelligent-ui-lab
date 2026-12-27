@@ -32,6 +32,8 @@ export type ReplayRequest = {
   mode: typeof replayModes[number];
 };
 
+export type AnswerUsage = { inputTokens: number; outputTokens: number };
+
 export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'answer.start' }
   | { type: 'model.delta'; delta: string }
@@ -40,8 +42,8 @@ export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'program.snapshot'; program: ProgramSnapshot }
   | { type: 'diagnostic'; stage: string; line: number; message: string; column?: number; recoverable?: boolean }
   | { type: 'answer.paused' }
-  | { type: 'answer.complete' }
-  | { type: 'answer.error'; message: string; partial?: boolean }
+  | { type: 'answer.complete'; usage?: AnswerUsage }
+  | { type: 'answer.error'; message: string; partial?: boolean; usage?: AnswerUsage }
 );
 
 export function isAnswerId(value: unknown): value is string {
@@ -84,6 +86,12 @@ function positiveInteger(value: unknown): value is number {
 
 function nonnegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function readAnswerUsage(raw: unknown): AnswerUsage | undefined {
+  if (!record(raw) || !exact(raw, 'inputTokens', 'outputTokens')) return;
+  const { inputTokens, outputTokens } = raw;
+  if (nonnegativeInteger(inputTokens) && nonnegativeInteger(outputTokens)) return { inputTokens, outputTokens };
 }
 
 function readRepairs(raw: unknown): RepairRecord[] | null {
@@ -159,7 +167,6 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
   switch (type) {
     case 'answer.start':
     case 'answer.paused':
-    case 'answer.complete':
       return fields() ? { ...base, type } : null;
     case 'model.delta': {
       const { delta } = input;
@@ -195,11 +202,15 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
         text(stage, 64) && text(message, 1024) && positiveInteger(line)
         ? { ...base, type, stage, line, message, ...location, ...recovery } : null;
     }
+    case 'answer.complete':
     case 'answer.error': {
+      const report = Object.hasOwn(input, 'usage') ? readAnswerUsage(input.usage) : undefined;
+      const usage = report ? { usage: report } : {};
+      if (type === 'answer.complete') return fields(...Object.keys(usage)) ? { ...base, type, ...usage } : null;
       const { message, partial } = input;
       const completion = typeof partial === 'boolean' ? { partial } : {};
-      return fields('message', ...Object.keys(completion)) && text(message, 1024)
-        ? { ...base, type, message, ...completion } : null;
+      return fields('message', ...Object.keys(completion), ...Object.keys(usage)) && text(message, 1024)
+        ? { ...base, type, message, ...completion, ...usage } : null;
     }
     default:
       return null;

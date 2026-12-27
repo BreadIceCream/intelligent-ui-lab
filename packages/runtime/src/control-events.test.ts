@@ -45,6 +45,33 @@ function deferred() {
 }
 
 describe('RuntimeController dispatch', () => {
+  it('observes queued commits and refusals before the next write, even if the observer fails', async () => {
+    const observed: unknown[] = [];
+    const controller = new RuntimeController(v2.answerId, {
+      evaluate: temperatureOutputs, dispose() {},
+    }, {
+      onInteraction(event, version, result, snapshot, durationMs) {
+        observed.push([event, version, result.status, snapshot.state.s1, snapshot.eventCount, durationMs >= 0]);
+        if (observed.length === 1) throw new Error('日志不可用');
+      },
+    });
+    try {
+      await controller.apply(v2);
+      const first = temp(30);
+      const operations = [
+        controller.dispatch(first, v2.version), controller.dispatch(temp(999), v2.version),
+        controller.dispatch(temp(35), v2.version), controller.dispatch(temp(10), v1.version),
+      ];
+      if (first.type === 'change') first.value = 55;
+      expect((await Promise.all(operations)).map(r => r.status)).toEqual(['committed', 'rejected', 'committed', 'ignored']);
+      expect(observed).toEqual([
+        [temp(30), v2.version, 'committed', 30, 1, true],
+        [temp(999), v2.version, 'rejected', 30, 1, true],
+        [temp(35), v2.version, 'committed', 35, 2, true],
+      ]);
+    } finally { controller.dispose(); }
+  });
+
   it('applies all five event kinds in order and publishes derived values, style and event counters together', async () => {
     const { controller } = withEngine(order.answerId, orderOutputs);
     await controller.apply(order);

@@ -61,13 +61,14 @@ it.each(['early', 'late'] as const)('runs one concurrent repair with %s result a
     await gate.promise;
     return { repairs: [{ id: targets[0].id, replacement: fixed }], usage: { input_tokens: 67, output_tokens: 12 } };
   });
-  vi.mocked(streamModel).mockImplementation(async function* () {
+  vi.mocked(streamModel).mockImplementation(async function* (_request, _signal, _settings, onUsage) {
     yield prefix + broken.slice(0, -6);
     premature = !!vi.mocked(requestRepair).mock.calls.length;
     yield broken.slice(-6);
     yield view;
     await allowTail.promise;
     yield tail;
+    onUsage?.({ input_tokens: 140, output_tokens: 45 });
   });
   const run = runAnswer(live, out);
   await vi.waitFor(() => expect(statuses()).toEqual(['pending']));
@@ -97,6 +98,7 @@ it.each(['early', 'late'] as const)('runs one concurrent repair with %s result a
       { inputTokens: 67, outputTokens: 12 }, { type: 'repair.records' }, { type: 'program.snapshot' },
     ]);
     expect(out.log.at(-1)?.type).toBe('answer.complete');
+    expect(out.log.at(-1)).toHaveProperty('usage', { inputTokens: 140, outputTokens: 45 });
     const raw = out.log.filter(m => m.type === 'model.delta').map(m => m.delta).join('');
     expect(raw).toBe(prefix + broken + view + tail);
     const records = out.log.filter(m => m.type === 'repair.records').at(-1)!.repairs;

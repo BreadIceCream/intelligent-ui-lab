@@ -747,6 +747,16 @@ it('clears an in-flight model repair on cancel and drops later results after ret
   expect(screen.getByTestId('model-raw').textContent).toBe('另一个回答');
 });
 
+it('rejects unexpected upstream usage on a mock stream', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  enterQuestion('离线试算');
+  click('提交问题');
+  connections[0].send({ type: 'answer.start' }, { type: 'answer.complete', usage: { inputTokens: 10, outputTokens: 20 } });
+  await status('已中断');
+  expect(screen.getByTestId('model-error').textContent).toContain('用量');
+});
+
 it('rejects model repair status in offline simulation', async () => {
   const { connections } = mockAnswerTransport();
   render(<ModelPage />);
