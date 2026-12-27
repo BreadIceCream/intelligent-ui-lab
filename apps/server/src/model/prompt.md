@@ -1,6 +1,8 @@
 # 模型输出指令
 
-`buildInstructions(protocol)` 根据显式协议生成中文版 v5 指令，传给 Responses 请求的 `instructions`。问题原样放在 `input`。三组共享组件目录、默认值和计算语义，按协议分别编码外层说明与固定示例。
+`buildInstructions(protocol)` 根据显式协议生成中文版 v6 指令，传给 Responses 请求的 `instructions`。问题原样放在 `input`。三组共享组件目录、默认值和计算语义，按协议分别编码外层说明与固定示例。
+
+v6 从编译器导入数据方法与标量转换能力，复用同一份运行时内建操作清单。参数与 const 共用浅层绑定规则。回调受词法作用域约束。新增数据能力需同步核对引擎实际支持、权限测试和模型说明。
 
 组件顺序取自 `componentTypes`，属性约束、枚举、默认值、动态绑定和受控事件取自 `componentMetadata`。指令将事件字段说明编排为 JSX 源文中的 setter 和回调，并要求 `Value` 提供 `value`。 [共享契约](../../../../packages/protocol/src/component-metadata.ts) [指令实现](prompt.ts)
 

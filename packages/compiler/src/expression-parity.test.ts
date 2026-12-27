@@ -101,7 +101,7 @@ it.each([
   ['const value = Math.random();', '调用仅支持'],
   ['const value = ({}).constructor;', '禁止读取或声明保留字段'],
   ['const key = "x"; const value = ({ x: 1 })[key];', '只允许静态字段名'],
-  ['const value = [1].map(String);', '数组回调需要同步箭头函数或已声明的纯函数'],
+  ['const value = [1].map(window);', '数组回调需要同步箭头函数或已声明的纯函数'],
   ['const value = [1, ...[2]];', '数组不能使用展开操作'],
   ['const value = [1,, globalThis];', '数组不能含空项'],
   ['const value = [globalThis,, 1];', '该引用必须是已声明的值'],

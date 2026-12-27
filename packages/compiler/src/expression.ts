@@ -3,6 +3,7 @@ import { parseExpression } from '@babel/parser';
 import * as t from '@babel/types';
 import type { ArrowFunctionExpression, CallExpression, Expression, FunctionDeclaration, Identifier, MemberExpression, Node, Statement } from '@babel/types';
 import type { Scalar } from '@iui/protocol';
+import { dataCall } from './data-intrinsics';
 import { CompileLimitError } from './diagnostic';
 import { helperCall, lowerExpression, type Binding, type Helper } from './expression-babel';
 import { argument, binaryOperators, fail, keyName, mathConstants, mathMethods, unaryOperators } from './expression-rules';
@@ -15,7 +16,12 @@ type EventBinding = { state: string } & (
   | { value?: Scalar; action?: never }
   | { value?: never; action: { source: string; writes: string[] } }
 );
-type ScriptOptions = { auditMissing?: ReadonlySet<Identifier>; reservedChecks?: number };
+type ScriptOptions = {
+  auditMissing?: ReadonlySet<Identifier>;
+  auditUnsupported?: (node: CallExpression) => void;
+  reservedChecks?: number;
+};
+type DataPattern = t.ArrayPattern | t.ObjectPattern;
 
 const reservedNames = new Set(['__proto__', 'constructor', 'prototype', '$event', 'Math', 'useState', 'eval', 'arguments']);
 const propertyRead = 'const $read = (v, k) => { if (v !== null && (typeof v === "object" || typeof v === "string") && Object.hasOwn(v, k)) return v[k]; throw new TypeError("缺少自身字段"); };';
@@ -36,6 +42,23 @@ function declare(scope: Scope, id: Identifier, binding: Binding) {
   if (reservedNames.has(id.name)) fail(id, '不能使用保留的变量名');
   if (scope.bindings.has(id.name)) fail(id, '同一作用域不能重复声明变量');
   scope.bindings.set(id.name, binding);
+}
+
+function bindingNames(node: Node): Identifier[] {
+  if (t.isIdentifier(node)) return [node];
+  if (t.isArrayPattern(node)) return node.elements.filter((item): item is Identifier => t.isIdentifier(item));
+  if (t.isObjectPattern(node)) {
+    return node.properties.flatMap(prop => t.isObjectProperty(prop) && t.isIdentifier(prop.value) ? [prop.value] : []);
+  }
+  return [];
+}
+
+function constStatement(id: Identifier, value: Expression): t.VariableDeclaration {
+  return t.variableDeclaration('const', [t.variableDeclarator(id, value)]);
+}
+
+function requirePattern(test: Expression, message: string): t.IfStatement {
+  return t.ifStatement(test, t.throwStatement(t.newExpression(t.identifier('TypeError'), [t.stringLiteral(message)])));
 }
 
 function numberCode(n: number): string { return Object.is(n, -0) ? '-0' : String(n); }
@@ -141,6 +164,7 @@ export class ScriptScope {
     return [
       ...(this.#helpers.has('$read') ? [propertyRead] : []),
       ...(this.#helpers.has('$array') ? [arrayCall] : []),
+      ...(this.#helpers.has('$data') ? [dataCall] : []),
       ...(this.#helpers.has('$string') ? [stringifyScalar] : []),
       ...this.#declarations,
     ];
@@ -158,6 +182,56 @@ export class ScriptScope {
     if (++this.#visited > 8192) fail(node, '计算语法最多允许 8192 个节点', CompileLimitError);
   }
 
+  #state(id: Node, init: CallExpression, scope: Scope, depth: number): void {
+    const [state, setter] = t.isArrayPattern(id) ? id.elements : [];
+    if (!t.isArrayPattern(id) || id.elements.length !== 2 || !t.isIdentifier(state) || !t.isIdentifier(setter) ||
+        init.arguments.length !== 1) fail(id, '状态声明需要 const [状态, setter] = useState(标量)');
+    const initial = argument(init, 0);
+    for (const node of [id, init]) this.#check(node, depth);
+    for (const node of [state, setter, initial]) this.#check(node, depth + 1);
+    if (t.isUnaryExpression(initial)) this.#check(initial.argument, depth + 2);
+    const value = scalarLiteral(initial);
+    if (value === undefined) fail(init, '状态初值需要字符串、布尔值或有限数值字面量');
+    scope.bindings.set(state.name, { kind: 'value', code: stateExpression(state.name) });
+    scope.bindings.set(setter.name, { kind: 'setter', state: state.name });
+    this.states.set(state.name, value);
+  }
+
+  #dataBinding(pattern: DataPattern, input: Identifier, scope: Scope, depth: number, parameter = false): Statement[] {
+    this.#check(pattern, depth);
+    const statements: Statement[] = [];
+    const readBinding = (value: Node, key: string, level: number) => {
+      this.#check(value, level);
+      if (!t.isIdentifier(value)) fail(value, parameter ? '参数解构只允许绑定简单标识符' : 'const 解构只允许绑定简单标识符');
+      const code = t.identifier(this.#allocate());
+      const binding = { kind: 'value' as const, code };
+      if (parameter) declare(scope, value, binding);
+      else scope.bindings.set(value.name, binding);
+      statements.push(constStatement(code, this.#read(input, key)));
+    };
+
+    if (t.isArrayPattern(pattern)) {
+      const isArray = t.callExpression(t.memberExpression(t.identifier('Array'), t.identifier('isArray')), [input]);
+      statements.push(requirePattern(t.unaryExpression('!', isArray), '数组解构需要数组'));
+      for (const [index, item] of pattern.elements.entries()) {
+        if (item) readBinding(item, String(index), depth + 1);
+        else this.#check(pattern, depth + 1);
+      }
+    } else {
+      if (!pattern.properties.length) {
+        statements.push(requirePattern(t.binaryExpression('==', input, t.nullLiteral()), '对象解构需要非空值'));
+      }
+      for (const prop of pattern.properties) {
+        this.#check(prop, depth + 1);
+        if (!t.isObjectProperty(prop) || prop.computed) {
+          fail(prop, parameter ? '对象参数解构只允许静态字段' : '对象 const 解构只允许静态字段');
+        }
+        readBinding(prop.value, keyName(prop.key, false), depth + 2);
+      }
+    }
+    return statements;
+  }
+
   #statement(node: Statement, scope: Scope, context: Context, depth: number): Statement[] {
     this.#check(node, depth);
     const next = depth + 1;
@@ -167,35 +241,32 @@ export class ScriptScope {
         if (node.kind !== 'const') fail(node, '模型代码只允许 const 声明');
         return node.declarations.flatMap(({ id, init }) => {
           if (!init) fail(id, 'const 需要初值');
-          if (id.type === 'ArrayPattern' && context.kind === 'top') {
-            const [state, setter] = id.elements;
-            if (id.elements.length !== 2 || state?.type !== 'Identifier' || setter?.type !== 'Identifier' ||
-                init.type !== 'CallExpression' || init.callee.type !== 'Identifier' || init.callee.name !== 'useState' ||
-                init.arguments.length !== 1) {
-              fail(id, '状态声明需要 const [状态, setter] = useState(标量)');
-            }
-            const value = scalarLiteral(argument(init, 0));
-            if (value === undefined) fail(init, '状态初值需要字符串、布尔值或有限数值字面量');
-            scope.bindings.set(state.name, { kind: 'value', code: stateExpression(state.name) });
-            scope.bindings.set(setter.name, { kind: 'setter', state: state.name });
-            this.states.set(state.name, value);
+          if (t.isCallExpression(init) && t.isIdentifier(init.callee, { name: 'useState' })) {
+            if (context.kind !== 'top') fail(init, '状态声明只允许在计算块顶层');
+            this.#state(id, init, scope, next);
             return [];
           }
-          if (id.type !== 'Identifier') fail(id, '只支持简单 const 声明和顶层状态解构');
+          if (t.isArrayPattern(id) || t.isObjectPattern(id)) {
+            // RHS 在同块的绑定仍处于暂时性死区时降低，并在 QuickJS 中求值一次。
+            const value = this.#expression(init, scope, next);
+            const code = t.identifier(this.#allocate());
+            return [constStatement(code, value), ...this.#dataBinding(id, code, scope, next)];
+          }
+          if (id.type !== 'Identifier') fail(id, 'const 只支持简单标识符或浅层解构');
           const kind = init.type === 'ArrowFunctionExpression' ? 'function' : 'value';
           const value = init.type === 'ArrowFunctionExpression'
             ? this.#function(init, scope, next)
             : this.#expression(init, scope, next);
           const code = t.identifier(this.#allocate());
           scope.bindings.set(id.name, { kind, code });
-          return [t.variableDeclaration('const', [t.variableDeclarator(code, value)])];
+          return [constStatement(code, value)];
         });
       case 'FunctionDeclaration': {
         if (context.kind === 'action' || !node.id) fail(node, '函数需要在计算作用域声明并命名');
         const body = this.#function(node, scope, next);
         const code = t.identifier(this.#allocate());
         scope.bindings.set(node.id.name, { kind: 'function', code });
-        return [t.variableDeclaration('const', [t.variableDeclarator(code, body)])];
+        return [constStatement(code, body)];
       }
     }
     if (context.kind !== 'top') {
@@ -226,12 +297,7 @@ export class ScriptScope {
       }
       if (statement.type === 'VariableDeclaration') {
         for (const { id } of statement.declarations) {
-          if (id.type === 'Identifier') declare(scope, id, { kind: 'pending' });
-          else if (id.type === 'ArrayPattern' && context.kind === 'top') {
-            for (const element of id.elements) {
-              if (element?.type === 'Identifier') declare(scope, element, { kind: 'pending' });
-            }
-          }
+          for (const name of bindingNames(id)) declare(scope, name, { kind: 'pending' });
         }
       }
     }
@@ -253,28 +319,9 @@ export class ScriptScope {
     const parameters = node.params.map(param => {
       if (param.type === 'Identifier') return bind(param);
       if (!allowPatterns) fail(param, '函数参数必须为简单标识符');
-      this.#check(param, depth + 1);
+      if (!t.isArrayPattern(param) && !t.isObjectPattern(param)) fail(param, '函数参数只支持简单标识符或浅层解构');
       const code = t.identifier(this.#allocate());
-      const readBinding = (value: Node, key: string) => {
-        this.#check(value, depth + 2);
-        if (value.type !== 'Identifier') fail(value, '参数解构只允许绑定简单标识符');
-        initializers.push(t.variableDeclaration('const', [t.variableDeclarator(bind(value), this.#read(code, key))]));
-      };
-      if (param.type === 'ArrayPattern') {
-        const isArray = t.callExpression(t.memberExpression(t.identifier('Array'), t.identifier('isArray')), [code]);
-        initializers.push(t.ifStatement(t.unaryExpression('!', isArray), t.throwStatement(
-          t.newExpression(t.identifier('TypeError'), [t.stringLiteral('数组参数解构需要数组')]),
-        )));
-        for (const [index, item] of param.elements.entries()) {
-          if (item) readBinding(item, String(index));
-        }
-      } else if (param.type === 'ObjectPattern') {
-        for (const prop of param.properties) {
-          this.#check(prop, depth + 2);
-          if (prop.type !== 'ObjectProperty' || prop.computed) fail(prop, '对象参数解构只允许静态字段');
-          readBinding(prop.value, keyName(prop.key, false));
-        }
-      } else fail(param, '函数参数只支持简单标识符或浅层解构');
+      initializers.push(...this.#dataBinding(param, code, local, depth + 1, true));
       return code;
     });
     const body = node.body.type === 'BlockStatement'
@@ -344,18 +391,19 @@ export class ScriptScope {
         return `$array(${value}, ${JSON.stringify(key)}, ${callback}${seed})`;
       }
     }
-    return fail(node, '调用仅支持已声明的纯函数、String、允许的 Math 方法和数组方法');
+    return fail(node, '调用仅支持已授权的纯函数和数据运算');
   }
 
   #expression(node: Node, scope: Scope, depth: number): Expression {
     // Only the comparison path parses the legacy emitter's checked output.
     if (this.expressionCompiler === 'legacy') return parseExpression(this.#legacyExpression(node, scope, depth));
-    const { auditMissing } = this.options;
+    const { auditMissing, auditUnsupported } = this.options;
     return lowerExpression(node, depth, {
       check: (child, level) => this.#check(child, level),
       resolve: name => lookup(scope, name),
       // 审计仍检查同一声明的其余表达式，产物不会进入可执行快照。
       auditMissing: auditMissing && (child => auditMissing.has(child)),
+      auditUnsupported,
       callback: (child, level) => this.#callback(child, scope, level),
       use: helper => this.#helpers.add(helper),
     });

@@ -4,6 +4,7 @@ import type { SourceItem } from '@iui/parser';
 import type { ModelProtocol } from '@iui/protocol';
 import { CompileLimitError } from './diagnostic';
 import { ScriptScope } from './expression';
+import { mayAuditUnsupportedDataCall } from './expression-babel';
 
 // Babel 7 的 CommonJS 入口在原生 ESM 与 Vite 中展开方式不同。
 const visit = typeof traverse === 'function' ? traverse : (traverse as { default: typeof traverse }).default;
@@ -19,7 +20,7 @@ const hostNames = new Set([
 
 export type DependencyIssue = {
   key: string;
-  kind: 'syntax' | 'missing' | 'blocked';
+  kind: 'syntax' | 'missing' | 'unsupported' | 'blocked';
   line: number;
   column: number;
   start: number;
@@ -40,6 +41,7 @@ type Unit = {
 
 function analyzeScript(
   item: Script, available: Map<string, Unit>, ordered: Unit[], auditMissing: Set<t.Identifier>,
+  candidateCalls: Map<t.CallExpression, Unit>,
 ): Map<t.Node, Unit> {
   const units = new Map<t.Node, Unit>();
   function add(statement: t.Statement, node: t.Statement | t.VariableDeclarator, provides: string[]) {
@@ -67,6 +69,9 @@ function analyzeScript(
       },
       exit({ node }) {
         if (units.has(node)) current = undefined;
+      },
+      CallExpression({ node }) {
+        if (current && mayAuditUnsupportedDataCall(node)) candidateCalls.set(node, current);
       },
       ReferencedIdentifier(path) {
         if (!current || !t.isIdentifier(path.node)) return;
@@ -99,13 +104,14 @@ function readStatement(source: string, protocol: ModelProtocol, start: number, e
 }
 
 function statementIssue(
-  statement: t.Statement, site: t.Identifier, source: string, protocol: ModelProtocol,
+  statement: t.Statement, site: t.Node, kind: Exclude<DependencyIssue['kind'], 'syntax'>,
+  source: string, protocol: ModelProtocol,
 ): DependencyIssue {
   const { start, end, loc } = statement;
   if (start == null || end == null || !loc) throw new Error('缺少脚本语句原文位置');
   const position = site.loc?.start ?? loc.start;
   return {
-    key: `script:${start}:${end}`, kind: 'blocked', line: position.line, column: position.column + 1,
+    key: `script:${start}:${end}`, kind, line: position.line, column: position.column + 1,
     start, end, source: readStatement(source, protocol, start, end), missing: [], provides: [], reads: [],
   };
 }
@@ -128,6 +134,7 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
   const available = new Map<string, Unit>();
   const ordered: Unit[] = [];
   const auditMissing = new Set<t.Identifier>();
+  const candidateCalls = new Map<t.CallExpression, Unit>();
   const scripts = new Map<Script, Map<t.Node, Unit>>();
   for (const item of items) {
     if (item.kind !== 'script') continue;
@@ -138,20 +145,32 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
         start, end, source: content, missing: [], provides: [], reads: [],
       });
     } else if (item.body.length) {
-      scripts.set(item, analyzeScript(item, available, ordered, auditMissing));
+      scripts.set(item, analyzeScript(item, available, ordered, auditMissing, candidateCalls));
     }
   }
 
-  if (!auditMissing.size) return { items, issues, discardedChecks: 0 };
+  if (!auditMissing.size && !candidateCalls.size) return { items, issues, discardedChecks: 0 };
 
   // 以同一权限编译器审计完整脚本，再丢弃审计生成的程序。
-  const audit = new ScriptScope('babel', { auditMissing });
+  const unsupported = new Map<Unit, t.Node>();
+  const audit = new ScriptScope('babel', {
+    auditMissing,
+    auditUnsupported(node) {
+      const unit = candidateCalls.get(node);
+      if (!unit) throw new Error('缺少数据运算所属的脚本声明');
+      const site = t.isMemberExpression(node.callee) ? node.callee.property : node;
+      const earlier = unsupported.get(unit);
+      if (!earlier || (site.start ?? Infinity) < (earlier.start ?? Infinity)) unsupported.set(unit, site);
+    },
+  });
   for (const item of scripts.keys()) audit.add(item.body);
+  if (!auditMissing.size && !unsupported.size) return { items, issues, discardedChecks: 0 };
 
   const blocked = new Set<Unit>();
   const byStatement = new Map<t.Statement, DependencyIssue>();
   for (const unit of ordered) {
     const missing: string[] = [];
+    const unsupportedSite = unsupported.get(unit);
     let firstUnavailable: t.Identifier | undefined;
     let rootCause: t.Identifier | undefined;
     for (const [name, { provider, site }] of unit.reads) {
@@ -161,15 +180,17 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
         missing.push(name);
       }
     }
-    if (!firstUnavailable) continue;
+    const site = unsupportedSite ?? rootCause ?? firstUnavailable;
+    if (!site) continue;
     blocked.add(unit);
+    const kind = unsupportedSite ? 'unsupported' : rootCause ? 'missing' : 'blocked';
     let issue = byStatement.get(unit.statement);
-    if (!issue) issue = statementIssue(unit.statement, rootCause ?? firstUnavailable, source, protocol);
-    if (rootCause && issue.kind === 'blocked') {
-      issue.kind = 'missing';
-      if (rootCause.loc) {
-        issue.line = rootCause.loc.start.line;
-        issue.column = rootCause.loc.start.column + 1;
+    if (!issue) issue = statementIssue(unit.statement, site, kind, source, protocol);
+    else if ((kind === 'unsupported' && issue.kind !== 'unsupported') || (kind === 'missing' && issue.kind === 'blocked')) {
+      issue.kind = kind;
+      if (site.loc) {
+        issue.line = site.loc.start.line;
+        issue.column = site.loc.start.column + 1;
       }
     }
     issue.missing = [...new Set([...issue.missing, ...missing])];

@@ -10,11 +10,13 @@ class OutputError extends Error {}
 const componentFields = Object.values(componentMetadata).flatMap(component => Object.entries(component.fields));
 const propertyNames = new Set(componentFields.map(([name]) => name));
 const safeExpressionErrors = new Set([
+  '数据方法或参数形式暂不支持，已隔离', '数据方法或参数形式暂不支持', '调用仅支持已授权的纯函数和数据运算',
+  '数组回调需要同步箭头函数或已声明的纯函数',
   '计算引用了未声明的值，已隔离', '局部脚本错误超过恢复上限',
   '普通代码围栏内的 js live 不会执行，请检查围栏配对',
   '函数参数只支持简单标识符或浅层解构', '参数解构只允许绑定简单标识符',
   '对象参数解构只允许静态字段', '禁止读取或声明保留字段', '同一作用域不能重复声明变量',
-  '函数参数必须为简单标识符', '调用仅支持已声明的纯函数、String、允许的 Math 方法和数组方法',
+  '函数参数必须为简单标识符',
   '数组不能含空项', '数组不能使用展开操作', '此 Math 常量不在允许范围',
 ]);
 const enumErrors = componentFields.flatMap(([, field]) => field.values

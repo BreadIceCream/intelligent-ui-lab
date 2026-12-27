@@ -86,8 +86,12 @@ function earlierNames(items: SourceItem[], before: number): Set<string> {
       for (const declarator of statement.declarations) {
         const { id, init, end } = declarator;
         if (!init || end == null || end > before) continue;
-        if (t.isIdentifier(id) && !t.isArrowFunctionExpression(init)) names.add(id.name);
-        if (t.isArrayPattern(id) && t.isIdentifier(id.elements[0])) names.add(id.elements[0].name);
+        if (t.isArrowFunctionExpression(init)) continue;
+        if (t.isArrayPattern(id) && t.isCallExpression(init) && t.isIdentifier(init.callee, { name: 'useState' })) {
+          if (t.isIdentifier(id.elements[0])) names.add(id.elements[0].name);
+        } else {
+          for (const name of Object.keys(t.getBindingIdentifiers(id))) names.add(name);
+        }
       }
     }
   }

@@ -103,7 +103,7 @@ it.each([
   ['[n, ...items]', '数组不能使用展开操作'],
   ['n ? [...items] : []', '数组不能使用展开操作'],
   ['items.sort()', '调用仅支持'],
-  ['items.map(Math.abs)', '数组回调需要同步箭头函数或已声明的纯函数'],
+  ['items.map(Math.random)', '数组回调需要同步箭头函数或已声明的纯函数'],
   ['[window.value]', '该引用必须是已声明的值'],
   ['n', '集合属性需要派生值'],
 ])('rejects %s and locates the start of the invalid property', (expression, message) => {

@@ -1,4 +1,4 @@
-import { compileSource } from '@iui/compiler';
+import { compileSource, conversionNames, dataCapabilityText, mathCapabilityText } from '@iui/compiler';
 import { componentTypes, iconNames, imageAssets, type UINode } from '@iui/protocol';
 import { expect, it, vi } from 'vitest';
 import { buildInstructions } from './prompt';
@@ -137,6 +137,14 @@ it.each(['js', 'jsx', 'JSX', 'iui', 'text'])('keeps ordinary %s fenced code as p
   expect(snapshot.outputs).toEqual([]);
 });
 
+it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations in %s', protocol => {
+  const prompt = buildInstructions(protocol);
+  for (const contract of [conversionNames, dataCapabilityText, mathCapabilityText]) expect(prompt).toContain(contract);
+  expect(dataCapabilityText).toContain('includes');
+  expect(conversionNames).toContain('Boolean');
+  expect(dataCapabilityText).not.toContain('splice、');
+});
+
 it('builds versioned instructions without SDK settings, secrets or evaluation topics', () => {
   const baseline = buildInstructions('legacy');
   try {
@@ -145,7 +153,7 @@ it('builds versioned instructions without SDK settings, secrets or evaluation to
     vi.stubEnv('OPENAI_BASE_URL', 'https://example.test/prompt-marker');
     const prompt = buildInstructions('legacy');
     expect(prompt).toBe(baseline);
-    expect(prompt).toMatch(/^Intelligent UI 输出指令 v5\n/u);
+    expect(prompt).toMatch(/^Intelligent UI 输出指令 v6\n/u);
     expect(prompt).not.toMatch(/OPENAI_|test-model-|https?:\/\/|温度|摄氏|华氏|松饼|食谱|配料|阶梯|计价|留出题/u);
   } finally {
     vi.unstubAllEnvs();

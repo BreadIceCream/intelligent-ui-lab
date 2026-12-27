@@ -1,9 +1,10 @@
 import { BlockSourceParser, parseSource } from '@iui/parser';
 import { modelProtocols, type ModelProtocol } from '@iui/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
 import { isolateDependencies } from './dependencies';
+import { ScriptScope } from './expression';
 import { compileSource, SourceCompiler } from './index';
 
 type Block = { kind: 'js' | 'jsx'; content: string };
@@ -79,6 +80,42 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
       controller.dispose();
     }
   });
+
+  it('隔离不可用的数据运算及传递依赖，保留同一语句中的独立计算和交互', async () => {
+    const declaration = 'const bad = [1, 2].unavailable(1), duration = jobs * 3;';
+    const text = source(protocol,
+      { kind: 'js', content: `const [jobs, setJobs] = useState(2);\n${declaration}` },
+      { kind: 'js', content: 'const fee = bad + 1; const balance = 100 - fee;' },
+      { kind: 'jsx', content: '<Box><Slider label="任务数" value={jobs} onChange={setJobs} /><Value value={balance} /><Value value={duration} /></Box>' },
+    );
+    expect(() => compileSource(text, 'native-data', protocol)).toThrow();
+    const processed = isolate(text, protocol);
+    expect(processed.discardedChecks).toBeGreaterThan(0);
+    expect(processed.issues).toMatchObject([
+      { kind: 'unsupported', source: declaration, provides: ['bad'], reads: [], missing: [] },
+      { kind: 'blocked', provides: ['fee'], reads: ['bad'], missing: ['bad'] },
+      { kind: 'blocked', provides: ['balance'], reads: ['fee'], missing: ['fee'] },
+    ]);
+    const [issue] = processed.issues;
+    const start = text.indexOf('unavailable');
+    expect(issue.line).toBe(text.slice(0, start).split('\n').length);
+    expect(issue.column).toBe(start - text.lastIndexOf('\n', start));
+
+    const result = new SourceCompiler('native-data', { protocol, recover: true }).replace(text, true);
+    expect(result.diagnostic).toBeUndefined();
+    const snapshot = result.snapshot!;
+    expect(snapshot.root.children?.[0].children?.map(node => node.type)).toEqual(['Slider', 'Value']);
+    const controller = new RuntimeController('native-data', await createQuickJSEngine());
+    try {
+      await expect(controller.apply(snapshot)).resolves.toEqual({ status: 'committed' });
+      const { nodeId, eventId } = snapshot.bindings[0];
+      await expect(controller.dispatch({ type: 'change', nodeId, eventId, value: 5 }, snapshot.version))
+        .resolves.toEqual({ status: 'committed' });
+      expect(controller.getSnapshot().outputs).toEqual({ duration: 15 });
+    } finally {
+      controller.dispose();
+    }
+  });
 });
 
 it('将整条语句的 JSON 原文范围正确解码，保留字符串及换行转义', () => {
@@ -97,6 +134,33 @@ it('保留先声明再引用的规则，不为向后引用重排声明', () => {
   expect(new SourceCompiler('order', { protocol: 'cfg', recover: true }).replace(text, true).snapshot?.outputs).toEqual(['valid']);
 });
 
+it('将回调中的不可用运算归到外层声明，并定位 JSON 转义后的成员名', () => {
+  const text = String.raw`{"blocks":[{"js":"const bad = [1, 2].map(n => [n].\u0075navailable(1)); const good = 3;"},{"jsx":"<Value value={good} />"}]}`;
+  const { issues } = isolate(text, 'json');
+  expect(issues).toMatchObject([{
+    kind: 'unsupported', provides: ['bad'], reads: [], missing: [], line: 1, column: text.indexOf('\\u0075') + 1,
+    source: 'const bad = [1, 2].map(n => [n].unavailable(1));',
+  }]);
+  const result = new SourceCompiler('callback', { protocol: 'json', recover: true }).replace(text, true);
+  expect(result.snapshot?.outputs).toEqual(['good']);
+});
+
+it('已知数据方法的有效调用无需额外审计', () => {
+  const text = source('cfg', { kind: 'js', content: 'const cleaned = ["  数据  "].map(s => s.trim());' });
+  const audit = vi.spyOn(ScriptScope.prototype, 'add');
+  try {
+    expect(isolate(text, 'cfg').issues).toEqual([]);
+    expect(audit).not.toHaveBeenCalled();
+  } finally {
+    audit.mockRestore();
+  }
+});
+
+it('已知数据方法的不可用参数形式仍进入审计与隔离', () => {
+  const text = source('cfg', { kind: 'js', content: 'const bad = [1, 2].reduce((sum, n) => sum + n); const good = 3;' });
+  expect(isolate(text, 'cfg').issues).toMatchObject([{ kind: 'unsupported', provides: ['bad'] }]);
+});
+
 it.each([
   ['missing + fetch("example.invalid")', '调用仅支持'],
   ['missing + window.document.cookie', '已声明的值'],
@@ -112,10 +176,36 @@ it.each([
   expect(result.diagnostic?.message).toContain(message);
 });
 
+it.each([
+  ['const bad = [globalThis].unavailable(1);', '已声明的值'],
+  ['const bad = [1].unavailable(fetch("example.invalid"));', '调用仅支持'],
+  ['const bad = [1].map(n => [n].unavailable(window.x));', '已声明的值'],
+  ['const bad = [1].unavailable(1) + ({}).constructor;', '禁止读取'],
+  ['const bad = [1].unavailable(1), unused = fetch("example.invalid");', '调用仅支持'],
+  ['const bad = [1].unavailable(1); const unused = notDeclared();', '调用仅支持'],
+])('不可用运算不能隐藏同一或独立声明中的权限错误', (content, message) => {
+  const text = source('cfg', { kind: 'js', content: `${content}\nconst valid = 3;` },
+    { kind: 'jsx', content: '<Value value={valid} />' });
+  const result = new SourceCompiler('permission', { protocol: 'cfg', recover: true }).replace(text, true);
+  expect(result.snapshot).toBeUndefined();
+  expect(result.diagnostics).toBeUndefined();
+  expect(result.diagnostic?.message).toContain(message);
+});
+
 it('从 JSX 编译预算扣除被剔除声明已经使用的检查数', () => {
   const content = `const bad = [missing,${'0,'.repeat(8180)}0];`;
   const chart = '<Value value={(1 + 2) * (3 + 4) + (5 + 6) * (7 + 8)} />';
   const text = source('cfg', { kind: 'js', content }, { kind: 'jsx', content: chart });
+  const result = new SourceCompiler('cost', { protocol: 'cfg', recover: true }).replace(text, true);
+  expect(result.snapshot).toBeUndefined();
+  expect(result.diagnostic?.message).toContain('8192');
+});
+
+it('不可用数据运算的接收者仍消耗编译预算', () => {
+  const content = `const bad = [${'0,'.repeat(8180)}0].unavailable(1);`;
+  const chart = '<Value value={(1 + 2) * (3 + 4) + (5 + 6) * (7 + 8)} />';
+  const text = source('cfg', { kind: 'js', content }, { kind: 'jsx', content: chart });
+  expect(isolate(text, 'cfg').discardedChecks).toBeGreaterThan(8180);
   const result = new SourceCompiler('cost', { protocol: 'cfg', recover: true }).replace(text, true);
   expect(result.snapshot).toBeUndefined();
   expect(result.diagnostic?.message).toContain('8192');

@@ -11,6 +11,8 @@ import { checkSourceSize, compileItems, parse } from './program';
 import { findRepairTargets, type RepairTarget } from './repair-targets';
 
 export { CompileError, type CompileDiagnostic } from './diagnostic';
+export { dataCapabilityText } from './data-intrinsics';
+export { conversionNames, mathCapabilityText } from './expression-babel';
 export { makeModelRecord, type RepairTarget, type RepairTargetInput } from './repair-targets';
 
 function translateSourceError(error: unknown): never {
@@ -168,7 +170,9 @@ export class SourceCompiler {
           const syntax = issue.kind === 'syntax';
           (result.diagnostics ??= []).push({
             stage: syntax ? 'parse' : 'compile', line: issue.line, column: issue.column,
-            message: syntax ? '完整代码块语法无效，已隔离' : '计算引用了未声明的值，已隔离',
+            message: syntax ? '完整代码块语法无效，已隔离'
+              : issue.kind === 'unsupported' ? '数据方法或参数形式暂不支持，已隔离'
+              : '计算引用了未声明的值，已隔离',
           });
         }
         if (repaired.repairs.length) {

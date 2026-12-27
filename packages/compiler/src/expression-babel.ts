@@ -1,5 +1,6 @@
 import traverse from '@babel/traverse';
 import * as t from '@babel/types';
+import { callbackMethods, dataMethods, forbiddenMethods } from './data-intrinsics';
 import {
   argument, binaryOperators, fail, keyName, mathConstants, mathMethods, unaryOperators,
 } from './expression-rules';
@@ -11,11 +12,12 @@ export type Binding =
   | { kind: 'value' | 'function'; code: t.Expression }
   | { kind: 'setter'; state: string }
   | { kind: 'pending' };
-export type Helper = '$read' | '$array' | '$string';
+export type Helper = '$read' | '$array' | '$string' | '$data';
 type Permissions = {
   check(node: t.Node, depth: number): void;
   resolve(name: string): Binding | undefined;
   auditMissing?(node: t.Identifier): boolean;
+  auditUnsupported?(node: t.CallExpression): void;
   callback(node: t.Expression, depth: number): t.Expression;
   use(helper: Helper): void;
 };
@@ -32,33 +34,77 @@ function mathProperty(key: string): t.MemberExpression {
   return t.memberExpression(t.identifier('Math'), t.identifier(key));
 }
 
+const conversions = ['String', 'Number', 'Boolean'];
+export const conversionNames = conversions.join('、');
+export const mathCapabilityText = `Math 方法：${[...mathMethods].join('、')}。常量：${[...mathConstants].join('、')}。`;
+
+function supportsDataCall(key: string, arity: number) {
+  if (!dataMethods.has(key)) return false;
+  if (!callbackMethods.has(key)) return true;
+  if (key === 'toSorted' && arity === 0) return true;
+  return arity === (key === 'reduce' || key === 'reduceRight' ? 2 : 1);
+}
+
+// 这里只跳过不需要隔离分析的调用。最终编译仍检查接收者、作用域、参数和权限。
+export function mayAuditUnsupportedDataCall(node: t.CallExpression): boolean {
+  const { callee } = node;
+  if (!t.isMemberExpression(callee)) return false;
+  if (callee.computed || !t.isIdentifier(callee.property)) return true;
+  return !supportsDataCall(callee.property.name, node.arguments.length);
+}
+
+// 仅在调用或回调位置提供内建函数，模型无法把函数当作普通数据读取。
+function pureFunction(node: t.Expression, permissions: Permissions): t.Expression | undefined {
+  if (t.isIdentifier(node)) {
+    const binding = permissions.resolve(node.name);
+    if (binding) return binding.kind === 'function' ? binding.code : undefined;
+    if (!conversions.includes(node.name)) return;
+    if (node.name === 'String') {
+      permissions.use('$string');
+      return t.identifier('$string');
+    }
+    return t.identifier(node.name);
+  }
+  if (t.isMemberExpression(node) && mathMember(node, permissions)) {
+    const key = keyName(node.property, node.computed);
+    if (mathMethods.has(key)) return mathProperty(key);
+  }
+}
+
 function lowerCall(node: t.CallExpression, depth: number, permissions: Permissions): t.Expression {
   const { callee } = node;
   const lower = (value: t.Expression) => lowerExpression(value, depth, permissions);
   const args = () => node.arguments.map((_, index) => lower(argument(node, index)));
-  if (t.isIdentifier(callee)) {
-    const binding = permissions.resolve(callee.name);
-    if (binding?.kind === 'function') return t.callExpression(binding.code, args());
-    if (!binding && callee.name === 'String') {
-      if (node.arguments.length !== 1) fail(node, 'String 需要一个标量参数');
-      permissions.use('$string');
-      return helperCall('$string', args());
+  const fn = t.isExpression(callee) && pureFunction(callee, permissions);
+  if (fn) {
+    if (t.isIdentifier(callee) && !permissions.resolve(callee.name) && node.arguments.length !== 1) {
+      fail(node, `${callee.name} 需要一个标量参数`);
     }
+    return t.callExpression(fn, args());
   }
-  if (t.isMemberExpression(callee)) {
+  if (t.isMemberExpression(callee) && !mathMember(callee, permissions)) {
     const key = keyName(callee.property, callee.computed);
-    if (mathMember(callee, permissions)) {
-      if (mathMethods.has(key)) return t.callExpression(mathProperty(key), args());
-    } else if (key === 'map' || key === 'filter' || key === 'reduce') {
-      if (node.arguments.length !== (key === 'reduce' ? 2 : 1)) fail(node, 'map 和 filter 需要纯回调，reduce 还需要初值');
+    if (!forbiddenMethods.has(key)) {
       const value = lower(callee.object);
-      const callback = permissions.callback(argument(node, 0), depth);
-      const seed = key === 'reduce' ? [lower(argument(node, 1))] : [];
-      permissions.use('$array');
-      return helperCall('$array', [value, t.stringLiteral(key), callback, ...seed]);
+      const callback = callbackMethods.has(key);
+      const values = node.arguments.map((_, index) => {
+        const input = argument(node, index);
+        if (index === 0 && callback) return pureFunction(input, permissions) ?? permissions.callback(input, depth);
+        if (!dataMethods.has(key) && t.isArrowFunctionExpression(input)) return permissions.callback(input, depth);
+        return lower(input);
+      });
+      if (!supportsDataCall(key, values.length)) {
+        // 只有接收者和所有参数均通过权限审计才能隔离。审计用占位 AST 不进入快照。
+        if (!permissions.auditUnsupported) fail(node, '数据方法或参数形式暂不支持');
+        permissions.auditUnsupported(node);
+        return t.numericLiteral(0);
+      }
+      const helper = callback ? '$array' : '$data';
+      permissions.use(helper);
+      return helperCall(helper, [value, t.stringLiteral(key), ...values]);
     }
   }
-  return fail(node, '调用仅支持已声明的纯函数、String、允许的 Math 方法和数组方法');
+  return fail(node, '调用仅支持已授权的纯函数和数据运算');
 }
 
 function lowerMember(node: t.MemberExpression, depth: number, permissions: Permissions): t.Expression {
