@@ -42,7 +42,8 @@ function mockAnswerTransport() {
             }
           },
           snapshot(version) {
-            return { type: 'program.snapshot', program: { ...temperatureReplay[version - 1], answerId } };
+            const program = temperatureReplay[version - 1] ?? temperatureReplay[temperatureReplay.length - 1];
+            return { type: 'program.snapshot', program: { ...program, version, answerId } };
           },
         });
       },
@@ -400,7 +401,7 @@ it('continues generating during model repair and marks only a committed candidat
   const { connections, fetch } = mockAnswerTransport();
   render(<ModelPage />);
   select('回答来源', '真实模式');
-  expect(screen.getByText(/最多额外发起一次付费请求/)).toBeDefined();
+  expect(screen.getByText(/可能产生额外费用，修复请求次数上限由服务端配置决定/)).toBeDefined();
   enterQuestion('展示控件');
   click('提交问题');
   const [connection] = connections;
@@ -434,6 +435,113 @@ it('continues generating during model repair and marks only a committed candidat
   fireEvent.click(screen.getByRole('tab', { name: '有效源码' }));
   expect(screen.getByTestId('model-effective-source').textContent).toBe(repairSource.replace(originalValue, '') + tail);
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('tracks three batches and preserves cumulative fixes when the last batch fails', async () => {
+  const { connections, fetch } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示控件');
+  click('提交问题');
+  const [connection] = connections;
+  connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2),
+    { type: 'diagnostic', stage: 'compile', line: 2, recoverable: true, message: '已有生成诊断。' }, repairPending);
+  const slider = await screen.findByRole<HTMLInputElement>('slider');
+  fireEvent.change(slider, { target: { value: '32' } });
+  connection.send(repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] }, connection.snapshot(3));
+  await screen.findByText('模型修复已生效');
+
+  const tail = '尾部生成继续\n';
+  connection.send(repairPending, { type: 'model.delta', delta: tail },
+    { type: 'repair.records', version: 4, repairs: [modelRepair] }, connection.snapshot(4));
+  await screen.findByText('V4');
+  expect(screen.getAllByTestId('model-repair-status').map(row => row.getAttribute('data-status'))).toEqual(['applied', 'pending']);
+  expect(screen.getByTestId('model-raw').textContent).toBe(repairSource + tail);
+
+  const earlier: RepairRecord = { ...modelRepair, start: 0, end: 2, line: 1, column: 1, replacement: '导语' };
+  const cumulative = [earlier, modelRepair];
+  connection.send({ ...repairCandidate, outputTokens: 12 },
+    { type: 'repair.records', version: 5, repairs: cumulative }, connection.snapshot(5));
+  await screen.findByText('V5');
+  expect(screen.getAllByTestId('model-repair-status').map(row => row.getAttribute('data-status'))).toEqual(['applied', 'applied']);
+  expect(screen.getAllByTestId('model-repair-status')[1].textContent).toContain('输出 12 token');
+
+  connection.send(repairPending, { ...repairCandidate, status: 'timeout' },
+    { type: 'repair.records', version: 6, repairs: cumulative }, connection.snapshot(6),
+    { type: 'answer.error', partial: true, message: '部分组件无法显示。' });
+  await status('部分完成');
+  const progress = screen.getAllByTestId('model-repair-status');
+  expect(progress.map(row => row.getAttribute('data-status'))).toEqual(['applied', 'applied', 'timeout']);
+  expect(progress.map(row => row.getAttribute('data-batch'))).toEqual(['1', '2', '3']);
+  expect(within(progress[2]).getByText('第 3 批')).toBeDefined();
+  fireEvent.click(screen.getByRole('tab', { name: '有效源码' }));
+  expect(screen.getByTestId('model-effective-source').textContent).toBe(`导语${repairSource.slice(2).replace(originalValue, '')}${tail}`);
+  expect(screen.getByText('已有生成诊断。')).toBeDefined();
+  expect(screen.getByRole('slider')).toBe(slider);
+  expect(slider.value).toBe('32');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('lets a later cumulative snapshot apply a previously rejected batch and keeps it on cancellation', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示控件');
+  click('提交问题');
+  const [connection] = connections;
+  connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2),
+    repairPending, repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] },
+    { type: 'program.snapshot', program: { ...connection.snapshot(3).program, outputs: ['invalidName'] } });
+  await screen.findByText('模型修复未通过校验');
+  expect(screen.queryByRole('tab', { name: '有效源码' })).toBeNull();
+
+  connection.send(repairPending, { type: 'repair.records', version: 4, repairs: [modelRepair] }, connection.snapshot(4));
+  await screen.findByText('模型修复已生效');
+  expect(screen.getAllByTestId('model-repair-status').map(row => row.getAttribute('data-status'))).toEqual(['applied', 'pending']);
+  click('取消');
+  await status('已取消');
+  expect(screen.getByTestId('model-repair-status').getAttribute('data-status')).toBe('applied');
+  expect(screen.getByRole('tab', { name: '有效源码' })).toBeDefined();
+});
+
+it('accepts a fourth repair batch when the server continues repair', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示控件');
+  click('提交问题');
+  const [connection] = connections;
+  const rejected = { ...repairCandidate, status: 'rejected' };
+  connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2), repairPending, rejected,
+    repairPending, rejected, repairPending, rejected, repairPending);
+  await screen.findByText('第 4 批');
+  expect(screen.getAllByTestId('model-repair-status').map(row => row.getAttribute('data-status'))).toEqual([
+    'rejected', 'rejected', 'rejected', 'pending',
+  ]);
+  const slider = screen.getByRole('slider');
+  connection.send(repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] },
+    connection.snapshot(3), { type: 'answer.complete' });
+  await status('已完成');
+  expect(screen.getAllByTestId('model-repair-status')[3].getAttribute('data-status')).toBe('applied');
+  expect(screen.getByRole('slider')).toBe(slider);
+});
+
+it('rejects cumulative records that replace a previously announced model edit', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示控件');
+  click('提交问题');
+  const [connection] = connections;
+  connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, repairPending,
+    repairCandidate, { type: 'repair.records', version: 2, repairs: [modelRepair] }, connection.snapshot(2));
+  await screen.findByText('模型修复已生效');
+  connection.send({ type: 'repair.records', version: 3, repairs: [{ ...modelRepair, replacement: 'background="bad"' }] },
+    connection.snapshot(3));
+  await status('已中断');
+  expect(screen.getByTestId('model-repair-status').getAttribute('data-status')).toBe('applied');
+  fireEvent.click(screen.getByRole('tab', { name: '有效源码' }));
+  expect(screen.getByTestId('model-effective-source').textContent).toBe(repairSource.replace(originalValue, ''));
 });
 
 it('shows runtime rejection and keeps the previous interactive preview when a repair candidate cannot commit', async () => {

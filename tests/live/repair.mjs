@@ -19,8 +19,7 @@ const { createQuickJSEngine } = await load('packages/runtime/src/quickjs.ts');
 const { applyRepairRecords } = await load('packages/protocol/src/index.ts');
 const settings = live ? await readModelConfig() : { enabled: true, apiKey: 'offline-only', model: 'offline' };
 if (!settings.enabled || !settings.apiKey || !settings.model) throw Error('需要启用真实模型并配置模型和凭据');
-const config = { ...settings, repair: settings.repair ??
-  { model: settings.model, maxTargets: 2 } };
+const config = { ...settings, repair: { model: settings.model, maxTargets: 2, ...settings.repair, maxRequests: 1 } };
 const dir = resolve('test-results', run);
 mkdirSync(dir, { recursive: true });
 const trace = resolve(dir, 'repair.ndjson');

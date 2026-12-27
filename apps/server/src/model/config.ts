@@ -5,6 +5,7 @@ import { parseEnv } from 'node:util';
 const projectFile = new URL('../../../../.env', import.meta.url);
 
 export const maxRepairTargets = 3;
+
 const maxTimerMs = 2_147_483_647;
 
 export type RepairConfig = {
@@ -12,6 +13,7 @@ export type RepairConfig = {
   timeoutMs?: number;
   maxOutputTokens?: number;
   maxTargets: number;
+  maxRequests?: number;
 };
 
 export type ModelConfig =
@@ -31,9 +33,10 @@ function readRepairConfig(values: NodeJS.Dict<string>, mainModel: string): Repai
   const timeoutMs = optionalPositiveInteger(values.IUI_REPAIR_TIMEOUT_MS, maxTimerMs);
   const maxOutputTokens = optionalPositiveInteger(values.IUI_REPAIR_MAX_OUTPUT_TOKENS);
   const maxTargets = optionalPositiveInteger(values.IUI_REPAIR_MAX_TARGETS, maxRepairTargets);
+  const maxRequests = optionalPositiveInteger(values.IUI_REPAIR_MAX_REQUESTS);
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(model) || timeoutMs === null
-      || maxOutputTokens === null || maxTargets === null) return;
-  return { model, timeoutMs, maxOutputTokens, maxTargets: maxTargets ?? maxRepairTargets };
+      || maxOutputTokens === null || maxTargets === null || maxRequests === null) return;
+  return { model, timeoutMs, maxOutputTokens, maxTargets: maxTargets ?? maxRepairTargets, maxRequests: maxRequests ?? 1 };
 }
 
 export async function readModelConfig(file: URL = projectFile): Promise<ModelConfig> {

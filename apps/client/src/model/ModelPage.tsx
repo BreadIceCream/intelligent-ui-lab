@@ -81,7 +81,7 @@ export function ModelPage() {
     unavailableMessage: '服务器暂时无法开始生成。请重试。',
     interruptedMessage: '连接在生成完成前中断。',
   });
-  const { phase, controller, version, recovery, modelRepair, entries, error } = answer;
+  const { phase, controller, version, recovery, modelRepairs, entries, error } = answer;
   const running = phase === 'running';
   const mode = sources[source];
   const mock = mode === 'mock';
@@ -155,7 +155,7 @@ export function ModelPage() {
         <p className="model-source-note">
           {mock
             ? '离线模拟由所选场景决定输出。问题会传给本地 SDK 作为输入。'
-            : '真实模式需由服务端启用并配置模型和凭据。提交会发送问题，可能产生费用。启用模型修复后，每次回答最多额外发起一次付费请求。'}
+            : '真实模式需由服务端启用并配置模型和凭据。提交会发送问题，可能产生费用。启用模型修复后可能产生额外费用，修复请求次数上限由服务端配置决定。'}
         </p>
         <div className="model-composer">
           <div className="model-question-label">
@@ -214,14 +214,21 @@ export function ModelPage() {
           </div>
           <p className="stream-status" data-testid="model-status" data-phase={displayPhase} role="status">{statuses[displayPhase]}</p>
         </div>
-        {modelRepair && (
-          <div className="model-repair-progress" data-testid="model-repair-status" data-status={modelRepair.status}
-            role="status" aria-atomic="true">
-            <strong>{repairStatuses[modelRepair.status]}</strong>
-            <span>{modelRepair.count} 个目标</span>
-            {modelRepair.status !== 'pending' && modelRepair.elapsedMs !== undefined && <span>耗时 {modelRepair.elapsedMs} ms</span>}
-            {modelRepair.inputTokens !== undefined && <span>输入 {modelRepair.inputTokens} token</span>}
-            {modelRepair.outputTokens !== undefined && <span>输出 {modelRepair.outputTokens} token</span>}
+        {modelRepairs.length > 0 && (
+          <div role="status" aria-label="模型修复进度" aria-atomic="false">
+            <ol className="model-repair-batches">
+              {modelRepairs.map(({ status, count, elapsedMs, inputTokens, outputTokens }, index) => (
+                <li key={index} className="model-repair-progress" data-testid="model-repair-status"
+                  data-batch={index + 1} data-status={status}>
+                  <span>第 {index + 1} 批</span>
+                  <strong>{repairStatuses[status]}</strong>
+                  <span>{count} 个目标</span>
+                  {status !== 'pending' && elapsedMs !== undefined && <span>耗时 {elapsedMs} ms</span>}
+                  {inputTokens !== undefined && <span>输入 {inputTokens} token</span>}
+                  {outputTokens !== undefined && <span>输出 {outputTokens} token</span>}
+                </li>
+              ))}
+            </ol>
           </div>
         )}
         <div className="model-panes">

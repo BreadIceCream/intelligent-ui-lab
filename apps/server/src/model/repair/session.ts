@@ -1,7 +1,7 @@
 import { makeModelRecord, SourceCompiler, type CompileResult, type RepairTarget } from '@iui/compiler';
 import { applyRepairRecords, maxModelSourceBytes, type ModelRequest, type ProgramSnapshot, type RepairRecord } from '@iui/protocol';
 import { isDeepStrictEqual } from 'node:util';
-import { mergeRecords, originalDiagnostic, preservesProgram } from './overlay';
+import { mergeRecords, originalDiagnostic, originalRange, preservesProgram } from './overlay';
 
 type Replacement = { id: string; replacement: string | null };
 
@@ -9,6 +9,7 @@ type Replacement = { id: string; replacement: string | null };
 export class RepairSession {
   #compiler: SourceCompiler;
   #records: RepairRecord[] = [];
+  readonly #attempted = new Set<string>();
   #raw = '';
   #final = false;
 
@@ -24,8 +25,18 @@ export class RepairSession {
   get incomplete() { return this.#compiler.hasUnresolvedErrors; }
 
   targets(limit: number) {
-    if (!this.incomplete || this.#records.length) return [];
-    return this.#compiler.repairTargets(this.#final).slice(0, limit);
+    if (!this.incomplete || !Number.isSafeInteger(limit) || limit <= 0) return [];
+    const selected: RepairTarget[] = [];
+    for (const target of this.#compiler.repairTargets(this.#final)) {
+      const range = originalRange(this.#raw, this.#records, target);
+      if (!range) continue;
+      const key = `${range.start}:${range.end}`;
+      if (this.#attempted.has(key)) continue;
+      this.#attempted.add(key);
+      selected.push(target);
+      if (selected.length === limit) break;
+    }
+    return selected;
   }
 
   compile(raw: string, final = false): CompileResult {
@@ -50,7 +61,7 @@ export class RepairSession {
   accept(targets: readonly RepairTarget[], repairs: Replacement[], latest?: ProgramSnapshot) {
     // 收尾时可能出现排在本批前面的缺名目标。预算只限制请求，不应把在途目标挤出复核列表。
     const current = this.#compiler.repairTargets(this.#final);
-    const records: RepairRecord[] = [];
+    const records = [...this.#records];
     let selected: { compiler: SourceCompiler; result: CompileResult } | undefined;
     let remaining = this.#compiler.unresolvedCount;
     for (const target of targets) {
@@ -59,16 +70,20 @@ export class RepairSession {
       try {
         const record = makeModelRecord(target, replacement, this.request.protocol);
         if (!record) continue;
-        const edits = [...records, record].sort((a, b) => a.start - b.start);
+        // 本批各目标使用同一份已修复前缀的坐标，候选记录统一映回上游原文。
+        const range = originalRange(this.#raw, this.#records, record);
+        if (!range) continue;
+        const original = { ...record, ...range };
+        const edits = [...records, original].sort((a, b) => a.start - b.start);
         const effective = applyRepairRecords(this.#raw, edits);
         const compiler = this.fresh();
         const result = compiler.replace(effective, this.#final);
         if (result.diagnostic || !result.snapshot || compiler.unresolvedCount >= remaining ||
-            !preservesProgram(latest, result.snapshot)) continue;
+            !preservesProgram(selected?.result.snapshot ?? latest, result.snapshot)) continue;
         result.repairs = mergeRecords(this.#raw, edits, result.repairs ?? []);
         // 未解决的诊断已经按原文发送过，避免每次候选重报。
         delete result.diagnostics;
-        records.push(record);
+        records.push(original);
         remaining = compiler.unresolvedCount;
         selected = { compiler, result };
       } catch {
@@ -76,8 +91,9 @@ export class RepairSession {
       }
     }
     if (!selected) return;
+    const count = records.length - this.#records.length;
     this.#compiler = selected.compiler;
     this.#records = records.sort((a, b) => a.start - b.start);
-    return { result: selected.result, count: records.length };
+    return { result: selected.result, count };
   }
 }

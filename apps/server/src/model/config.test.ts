@@ -61,7 +61,13 @@ it.each([
   expect(await readModelConfig()).toMatchObject({ repair: { timeoutMs, maxOutputTokens, maxTargets: 3 } });
 });
 
+it.each([['', 1], ['1', 1], ['2', 2], ['3', 3], ['4', 4], ['1000000', 1000000]] as const)('loads the independent request cap %s', async (value, maxRequests) => {
+  vi.mocked(readFile).mockResolvedValueOnce(`${repair}\nIUI_REPAIR_MAX_REQUESTS=${value}\nIUI_REPAIR_MAX_TARGETS=2`);
+  expect(await readModelConfig()).toMatchObject({ repair: { maxTargets: 2, maxRequests } });
+});
+
 it.each([
+  'IUI_REPAIR_MAX_REQUESTS=0', 'IUI_REPAIR_MAX_REQUESTS=bad', 'IUI_REPAIR_MAX_REQUESTS=2.5',
   'IUI_REPAIR_MODEL="bad model"', 'IUI_REPAIR_TIMEOUT_MS=2147483648', 'IUI_REPAIR_TIMEOUT_MS=0',
   'IUI_REPAIR_MAX_OUTPUT_TOKENS=48e1', 'IUI_REPAIR_MAX_OUTPUT_TOKENS=0', 'IUI_REPAIR_MAX_TARGETS=4',
   'IUI_REPAIR_MAX_TARGETS=-1', 'IUI_REPAIR_MAX_TARGETS=1.5',

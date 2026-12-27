@@ -20,6 +20,16 @@ const broken = '@@js\nconst fahrenheit = celsius * 1.8 + ;\n@@end\n';
 const view = '@@jsx\n<Value value={fahrenheit} unit="°F" />\n@@end\n';
 const tail = '@@jsx\n<Text size="large" content="后续内容" />\n@@end\n';
 const fixed = 'celsius * 1.8 + 32';
+const batched = [
+  { name: 'fahrenheit', expression: 'celsius * 1.8 +', replacement: fixed, unit: '°F' },
+  { name: 'doubleReading', expression: 'celsius * 2 +', replacement: 'celsius * 2 + 5', unit: '倍' },
+  { name: 'adjustedReading', expression: 'celsius -', replacement: 'celsius - 4', unit: '校正' },
+  { name: 'futureReading', expression: 'celsius +', replacement: 'celsius + 10', unit: '备用' },
+].map(spec => ({ ...spec, source:
+  `@@js\nconst ${spec.name} = ${spec.expression} ;\n@@end\n` +
+  `@@jsx\n<Value value={${spec.name}} unit="${spec.unit}" />\n@@end\n`,
+}));
+const batchSettings = { ...settings, repair: { ...settings.repair, maxTargets: 1, maxRequests: 3 } };
 
 function channel() {
   const log: StreamMessage[] = [];
@@ -126,6 +136,208 @@ it('does not let newly eligible missing names displace the one request already i
   expect(requestRepair).toHaveBeenCalledTimes(1);
   expect(out.log.filter(m => m.type === 'program.snapshot').at(-1)?.program.root.children?.map(n => n.type))
     .toEqual(['Slider', 'Value', 'Text']);
+  expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+});
+
+it('publishes three cumulative batches with original offsets and preserves slider edits while the fourth target stays isolated', async () => {
+  vi.mocked(readModelConfig).mockResolvedValue(batchSettings);
+  const out = channel();
+  const more = latch();
+  const finish = latch();
+  const gates = batched.slice(0, 3).map(() => latch());
+  const snapshots = () => out.log.filter(m => m.type === 'program.snapshot').map(m => m.program);
+  const candidates = () => out.log.filter(m => m.type === 'repair.status' && m.status === 'candidate');
+  const runtime = new RuntimeController(live.answerId, await createQuickJSEngine());
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield prefix + batched[0].source;
+    await more.promise;
+    for (const target of batched.slice(1)) yield target.source;
+    yield tail;
+    await finish.promise;
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, targets) => {
+    const index = vi.mocked(requestRepair).mock.calls.length - 1;
+    expect(targets.map(target => target.source)).toEqual([batched[index].expression]);
+    await gates[index].promise;
+    return { repairs: [{ id: targets[0].id, replacement: batched[index].replacement }] };
+  });
+
+  let applied = 0;
+  async function applyNewSnapshots() {
+    for (const program of snapshots().slice(applied)) {
+      expect(program.version).toBe(++applied);
+      await expect(runtime.apply(program)).resolves.toEqual({ status: 'committed' });
+    }
+  }
+
+  const run = runAnswer(live, out);
+  try {
+    await vi.waitFor(() => expect(requestRepair).toHaveBeenCalledTimes(1));
+    await applyNewSnapshots();
+    const { nodeId, eventId } = snapshots()[0].bindings[0];
+    const change = (value: number) => runtime.dispatch({ type: 'change', nodeId, eventId, value }, applied);
+    await expect(change(30)).resolves.toEqual({ status: 'committed' });
+
+    more.release();
+    await vi.waitFor(() => expect(snapshots().at(-1)?.root.children?.map(node => node.type)).toEqual(['Slider', 'Text']));
+    expect(requestRepair).toHaveBeenCalledTimes(1);
+    expect(candidates()).toEqual([]);
+    gates[0].release();
+    await vi.waitFor(() => expect(requestRepair).toHaveBeenCalledTimes(2));
+    await applyNewSnapshots();
+    expect(runtime.getSnapshot().outputs).toEqual({ fahrenheit: 86 });
+    await expect(change(40)).resolves.toEqual({ status: 'committed' });
+
+    gates[1].release();
+    await vi.waitFor(() => expect(requestRepair).toHaveBeenCalledTimes(3));
+    gates[2].release();
+    await vi.waitFor(() => expect(candidates()).toHaveLength(3));
+    expect(out.log.some(message => message.type === 'answer.complete' || message.type === 'answer.error')).toBe(false);
+    finish.release();
+    await run;
+
+    expect(requestRepair).toHaveBeenCalledTimes(3);
+    const requested = vi.mocked(requestRepair).mock.calls.flatMap(call => call[3]);
+    expect(new Set(requested.map(target => target.id)).size).toBe(3);
+    expect(requested.map(target => target.source)).toEqual(batched.slice(0, 3).map(target => target.expression));
+    expect(out.log.filter(message => message.type === 'repair.status').map(({ status, count }) => [status, count]))
+      .toEqual([['pending', 1], ['candidate', 1], ['pending', 1], ['candidate', 1], ['pending', 1], ['candidate', 1]]);
+    const raw = out.log.filter(message => message.type === 'model.delta').map(message => message.delta).join('');
+    expect(raw).toBe(prefix + batched.map(target => target.source).join('') + tail);
+    for (const [index, candidate] of candidates().entries()) {
+      const at = out.log.indexOf(candidate);
+      const [records, snapshot] = out.log.slice(at + 1, at + 3);
+      expect(records.type).toBe('repair.records');
+      expect(snapshot.type).toBe('program.snapshot');
+      if (records.type !== 'repair.records' || snapshot.type !== 'program.snapshot') throw new Error('缺少候选快照');
+      expect(records.version).toBe(snapshot.program.version);
+      const model = records.repairs.filter(record => record.method === 'model');
+      expect(model.map(record => raw.slice(record.start, record.end)))
+        .toEqual(batched.slice(0, index + 1).map(target => target.expression));
+      expect(model.map(record => record.replacement)).toEqual(batched.slice(0, index + 1).map(target => target.replacement));
+      expect(applyRepairRecords(raw, records.repairs)).toBe(prefix + batched.map((target, position) => position <= index
+        ? target.source.replace(target.expression, target.replacement) : target.source).join('') + tail.replace('large', 'lg'));
+    }
+    expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+    await applyNewSnapshots();
+    expect(runtime.getSnapshot()).toMatchObject({
+      state: { celsius: 40 }, outputs: { fahrenheit: 104, doubleReading: 85, adjustedReading: 36 },
+      tree: { children: [
+        { id: nodeId, props: { value: 40, onChange: eventId } },
+        { type: 'Value', props: { value: 104, unit: '°F' } },
+        { type: 'Value', props: { value: 85, unit: '倍' } },
+        { type: 'Value', props: { value: 36, unit: '校正' } },
+        { type: 'Text', props: { content: '后续内容' } },
+      ] },
+    });
+  } finally {
+    more.release();
+    finish.release();
+    for (const gate of gates) gate.release();
+    runtime.dispose();
+    await run;
+  }
+});
+
+it('allows a fourth independent batch when the configured budget permits it', async () => {
+  vi.mocked(readModelConfig).mockResolvedValue({ ...settings, repair: { ...batchSettings.repair, maxRequests: 4 } });
+  const out = channel();
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield prefix + batched.map(item => item.source).join('');
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => ({
+    repairs: [{ id: target.id, replacement: batched.find(item => item.expression === target.source)!.replacement }],
+  }));
+  await runAnswer(live, out);
+  expect(requestRepair).toHaveBeenCalledTimes(4);
+  expect(out.log.filter(m => m.type === 'repair.records').at(-1)?.repairs).toHaveLength(4);
+  expect(out.log.at(-1)?.type).toBe('answer.complete');
+});
+
+it('does not request a rejected target again when new content and another target arrive', async () => {
+  vi.mocked(readModelConfig).mockResolvedValue(batchSettings);
+  const out = channel();
+  const more = latch();
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield prefix + batched[0].source;
+    await more.promise;
+    yield tail;
+    yield batched[1].source;
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => ({
+    repairs: [{ id: target.id, replacement: target.source === batched[1].expression ? batched[1].replacement : null }],
+  }));
+  const run = runAnswer(live, out);
+  try {
+    await vi.waitFor(() => expect(out.log.some(message => message.type === 'repair.status' && message.status === 'rejected')).toBe(true));
+    expect(requestRepair).toHaveBeenCalledOnce();
+    more.release();
+    await run;
+    const requested = vi.mocked(requestRepair).mock.calls.flatMap(call => call[3]);
+    expect(requested.map(target => target.source)).toEqual(batched.slice(0, 2).map(target => target.expression));
+    expect(new Set(requested.map(target => target.id)).size).toBe(2);
+    expect(out.log.filter(message => message.type === 'repair.status').map(({ status }) => status))
+      .toEqual(['pending', 'rejected', 'pending', 'candidate']);
+    const records = out.log.filter(message => message.type === 'repair.records').at(-1)?.repairs;
+    expect(records?.filter(record => record.method === 'model').map(record => record.replacement)).toEqual([batched[1].replacement]);
+    expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+  } finally {
+    more.release();
+    await run;
+  }
+});
+
+it('cancels the next batch without publishing its late result or starting a queued target', async () => {
+  vi.mocked(readModelConfig).mockResolvedValue(batchSettings);
+  const out = channel();
+  const finish = latch();
+  const late = latch();
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield prefix + batched.slice(0, 3).map(target => target.source).join('');
+    await finish.promise;
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => {
+    const batch = batched.find(candidate => candidate.expression === target.source)!;
+    if (batch === batched[1]) await late.promise;
+    return { repairs: [{ id: target.id, replacement: batch.replacement }] };
+  });
+  const run = runAnswer(live, out);
+  try {
+    await vi.waitFor(() => expect(requestRepair).toHaveBeenCalledTimes(2));
+    const signal = vi.mocked(requestRepair).mock.calls[1][4];
+    expect(signal.aborted).toBe(false);
+    out.abort.abort();
+    expect(signal.aborted).toBe(true);
+    const beforeLateResult = out.log.slice();
+    late.release();
+    finish.release();
+    await run;
+    expect(requestRepair).toHaveBeenCalledTimes(2);
+    expect(out.log).toEqual(beforeLateResult);
+    expect(out.log.filter(message => message.type === 'repair.status').map(({ status }) => status))
+      .toEqual(['pending', 'candidate', 'pending']);
+    expect(out.log.filter(message => message.type === 'program.snapshot').at(-1)?.program.outputs).toEqual(['fahrenheit']);
+    expect(out.end).toHaveBeenCalledOnce();
+  } finally {
+    late.release();
+    finish.release();
+    await run;
+  }
+});
+
+it('halts the remaining batch budget after an upstream request fails', async () => {
+  vi.mocked(readModelConfig).mockResolvedValue(batchSettings);
+  const out = channel();
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield prefix + batched.slice(0, 2).map(target => target.source).join('');
+    yield tail;
+  });
+  vi.mocked(requestRepair).mockRejectedValue(new RepairProviderError('upstream'));
+  await runAnswer(live, out);
+  expect(requestRepair).toHaveBeenCalledOnce();
+  expect(out.log.filter(message => message.type === 'repair.status').map(({ status }) => status)).toEqual(['pending', 'failed']);
+  expect(out.log.filter(message => message.type === 'program.snapshot').at(-1)?.program.root.children?.map(node => node.type))
+    .toEqual(['Slider', 'Text']);
   expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
 });
 

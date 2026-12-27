@@ -13,6 +13,9 @@ const output = resolve(root, 'browser-replay');
 await mkdir(output, { recursive: true });
 const cases = JSON.parse(await readFile(resolve('tests/live/cases.json'), 'utf8'));
 cases.push(JSON.parse(await readFile(resolve('tests/live/temperature.json'), 'utf8')));
+// Natural cases are opt-in by explicit ID; the existing default set stays unchanged.
+const naturalCases = JSON.parse(await readFile(resolve('tests/live/natural.json'), 'utf8'));
+cases.push(...naturalCases.filter(item => selected.includes(item.id)));
 const protocolLabels = { cfg: 'C · Custom Tools + CFG', legacy: 'A · 现有 Markdown', json: 'B · Structured Outputs' };
 const chosen = selected.length ? cases.filter(item => selected.includes(item.id)) : cases;
 if (chosen.length !== (selected.length || cases.length)) throw new Error('Unknown or duplicate case ID');
@@ -122,10 +125,13 @@ try {
           }
           const bounds = await control.evaluate(el => ({ min: Number(el.min || 0), max: Number(el.max || 100), step: Number(el.step || 1) }));
           const presses = (target - bounds.min) / bounds.step;
-          if (!Number.isInteger(presses) || presses < 0 || presses > 120 || target > bounds.max) throw new Error('目标超出可安全操作的范围');
+          if (!Number.isInteger(presses) || presses < 0 || (presses > 120 && target !== bounds.max) || target > bounds.max) throw new Error('目标超出可安全操作的范围');
           await control.focus();
-          await page.keyboard.press('Home');
-          for (let i = 0; i < presses; i++) await page.keyboard.press('ArrowRight');
+          if (target === bounds.max) await page.keyboard.press('End');
+          else {
+            await page.keyboard.press('Home');
+            for (let i = 0; i < presses; i++) await page.keyboard.press('ArrowRight');
+          }
           await page.waitForTimeout(250);
           attempt.actual = await control.inputValue();
           attempt.outcome = Number(attempt.actual) === target ? 'reached' : 'not-reached';
@@ -137,6 +143,7 @@ try {
         await save(id);
       }
       const targets = {
+        TEMP: [[/摄氏|温度/, 30, 'target-celsius-30']],
         BAR: [[/当前|转化|比例|数值/, 80, 'target-80']],
         LINE: [[/倍率|倍数/, 2, 'target-multiplier-2']],
         DONUT: [[/餐费|餐饮/, 60, 'target-food-60']],
@@ -144,6 +151,17 @@ try {
         Q19: [[/用水|水量|吨/, 10, 'target-water-10'], [/用水|水量|吨/, 11, 'target-water-11']],
       };
       for (const [label, value, stepName] of targets[id] ?? []) await setSlider(label, value, stepName);
+      if (id === 'TEMP') {
+        const initial = item.steps.find(step => step.step === 'initial');
+        const at30 = item.steps.find(step => step.step === 'target-celsius-30');
+        item.checks.initial20And68 = !!initial && /20\s*℃/.test(initial.text) && /68\s*°F/.test(initial.text);
+        item.checks.at30And86 = at30 ? /30\s*℃/.test(at30.text) && /86(?:[.]0+)?\s*°F/.test(at30.text) : null;
+        item.checks.largeAccentSlider = !!initial && /data-size="lg"/.test(initial.html) && /data-tone="accent"/.test(initial.html);
+      }
+      if (id === 'FILTER') {
+        const target = item.steps.find(step => step.step === 'target-threshold-8');
+        item.checks.threshold8Rows = target ? /梨/.test(target.text) && /桃/.test(target.text) && !/苹果/.test(target.text) && /2\s*种/.test(target.text) : null;
+      }
       async function setStepper(label, target, stepName) {
         const attempt = { action: stepName, target, outcome: 'unresolved' };
         item.attempts.push(attempt);
@@ -270,6 +288,174 @@ try {
           text: el.textContent, katex: !!el.querySelector('.katex'), fractions: el.querySelectorAll('.katex .mfrac').length,
         })));
         await capture('formula-settled');
+      }
+      // These checks describe what the recorded response actually rendered. A missing
+      // control or result is kept as unresolved/false, never filled in from the prompt.
+      const naturalIds = ['QUOTE', 'OPS', 'POWER', 'CAFE', 'PLAN'];
+      if (naturalIds.includes(id)) {
+        const numericEvidence = (step, numbers) => {
+          const state = item.steps.find(entry => entry.step === step);
+          if (!state) return null;
+          const normalized = state.text.replace(/[,，]/g, '');
+          return numbers.every(number => {
+            const rendered = String(number);
+            const pattern = rendered.replace('.', '\\.') + (rendered.includes('.') ? '0*' : '([.]0+)?');
+            return new RegExp(`(^|[^0-9.])${pattern}([^0-9.]|$)`).test(normalized);
+          });
+        };
+        const naturalCheck = (name, step, numbers) => {
+          item.checks[name] = numericEvidence(step, numbers);
+        };
+        async function naturalChoice(name, role, label) {
+          await tryAction(name, async () => {
+            let choice = preview.getByRole(role, { name: label });
+            if (role === 'checkbox' && await choice.count() === 0) choice = preview.getByRole('switch', { name: label });
+            if (await choice.count() !== 1) throw new Error('无法唯一识别目标控件');
+            if (role === 'checkbox' || role === 'radio') await choice.check();
+            else await choice.click();
+          });
+        }
+        async function naturalNumber(label, value, name) {
+          if (await preview.getByRole('slider', { name: label }).count() === 1) return setSlider(label, value, name);
+          if (await preview.getByRole('group', { name: label }).count() === 1) return setStepper(label, value, name);
+          await tryAction(name, async () => {
+            const field = preview.getByRole('spinbutton', { name: label });
+            if (await field.count() !== 1) throw new Error('无法唯一识别数字控件');
+            await field.fill(String(value));
+            await field.blur();
+            await page.waitForTimeout(250);
+            if (Number(await field.inputValue()) !== value) throw new Error('数字控件未达到目标值');
+          });
+        }
+        async function naturalSelect(name, label, option) {
+          await tryAction(name, async () => {
+            const select = preview.getByRole('combobox', { name: label });
+            if (await select.count() !== 1) throw new Error('无法唯一识别选择器');
+            await select.click();
+            const choice = page.getByRole('option', { name: option });
+            if (await choice.count() !== 1) throw new Error('无法唯一识别选项');
+            await choice.click();
+            await page.waitForTimeout(250);
+          });
+        }
+        async function naturalButton(name, label) {
+          await tryAction(name, async () => {
+            const button = preview.getByRole('button', { name: label });
+            if (await button.count() !== 1 || !await button.isEnabled()) throw new Error('无法唯一识别可用按钮');
+            await button.click();
+            await page.waitForTimeout(250);
+          });
+        }
+        if (id === 'QUOTE') {
+          naturalCheck('initialContains1580', 'initial', [1580]);
+          if (await preview.getByRole('button', { name: '+10 本', exact: true }).count() === 1) {
+            await tryAction('quote-200', async () => {
+              const plus = preview.getByRole('button', { name: '+10 本', exact: true });
+              for (let i = 0; i < 10; i++) await plus.click();
+              await page.waitForTimeout(250);
+            });
+          } else await naturalNumber(/印量|数量|本数/, 200, 'quote-200');
+          naturalCheck('quote200Contains2780And300', 'quote-200', [2780, 300]);
+          await naturalChoice('quote-hardcover', 'checkbox', /精装/);
+          naturalCheck('hardcoverContains3240And16_2', 'quote-hardcover', [3240, 16.2]);
+          await naturalButton('quote-copy', /复制/);
+          const copied = item.steps.find(entry => entry.step === 'quote-copy');
+          item.checks.quoteCopyContains3240 = copied ? copied.clipboard.some(text => /3240|3,240/.test(text)) : null;
+          await naturalButton('quote-reset', /恢复默认|重置/);
+          naturalCheck('quoteResetContains1580And100', 'quote-reset', [1580, 100]);
+        }
+        if (id === 'OPS') {
+          naturalCheck('initialContains4And30', 'initial', [4, 30]);
+          await naturalNumber(/目标.*天|天数/, 7, 'ops-days-7');
+          naturalCheck('days7Contains52', 'ops-days-7', [52]);
+          await naturalSelect('ops-shanghai', /仓库/, /上海/);
+          naturalCheck('shanghaiContains46', 'ops-shanghai', [46]);
+          await tryAction('ops-search-tea', async () => {
+            const search = preview.getByRole('textbox', { name: /搜索|商品/ });
+            if (await search.count() !== 1) throw new Error('无法唯一识别搜索框');
+            await search.fill('茶');
+            await page.waitForTimeout(250);
+          });
+          naturalCheck('teaContains16', 'ops-search-tea', [16]);
+          await tryAction('ops-search-empty', async () => {
+            const search = preview.getByRole('textbox', { name: /搜索|商品/ });
+            if (await search.count() !== 1) throw new Error('无法唯一识别搜索框');
+            await search.fill('不存在的商品');
+            await page.waitForTimeout(250);
+          });
+        }
+        if (id === 'POWER') {
+          naturalCheck('initialContains80And10', 'initial', [80, 10]);
+          await naturalSelect('power-time-8', /预测.*时|时点/, /^8$/);
+          naturalCheck('time8Contains160', 'power-time-8', [160]);
+          await naturalChoice('power-fan', 'checkbox', /风扇/);
+          naturalCheck('fanTime8Contains0', 'power-fan', [0]);
+          await naturalNumber(/太阳能|输入功率/, 150, 'power-solar-150');
+          const sustainable = item.steps.find(entry => entry.step === 'power-solar-150');
+          item.checks.solarSustainable = sustainable ? /可持续/.test(sustainable.text) : null;
+          naturalCheck('solarContains1000', 'power-solar-150', [1000]);
+          await naturalButton('power-reset', /恢复默认|重置/);
+          naturalCheck('powerResetContains80And10', 'power-reset', [80, 10]);
+        }
+        if (id === 'CAFE') {
+          naturalCheck('initialContains48', 'initial', [48]);
+          await naturalChoice('cafe-member', 'checkbox', /会员/);
+          await naturalChoice('cafe-delivery', 'radio', /配送/);
+          naturalCheck('memberDeliveryContains49_2', 'cafe-delivery', [49.2]);
+          await naturalNumber(/茶/, 1, 'cafe-tea-1');
+          naturalCheck('teaContains65_4', 'cafe-tea-1', [65.4]);
+          await naturalNumber(/拿铁/, 2, 'cafe-latte-2');
+          naturalCheck('latteContains84_6', 'cafe-latte-2', [84.6]);
+          await tryAction('cafe-note', async () => {
+            const note = preview.getByRole('textbox', { name: /备注/ });
+            if (await note.count() !== 1) throw new Error('无法唯一识别备注框');
+            await note.fill('少冰验收');
+          });
+          await naturalButton('cafe-checkout', /结算/);
+          await naturalButton('cafe-copy', /复制/);
+          const copied = item.steps.find(entry => entry.step === 'cafe-copy');
+          item.checks.cafeCopyContainsNoteAnd84_6 = copied ? copied.clipboard.some(text => /少冰验收/.test(text) && /84[.]6/.test(text)) : null;
+          await naturalNumber(/茶/, 2, 'cafe-tea-2-after-checkout');
+          await naturalButton('cafe-copy-after-change', /复制/);
+          const updatedCopy = item.steps.find(entry => entry.step === 'cafe-copy-after-change');
+          item.observations.cafeLastCopy = updatedCopy?.clipboard.at(-1) ?? null;
+          item.checks.cafeCopyUpdatesAfterChange = updatedCopy ? /100[.]8/.test(updatedCopy.clipboard.at(-1) ?? '') : null;
+          await naturalButton('cafe-clear', /清空/);
+          const checkout = preview.getByRole('button', { name: /结算/ });
+          item.checks.cafeEmptyCheckoutDisabled = await checkout.count() === 1 ? await checkout.isDisabled() : null;
+          const empty = item.steps.find(entry => entry.step === 'cafe-clear');
+          item.checks.cafeEmptyMessage = empty ? /未点单|未选择|购物车为空|暂无商品|空购物车/.test(empty.text) : null;
+        }
+        if (id === 'PLAN') {
+          naturalCheck('initialContains6', 'initial', [6]);
+          await naturalNumber(/场地确认|场地/, 8, 'plan-venue-8');
+          naturalCheck('venue8Contains9', 'plan-venue-8', [9]);
+          const taskRow = name => preview.locator('.iui-row').filter({ hasText: new RegExp(`^\\s*${name}\\s*(?:未完成|已完成)`) });
+          const printRow = taskRow('印刷'), designRow = taskRow('物料设计');
+          const printButton = printRow.getByRole('button');
+          item.checks.printInitiallyDisabled = await printButton.count() === 1 ? await printButton.isDisabled() : null;
+          await tryAction('plan-design-complete', async () => {
+            const button = designRow.getByRole('button', { name: '勾选完成' });
+            if (await button.count() !== 1) throw new Error('无法唯一识别设计任务按钮');
+            await button.click();
+          });
+          await tryAction('plan-print-complete', async () => {
+            const button = printRow.getByRole('button', { name: '勾选完成' });
+            if (await button.count() !== 1 || !await button.isEnabled()) throw new Error('印刷任务无法勾选');
+            await button.click();
+          });
+          await tryAction('plan-design-uncheck', async () => {
+            const button = designRow.getByRole('button', { name: '取消完成' });
+            if (await button.count() !== 1) throw new Error('无法唯一识别设计任务取消按钮');
+            await button.click();
+          });
+          item.checks.printClearedAfterDesign = await printButton.count() === 1
+            ? /未完成/.test(await printRow.innerText()) && await printButton.isDisabled() : null;
+          await naturalButton('plan-copy', /复制/);
+          await naturalButton('plan-reset', /恢复默认|重置/);
+        }
+        item.observations.numericChecks = '数值检查仅确认该步可见文本包含数字；对应字段和计算关系仍需结合截图与步骤核对。';
+        await save(id);
       }
       const controls = preview.locator('input:not([type="hidden"]), textarea, select');
       const count = await controls.count();

@@ -27,6 +27,25 @@ function replacementSpans(records: readonly RepairRecord[]) {
   });
 }
 
+type Range = Pick<RepairRecord, 'start' | 'end'>;
+
+function originalOffsets(range: Range, spans: ReturnType<typeof replacementSpans>): Range | undefined {
+  let shift = 0;
+  for (const span of spans) {
+    if (range.end <= span.start) break;
+    // 跨过已删除的原文也会与模型记录重叠。
+    if (range.start < span.end) return;
+    shift = span.shift;
+  }
+  return { start: range.start - shift, end: range.end - shift };
+}
+
+export function originalRange(raw: string, model: readonly RepairRecord[], range: Range) {
+  const offsets = originalOffsets(range, replacementSpans(model));
+  if (!offsets || offsets.start < 0 || offsets.end > raw.length || offsets.start >= offsets.end) return;
+  return { ...offsets, ...position(lineStarts(raw), offsets.start) };
+}
+
 export function mergeRecords(raw: string, model: readonly RepairRecord[], local: readonly RepairRecord[]): RepairRecord[] {
   if (model.some(record => record.method !== 'model') || local.some(record => record.method !== 'local')) {
     throw new Error('修复记录类型不匹配');
@@ -36,15 +55,9 @@ export function mergeRecords(raw: string, model: readonly RepairRecord[], local:
   const spans = replacementSpans(model);
   const lines = lineStarts(raw);
   const rebased = local.map(record => {
-    let shift = 0;
-    for (const span of spans) {
-      if (record.end <= span.start) break;
-      // 跨过已删除的原文也会与模型记录重叠，不能合并为相互独立的修复。
-      if (record.start < span.end) throw new Error('本地修复与模型替换范围重叠');
-      shift = span.shift;
-    }
-    const start = record.start - shift;
-    return { ...record, start, end: record.end - shift, ...position(lines, start) };
+    const offsets = originalOffsets(record, spans);
+    if (!offsets) throw new Error('本地修复与模型替换范围重叠');
+    return { ...record, ...offsets, ...position(lines, offsets.start) };
   });
   const merged = [...model, ...rebased].sort((left, right) => left.start - right.start);
   if (applyRepairRecords(raw, merged) !== expected) throw new Error('合并后的修复记录不能重放候选源码');

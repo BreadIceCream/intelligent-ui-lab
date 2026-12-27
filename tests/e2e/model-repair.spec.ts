@@ -196,3 +196,131 @@ test('取消后迟到的候选不提交，新会话清除旧状态', async ({ pa
   expect(network.requests[0].answerId).not.toBe(network.requests[1].answerId);
   expect(network.forbidden).toEqual([]);
 });
+
+test('三批模型修复累计生效并保留原有交互', async ({ page }, testInfo) => {
+  const broken = [
+    'const fahrenheit = celsius * 1.8 + ;',
+    'const doubled = celsius * ;',
+    'const next = celsius + ;',
+  ];
+  const fixed = [
+    'const fahrenheit = celsius * 1.8 + 32;',
+    'const doubled = celsius * 2;',
+    'const next = celsius + 1;',
+  ];
+  const source = [
+    block('js', 'const [celsius, setCelsius] = useState(20);'),
+    block('jsx', '<Slider label="摄氏温度" value={celsius} onChange={setCelsius} />'),
+    ...broken.flatMap((script, index) => [
+      block('js', script),
+      block('jsx', [
+        '<Value value={fahrenheit} unit="°F" />',
+        '<Value value={doubled} unit="双倍" />',
+        '<Value value={next} unit="加一" />',
+      ][index]),
+    ]),
+    block('md', '独立正文保留。'),
+  ].join('');
+  const records = broken.map((value, index) => {
+    const start = source.indexOf(value), before = source.slice(0, start);
+    return { method: 'model', code: 'model.replace', start, end: start + value.length, replacement: fixed[index],
+      line: before.split('\n').length, column: before.length - before.lastIndexOf('\n') };
+  });
+  const requests: Array<Record<string, unknown>> = [];
+  const forbidden: string[] = [];
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch.bind(window);
+    const releases: Array<() => void> = [];
+    (window as any).__releaseBatch = (index: number) => releases[index]?.();
+    window.fetch = async (input, init) => {
+      const response = await nativeFetch(input, init);
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+      if (url.pathname !== '/api/answer') return response;
+      const chunks = (await response.text()).split('<!--BATCH-GATE-->');
+      if (chunks.length !== 4) throw new Error('Expected four batch segments');
+      const gates = [0, 1, 2].map(index => new Promise<void>(resolve => { releases[index] = resolve; }));
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(encoder.encode(chunks[0]));
+          for (let i = 0; i < gates.length; i++) {
+            await gates[i];
+            controller.enqueue(encoder.encode(chunks[i + 1]));
+          }
+          controller.close();
+        },
+      }), { status: response.status, headers: response.headers });
+    };
+  });
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://127.0.0.1:4173' || url.pathname.startsWith('/api/')) {
+      forbidden.push(url.href);
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.route('**/api/answer', async route => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    requests.push(body);
+    expect(body).toMatchObject({ mode: 'live', protocol: 'cfg', question });
+    const answerId = body.answerId as string;
+    const compiler = new SourceCompiler(answerId, { protocol: 'cfg', recover: true });
+    const initial = compiler.append(source);
+    expect(initial.snapshot).toBeDefined();
+    expect(initial.diagnostics?.length).toBeGreaterThan(0);
+    const event = (message: object) => `data: ${JSON.stringify({ schemaVersion: 1, answerId, ...message })}\n\n`;
+    const pending = () => ({ type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 });
+    const chunks = [[
+      { type: 'answer.start' },
+      { type: 'model.delta', delta: source },
+      ...initial.diagnostics!.map(diagnostic => ({ type: 'diagnostic', ...diagnostic, recoverable: true })),
+      { type: 'program.snapshot', program: initial.snapshot },
+      pending(),
+    ].map(event).join('')];
+    let current = source;
+    for (let i = 0; i < broken.length; i++) {
+      current = current.replace(broken[i], fixed[i]);
+      const result = compiler.replace(current, i === broken.length - 1);
+      expect(result.snapshot).toBeDefined();
+      chunks.push([
+        { type: 'repair.status', status: 'candidate', count: 1, elapsedMs: 100 + i },
+        { type: 'repair.records', version: result.snapshot!.version, repairs: records.slice(0, i + 1) },
+        { type: 'program.snapshot', program: result.snapshot },
+        ...(i < broken.length - 1 ? [pending()] : [{ type: 'answer.complete' }]),
+      ].map(event).join(''));
+    }
+    await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: chunks.join('<!--BATCH-GATE-->') });
+  });
+  await submit(page);
+  const statuses = page.getByTestId('model-repair-status');
+  await expect(statuses).toHaveCount(1);
+  await expect(statuses.nth(0)).toHaveAttribute('data-status', 'pending');
+  await slider(page).focus();
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+  await expect(slider(page)).toHaveValue('30');
+  await slider(page).evaluate(el => { (window as any).__batchSlider = el; });
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(index => (window as any).__releaseBatch(index), i);
+    await expect(statuses.nth(i)).toHaveAttribute('data-batch', String(i + 1));
+    await expect(statuses.nth(i)).toHaveAttribute('data-status', 'applied');
+    await expect(preview(page).locator('.iui-value')).toHaveCount(i + 1);
+    await expect(slider(page)).toHaveValue('30');
+    expect(await slider(page).evaluate(el => el === (window as any).__batchSlider)).toBe(true);
+    await expect(slider(page)).toBeFocused();
+    if (i < 2) await expect(statuses.nth(i + 1)).toHaveAttribute('data-status', 'pending');
+  }
+  await expect(page.getByTestId('model-status')).toHaveText('已完成');
+  await expect(preview(page).locator('.iui-value')).toHaveText(['86 °F', '60 双倍', '31 加一']);
+  await expect(preview(page).getByText('独立正文保留。')).toBeVisible();
+  await expect(raw(page)).toHaveText(source);
+  await page.getByRole('tab', { name: '有效源码' }).click();
+  await expect(page.getByTestId('model-effective-source')).toHaveText(broken.reduce((text, value, i) => text.replace(value, fixed[i]), source));
+  await page.getByRole('tab', { name: '修复记录' }).click();
+  await expect(page.getByTestId('model-repair-entry')).toHaveCount(3);
+  expect(networkForBatch(requests, forbidden)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('model-repair-three-batches.png'), fullPage: true, animations: 'disabled' });
+});
+
+function networkForBatch(requests: Array<Record<string, unknown>>, forbidden: string[]) {
+  return requests.length === 1 && forbidden.length === 0;
+}

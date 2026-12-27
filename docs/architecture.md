@@ -211,7 +211,7 @@ Renderer 将 `n2` 作为稳定的组件 key，并把数字事件交给当前回�
 
 ## 5. 版本、安全与恢复
 
-真实回答的主生成和局部修复共享一条 SSE 连接。Server 的 [RepairCoordinator](../apps/server/src/model/repair/coordinator.ts) 在已确认块边界后异步启动一次有时限的独立请求。主生成可以继续发出增量，修复也可在主流停顿时发布。两路只在更新编译状态和写 SSE 时排队。主流结束后等候在途修复，取消时终止两路。
+真实回答的主生成和局部修复共享一条 SSE 连接。Server 的 [RepairCoordinator](../apps/server/src/model/repair/coordinator.ts) 在已确认块边界后异步启动修复，每条回答的批次数上限由 IUI_REPAIR_MAX_REQUESTS 配置，任一时刻只允许一批在途。按原始区间去重，候选数量按本批报告，修复记录跨批累计。主生成可以继续发出增量，修复也可在主流停顿时发布。两路只在更新编译状态和写 SSE 时排队。主流结束后等候修复完成，取消时终止两路。
 
 [RepairSession](../apps/server/src/model/repair/session.ts) 对照最新已编译前缀重新检查目标；模型只能给出候选值。Babel 校验原表达式结构和变量，Server 从原文构造新版本，校验已有节点、绑定、写权限及状态。修复记录用原始 UTF-16 坐标，主生成的原始文本不会改变。客户端用当前输入试算，成功才提交新版本和记录。修复动作不回传用户操作。
 

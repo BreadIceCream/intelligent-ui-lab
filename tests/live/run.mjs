@@ -10,16 +10,19 @@ import { createHash } from 'node:crypto';
 
 const [mode, run, ...args] = process.argv.slice(2);
 const protocol = args[0] === '--protocol' ? args.splice(0, 2)[1] : undefined;
+const natural = args[0] === '--natural';
+if (natural) args.shift();
 const withBrowser = args[0] === '--browser';
 const ids = withBrowser ? args.slice(1) : args;
 const live = mode === '--live';
 const cases = JSON.parse(readFileSync(new URL('./cases.json', import.meta.url), 'utf8'));
+if (natural) cases.push(...JSON.parse(readFileSync(new URL('./natural.json', import.meta.url), 'utf8')));
 cases.push(JSON.parse(readFileSync(new URL('./temperature.json', import.meta.url), 'utf8')));
 if ((!live && mode !== '--offline') || !/^[a-z0-9][a-z0-9_-]{0,50}$/i.test(run ?? '') ||
     !['cfg', 'legacy', 'json'].includes(protocol) ||
     (withBrowser && ids.some(id => !['TEMP', 'FILTER', 'LAB'].includes(id))) ||
     !ids.length || new Set(ids).size !== ids.length || ids.some(id => !cases.some(item => item.id === id))) {
-  throw Error('用法：node tests/live/run.mjs --offline|--live <批次名> --protocol cfg|legacy|json [--browser] <题号...>。--live 按题提交真实请求。');
+  throw Error('用法：node tests/live/run.mjs --offline|--live <批次名> --protocol cfg|legacy|json [--natural] [--browser] <题号...>。--natural 按服务端配置允许额外修复。');
 }
 const dir = resolve('test-results', run);
 mkdirSync(dir, { recursive: true });
@@ -66,9 +69,12 @@ async function capture({ id, question, expected }, url) {
     components: componentTypes.length, expected,
     question, started: new Date().toISOString(), calls: 0, versions: 0, chars: 0 };
   const events = [];
+  if (natural) meta.repair = { calls: 0, progress: [], requests: [] };
   if (live) {
     const settings = await readModelConfig();
-    if (settings.repair) throw Error('首次生成对照要求关闭 IUI_ENABLE_MODEL_REPAIR。修复专项使用 tests/live/repair.mjs。');
+    if (natural && !settings.repair) throw Error('自然修复评测要求启用真实模型及修复。');
+    if (!natural && settings.repair) throw Error('首次生成对照要求关闭 IUI_ENABLE_MODEL_REPAIR。自然修复专项请显式使用 --natural。');
+    if (natural) meta.repair.config = settings.repair;
     meta.timeoutMs = settings.timeoutMs ?? defaultLiveTimeoutMs;
   }
   let submitted = false;
@@ -87,10 +93,41 @@ async function capture({ id, question, expected }, url) {
   // 正式 SDK 仍处理鉴权和流式事件。仅记录请求形状及响应状态，不读取头或保存请求体。
   globalThis.fetch = async (input, options) => {
     const endpoint = typeof input === 'string' ? input : input.url ?? input.href;
-    if (!submitted || !live || endpoint !== 'https://api.openai.com/v1/responses' || ++meta.calls !== 1) {
+    if (!submitted || !live || endpoint !== 'https://api.openai.com/v1/responses') {
       throw Error('unexpected upstream');
     }
     const request = JSON.parse(options.body);
+    if (natural && meta.calls === 1 && request.stream === false &&
+        meta.repair.calls < (meta.repair.config.maxRequests ?? 1)) {
+      const payload = JSON.parse(request.input);
+      const schema = request.text?.format;
+      if (request.model !== meta.repair.config.model || request.store !== false || request.tools ||
+          request.previous_response_id || schema?.name !== 'ui_repairs' || !schema.strict ||
+          payload.question !== question || !Array.isArray(payload.targets) || !payload.targets.length ||
+          payload.targets.length > meta.repair.config.maxTargets) throw Error('unexpected repair request');
+      meta.repair.calls++;
+      const attempt = { batch: meta.repair.calls, usage: null };
+      meta.repair.requests.push(attempt);
+      record('repair-request', { batch: attempt.batch, model: request.model, targets: payload.targets,
+        schemaHash: hash(JSON.stringify(schema)), instructionsHash: hash(request.instructions) });
+      try {
+        const response = await local(input, options);
+        attempt.http = response.status;
+        record('repair-http', { batch: attempt.batch, status: response.status });
+        if (response.ok) {
+          const data = await response.clone().json();
+          attempt.usage = data.usage ?? null;
+          record('repair-response', { batch: attempt.batch, status: data.status, usage: attempt.usage,
+            messages: data.output?.filter(item => item.type === 'message').map(item => item.content) });
+        }
+        return response;
+      } catch (error) {
+        record('repair-transport', { code: error.cause?.code ?? error.name });
+        throw error;
+      }
+    }
+    if (meta.calls !== 0) throw Error('unexpected extra request');
+    meta.calls++;
     if (request.input !== question || !request.stream || request.store !== false ||
         request.instructions !== instructions ||
         !['tools', 'text', 'tool_choice', 'parallel_tool_calls'].every(k => isDeepStrictEqual(request[k], format[k]))) {
@@ -156,6 +193,7 @@ async function capture({ id, question, expected }, url) {
         record('event', message);
         if (!parseStreamMessage(message, answerId)) throw Error('invalid SSE');
         events.push({ ms, message });
+        if (natural && message.type === 'repair.status') meta.repair.progress.push({ ms, ...message });
         if (message.type === 'model.delta') {
           raw += message.delta;
           meta.firstText ??= ms;
@@ -212,6 +250,11 @@ async function capture({ id, question, expected }, url) {
       if (message.type === 'model.delta') inspect(compiler.append(message.delta));
       if (message.type === 'program.snapshot') {
         const result = await runtime.apply(message.program);
+        if (natural && result.status === 'committed') {
+          meta.committedVersion = message.program.version;
+          meta.committedRepairs = events.find(e => e.message.type === 'repair.records' &&
+            e.message.version === message.program.version)?.message.repairs ?? [];
+        }
         if (result.status !== 'committed') rejected.push({ version: message.program.version, result });
         record('runtime', { version: message.program.version, result });
       }
@@ -253,10 +296,12 @@ async function capture({ id, question, expected }, url) {
     writeFileSync(file + '.json', JSON.stringify({ meta, events }), { mode: 0o600 });
     console.log(JSON.stringify({ id, http: meta.http, error: meta.error, network: meta.network,
       protocol, usage: meta.usage, protocolValid: meta.protocolValid, rawMatches: meta.rawMatches, firstInteractionMs: meta.firstInteractionMs,
+      strict: meta.strictCompiled, repairCalls: meta.repair?.calls, changes: meta.committedRepairs?.map(r => r.code),
       style: meta.style, businessTarget: meta.businessTarget, interaction: meta.interaction,
       end: meta.end, versions: meta.versions, rejected: meta.rejected, exact: meta.exact, elapsed: meta.elapsed,
       diagnostics: meta.diagnostics.map(d => [d.stage, d.line, d.column, d.message]), types: meta.types }));
     if (live && meta.http !== 200) throw Error('未取得正常上游响应，停止后续请求');
+    if (meta.repair?.requests.some(r => r.http !== 200)) throw Error('修复请求异常，停止后续请求');
   } finally {
     runtime.dispose();
   }

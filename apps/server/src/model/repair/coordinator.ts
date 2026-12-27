@@ -13,6 +13,8 @@ export class RepairCoordinator {
   readonly session: RepairSession;
   #tail: Promise<void> = Promise.resolve();
   #job?: Promise<void>;
+  #requests = 0;
+  #halted = false;
   #closed = false;
 
   constructor(
@@ -37,12 +39,19 @@ export class RepairCoordinator {
   async compile(raw: string, final = false) {
     const result = this.session.compile(raw, final);
     await this.publish(result);
+    await this.schedule();
+  }
+
+  private async schedule() {
     const settings = this.config;
-    if (this.#job || this.request.mode !== 'live' || !settings?.enabled || !settings.repair ||
+    if (this.#job || this.#halted || this.#closed || this.signal.aborted ||
+        this.request.mode !== 'live' || !settings?.enabled || !settings.repair ||
         !settings.apiKey || !settings.model || !this.session.incomplete) return;
     const config = settings.repair;
+    if (this.#requests >= (config.maxRequests ?? 1)) return;
     const targets = this.session.targets(config.maxTargets);
     if (!targets.length) return;
+    this.#requests++;
     const count = targets.length;
     const start = performance.now();
     const status = (status: Progress['status'], n: number, usage?: ModelUsage) => this.send({
@@ -65,7 +74,10 @@ export class RepairCoordinator {
         const failure = error instanceof RepairProviderError ? error : undefined;
         const reason = timeout?.aborted || failure?.kind === 'timeout' ? 'timeout'
           : failure && ['invalidOutput', 'invalidInput', 'refused', 'incomplete'].includes(failure.kind) ? 'rejected' : 'failed';
-        return this.enqueue(() => status(reason, count, failure?.usage));
+        return this.enqueue(async () => {
+          if (reason !== 'rejected') this.#halted = true;
+          await status(reason, count, failure?.usage);
+        });
       }
       await this.enqueue(async () => {
         const candidate = this.session.accept(targets, response.repairs, this.latest());
@@ -74,13 +86,17 @@ export class RepairCoordinator {
         await this.publish(candidate.result);
       });
     };
-    this.#job = run();
+    this.#job = run().then(() => this.enqueue(async () => {
+      // 前一批耗时期间可能已有其他目标闭合，按最新前缀继续，保持最多一批在途。
+      this.#job = undefined;
+      await this.schedule();
+    }));
     // SSE 写失败由同一条队列和 drain 传播；在主流暂停期间也需挂接拒绝处理器。
     void this.#job.catch(() => {});
   }
 
   async drain() {
-    await this.#job;
+    while (this.#job) await this.#job;
     await this.#tail;
   }
 

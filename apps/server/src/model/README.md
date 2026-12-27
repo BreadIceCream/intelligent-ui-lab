@@ -10,7 +10,7 @@
 
 仅真实模式且 `IUI_ENABLE_MODEL_REPAIR=1` 时生效。`IUI_REPAIR_MODEL` 留空时继承主模型，`IUI_REPAIR_MAX_TARGETS` 默认为 3。`IUI_REPAIR_TIMEOUT_MS`（毫秒）和 `IUI_REPAIR_MAX_OUTPUT_TOKENS` 分别可选，填写时须为正整数。缺失或空白时省略对应 SDK 选项，主回答总时限与取消仍然生效。配置错误时关闭修复。
 
-已闭合的单条纯数值 const 表达式缺末尾操作数或组件缺静态 label 可立即请求，缺失名等到主流结束再判定。每次回答只发起一批，后续问题继续隔离。请求包含当前问题、目标片段、可用名、必要依赖及原因，不发送整份回答、运行状态和历史。严格 JSON Schema 只允许返回本批 id 及 replacement，null 表示放弃。关闭工具和重试，不执行返回代码。
+已闭合的单条纯数值 const 表达式缺末尾操作数或组件缺静态 label 可立即请求，缺失名等到主流结束再判定。`IUI_REPAIR_MAX_REQUESTS` 用正整数配置每条回答的额外请求上限，缺省或留空时为 1。上一批完成后再选择尚未尝试的目标，超时或上游故障时停止追加。请求包含当前问题、目标片段、可用名、必要依赖及原因，不发送整份回答、运行状态和历史。严格 JSON Schema 只允许返回本批 id 及 replacement，null 表示放弃。关闭工具和重试，不执行返回代码。
 
 流中的 `repair.status` 先报告 pending，结束为 failed、timeout、rejected 或 candidate。候选之后依次发送同一版本的 `repair.records` 和 `program.snapshot`，后续快照携带累计记录。客户端试算通过才标记生效。修复额外用量在可用时随状态发送，耗时为毫秒。
 
