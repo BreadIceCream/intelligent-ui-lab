@@ -4,6 +4,7 @@ import { componentTypes, type ModelRequest, type RepairRecord, type Scalar } fro
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { temperatureReplay } from '../../../../fixtures/runtime';
+import labCases from '../../../../fixtures/model-lab-cases.json';
 import { ModelPage } from './ModelPage';
 
 vi.mock('../runtime-engine', async (importOriginal) => ({
@@ -129,6 +130,46 @@ it('offers the evaluation prompt only in a blank live draft and submits only the
   expect(connections[0].request).toMatchObject({ mode: 'live', protocol: 'cfg', question: edited });
   connections[0].send({ type: 'answer.start' }, { type: 'answer.complete' });
   await status('已完成');
+});
+
+it('keeps all eight editable case drafts local and only sends the active question on submission', async () => {
+  const { fetch, connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
+  expect(screen.queryByRole('combobox', { name: '测试用例' })).toBeNull();
+  select('回答来源', '真实模式');
+  enterQuestion('保留自定义问题');
+  expect(labCases).toHaveLength(8);
+  for (const item of labCases) {
+    select('测试用例', item.title);
+    expect(field.value).toBe(item.question);
+    expect(screen.getByText(item.expected)).toBeDefined();
+    enterQuestion(item.title + ' 的草稿');
+  }
+  select('测试用例', '自定义问题');
+  expect(field.value).toBe('保留自定义问题');
+  const first = labCases[0];
+  select('测试用例', first.title);
+  expect(field.value).toBe(first.title + ' 的草稿');
+  click('恢复原文');
+  expect(field.value).toBe(first.question);
+  enterQuestion('当前编辑版');
+  select('回答来源', '离线模拟');
+  expect(field.value).toBe('');
+  select('回答来源', '真实模式');
+  expect(field.value).toBe('当前编辑版');
+  expect(fetch).not.toHaveBeenCalled();
+  click('提交问题');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [connection] = connections;
+  expect(connection.request).toEqual({ mode: 'live', protocol: 'cfg', question: '当前编辑版', answerId: expect.any(String) });
+  expect(screen.getByRole<HTMLButtonElement>('combobox', { name: '测试用例' }).disabled).toBe(true);
+  connection.send({ type: 'answer.start' }, { type: 'answer.complete' });
+  await status('已完成');
+  select('测试用例', labCases[1].title);
+  expect(field.value).toBe(labCases[1].title + ' 的草稿');
+  expect(within(screen.getByRole('region', { name: '回答' })).getByText(first.title)).toBeDefined();
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it('validates the trimmed question and requires a separate, explicit live submission', async () => {

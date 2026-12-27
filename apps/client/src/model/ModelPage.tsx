@@ -2,6 +2,7 @@ import { Select } from '@iui/components';
 import type { ModelProtocol, ModelRequest, RepairStatus } from '@iui/protocol';
 import { ArrowUp, Square } from 'lucide-react';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
+import labCases from '../../../../fixtures/model-lab-cases.json';
 import { RuntimeTree } from '../runtime/RuntimeTree';
 import { useAnswerStream, type AnswerPhase } from '../stream/use-answer-stream';
 import { ModelSource, sourceLineRanges, sourcePosition, type ModelSourceView, type SourceLocation } from './ModelSource';
@@ -56,13 +57,9 @@ const diagnosticStages: Readonly<Record<string, string>> = {
 
 const questionMaxLength = 500;
 
-const evaluationPrompt = [
-  '请做一个可交互的中文实验评估台，标题是 Agent Evaluation Lab。顶部左侧是蓝底白色烧瓶，右侧显示绿色就绪状态。整体留白充足，分区用细线隔开。',
-  '概览分两列，用大号数字突出解决率、预计成功数、成本和耗时。下方能修改实验名、选择智能体和基准集，调整任务数、并发数和预算。默认 100 项任务、4 路并发、预算 30 美元。',
-  '记忆、重排、验证可分别开关，默认开启前两项。基础解决率为 64%，每项任务花费 12 美分。开启记忆、重排、验证后，解决率分别提高 8、5、3 个百分点，每项任务分别多花 3、1.8、2 美分。极速、均衡、质量三种策略的单项耗时分别为 2、3、5 分钟，默认均衡。调整后立即更新概览、剩余预算或超支金额，按并发数折算总耗时。',
-  '分析区可切换查看各方案的解决率对比、各项费用占比和任务如何分流再汇合。下方并排对照基线、当前值和变化量。',
-  '准备清单有四项，勾选后划去文字，并同步显示完成数和进度。底部能选择日期、填写备注、一键复制最新配置和结果，也能恢复默认设置。',
-].join('\n');
+const customQuestion = '自定义问题';
+const caseOptions = [customQuestion, ...labCases.map(item => item.title)];
+const evaluationPrompt = labCases.find(item => item.id === 'LAB')!.question;
 
 export function ModelPage() {
   const [source, setSource] = useState<keyof typeof sources>('离线模拟');
@@ -70,9 +67,11 @@ export function ModelPage() {
   const [answerSettings, setAnswerSettings] = useState<{
     source: keyof typeof sources;
     protocol: keyof typeof protocols;
+    caseTitle?: string;
   } | null>(null);
   const [scenario, setScenario] = useState<keyof typeof scenarios>('温度换算');
-  const [drafts, setDrafts] = useState({ mock: '', live: '' });
+  const [selectedCase, setSelectedCase] = useState<(typeof labCases)[number]>();
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [sourceView, setSourceView] = useState<ModelSourceView>('raw');
   const [selected, setSelected] = useState<(SourceLocation & { diagnosticIndex?: number }) | null>(null);
@@ -86,9 +85,12 @@ export function ModelPage() {
   const mode = sources[source];
   const mock = mode === 'mock';
   const compare = answerSettings?.source === '真实模式';
-  const question = drafts[mode];
+  const activeCase = mock ? undefined : selectedCase;
+  const draftKey = activeCase?.id ?? mode;
+  const question = drafts[draftKey] ?? activeCase?.question ?? '';
+  const edited = activeCase && question !== activeCase.question;
   const questionField = useRef<HTMLTextAreaElement>(null);
-  const canComplete = !mock && !running && question === '';
+  const canComplete = !mock && !activeCase && !running && question === '';
   const lastSnapshot = entries.filter(({ result }) => result === 'committed' || result === 'rejected').at(-1);
   const runtimeError = lastSnapshot?.result === 'rejected' ? '最新版本未通过本地运行校验。' : null;
   const finished = phase === 'complete' || phase === 'partial';
@@ -105,8 +107,8 @@ export function ModelPage() {
   }
 
   function fillExample() {
-    if (!canComplete) return;
-    setDrafts(previous => ({ ...previous, live: evaluationPrompt }));
+    if (running || mock) return;
+    setDrafts(previous => ({ ...previous, [draftKey]: activeCase?.question ?? evaluationPrompt }));
     setFormError(null);
     questionField.current?.focus();
   }
@@ -125,7 +127,7 @@ export function ModelPage() {
       : { mode: 'live', question: input } as const;
     if (answer.start({ ...request, protocol: protocols[protocol] })) {
       setFormError(null);
-      setAnswerSettings({ source, protocol });
+      setAnswerSettings({ source, protocol, caseTitle: activeCase?.title });
       setSourceView('raw');
       setSelected(null);
     }
@@ -139,22 +141,29 @@ export function ModelPage() {
       </header>
 
       <form className="model-form" aria-label="提交问题" onSubmit={submit}>
-        <div className="stream-settings model-settings">
+        <div className="stream-settings model-settings" data-mode={mode}>
           <Select label="回答来源" value={source} options={sourceOptions} size="sm" disabled={running}
             onChange={(value) => {
               setSource(value as keyof typeof sources);
               setFormError(null);
             }} />
-          {mock && (
+          {mock ? (
             <Select label="模拟场景" value={scenario} options={scenarioOptions} size="sm" disabled={running}
               onChange={(value) => setScenario(value as keyof typeof scenarios)} />
+          ) : (
+            <Select label="测试用例" value={activeCase?.title ?? customQuestion} options={caseOptions} size="sm" disabled={running}
+              onChange={value => {
+                setSelectedCase(labCases.find(item => item.title === value));
+                if (questionField.current) questionField.current.scrollTop = 0;
+                setFormError(null);
+              }} />
           )}
           <Select label="输出协议" value={protocol} options={protocolOptions} size="sm" disabled={running}
             onChange={(value) => setProtocol(value as keyof typeof protocols)} />
         </div>
         <p className="model-source-note">
           {mock
-            ? '离线模拟由所选场景决定输出。问题会传给本地 SDK 作为输入。'
+            ? '离线模拟由所选场景决定输出。问题会传给本地 SDK 作为输入。切换到真实模式可查看测试用例。'
             : '真实模式需由服务端启用并配置模型和凭据。提交会发送问题，可能产生费用。启用模型修复后可能产生额外费用，修复请求次数上限由服务端配置决定。'}
         </p>
         <div className="model-composer">
@@ -165,7 +174,10 @@ export function ModelPage() {
                 <kbd>Tab</kbd> 填入示例
               </button>
             )}
-            <span id="model-question-length">1–{questionMaxLength} 个字符</span>
+            {edited && !running && (
+              <button type="button" className="model-example" onClick={fillExample}>恢复原文</button>
+            )}
+            <span id="model-question-length">{activeCase ? `${question.length} / ${questionMaxLength}` : `1–${questionMaxLength} 个字符`}</span>
           </div>
           <textarea
             id="model-question"
@@ -176,7 +188,7 @@ export function ModelPage() {
             rows={mock ? 3 : 8}
             readOnly={running}
             value={question}
-            placeholder={mock ? '例如，用滑块把摄氏温度换算成华氏温度。' : evaluationPrompt}
+            placeholder={mock ? '例如，用滑块把摄氏温度换算成华氏温度。' : activeCase ? '输入问题，或恢复用例原文。' : evaluationPrompt}
             onKeyDown={(event) => {
               if (!canComplete || event.key !== 'Tab' || event.shiftKey || event.ctrlKey ||
                 event.altKey || event.metaKey || event.nativeEvent.isComposing) return;
@@ -185,12 +197,18 @@ export function ModelPage() {
             }}
             onChange={(event) => {
               const value = event.currentTarget.value;
-              setDrafts((previous) => ({ ...previous, [mode]: value }));
+              setDrafts((previous) => ({ ...previous, [draftKey]: value }));
               if (formError) setFormError(null);
             }}
           />
           {formError && <p id="model-question-error" className="stream-error" role="alert">{formError}</p>}
           <div className="stream-actions model-actions">
+            {activeCase && (
+              <details className="model-checkpoints" key={activeCase.id}>
+                <summary>验收要点</summary>
+                <p>{activeCase.expected}</p>
+              </details>
+            )}
             {running && (
               <button type="button" className="stream-button" onClick={answer.cancel}>
                 <Square size={14} aria-hidden="true" />取消
@@ -208,6 +226,7 @@ export function ModelPage() {
           <div className="model-answer-heading">
             <h2 id="model-answer-heading">回答</h2>
             <span className="model-answer-label" data-testid="model-source">{answerSettings?.source ?? source}</span>
+            {answerSettings?.caseTitle && <span className="model-answer-label">{answerSettings.caseTitle}</span>}
             {answerSettings && (
               <span className="model-answer-label" data-testid="model-protocol">{answerSettings.protocol}</span>
             )}

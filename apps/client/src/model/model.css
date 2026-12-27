@@ -128,6 +128,16 @@
 
 .model-settings > .iui-field:last-child { inline-size: 15rem; }
 
+.model-settings[data-mode='live'] {
+  display: grid;
+  grid-template-columns: 0.85fr 1.28fr 1.35fr;
+}
+
+.model-settings[data-mode='live'] > .iui-field {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
 .model-source-note {
   margin: 0.5rem 0 0;
   color: var(--iui-secondary);
@@ -205,6 +215,21 @@
   justify-content: end;
   margin-block-start: var(--iui-space-sm);
 }
+
+.model-checkpoints {
+  flex: 1 0 auto;
+  max-inline-size: 100%;
+  font: var(--iui-font-small);
+  color: var(--iui-secondary);
+}
+.model-checkpoints[open] { flex-basis: 100%; }
+.model-checkpoints summary {
+  inline-size: fit-content;
+  padding-block: var(--iui-space-sm);
+  cursor: pointer;
+}
+.model-checkpoints summary:hover { color: var(--iui-text); }
+.model-checkpoints p { margin: 0 0 var(--iui-space-sm); overflow-wrap: anywhere; }
 
 .model-example {
   display: inline-flex;
@@ -323,6 +348,10 @@
 
 .model-diagnostic-meta button:is(:hover, [aria-current='location']) { background: var(--iui-hover); }
 .model-diagnostic-meta button:focus-visible { outline: var(--iui-focus-outline); }
+
+@media (max-width: 43rem) {
+  .model-settings[data-mode='live'] { grid-template-columns: minmax(0, 1fr); }
+}
 
 @media (max-width: 30rem) {
   .model-repair-values { grid-template-columns: minmax(0, 1fr); }

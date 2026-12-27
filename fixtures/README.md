@@ -42,6 +42,10 @@
 - `trip.json` 的出行人数从 2 开始，范围 1–8。费用明细和总额根据人数实时换算。
 - `markdown.json` 以 `Markdown` 为根，包含标题、段落、列表和围栏代码。
 
+## 模型实验用例
+
+模型实验页的 [八道公开题](model-lab-cases.json) 由 [题库对照测试](model-lab-cases.test.ts) 从实测样本中选取。调整公开题目后运行 `pnpm test fixtures/model-lab-cases.test.ts -u` 同步。预期结果仅供用户查看，未公开的评测题不打包到客户端。
+
 ## 自定义属性
 
 对照[全部组件契约](../docs/component-reference.md)和[逐图说明](../docs/visual-primitives.md)查看字段范围。日期使用 YYYY-MM-DD。Show 控制子树是否出现，Carousel 支持任意子节点。CopyButton 和 Link 的用户操作在客户端处理，不派发程序事件。Formula、DonutChart、Diagram、GeoMap 分别展示数学式、占比、分层连线和离线位置。
