@@ -21,11 +21,20 @@ const brandArguments = [Object.create(null)];
 // 每次过界仍重新检查原型、字段描述符、内容、深度与字节预算。
 const plainOrigins = new WeakSet<object>();
 
-export function parseGuestData(json: string): unknown {
-  return JSON.parse(json, (_name, value: unknown) => {
-    if (value && typeof value === 'object' && !Array.isArray(value)) plainOrigins.add(value);
-    return value;
-  });
+export function readPackedOutputs(
+  json: string, names: readonly string[], collections?: CollectionOutputKinds,
+): OutputResult {
+  if (typeof json !== 'string') return { ok: false, code: 'output' };
+  if (json.length > outputBudget || encoder.encode(json).byteLength > outputBudget) return { ok: false, code: 'limit' };
+  try {
+    const data: unknown = JSON.parse(json, (_name, value: unknown) => {
+      if (value && typeof value === 'object' && !Array.isArray(value)) plainOrigins.add(value);
+      return value;
+    });
+    return readOutputValues(data, names, collections);
+  } catch {
+    return { ok: false, code: 'output' };
+  }
 }
 
 export function isScalar(value: unknown): value is Scalar {
@@ -50,6 +59,8 @@ function isPlainRecord(value: unknown): value is object {
       // 普通对象没有这些内建对象的内部槽。
     }
   }
+  // 内建槽不能后加。对象内容、原型及字段仍在每次使用时检查。
+  plainOrigins.add(value);
   return true;
 }
 

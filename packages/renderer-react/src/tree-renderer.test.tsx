@@ -108,6 +108,55 @@ describe('TreeRenderer', () => {
     expect(screen.getAllByText('先将干料筛匀')).toHaveLength(1);
   });
 
+  it('重用未变化的分组，同时更新跨组数值、保留重排行实例并使用新回调', () => {
+    const tree = prepareValidTree({
+      id: 'root', type: 'Box', props: {}, children: [
+        { id: 'amount', type: 'Slider', props: { label: '数量', onChange: 'adjust', value: 2 } },
+        {
+          id: 'readout', type: 'Row', props: {}, children: [
+            { id: 'total', type: 'Value', props: { source: 'amount', scale: 3, unit: '元' } },
+          ],
+        },
+        {
+          id: 'reference', type: 'Row', props: {}, children: [
+            { id: 'note', type: 'Input', props: { label: '备注', onChange: 'edit', value: '保留' } },
+          ],
+        },
+      ],
+    });
+    if (tree.type !== 'Box' || tree.children[0].type !== 'Slider') throw new Error('样本需要容器与滑块');
+    const [slider, readout, reference] = tree.children;
+    const onEvent = vi.fn();
+    const renderRow = vi.spyOn(rendererRegistry, 'Row');
+    try {
+      const { rerender } = render(<TreeRenderer tree={tree} onEvent={onEvent} />);
+      expect(renderRow).toHaveBeenCalledTimes(2);
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: '备注' });
+      const result = screen.getByText(readoutText('6 元'));
+      input.focus();
+      input.setSelectionRange(0, 1);
+
+      const next: UINode = {
+        ...tree,
+        children: [reference, { ...slider, props: { ...slider.props, value: 4 } }, readout],
+      };
+      rerender(<TreeRenderer tree={next} onEvent={onEvent} />);
+      expect(renderRow).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(readoutText('12 元'))).toBe(result);
+      expect(screen.getByRole('textbox', { name: '备注' })).toBe(input);
+      expect(document.activeElement).toBe(input);
+      expect([input.selectionStart, input.selectionEnd]).toEqual([0, 1]);
+
+      const updatedHandler = vi.fn();
+      rerender(<TreeRenderer tree={next} onEvent={updatedHandler} />);
+      fireEvent.change(input, { target: { value: '已编辑' } });
+      expect(onEvent).not.toHaveBeenCalled();
+      expect(updatedHandler).toHaveBeenCalledWith({ type: 'input', nodeId: 'note', eventId: 'edit', value: '已编辑' });
+    } finally {
+      renderRow.mockRestore();
+    }
+  });
+
   it.each([
     { range: {}, value: 20, expectedMin: '0', expectedMax: '100' },
     { range: { min: 1, max: 12 }, value: 3, expectedMin: '1', expectedMax: '12' },

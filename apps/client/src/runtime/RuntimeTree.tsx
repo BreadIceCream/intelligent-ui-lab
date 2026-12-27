@@ -1,7 +1,7 @@
 import type { UIEvent, UINode } from '@iui/protocol';
 import { TreeRenderer } from '@iui/renderer-react';
 import type { RuntimeController } from '@iui/runtime';
-import { useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 
 type EditEvent = Exclude<UIEvent, { type: 'click' }>;
 type PendingEdit = { controller: RuntimeController; version: number; event: EditEvent };
@@ -14,7 +14,17 @@ function collectEditedNumbers(node: UINode, edits: ReadonlyMap<string, EditEvent
 }
 
 function withEdits(node: UINode, edits: ReadonlyMap<string, EditEvent>, numbers: ReadonlyMap<string, number>): UINode {
-  if (node.children) return { ...node, children: node.children.map((child) => withEdits(child, edits, numbers)) };
+  if (node.children) {
+    let children: UINode[] | undefined;
+    for (const [index, child] of node.children.entries()) {
+      const edited = withEdits(child, edits, numbers);
+      if (edited !== child) {
+        children ??= node.children.slice();
+        children[index] = edited;
+      }
+    }
+    return children ? { ...node, children } : node;
+  }
 
   // Value.source 继续读取已提交的数值，只有来源控件临时回显输入。
   if (node.type === 'Value' && node.props.source !== undefined) {
@@ -49,7 +59,7 @@ export function RuntimeTree({ controller }: { controller: RuntimeController }) {
   const { tree, version } = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const [pending, setPending] = useState<ReadonlyMap<string, PendingEdit>>(() => new Map());
 
-  function receiveEvent(event: UIEvent) {
+  const receiveEvent = useCallback((event: UIEvent) => {
     if (controller.getSnapshot().version !== version) return;
     if (event.type === 'click') {
       void controller.dispatch(event, version);
@@ -69,17 +79,24 @@ export function RuntimeTree({ controller }: { controller: RuntimeController }) {
     }
 
     void controller.dispatch(event, version).then(settle, settle);
-  }
+  }, [controller, version]);
 
-  if (!tree) return null;
+  const displayTree = useMemo(() => {
+    if (!tree || pending.size === 0) return tree;
 
-  const edits = new Map<string, EditEvent>();
-  for (const [nodeId, entry] of pending) {
-    if (entry.controller === controller && entry.version === version) edits.set(nodeId, entry.event);
-  }
-  if (edits.size === 0) return <TreeRenderer tree={tree} onEvent={receiveEvent} />;
+    const edits = new Map<string, EditEvent>();
+    let hasNumericEdit = false;
+    for (const [nodeId, entry] of pending) {
+      if (entry.controller !== controller || entry.version !== version) continue;
+      edits.set(nodeId, entry.event);
+      hasNumericEdit ||= entry.event.type === 'change';
+    }
+    if (edits.size === 0) return tree;
 
-  const numbers = new Map<string, number>();
-  collectEditedNumbers(tree, edits, numbers);
-  return <TreeRenderer tree={withEdits(tree, edits, numbers)} onEvent={receiveEvent} />;
+    const numbers = new Map<string, number>();
+    if (hasNumericEdit) collectEditedNumbers(tree, edits, numbers);
+    return withEdits(tree, edits, numbers);
+  }, [controller, pending, tree, version]);
+
+  return displayTree ? <TreeRenderer tree={displayTree} onEvent={receiveEvent} /> : null;
 }

@@ -4,8 +4,8 @@ import {
   DefaultIntrinsics, Scope, newQuickJSWASMModuleFromVariant,
   type QuickJSContext, type QuickJSHandle, type QuickJSWASMModule,
 } from 'quickjs-emscripten-core';
-import { EngineError, outputBudget, type CollectionOutputKinds, type ExecutionEngine, type OutputValues } from './engine';
-import { parseGuestData, readCollectionKinds, readOutputValues, readStateSnapshot } from './output-values';
+import { EngineError, outputBudget, type CollectionOutputKinds, type ExecutionEngine } from './engine';
+import { readPackedOutputs, readCollectionKinds, readStateSnapshot } from './output-values';
 
 const memoryLimit = 16 * 1024 * 1024;
 // 512 KiB 会先触及 V8 的 Wasm 调用栈。256 KiB 让 QuickJS 能主动报错并释放运行时。
@@ -262,7 +262,7 @@ function evaluate(
   outputs: readonly string[],
   collections: CollectionOutputKinds | undefined,
   discardModule: () => void,
-): OutputValues {
+): string {
   const scope = new Scope();
   let trapped = false;
   try {
@@ -322,10 +322,7 @@ function evaluate(
     if (type !== 'string') throw new EngineError('output');
     const json = context.getString(packed);
     if (encoder.encode(json).byteLength > outputBudget) throw new EngineError('limit');
-    const parsed = parseGuestData(json);
-    const checked = readOutputValues(parsed, outputs, collections);
-    if (!checked.ok) throw new EngineError(checked.code);
-    return parsed as OutputValues;
+    return json;
   } catch (error) {
     const stackTrap = error instanceof Error &&
       (error.message === 'Maximum call stack size exceeded' || error.message === 'too much recursion');
@@ -361,31 +358,38 @@ export async function createQuickJSEngine(): Promise<ExecutionEngine> {
   await current;
   let disposed = false;
 
-  return {
-    async evaluate(source, state, outputs, collections) {
-      try {
-        const snapshot = readStateSnapshot(state);
-        if (snapshot === undefined) throw new EngineError('execution');
-        const kinds = collections === undefined ? undefined : readCollectionKinds(collections, outputs);
-        if (collections !== undefined && kinds === undefined) throw new EngineError('output');
-        let loading: Promise<QuickJSWASMModule>;
-        let wasm: QuickJSWASMModule;
-        do {
-          if (disposed) throw new EngineError('startup');
-          loading = current ??= loadModule();
-          try {
-            wasm = await loading;
-          } catch (error) {
-            if (loading === current) current = undefined;
-            throw error;
-          }
-        } while (loading !== current);
+  const evaluatePacked: NonNullable<ExecutionEngine['evaluatePacked']> = async (source, state, outputs, collections) => {
+    try {
+      const snapshot = readStateSnapshot(state);
+      if (snapshot === undefined) throw new EngineError('execution');
+      const kinds = collections === undefined ? undefined : readCollectionKinds(collections, outputs);
+      if (collections !== undefined && kinds === undefined) throw new EngineError('output');
+      let loading: Promise<QuickJSWASMModule>;
+      let wasm: QuickJSWASMModule;
+      do {
+        if (disposed) throw new EngineError('startup');
+        loading = current ??= loadModule();
+        try {
+          wasm = await loading;
+        } catch (error) {
+          if (loading === current) current = undefined;
+          throw error;
+        }
+      } while (loading !== current);
 
-        return evaluate(wasm, source, snapshot.json, outputs, kinds, () => { current = undefined; });
-      } catch (error) {
-        if (error instanceof EngineError) throw error;
-        throw new EngineError('execution');
-      }
+      return evaluate(wasm, source, snapshot.json, outputs, kinds, () => { current = undefined; });
+    } catch (error) {
+      if (error instanceof EngineError) throw error;
+      throw new EngineError('execution');
+    }
+  };
+  return {
+    evaluatePacked,
+    async evaluate(source, state, outputs, collections) {
+      const json = await evaluatePacked(source, state, outputs, collections);
+      const checked = readPackedOutputs(json, outputs, collections);
+      if (!checked.ok) throw new EngineError(checked.code);
+      return checked.outputs;
     },
     dispose() {
       disposed = true;

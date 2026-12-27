@@ -34,6 +34,10 @@ export class EngineError extends Error {
 
 /** 引擎只处理数据。回答版本、状态提交和 UI 树均由宿主控制。 */
 export interface ExecutionEngine {
+  /** 隔离引擎已生成 JSON 时可直接传递，由接收端按同一契约复核。 */
+  evaluatePacked?(
+    source: string, state: Readonly<Values>, outputs: readonly string[], collections?: CollectionOutputKinds,
+  ): Promise<string>;
   evaluate(
     source: string, state: Readonly<Values>, outputs: readonly string[], collections?: CollectionOutputKinds,
   ): Promise<OutputValues>;

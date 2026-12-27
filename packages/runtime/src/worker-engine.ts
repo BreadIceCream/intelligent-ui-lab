@@ -1,7 +1,7 @@
 import {
   EngineError, type CollectionOutputKinds, type EngineErrorCode, type ExecutionEngine, type OutputValues, type Values,
 } from './engine';
-import { readOutputValues } from './output-values';
+import { readOutputValues, readPackedOutputs } from './output-values';
 import { readReply, readRequest, type WorkerRequest } from './worker-messages';
 
 export type WorkerTransport = {
@@ -153,7 +153,9 @@ export class WorkerEngine implements ExecutionEngine {
       active.reject(new EngineError(reply.code));
     } else {
       const { outputs, collections } = active.message;
-      const result = readOutputValues(reply.values, outputs, collections);
+      const result = reply.type === 'packed'
+        ? readPackedOutputs(reply.json, outputs, collections)
+        : readOutputValues(reply.values, outputs, collections);
       if (!result.ok) {
         this.retire(session, 'worker');
         return;

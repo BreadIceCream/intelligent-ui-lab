@@ -5,18 +5,19 @@ import {
   Carousel, CopyButton, DatePicker, Diagram, DonutChart, Formula, GeoMap, Link, Show,
 } from '@iui/components';
 import type { UIEvent, UINode } from '@iui/protocol';
-import { Fragment, type ReactElement } from 'react';
+import { createContext, memo, use, useMemo, type ReactElement } from 'react';
 
 type EventHandler = (event: UIEvent) => void;
 type NodeType = UINode['type'];
 type NodeOfType<Type extends NodeType> = Extract<UINode, { type: Type }>;
-type RenderContext = { onEvent: EventHandler; numericValues: ReadonlyMap<string, number> };
+type RenderContext = { onEvent: EventHandler; numericValues?: ReadonlyMap<string, number> };
 type RendererRegistry = {
   [Type in NodeType]: (node: NodeOfType<Type>, context: RenderContext) => ReactElement;
 };
+const NumericValues = createContext<ReadonlyMap<string, number>>(new Map());
 
-function renderChildren(children: UINode[], context: RenderContext) {
-  return children.map((child) => renderNode(child, context));
+function renderChildren(children: UINode[], { onEvent }: RenderContext) {
+  return children.map((child) => <RenderNode key={child.id} node={child} onEvent={onEvent} />);
 }
 
 function renderPanel(View: typeof Box) {
@@ -76,6 +77,33 @@ function choiceControlProps(
     size: props.size,
     onChange: (value: string) => onEvent({ type: 'select', nodeId: id, eventId: props.onChange, value }),
   };
+}
+
+type ValueProps = NodeOfType<'Value'>['props'];
+
+function renderValue({ props, value }: { props: ValueProps; value: number | undefined }) {
+  if (value === undefined) throw new Error('Value 缺少已校验的数值来源');
+
+  return (
+    <Value
+      value={value * props.scale + props.offset}
+      unit={props.unit}
+      precision={props.precision}
+      tone={props.tone}
+      prefix={props.prefix}
+      emphasis={props.emphasis}
+      size={props.size}
+      weight={props.weight}
+    />
+  );
+}
+
+const NumericReadout = memo(renderValue);
+
+function ValueNode({ props }: { props: ValueProps }) {
+  // 数值来源可能位于另一棵未改变的子树中。
+  const value = props.source === undefined ? props.value : use(NumericValues).get(props.source);
+  return <NumericReadout props={props} value={value} />;
 }
 
 export const rendererRegistry: RendererRegistry = {
@@ -162,23 +190,10 @@ export const rendererRegistry: RendererRegistry = {
   LineChart: ({ props }) => <LineChart label={props.label} labels={props.labels} values={props.values}
       unit={props.unit} tone={props.tone} showGrid={props.showGrid}
       seriesName={props.seriesName} compareName={props.compareName} compareValues={props.compareValues} />,
-  Value: ({ props }, { numericValues }) => {
-    const value = props.source === undefined ? props.value : numericValues.get(props.source);
-    if (value === undefined) throw new Error('Value 缺少已校验的数值来源');
-
-    return (
-      <Value
-        value={value * props.scale + props.offset}
-        unit={props.unit}
-        precision={props.precision}
-        tone={props.tone}
-        prefix={props.prefix}
-        emphasis={props.emphasis}
-        size={props.size}
-        weight={props.weight}
-      />
-    );
-  },
+  Value: ({ props }, { numericValues }) => renderValue({
+    props,
+    value: props.source === undefined ? props.value : numericValues?.get(props.source),
+  }),
   Slider: (node, context) => (
     <Slider {...numericControlProps(node, context)} tone={node.props.tone} step={node.props.step}
       prefix={node.props.prefix} unit={node.props.unit} showBounds={node.props.showBounds} />
@@ -211,8 +226,13 @@ function renderNode<Type extends NodeType>(
   node: NodeOfType<Type> & { type: Type },
   context: RenderContext,
 ) {
-  return <Fragment key={node.id}>{rendererRegistry[node.type](node, context)}</Fragment>;
+  return rendererRegistry[node.type](node, context);
 }
+
+const RenderNode = memo(function RenderNode({ node, onEvent }: { node: UINode; onEvent: EventHandler }) {
+  if (node.type === 'Value') return <ValueNode props={node.props} />;
+  return renderNode(node, { onEvent });
+});
 
 function collectNumericValues(node: UINode, values: Map<string, number>) {
   if (node.type === 'Slider' || node.type === 'Stepper') values.set(node.id, node.props.value);
@@ -220,7 +240,15 @@ function collectNumericValues(node: UINode, values: Map<string, number>) {
 }
 
 export function TreeRenderer({ tree, onEvent }: { tree: UINode; onEvent: EventHandler }) {
-  const numericValues = new Map<string, number>();
-  collectNumericValues(tree, numericValues);
-  return renderNode(tree, { onEvent, numericValues });
+  const numericValues = useMemo(() => {
+    const values = new Map<string, number>();
+    collectNumericValues(tree, values);
+    return values;
+  }, [tree]);
+
+  return (
+    <NumericValues.Provider value={numericValues}>
+      <RenderNode key={tree.id} node={tree} onEvent={onEvent} />
+    </NumericValues.Provider>
+  );
 }

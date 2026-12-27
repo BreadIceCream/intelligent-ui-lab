@@ -82,6 +82,20 @@ function omitElements(items: SourceItem[], skipped: ReadonlySet<number>) {
   });
 }
 
+// 旧协议仍需分析未闭合的尾部。对只追加的原文，同一范围内的已消费内容保持不变。
+function sameLegacyItems(previous: SourceItem[], current: SourceItem[]): boolean {
+  return previous.length === current.length && previous.every((item, index) => {
+    const next = current[index];
+    if (item.line !== next.line) return false;
+    if (item.kind === 'script') return next.kind === 'script'; // 脚本只在结束围栏确认后出现。
+    if (item.kind === 'markdown') {
+      return next.kind === 'markdown' && item.content === next.content && item.maskedLiveFence === next.maskedLiveFence;
+    }
+    return next.kind === 'jsx' && item.node.start === next.node.start && item.node.end === next.node.end &&
+      !!item.node.closingElement === !!next.node.closingElement;
+  });
+}
+
 const maxSkippedElements = 16;
 
 export class SourceCompiler {
@@ -90,6 +104,7 @@ export class SourceCompiler {
   #lastPublished?: ProgramSnapshot;
   #blockParser?: BlockSourceParser;
   #lastCompiledBlockCount?: number;
+  #lastLegacyItems?: SourceItem[];
 
   readonly #protocol: ModelProtocol;
   readonly #skipped = new Set<number>();
@@ -145,11 +160,15 @@ export class SourceCompiler {
         this.#lastFenceHint = undefined;
         this.#blockParser = undefined;
         this.#lastCompiledBlockCount = undefined;
+        this.#lastLegacyItems = undefined;
       }
       this.#source = fullText;
       const protocol = this.#protocol;
       let items = protocol === 'legacy' ? parse(fullText, final, this.options.recover)
         : readBlocks(this.#blockParser ??= new BlockSourceParser(protocol, this.options.recover), fullText, final);
+      const legacyItems = protocol === 'legacy' && !final ? items : undefined;
+      if (legacyItems && this.#lastLegacyItems && sameLegacyItems(this.#lastLegacyItems, legacyItems)) return {};
+      this.#lastLegacyItems = undefined;
       const blockCount = this.#blockParser && items.length;
       if (!final && blockCount !== undefined && blockCount === this.#lastCompiledBlockCount) return {};
       // Reserve identities before filtering. Keep both the raw stream and parser cache immutable.
@@ -220,6 +239,7 @@ export class SourceCompiler {
         }
       }
       this.#lastCompiledBlockCount = blockCount;
+      if (legacyItems && !this.hasUnresolvedErrors && !result.repairs?.length) this.#lastLegacyItems = legacyItems;
       if ((this.hasUnresolvedErrors || waiting?.size) && !program.root.children?.length) return result;
       if (isDeepStrictEqual(program, this.#lastPublished)) return result;
 

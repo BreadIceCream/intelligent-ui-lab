@@ -2,8 +2,9 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RuntimeController, type ExecutionEngine, type Values } from '@iui/runtime';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { multiControlReplay, temperatureReplay } from '../../../../fixtures/runtime';
+import { rendererRegistry } from '../../../../packages/renderer-react/src/tree-renderer';
 import { RuntimeTree } from './RuntimeTree';
 
 type DeferredEvaluation = {
@@ -63,6 +64,47 @@ function findTemperature() {
 }
 
 describe('RuntimeTree', () => {
+  test('输入临时回显和回滚复用无关容器，后续版本拒绝旧回调并接受新输入', async () => {
+    const [initial, withHint] = multiControlReplay;
+    const { controller, requests, delay } = await setupRuntime(initial);
+    const renderRow = vi.spyOn(rendererRegistry, 'Row');
+    const renderInput = vi.spyOn(rendererRegistry, 'Input');
+    try {
+      const { rerender } = render(<RuntimeTree controller={controller} />);
+      const input = findNote();
+      const initialHandler = renderInput.mock.calls[0][1].onEvent;
+      expect(renderRow).toHaveBeenCalledTimes(1);
+      delay();
+
+      fireEvent.change(input, { target: { value: '暂存备注' } });
+      expect(input.value).toBe('暂存备注');
+      expect(renderRow).toHaveBeenCalledTimes(1);
+      expect(renderInput.mock.calls[1][1].onEvent).toBe(initialHandler);
+      rerender(<RuntimeTree controller={controller} />);
+      expect(renderInput).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(requests).toHaveLength(1));
+      await act(async () => { requests[0].fail(); });
+      expect(input.value).toBe('');
+      expect(renderRow).toHaveBeenCalledTimes(1);
+
+      const nextVersion = controller.apply(withHint);
+      await waitFor(() => expect(requests).toHaveLength(2));
+      await act(async () => { requests[1].complete(); await nextVersion; });
+      const event = { type: 'input', nodeId: 'order-note', eventId: 'update_note', value: '过期备注' } as const;
+      await act(async () => { initialHandler(event); });
+      expect(requests).toHaveLength(2);
+      expect(findNote()).toBe(input);
+
+      fireEvent.change(input, { target: { value: '当前版本备注' } });
+      await waitFor(() => expect(requests).toHaveLength(3));
+      await act(async () => { requests[2].complete(); });
+      expect(controller.getSnapshot().state.note).toBe('当前版本备注');
+    } finally {
+      renderRow.mockRestore();
+      renderInput.mockRestore();
+    }
+  });
+
   test('慢求值期间连续输入中文，较早提交不会覆盖较新的值', async () => {
     const { controller, requests, delay } = await setupRuntime(multiControlReplay[0]);
     render(<RuntimeTree controller={controller} />);

@@ -16,6 +16,7 @@ export type WorkerReply<Result = OutputValues> =
   | { type: 'ready' }
   | { type: 'fault'; code: 'startup' | 'worker' }
   | { type: 'result'; id: number; values: Result }
+  | { type: 'packed'; id: number; json: string }
   | { type: 'error'; id: number; code: EngineErrorCode };
 
 function readRecord(value: unknown): Record<string, unknown> | undefined {
@@ -95,6 +96,9 @@ export function readReply(value: unknown): WorkerReply<unknown> | undefined {
     return { type, code };
   }
   if (!isRequestId(id)) return;
+  if (type === 'packed' && hasFields(message, 'type', 'id', 'json') && typeof message.json === 'string') {
+    return { type, id, json: message.json };
+  }
   if (type === 'error' && hasFields(message, 'type', 'id', 'code') && isEngineErrorCode(code)) return { type, id, code };
   if (type === 'result' && hasFields(message, 'type', 'id', 'values')) {
     return { type, id, values: message.values };

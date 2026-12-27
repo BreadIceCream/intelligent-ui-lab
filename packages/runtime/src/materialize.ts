@@ -1,6 +1,6 @@
 import { collectionOutputKinds, validateTree, type Diagnostic, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import { EngineError, type CollectionOutputKinds, type ExecutionEngine, type OutputValues, type Values } from './engine';
-import { readOutputValues } from './output-values';
+import { readOutputValues, readPackedOutputs } from './output-values';
 import { ViewError, viewBuilder, type Draft, type ViewBinding } from './dynamic-views';
 
 type MaterializationError = { ok: false; phase: 'evaluation' | 'output' | 'tree'; diagnostic: Diagnostic };
@@ -51,11 +51,18 @@ export async function evaluateOutputs(
   outputs: readonly string[],
   collections?: CollectionOutputKinds,
 ): Promise<Evaluated<OutputValues>> {
-  let raw: unknown;
+  let result: ReturnType<typeof readOutputValues>;
   try {
-    raw = collections !== undefined && Object.keys(collections).length > 0
-      ? await engine.evaluate(source, { ...state }, [...outputs], { ...collections })
-      : await engine.evaluate(source, { ...state }, [...outputs]);
+    const kinds = collections && Object.keys(collections).length ? { ...collections } : undefined;
+    if (engine.evaluatePacked) {
+      const json = await engine.evaluatePacked(source, { ...state }, [...outputs], kinds);
+      result = readPackedOutputs(json, outputs, collections);
+    } else {
+      const raw = kinds
+        ? await engine.evaluate(source, { ...state }, [...outputs], kinds)
+        : await engine.evaluate(source, { ...state }, [...outputs]);
+      result = readOutputValues(raw, outputs, collections);
+    }
   } catch (error) {
     if (error instanceof EngineError) {
       const message = new EngineError(error.code).message;
@@ -65,7 +72,6 @@ export async function evaluateOutputs(
     return { ok: false, phase: 'evaluation', diagnostic: { path: '$.source', message: '程序求值失败' } };
   }
 
-  const result = readOutputValues(raw, outputs, collections);
   if (result.ok) return result;
   const path = result.name === undefined ? '$.outputs' : `$.outputs[${JSON.stringify(result.name)}]`;
   const message = result.code === 'limit' ? '求值结果超过 64 KiB 上限' : new EngineError('output').message;
@@ -83,9 +89,9 @@ export async function materialize(
   if (!result.ok) return result;
 
   const root = applyTargets(program, state, result.outputs);
-  const builder = viewBuilder(root, prior, nextEvent);
+  const builder = program.views?.length ? viewBuilder(root, prior, nextEvent) : undefined;
   for (const view of program.views ?? []) {
-    if (!builder.visible(view)) continue;
+    if (!builder?.visible(view)) continue;
     const value = await evaluateOutputs(engine, view.source, state, ['view'], { view: 'data' });
     if (!value.ok) return value;
     try {
@@ -95,9 +101,9 @@ export async function materialize(
       return { ok: false, phase: 'tree', diagnostic: { path: '$.views', nodeId: view.parentId, message: error.message } };
     }
   }
-  builder.finish();
+  builder?.finish();
   const rendered = validateTree(root);
   return rendered.ok
-    ? { ok: true, outputs: result.outputs, tree: rendered.tree, bindings: builder.bindings }
+    ? { ok: true, outputs: result.outputs, tree: rendered.tree, bindings: builder?.bindings ?? new Map() }
     : { ok: false, phase: 'tree', diagnostic: { ...rendered.error, path: '$.root' + rendered.error.path.slice(1) } };
 }

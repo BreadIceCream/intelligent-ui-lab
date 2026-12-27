@@ -25,11 +25,17 @@ async function evaluate(activeEngine: ExecutionEngine, request: WorkerRequest): 
   let reply: WorkerReply;
   try {
     const { id, source, state, outputs, collections } = request;
-    const raw = await activeEngine.evaluate(source, state, outputs, collections);
-    const checked = readOutputValues(raw, outputs, collections);
-    reply = checked.ok
-      ? { type: 'result', id, values: checked.outputs }
-      : { type: 'error', id, code: checked.code };
+    if (activeEngine.evaluatePacked) {
+      // QuickJS 已按字段和预算打包。传字符串避免深拷贝，主线程仍完整验证。
+      const json = await activeEngine.evaluatePacked(source, state, outputs, collections);
+      reply = { type: 'packed', id, json };
+    } else {
+      const raw = await activeEngine.evaluate(source, state, outputs, collections);
+      const checked = readOutputValues(raw, outputs, collections);
+      reply = checked.ok
+        ? { type: 'result', id, values: checked.outputs }
+        : { type: 'error', id, code: checked.code };
+    }
   } catch (error) {
     const code = error instanceof EngineError && isEngineErrorCode(error.code) ? error.code : 'execution';
     reply = { type: 'error', id: request.id, code };

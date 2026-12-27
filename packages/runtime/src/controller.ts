@@ -3,6 +3,7 @@ import { readControlEvent, resolveControlEvent, type EventInput } from './contro
 import type { ExecutionEngine, OutputValues, Values } from './engine';
 import { evaluateOutputs, materialize, type MaterializedTree } from './materialize';
 import type { ViewBinding } from './dynamic-views';
+import { reuseTree } from './reuse-tree';
 
 export type RuntimeDiagnostic = Readonly<Diagnostic & {
   answerId: string;
@@ -283,7 +284,7 @@ export class RuntimeController {
     this.publish(freezeData({
       answerId: this.answerId, version: program.version, stateRevision,
       eventCount: event === undefined ? eventCount : eventCount + 1, lastEvent: event ?? lastEvent,
-      state, outputs, program, tree, diagnostic: null,
+      state, outputs, program, tree: reuseTree(this.snapshot.tree, tree), diagnostic: null,
     }));
     return { status: 'committed' };
   }
