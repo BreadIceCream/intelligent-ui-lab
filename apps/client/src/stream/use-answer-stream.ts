@@ -1,4 +1,4 @@
-import { applyRepairRecords, maxModelSourceBytes, type RepairRecord, type RepairStatus, type StreamMessage } from '@iui/protocol';
+import { applyRepairRecords, maxModelSourceBytes, Utf8ByteCounter, type RepairRecord, type RepairStatus, type StreamMessage } from '@iui/protocol';
 import type { RuntimeResult } from '@iui/runtime';
 import type { ExperimentJournal } from '../experiment/journal';
 import { useEffect, useRef, useState } from 'react';
@@ -52,6 +52,9 @@ interface Session {
   transport: AbortController;
   phase: AnswerPhase;
   modelRepairs: readonly ModelRepairProgress[];
+  rawText: string;
+  publishedText: string;
+  cancelSourceUpdate?: () => void;
 }
 
 interface StreamOptions<Request> {
@@ -81,6 +84,30 @@ function post(url: string, payload: object, signal: AbortSignal) {
   });
 }
 
+function scheduleSourceUpdate(publish: () => void) {
+  const canDraw = !globalThis.document?.hidden && typeof requestAnimationFrame === 'function' &&
+    typeof cancelAnimationFrame === 'function';
+  const frame = canDraw ? requestAnimationFrame(publish) : undefined;
+  // 页面切到后台后，已登记的绘制回调也可能暂停。
+  const timer = setTimeout(publish, frame === undefined ? 16 : 50);
+  return () => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
+}
+
+function cancelSourceUpdate(session: Session) {
+  const cancel = session.cancelSourceUpdate;
+  session.cancelSourceUpdate = undefined;
+  cancel?.();
+}
+
+function takeSource(session: Session) {
+  cancelSourceUpdate(session);
+  session.publishedText = session.rawText;
+  return session.rawText;
+}
+
 export function useAnswerStream<Request extends { answerId: string }>({
   url, resumeUrl, recoverAppearance = false, createJournal, unavailableMessage, interruptedMessage,
 }: StreamOptions<Request>) {
@@ -90,8 +117,11 @@ export function useAnswerStream<Request extends { answerId: string }>({
   function release() {
     const session = active.current;
     active.current = null;
-    session?.transport.abort();
-    session?.controller.dispose();
+    if (session) {
+      cancelSourceUpdate(session);
+      session.transport.abort();
+      session.controller.dispose();
+    }
   }
 
   useEffect(() => release, []);
@@ -99,10 +129,12 @@ export function useAnswerStream<Request extends { answerId: string }>({
   function update(session: Session, entry?: MessageEntry, error: string | null = null,
     committed?: Pick<AnswerView, 'version' | 'recovery'>) {
     const { phase, controller, modelRepairs } = session;
+    const rawText = takeSource(session);
     setView((current) => current.controller === controller ? {
       ...current,
       ...committed,
       phase,
+      rawText,
       modelRepairs,
       entries: entry ? [...current.entries, entry] : current.entries,
       error,
@@ -111,6 +143,20 @@ export function useAnswerStream<Request extends { answerId: string }>({
 
   function listening(session: Session) {
     return active.current === session && !session.transport.signal.aborted;
+  }
+
+  function publishSource(session: Session) {
+    if (session.rawText === session.publishedText) return;
+    const rawText = takeSource(session);
+    setView(current => current.controller === session.controller ? { ...current, rawText } : current);
+  }
+
+  function queueSourceUpdate(session: Session) {
+    if (session.cancelSourceUpdate) return;
+    const cancel = scheduleSourceUpdate(() => {
+      if (session.cancelSourceUpdate === cancel && listening(session)) publishSource(session);
+    });
+    session.cancelSourceUpdate = cancel;
   }
 
   function finish(session: Session, phase: Exclude<AnswerPhase, 'idle' | 'paused' | 'running'>, entry?: MessageEntry, error?: string) {
@@ -132,10 +178,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
     const { controller, transport: { signal } } = session;
     const { answerId } = controller;
     const live = 'mode' in request && request.mode === 'live';
-    const encoder = new TextEncoder();
-    let rawText = '';
-    let sourceBytes = 0;
-    let endsWithHighSurrogate = false;
+    const sourceBytes = new Utf8ByteCounter();
     let started = false;
     let phaseOnError: 'interrupted' | 'failed' = 'interrupted';
     let pending: { version: number; recovery: AnswerRecovery; modelRecords: readonly RepairRecord[] } | undefined;
@@ -167,17 +210,10 @@ export function useAnswerStream<Request extends { answerId: string }>({
           case 'model.delta': {
             if (!live) throw new StreamReadError('当前来源不接受模型原文。');
             const { delta } = message;
-            sourceBytes += encoder.encode(delta).length;
-            // 两段各自编码的替换字符占 6 字节，拼合后是 4 字节的一个码点。
-            if (endsWithHighSurrogate && /^[\uDC00-\uDFFF]/u.test(delta)) sourceBytes -= 2;
-            endsWithHighSurrogate = /[\uD800-\uDBFF]$/u.test(delta);
-            if (sourceBytes > maxModelSourceBytes) throw new StreamReadError('模型原文超过大小限制。');
+            if (sourceBytes.append(delta) > maxModelSourceBytes) throw new StreamReadError('模型原文超过大小限制。');
             // 原文只属于当前用户提交的这次回答，不复制到消息日志。
-            rawText += delta;
-            const receivedText = rawText;
-            setView(current => current.controller === controller
-              ? { ...current, rawText: receivedText }
-              : current);
+            session.rawText += delta;
+            queueSourceUpdate(session);
             break;
           }
           case 'repair.records': {
@@ -193,11 +229,12 @@ export function useAnswerStream<Request extends { answerId: string }>({
               throw new StreamReadError('模型修复候选与程序快照不匹配。');
             }
             try {
-              const effectiveText = applyRepairRecords(rawText, repairs);
+              const effectiveText = applyRepairRecords(session.rawText, repairs);
               pending = { version, recovery: { effectiveText, repairs }, modelRecords };
             } catch {
               throw new StreamReadError('修复记录中的原文区间无效。');
             }
+            publishSource(session);
             break;
           }
           case 'repair.status': {
@@ -219,6 +256,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
             if (acceptedRecords.length && !pending && version > controller.getSnapshot().version) {
               throw new StreamReadError('程序快照缺少累计模型修复记录。');
             }
+            publishSource(session);
             const startedAt = performance.now();
             const result = await controller.apply(message.program, signal);
             if (!listening(session)) return;
@@ -292,6 +330,8 @@ export function useAnswerStream<Request extends { answerId: string }>({
       transport: new AbortController(),
       phase: 'running',
       modelRepairs: [],
+      rawText: '',
+      publishedText: '',
     };
     active.current = session;
     setView({ ...emptyView, journal, phase: session.phase, controller: session.controller });

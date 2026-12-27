@@ -33,6 +33,8 @@ type Session = {
   lastSentId: number;
 };
 
+const workerEvaluators = new WeakMap<ExecutionEngine, ExecutionEngine['evaluate']>();
+
 function createWorker(): WorkerTransport {
   return new Worker(new URL('./worker-entry.ts', import.meta.url), { type: 'module' });
 }
@@ -49,6 +51,7 @@ export class WorkerEngine implements ExecutionEngine {
     this.makeWorker = workerFactory;
     this.startupTimeoutMs = startupTimeoutMs;
     this.requestTimeoutMs = requestTimeoutMs;
+    workerEvaluators.set(this, nativeWorkerEvaluate.bind(this));
   }
 
   evaluate(
@@ -60,92 +63,96 @@ export class WorkerEngine implements ExecutionEngine {
       ...(collections === undefined ? {} : { collections }),
     });
     if (message === undefined) return Promise.reject(new EngineError('worker'));
+    // 发送给传输层的验证契约也用于接收回包，保证它在排队和等待期间固定。
+    Object.freeze(message.outputs);
+    if (message.collections) Object.freeze(message.collections);
+    Object.freeze(message);
     this.lastRequestId = message.id;
 
     let session: Session;
     try {
-      session = this.session ?? this.start();
+      session = this.session ?? this.#start();
     } catch {
       return Promise.reject(new EngineError('startup'));
     }
     return new Promise((resolve, reject) => {
       session.queue.push({ message, resolve, reject });
-      this.sendNext(session);
+      this.#sendNext(session);
     });
   }
 
   dispose(): void {
     this.disposed = true;
-    if (this.session !== undefined) this.retire(this.session, 'disposed');
+    if (this.session !== undefined) this.#retire(this.session, 'disposed');
   }
 
-  private start(): Session {
+  #start(): Session {
     const worker = this.makeWorker();
     const session: Session = { worker, ready: false, queue: [], lastSentId: 0 };
     this.session = session;
-    worker.onmessage = ({ data }) => this.receive(session, data);
+    worker.onmessage = ({ data }) => this.#receive(session, data);
     worker.onerror = (event) => {
       event.preventDefault();
-      this.retire(session, session.ready ? 'worker' : 'startup');
+      this.#retire(session, session.ready ? 'worker' : 'startup');
     };
-    worker.onmessageerror = () => this.retire(session, 'worker');
+    worker.onmessageerror = () => this.#retire(session, 'worker');
     session.startupTimer = setTimeout(() => {
-      if (!session.ready) this.retire(session, 'startup');
+      if (!session.ready) this.#retire(session, 'startup');
     }, this.startupTimeoutMs);
     return session;
   }
 
-  private sendNext(session: Session): void {
+  #sendNext(session: Session): void {
     if (this.session !== session || !session.ready || session.active !== undefined) return;
     const request = session.queue.shift();
     if (request === undefined) return;
 
     const timer = setTimeout(() => {
-      if (session.active?.message.id === request.message.id) this.retire(session, 'timeout');
+      if (session.active?.message.id === request.message.id) this.#retire(session, 'timeout');
     }, this.requestTimeoutMs);
     session.active = { ...request, timer };
     session.lastSentId = request.message.id;
     try {
       session.worker.postMessage(request.message);
     } catch {
-      this.retire(session, 'worker');
+      this.#retire(session, 'worker');
     }
   }
 
-  private receive(session: Session, data: unknown): void {
+  #receive(session: Session, data: unknown): void {
     if (this.session !== session) return;
     const reply = readReply(data);
     if (reply === undefined) {
-      this.retire(session, 'worker');
+      this.#retire(session, 'worker');
       return;
     }
     if (reply.type === 'ready' && !session.ready) {
       clearTimeout(session.startupTimer);
       session.startupTimer = undefined;
       session.ready = true;
-      this.sendNext(session);
+      this.#sendNext(session);
       return;
     }
     if (reply.type === 'fault') {
-      this.retire(session, session.ready ? 'worker' : reply.code);
+      this.#retire(session, session.ready ? 'worker' : reply.code);
       return;
     }
     if (!session.ready || reply.type === 'ready') {
-      this.retire(session, 'worker');
+      this.#retire(session, 'worker');
       return;
     }
 
     const { active } = session;
     if (active?.message.id !== reply.id) {
       // 已处理请求的重复回复不应影响当前请求。
-      if (reply.id > session.lastSentId) this.retire(session, 'worker');
+      if (reply.id > session.lastSentId) this.#retire(session, 'worker');
       return;
     }
 
     if (reply.type === 'error' && (
       reply.code === 'timeout' || reply.code === 'worker' || reply.code === 'startup' || reply.code === 'disposed'
     )) {
-      this.retire(session, reply.code);
+      this.#retire(session, reply.code);
       return;
     }
 
@@ -157,17 +164,17 @@ export class WorkerEngine implements ExecutionEngine {
         ? readPackedOutputs(reply.json, outputs, collections)
         : readOutputValues(reply.values, outputs, collections);
       if (!result.ok) {
-        this.retire(session, 'worker');
+        this.#retire(session, 'worker');
         return;
       }
       active.resolve(result.outputs);
     }
     clearTimeout(active.timer);
     session.active = undefined;
-    this.sendNext(session);
+    this.#sendNext(session);
   }
 
-  private retire(session: Session, code: EngineErrorCode): void {
+  #retire(session: Session, code: EngineErrorCode): void {
     if (this.session !== session) return;
     this.session = undefined;
     clearTimeout(session.startupTimer);
@@ -186,4 +193,11 @@ export class WorkerEngine implements ExecutionEngine {
     session.active = undefined;
     for (const request of session.queue.splice(0)) request.reject(error);
   }
+}
+
+const nativeWorkerEvaluate = WorkerEngine.prototype.evaluate;
+
+/** 只重用本模块实例发起的本次已核验回包。覆写或借用 evaluate 的调用由宿主复核。 */
+export function getVerifiedWorkerEvaluator(engine: ExecutionEngine, evaluate: ExecutionEngine['evaluate']) {
+  return evaluate === nativeWorkerEvaluate ? workerEvaluators.get(engine) : undefined;
 }

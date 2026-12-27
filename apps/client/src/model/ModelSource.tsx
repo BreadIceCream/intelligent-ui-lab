@@ -34,8 +34,9 @@ export function sourcePosition({ line, column }: SourceLocation) {
   return `第 ${line} 行${column === undefined ? '' : `第 ${column} 列`}`;
 }
 
-export function ModelSource({ text, running, lines, selected, recovery, version, view, onViewChange, onLocateRepair }: {
+export function ModelSource({ text, visible, running, lines, selected, recovery, version, view, onViewChange, onLocateRepair }: {
   text: string;
+  visible: boolean;
   running: boolean;
   lines: readonly LineRange[];
   selected: SourceLocation | null;
@@ -53,10 +54,10 @@ export function ModelSource({ text, running, lines, selected, recovery, version,
   const tabs = useRef<Partial<Record<ModelSourceView, HTMLButtonElement | null>>>({});
   useLayoutEffect(() => {
     const element = pre.current;
-    if (element && activeView === 'raw' && !selected && follow.current) element.scrollTop = element.scrollHeight;
-  }, [text, selected, activeView]);
+    if (visible && element && activeView === 'raw' && !selected && follow.current) element.scrollTop = element.scrollHeight;
+  }, [text, selected, activeView, visible]);
   useLayoutEffect(() => {
-    if (!selected || !target.current) return;
+    if (!visible || !selected || !target.current) return;
     pre.current?.focus({ preventScroll: true });
     target.current.scrollIntoView?.({ block: 'center', inline: 'nearest' });
   }, [selected]);

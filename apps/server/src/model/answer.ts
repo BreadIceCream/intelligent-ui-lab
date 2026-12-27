@@ -1,6 +1,6 @@
 import type { CompileDiagnostic, CompileResult } from '@iui/compiler';
 import { RepairCoordinator } from './repair/coordinator';
-import { componentMetadata, maxModelSourceBytes, type AnswerUsage, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
+import { componentMetadata, maxModelSourceBytes, Utf8ByteCounter, type AnswerUsage, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import type { openSse } from '../sse';
 import { readModelConfig } from './config';
 import { ModelError, streamModel, type ModelUsage } from './provider';
@@ -137,11 +137,12 @@ export async function runAnswer(
     const work = new RepairCoordinator(request, settings, signal, m => channel.send(m), () => latest, publish);
     coordinator = work;
     let source = '';
+    const bytes = new Utf8ByteCounter();
     let lastCompile = -Infinity;
     for await (const delta of streamModel(request, signal, settings, request.mode === 'live' ? recordUsage : undefined)) {
       await work.enqueue(async () => {
         source += delta;
-        if (request.mode === 'live' && delta && Buffer.byteLength(source) <= maxModelSourceBytes) {
+        if (request.mode === 'live' && delta && bytes.append(delta) <= maxModelSourceBytes) {
           await channel.send({ ...envelope, type: 'model.delta', delta });
           signal.throwIfAborted();
           const boundary = protocol === 'json' && delta.includes('}');

@@ -6,6 +6,30 @@ export const replayModes = ['unit', 'character', 'random', 'byte'] as const;
 export const modelScenarios = ['temperature', 'cart', 'prose', 'refusal', 'interrupt', 'invalid'] as const;
 export const maxModelSourceBytes = 64 * 1024;
 const sourceEncoder = new TextEncoder();
+const byteScratch = new Uint8Array(1024);
+
+// 高频短帧只需要长度。复用计数缓冲区，返回前清掉文本。
+export function utf8ByteLength(text: string): number {
+  if (text.length > byteScratch.length) return sourceEncoder.encode(text).byteLength;
+  const { read, written } = sourceEncoder.encodeInto(text, byteScratch);
+  byteScratch.fill(0, 0, written);
+  return read === text.length ? written : sourceEncoder.encode(text).byteLength;
+}
+
+/** 任意切分（包括代理对中间）后的累计字节数须与一次编码完全一致。 */
+export class Utf8ByteCounter {
+  private highSurrogate = false;
+  private bytes = 0;
+
+  append(delta: string): number {
+    if (!delta) return this.bytes;
+    this.bytes += utf8ByteLength(delta);
+    // 单独编码时两个替换字符占 6 字节，拼接后同一码点仅占 4 字节。
+    if (this.highSurrogate && /^[\uDC00-\uDFFF]/u.test(delta)) this.bytes -= 2;
+    this.highSurrogate = /[\uD800-\uDBFF]$/u.test(delta);
+    return this.bytes;
+  }
+}
 
 export const modelProtocols = ['cfg', 'legacy', 'json'] as const;
 export type ModelProtocol = typeof modelProtocols[number];
@@ -108,7 +132,7 @@ function readRepairs(raw: unknown): RepairRecord[] | null {
         !positiveInteger(end) || end <= start || end > maxModelSourceBytes ||
         !positiveInteger(line) || !positiveInteger(column) ||
         typeof replacement !== 'string' || replacement.length > 16384) return null;
-    bytes += sourceEncoder.encode(replacement).byteLength;
+    bytes += utf8ByteLength(replacement);
     if (bytes > maxModelSourceBytes) return null;
     repairs.push({ method, code, start, end, replacement, line, column });
     cursor = end;
@@ -143,7 +167,7 @@ export function applyRepairRecords(source: string, repairs: readonly RepairRecor
     cursor = item.end;
   }
   output += source.slice(cursor);
-  if (sourceEncoder.encode(output).length > maxModelSourceBytes) throw new Error('修复后原文超限');
+  if (utf8ByteLength(output) > maxModelSourceBytes) throw new Error('修复后原文超限');
   return output;
 }
 
@@ -171,7 +195,7 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
     case 'model.delta': {
       const { delta } = input;
       return fields('delta') && typeof delta === 'string' && delta.length > 0 &&
-        delta.length <= maxModelSourceBytes && sourceEncoder.encode(delta).byteLength <= maxModelSourceBytes
+        delta.length <= maxModelSourceBytes && utf8ByteLength(delta) <= maxModelSourceBytes
         ? { ...base, type, delta } : null;
     }
     case 'program.snapshot': {

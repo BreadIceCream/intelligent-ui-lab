@@ -45,6 +45,8 @@ C、B 每个 JSX 块可含一个或多个并列的顶层元素。两组在每个
 
 SSE 消息使用 `data: <JSON>\n\n` 分帧，JSON 携带 `schemaVersion`、`answerId`、`type`。消息类型为 `answer.start`、`program.snapshot`、`answer.paused`、`diagnostic`、`answer.complete` 和 `answer.error`。暂停时客户端可继续操作已收到的控件。生成完成后由 `answer.complete` 标记，`interrupt` 则在半个源文声明处关闭流并保留最后一个有效快照。
 
+当 `Accept-Encoding` 明确接受 `gzip` 时，服务端对 SSE 流启用流式 gzip，并返回 `Vary: Accept-Encoding`。`byte` 回放使用普通传输，仍在 UTF-8 字符内部断开帧。每次生成的第一条 `model.delta`、程序、修复、诊断和终态立即刷新。其余连续增量在 8 毫秒或约 8 KiB 内合批写出，各条 SSE 消息及原始顺序保持独立。慢客户端触发背压，断开连接会清除待写增量并释放压缩流。
+
 | 场景 | 暂停及继续后发生的变化 |
 | --- | --- |
 | `temperature` | V2 滑块就绪后暂停，继续时重发 V2 和 V1，再发送换算逻辑 V3 和结果 V4 |

@@ -5,6 +5,7 @@ import {
 import { EngineError, type CollectionOutputKinds, type ExecutionEngine, type OutputValues, type Values } from './engine';
 import { isScalar, readOutputValues, readPackedOutputs } from './output-values';
 import { ViewError, viewBuilder, type Draft, type ViewBinding } from './dynamic-views';
+import { getVerifiedWorkerEvaluator } from './worker-engine';
 
 type MaterializationError = { ok: false; phase: 'evaluation' | 'output' | 'tree'; diagnostic: Diagnostic };
 type Evaluated<Result> = { ok: true; outputs: Result } | MaterializationError;
@@ -110,9 +111,12 @@ export async function evaluateOutputs(
       const json = await engine.evaluatePacked(source, { ...state }, [...outputs], kinds);
       result = readPackedOutputs(json, outputs, collections);
     } else {
+      const evaluate = engine.evaluate;
+      const verified = getVerifiedWorkerEvaluator(engine, evaluate);
+      if (verified) return { ok: true, outputs: await verified(source, { ...state }, [...outputs], kinds) };
       const raw = kinds
-        ? await engine.evaluate(source, { ...state }, [...outputs], kinds)
-        : await engine.evaluate(source, { ...state }, [...outputs]);
+        ? await evaluate.call(engine, source, { ...state }, [...outputs], kinds)
+        : await evaluate.call(engine, source, { ...state }, [...outputs]);
       result = readOutputValues(raw, outputs, collections);
     }
   } catch (error) {

@@ -2,9 +2,11 @@
 
 import { componentTypes, type ModelRequest, type RepairRecord, type Scalar } from '@iui/protocol';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { temperatureReplay } from '../../../../fixtures/runtime';
 import labCases from '../../../../fixtures/model-lab-cases.json';
+import { ExperimentJournal } from '../experiment/journal';
 import { ModelPage } from './ModelPage';
 
 vi.mock('../runtime-engine', async (importOriginal) => ({
@@ -90,6 +92,91 @@ const repairCandidate = { type: 'repair.status', status: 'candidate', count: 1, 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it('publishes one source update per drawing frame and flushes pending deltas on cancel', async () => {
+  const frames: FrameRequestCallback[] = [];
+  const requestFrame = vi.fn((callback: FrameRequestCallback) => frames.push(callback));
+  const cancelFrame = vi.fn((_frame: number) => {});
+  vi.stubGlobal('requestAnimationFrame', requestFrame);
+  vi.stubGlobal('cancelAnimationFrame', cancelFrame);
+  const journalStream = vi.spyOn(ExperimentJournal.prototype, 'stream');
+  const { connections } = mockAnswerTransport();
+  const renderPage = vi.fn();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    render(<Profiler id="model" onRender={renderPage}><ModelPage /></Profiler>);
+    select('回答来源', '真实模式');
+    enterQuestion('展示原文');
+    click('提交问题');
+    const [first] = connections;
+    await act(async () => first.send({ type: 'answer.start' }));
+    renderPage.mockClear();
+    const burst = [...Array.from({ length: 24 }, (_, index) => `字${index} `), '\r\n', '\uD83D'];
+    for (const delta of burst) await act(async () => first.send({ type: 'model.delta', delta }));
+
+    expect(requestFrame).toHaveBeenCalledTimes(1);
+    expect(renderPage).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('model-raw')).toBeNull();
+    await act(async () => frames[0](0));
+    expect(renderPage).toHaveBeenCalledTimes(1);
+    const raw = screen.getByTestId('model-raw');
+    expect(raw.textContent).toBe(burst.join(''));
+    const readHeight = vi.fn(() => 120);
+    Object.defineProperty(raw, 'scrollHeight', { get: readHeight });
+
+    const tail = ['\uDE00', ' \n'];
+    for (const delta of tail) await act(async () => first.send({ type: 'model.delta', delta }));
+    expect(requestFrame).toHaveBeenCalledTimes(2);
+    click('取消');
+    expect(cancelFrame).toHaveBeenCalledWith(2);
+    expect(screen.getByTestId('model-status').textContent).toBe('已取消');
+    expect(raw.textContent).toBe(burst.concat(tail).join(''));
+    expect(readHeight).not.toHaveBeenCalled();
+    click('打开模型响应');
+    expect(screen.getByTestId('model-raw')).toBe(raw);
+    expect(readHeight).toHaveBeenCalledTimes(1);
+    const [journal] = journalStream.mock.contexts as ExperimentJournal[];
+    const deltas = journal.getSnapshot().steps.flatMap(step =>
+      step.kind === 'stream' && step.message.type === 'model.delta' ? [step.message.delta] : []);
+    expect(deltas).toEqual(burst.concat(tail));
+
+    click('提交问题');
+    await act(async () => frames[1](10));
+    expect(screen.queryByTestId('model-raw')).toBeNull();
+    const [, next] = connections;
+    await act(async () => next.send(
+      { type: 'answer.start' }, { type: 'model.delta', delta: '新的原文' },
+      { type: 'diagnostic', stage: 'compile', line: 1, column: 2, recoverable: true, message: '局部诊断' },
+    ));
+    click('定位到第 1 行第 2 列');
+    const nextRaw = screen.getByTestId('model-raw');
+    expect(nextRaw.textContent).toBe('新的原文');
+    expect(document.activeElement).toBe(nextRaw);
+    await act(async () => next.send({ type: 'model.delta', delta: '\n末尾' }, { type: 'answer.complete' }));
+    expect(nextRaw.textContent).toBe('新的原文\n末尾');
+    expect(nextRaw.querySelector('.model-raw-column')?.textContent).toBe('的');
+  } finally {
+    journalStream.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it.each(['unavailable', 'suspended'] as const)('publishes text when the drawing callback is %s', async (frame) => {
+  const requestFrame = vi.fn(() => 1);
+  vi.stubGlobal('requestAnimationFrame', frame === 'suspended' ? requestFrame : undefined);
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示原文');
+  click('提交问题');
+  connections[0].send({ type: 'answer.start' }, { type: 'model.delta', delta: '后台原文' });
+  const raw = await screen.findByTestId('model-raw');
+  expect(raw.textContent).toBe('后台原文');
+  click('打开模型响应');
+  expect(screen.getByTestId('model-raw')).toBe(raw);
+  expect(raw.closest('aside')?.hidden).toBe(false);
 });
 
 it('shows local appearance recovery and rejection while the preview retains the focused control', async () => {

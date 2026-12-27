@@ -1,4 +1,4 @@
-import type { StateValue, StreamMessage, UIEvent } from '@iui/protocol';
+import { utf8ByteLength, type StateValue, type StreamMessage, type UIEvent } from '@iui/protocol';
 import type { RuntimeResult, RuntimeSnapshot } from '@iui/runtime';
 import { cacheExperimentSummary, ExperimentStatistics } from './summary';
 import {
@@ -153,11 +153,16 @@ export class ExperimentJournal {
         this.truncated = true;
       } else {
         try {
-          const data = encode(step);
-          const bytes = encoder.encode(data).byteLength + (this.steps.length > 0 ? 1 : 0);
+          // 原文帧仅含字符串和非负整数，直接复制并冻结两层即可。
+          // 程序和输入可能携带负零或嵌套状态，仍需按完整格式隔离。
+          const delta = step.kind === 'stream' && step.message.type === 'model.delta'
+            ? Object.freeze({ kind: step.kind, atMs: step.atMs, message: Object.freeze({ ...step.message }) })
+            : undefined;
+          const data = delta ? JSON.stringify(delta) : encode(step);
+          const bytes = utf8ByteLength(data) + (this.steps.length > 0 ? 1 : 0);
           if (this.bytes + bytes > maxExperimentBytes) this.truncated = true;
           else {
-            this.steps.push(freeze(JSON.parse(data) as ExperimentStep));
+            this.steps.push(delta ?? freeze(JSON.parse(data) as ExperimentStep));
             this.bytes += bytes;
           }
         } catch {

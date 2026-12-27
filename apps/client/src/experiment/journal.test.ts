@@ -146,6 +146,19 @@ it.each(['steps', 'operations', 'bytes'] as const)('限制 %s 并在截断后保
   });
 });
 
+it('原文帧保留转义、分开的代理字符、空白、长文本和不可变边界', () => {
+  const parts = ['"\\\n', '\ud83d', '\udce6', ' \t', '汉字'.repeat(3000)];
+  const journal = new ExperimentJournal(meta);
+  journal.stream(start);
+  for (const text of parts) journal.stream({ ...delta, delta: text });
+  journal.stream(complete);
+  journal.finish('complete');
+  const record = journal.getSnapshot();
+  const saved = JSON.parse(serializeReplay(record));
+  expect(saved.steps.slice(1, -1).map((step: { message: { delta: string } }) => step.message.delta)).toEqual(parts);
+  expect(record.steps.every(step => Object.isFrozen(step) && step.kind === 'stream' && Object.isFrozen(step.message))).toBe(true);
+});
+
 it('批量通知订阅，并隔离突变输入和同名的另一轮记录', async () => {
   vi.useFakeTimers();
   try {

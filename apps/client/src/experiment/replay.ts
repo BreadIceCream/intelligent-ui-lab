@@ -1,5 +1,5 @@
 import {
-  applyRepairRecords, componentMetadata, isAnswerId, isReservedStateName, isStateValue, maxModelSourceBytes,
+  applyRepairRecords, componentMetadata, isAnswerId, isReservedStateName, isStateValue, maxModelSourceBytes, Utf8ByteCounter,
   modelProtocols, parseStreamMessage, sameStateKind,
   type ProgramSnapshot, type RepairRecord, type StateValue, type StreamMessage, type UIEvent, type UINode,
 } from '@iui/protocol';
@@ -132,7 +132,7 @@ class StreamOrder {
   started = false;
   terminal: Extract<StreamMessage, { type: 'answer.complete' | 'answer.error' }> | undefined;
   private rawText = '';
-  private rawBytes = 0;
+  private readonly rawBytes = new Utf8ByteCounter();
   private pending?: { version: number; modelRecords: RepairRecord[] };
   private accepted: RepairRecord[] = [];
   private batch?: { candidate: boolean; count: number };
@@ -155,10 +155,7 @@ class StreamOrder {
       case 'model.delta': {
         if (this.mode !== 'live') reject('离线模拟记录不能包含模型原文。');
         const { delta } = message;
-        this.rawBytes += encoder.encode(delta).byteLength;
-        // 两帧各自编码的替换符在拼接后可能成为同一个码点。
-        if (/[\uD800-\uDBFF]$/u.test(this.rawText) && /^[\uDC00-\uDFFF]/u.test(delta)) this.rawBytes -= 2;
-        if (this.rawBytes > maxModelSourceBytes) reject('记录中的模型原文超过大小限制。');
+        if (this.rawBytes.append(delta) > maxModelSourceBytes) reject('记录中的模型原文超过大小限制。');
         this.rawText += delta;
         break;
       }

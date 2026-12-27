@@ -94,6 +94,21 @@ node tests/live/replay.mjs sample-run LAB BAR TABLE
 3. 对比执行结果、最后有效版本和目标属性。模型计算错误、沙箱拒绝非法值、宿主错误拒绝合法集合三者分别记录。
 4. 核对浏览器中的实际读数与控制器。区分界面问题、模型遗漏、测试定位错误与尚未核实的行为。项目修复后用原始样本验证，不能覆盖首次成绩。
 
+## 离线性能对照
+
+从项目根目录独立运行以下命令，无需凭据。首次运行时选用新的测试结果目录。
+
+```powershell
+node tests/live/benchmark-stream.mjs
+pnpm test:e2e tests/e2e/stream-performance.spec.ts --workers=1 --output=test-results/local-perf
+$env:IUI_BENCH_WORKER='1'
+try { pnpm test packages/runtime/src/worker-boundary.test.ts --silent=false } finally { Remove-Item Env:IUI_BENCH_WORKER }
+```
+
+传输脚本发送本机生成的 SSE，首份程序后等待接收端确认，检查解压后的每个字节。比较不含 HTTP 头和分块标记的实体大小，记录首次程序交付时间与日志写入时间。保留了 dynamic-view-a10、b10、c10 三批记录的机器可再加 `--history` 使用九份实际回答；同时加 `--paced` 按从首个增量开始的原始间隔发送，跳过上游首字等待。复核时注意字节与延迟并非同一指标。
+
+浏览器用例记录输入到数值元素更新和第二个动画帧的分位数。后者近似一次绘制机会，并非实际屏幕采样。Worker 用例复用固定打包回复，对照宿主单次与重复复核的开销，不含 VM 和浏览器绘制。
+
 对比运行时先看 `head`、`fingerprint`、`version` 和 `instructionsHash`。指纹涵盖源码、锁文件及测试目录，便于识别同一提交上的未提交变更。区分 `firstText`、`firstProgram`、`firstBinding`、`firstComputed` 和 `elapsed`。超时或中断优先看流终态，强制编译前缀产生的未闭合提示不能替代首次故障。
 
 产物可能含模型返回的文本，只用于本机诊断。禁止提交原始流、未脱敏截图或 trace。正式请求不记录认证头，不把上游 HTTP 数据包写入浏览器 trace。

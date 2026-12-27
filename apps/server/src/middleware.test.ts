@@ -79,6 +79,28 @@ function versions(messages: StreamMessage[]) {
   return messages.flatMap(message => message.type === 'program.snapshot' ? [message.program.version] : []);
 }
 
+it('serves equivalent program frames for negotiated gzip, identity and byte replay', async () => {
+  const origin = await listen();
+  const answerId = 'encoding-replay';
+  async function replay(encoding: string, mode: ReplayRequest['mode'], compressed: boolean) {
+    const response = await fetch(`${origin}/api/replay`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept-Encoding': encoding },
+      body: JSON.stringify({ answerId, mode, scenario: 'input' }),
+    });
+    expect(response.headers.get('content-encoding')).toBe(compressed ? 'gzip' : null);
+    if (mode !== 'byte') expect(response.headers.get('vary')).toContain('Accept-Encoding');
+    const messages = stream(response, answerId);
+    const staged = await readPause(messages);
+    expect(versions(staged)).toEqual([1, 2]);
+    expect((await post(origin, '/api/resume', { answerId })).status).toBe(204);
+    return [...staged, ...await rest(messages)];
+  }
+
+  const identity = await replay('gzip;q=0, identity', 'unit', false);
+  expect(await replay('gzip', 'unit', true)).toEqual(identity);
+  expect(await replay('gzip', 'byte', false)).toEqual(identity);
+});
+
 it.each(replayModes)('serves staged snapshots and ignores premature resume (%s)', async mode => {
   const origin = await listen();
   const answerId = `temperature-${mode}`;

@@ -144,14 +144,14 @@ export function ModelPage() {
   const edited = activeCase && question !== activeCase.question;
   const questionField = useRef<HTMLTextAreaElement>(null);
   const canComplete = !mock && !activeCase && !running && question === '';
-  const lastSnapshot = entries.filter(({ result }) => result === 'committed' || result === 'rejected').at(-1);
+  const lastSnapshot = useMemo(() => entries.filter(({ result }) => result === 'committed' || result === 'rejected').at(-1), [entries]);
   const runtimeError = lastSnapshot?.result === 'rejected' ? '最新版本未通过本地运行校验。' : null;
   const finished = phase === 'complete' || phase === 'partial';
   const displayPhase = finished && runtimeError ? 'failed' : phase;
   const displayError = (finished ? runtimeError : null) ?? error;
   const diagnostics = useMemo(() => entries.flatMap(({ diagnostic }) => diagnostic ? [diagnostic] : []), [entries]);
   const hasDiagnostics = diagnostics.length > 0;
-  const canLocate = hasDiagnostics || !!recovery?.repairs.length;
+  const canLocate = hasDiagnostics || selected !== null;
   const lines = useMemo(() => canLocate ? sourceLineRanges(answer.rawText) : [], [answer.rawText, canLocate]);
 
   useEffect(() => {
@@ -165,7 +165,9 @@ export function ModelPage() {
 
   function closeInspector() {
     setInspecting(false);
-    requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
+    const focus = () => opener.current?.focus({ preventScroll: true });
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus);
+    else setTimeout(focus, 0);
   }
 
   useLayoutEffect(() => {
@@ -439,7 +441,7 @@ export function ModelPage() {
             </button>
           </div>
           {showRun ? (inspecting && <LiveInspector journal={answer.journal} />) : (
-            <ModelSource key={controller?.answerId} text={answer.rawText} running={running}
+            <ModelSource key={controller?.answerId} text={answer.rawText} visible={inspecting} running={running}
               lines={lines} selected={selected} recovery={recovery} version={version}
               view={sourceView} onViewChange={setSourceView} onLocateRepair={locate} />
           )}

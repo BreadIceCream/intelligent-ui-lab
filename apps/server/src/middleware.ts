@@ -130,7 +130,7 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000, onUsage }: Re
     const session: ReplaySession = {};
     active.set(options.answerId, session);
     try {
-      const channel = openSse(response, options.mode === 'byte');
+      const channel = openSse(response, options.mode === 'byte', request.headers['accept-encoding']);
       if ('question' in options) {
         await runAnswer(options, channel, undefined, onUsage && (usage => onUsage(options.answerId, usage)));
       }

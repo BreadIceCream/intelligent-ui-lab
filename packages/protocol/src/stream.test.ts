@@ -1,7 +1,28 @@
 import { expect, it } from 'vitest';
-import { applyRepairRecords, type RepairRecord } from './stream';
+import { applyRepairRecords, type RepairRecord, Utf8ByteCounter, utf8ByteLength } from './stream';
 import { temperatureReplay } from '../../../fixtures/runtime';
 import { isAnswerId, maxModelSourceBytes, modelScenarios, parseModelRequest, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
+
+it('keeps exact UTF-8 prefix sizes across empty, malformed and split surrogate boundaries', () => {
+  const encoder = new TextEncoder();
+  for (const input of ['中😀\n👋x', '\ud800\ud800\udc00\udc00', '字'.repeat(768), '📦'.repeat(4096)]) {
+    expect(utf8ByteLength(input)).toBe(encoder.encode(input).length);
+    for (let width = 1; width <= 5; width++) {
+      const count = new Utf8ByteCounter();
+      for (let i = 0; i < input.length; i += width) {
+        const n = count.append(input.slice(i, i + width));
+        if (i < 10 || i + width >= input.length) {
+          expect(n).toBe(encoder.encode(input.slice(0, i + width)).length);
+          expect(count.append('')).toBe(n);
+        }
+      }
+    }
+  }
+  const count = new Utf8ByteCounter();
+  expect(count.append('a'.repeat(maxModelSourceBytes - 4) + '\ud83d')).toBe(maxModelSourceBytes - 1);
+  expect(count.append('\udce6')).toBe(maxModelSourceBytes);
+  expect(count.append('b')).toBe(maxModelSourceBytes + 1);
+});
 
 it('requires an explicit model source and rejects credentials and routing overrides', () => {
   const missing = { answerId: 'one', question: '问题', mode: 'live' };
