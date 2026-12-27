@@ -2,7 +2,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
@@ -10,27 +10,38 @@ import { createHash } from 'node:crypto';
 
 const [mode, run, ...args] = process.argv.slice(2);
 const protocol = args[0] === '--protocol' ? args.splice(0, 2)[1] : undefined;
-const natural = args[0] === '--natural';
+const baseline = args.includes('--baseline');
+const resume = args.includes('--resume');
+const natural = !baseline && args[0] === '--natural';
 if (natural) args.shift();
-const withBrowser = args[0] === '--browser';
-const ids = withBrowser ? args.slice(1) : args;
+const withBrowser = !baseline && args[0] === '--browser';
+const requestedIds = baseline ? args.filter(arg => arg !== '--baseline' && arg !== '--resume')
+  : withBrowser ? args.slice(1) : args;
 const live = mode === '--live';
-const cases = JSON.parse(readFileSync(new URL('./cases.json', import.meta.url), 'utf8'));
-cases.push(...JSON.parse(readFileSync(new URL('./dynamic.json', import.meta.url), 'utf8')));
-if (natural) cases.push(...JSON.parse(readFileSync(new URL('./natural.json', import.meta.url), 'utf8')));
-cases.push(JSON.parse(readFileSync(new URL('./temperature.json', import.meta.url), 'utf8')));
+const usage = '用法：node tests/live/run.mjs --offline|--live <批次名> --protocol cfg|legacy|json [--natural] [--browser] <题号...>。'
+  + '泛化基线：--protocol cfg --baseline [--resume] [G01R1 ...]。';
 if ((!live && mode !== '--offline') || !/^[a-z0-9][a-z0-9_-]{0,50}$/i.test(run ?? '') ||
     !['cfg', 'legacy', 'json'].includes(protocol) ||
-    (withBrowser && ids.some(id => !['TEMP', 'FILTER', 'LAB'].includes(id))) ||
-    !ids.length || new Set(ids).size !== ids.length || ids.some(id => !cases.some(item => item.id === id))) {
-  throw Error('用法：node tests/live/run.mjs --offline|--live <批次名> --protocol cfg|legacy|json [--natural] [--browser] <题号...>。--natural 按服务端配置允许额外修复。');
+    (baseline ? protocol !== 'cfg' || args.length - requestedIds.length !== (resume ? 2 : 1) : resume || !requestedIds.length) ||
+    new Set(requestedIds).size !== requestedIds.length ||
+    (withBrowser && requestedIds.some(id => !['TEMP', 'FILTER', 'LAB'].includes(id)))) {
+  throw Error(usage);
 }
+const readCaseFile = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
+const cases = baseline ? (await import('./generalization/cases.mjs')).generalizationCases : [
+  ...readCaseFile('./cases.json'), ...readCaseFile('./dynamic.json'),
+  ...(natural ? readCaseFile('./natural.json') : []), readCaseFile('./temperature.json'),
+];
+const caseMap = new Map(cases.map(item => [item.id, item]));
+if (requestedIds.some(id => !caseMap.has(id))) throw Error(usage);
 const dir = resolve('test-results', run);
-mkdirSync(dir, { recursive: true });
-for (const id of ids) {
+const manifestFile = resolve(dir, 'manifest.json');
+if (!baseline && existsSync(manifestFile)) throw Error('该目录已有泛化基线清单，请使用新的批次名。');
+if (!baseline) mkdirSync(dir, { recursive: true });
+for (const id of baseline ? [] : requestedIds) {
   if (existsSync(resolve(dir, id + '.ndjson'))) throw Error(id + ' 已有记录；请使用新的批次名。');
 }
-const head = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+const head = execFileSync('git', ['rev-parse', ...(baseline ? [] : ['--short']), 'HEAD'], { encoding: 'utf8' }).trim();
 const dirty = execFileSync('git', ['status', '--short'], { encoding: 'utf8' }).trim() !== '';
 // 同一 HEAD 上可能包含多次本地修正，只对实现、锁文件和测试题库计算指纹。
 const source = createHash('sha256');
@@ -53,29 +64,91 @@ const { defaultLiveTimeoutMs } = await load('apps/server/src/model/answer.ts');
 const { readModelConfig } = await load('apps/server/src/model/config.ts');
 const instructions = buildInstructions(protocol);
 const version = instructions.split('\n')[0];
+const containsEvaluationMaterial = text => cases.some(({ question, expected }) => text.includes(question) || text.includes(expected));
+if (baseline && (version !== 'Intelligent UI 输出指令 v11' || containsEvaluationMaterial(instructions))) {
+  throw Error('基线系统指令必须使用不含题干与验收答案的 v11。');
+}
 const { requestFormat } = await load('apps/server/src/model/formats.ts');
 const format = requestFormat(protocol);
 const hash = value => createHash('sha256').update(value).digest('hex');
+const repairMode = natural || baseline;
+const sdkVersion = baseline ? createRequire(resolve('apps/server/package.json'))('openai/version').VERSION : undefined;
+const instructionsHash = hash(instructions);
+const formatHash = hash(JSON.stringify(format));
+const allowedMainFields = new Set(['model', 'input', 'instructions', 'stream', 'store', 'max_output_tokens', ...Object.keys(format)]);
+const allowedRepairFields = new Set(['model', 'input', 'instructions', 'text', 'stream', 'store', 'max_output_tokens']);
+
+function safeBaselineConfig(settings) {
+  const safeModel = model => typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(model) &&
+    !model.startsWith('sk-') && !model.includes(settings.apiKey);
+  if (!settings.enabled || !settings.apiKey || !safeModel(settings.model) || !settings.repair || !safeModel(settings.repair.model)) {
+    throw Error('真实泛化基线要求启用真实模式和模型修复，并配置有效模型。');
+  }
+  const { repair } = settings;
+  return { model: settings.model, timeoutMs: settings.timeoutMs ?? defaultLiveTimeoutMs,
+    sdkTimeoutMs: settings.timeoutMs ?? null, maxOutputTokens: settings.maxOutputTokens ?? null, store: false, maxRetries: 0,
+    maxMainRequests: 1, sampling: 'provider-default',
+    repair: { model: repair.model, timeoutMs: repair.timeoutMs ?? null, maxOutputTokens: repair.maxOutputTokens ?? null,
+      maxTargets: repair.maxTargets, maxRequests: repair.maxRequests ?? 1 } };
+}
+
+const baselineConfig = baseline ? live ? safeBaselineConfig(await readModelConfig())
+  : { model: null, scenario: 'temperature', timeoutMs: 45_000, repair: null } : undefined;
+
+function planBaseline() {
+  const conditions = { schemaVersion: 1, kind: 'generalization-baseline', mode, head, fingerprint, protocol,
+    node: process.version, sdkVersion, version, instructionsHash, formatHash, components: componentTypes.length,
+    casesHash: hash(JSON.stringify(cases)), model: baselineConfig.model, config: baselineConfig };
+  if (!resume) {
+    const slots = requestedIds.length ? requestedIds : cases.map(item => item.id);
+    mkdirSync(dir, { recursive: true });
+    if (readdirSync(dir).length) throw Error('基线目录已有证据，请使用新的批次名，或显式使用 --resume。');
+    writeFileSync(manifestFile, JSON.stringify({ ...conditions, slots, started: new Date().toISOString() }, null, 2) + '\n',
+      { flag: 'wx', mode: 0o600 });
+    return slots;
+  }
+
+  let manifest;
+  try { manifest = JSON.parse(readFileSync(manifestFile, 'utf8')); }
+  catch { throw Error('基线目录缺少可用的 manifest.json。'); }
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw Error('基线批次清单无效。');
+  const { slots, started, ...savedConditions } = manifest;
+  if (!isDeepStrictEqual(conditions, savedConditions)) throw Error('基线指纹或采集配置已变化，请使用新的批次名。');
+  if (typeof started !== 'string' || !Number.isFinite(Date.parse(started)) || !Array.isArray(slots) || !slots.length ||
+      slots.some(id => !caseMap.has(id)) || new Set(slots).size !== slots.length) throw Error('基线批次清单无效。');
+  if (requestedIds.some(id => !slots.includes(id))) throw Error('只能恢复原清单中的槽位。');
+  const selected = requestedIds.length ? requestedIds : slots;
+  return selected.filter(id => !existsSync(resolve(dir, id + '.ndjson')) && !existsSync(resolve(dir, id + '.json')));
+}
+
+const ids = baseline ? planBaseline() : requestedIds;
+const createEarlyProbe = baseline && ids.length ? (await import('./generalization/early.mjs')).createEarlyProbe : undefined;
 const browser = withBrowser ? await (await import('./protocol-browser.mjs')).createProtocolBrowser(dir) : null;
 let collectUsage;
 const middleware = createReplayMiddleware({ onUsage(id, usage) { collectUsage?.(id, usage); } });
 const server = createServer((req, res) => middleware(req, res, () => res.end()));
 const local = globalThis.fetch;
+const denyUpstream = async () => { throw Error('unexpected upstream'); };
 
-async function capture({ id, question, expected }, url) {
+async function capture({ id, question, expected, index, round, interactive, holdout }, url) {
   const file = resolve(dir, id);
   const answerId = 'eval-' + id;
   const meta = { id, mode, head, dirty, fingerprint, node: process.version, version, protocol,
-    formatHash: hash(JSON.stringify(format)), instructionsHash: hash(instructions), usage: null,
+    formatHash, instructionsHash, usage: null,
     components: componentTypes.length, expected,
     question, started: new Date().toISOString(), calls: 0, versions: 0, chars: 0 };
   const events = [];
-  if (natural) meta.repair = { calls: 0, progress: [], requests: [] };
+  if (baseline) Object.assign(meta, { baseline: true, index, round, interactive, holdout, sdkVersion,
+    config: baselineConfig, submissions: 0, upstreamDoneMs: null });
+  if (repairMode) meta.repair = { calls: 0, progress: [], requests: [] };
   if (live) {
     const settings = await readModelConfig();
+    if (baseline && !isDeepStrictEqual(baselineConfig, safeBaselineConfig(settings))) {
+      throw Error('基线采集中模型配置变化，停止后续请求。');
+    }
     if (natural && !settings.repair) throw Error('自然修复评测要求启用真实模型及修复。');
-    if (!natural && settings.repair) throw Error('首次生成对照要求关闭 IUI_ENABLE_MODEL_REPAIR。自然修复专项请显式使用 --natural。');
-    if (natural) meta.repair.config = settings.repair;
+    if (!repairMode && settings.repair) throw Error('首次生成对照要求关闭 IUI_ENABLE_MODEL_REPAIR。自然修复专项请显式使用 --natural。');
+    if (repairMode) meta.repair.config = baseline ? baselineConfig.repair : settings.repair;
     meta.timeoutMs = settings.timeoutMs ?? defaultLiveTimeoutMs;
   }
   let submitted = false;
@@ -83,9 +156,22 @@ async function capture({ id, question, expected }, url) {
   const now = () => Math.round(performance.now() - start);
   const record = (kind, data) => appendFileSync(file + '.ndjson',
     JSON.stringify({ ms: now(), kind, data }) + '\n', { mode: 0o600 });
+  if (baseline && existsSync(file + '.json')) throw Error('该槽位已有采集记录。');
+  // 在提交前独占槽位，即使进程在 HTTP 回应前退出也不重发。
   writeFileSync(file + '.ndjson', '', { flag: 'wx', mode: 0o600 });
+  let probe;
+  let probeFailed = false;
+  if (baseline) {
+    try { probe = await createEarlyProbe({ answerId, now, interactive, record }); }
+    catch { probeFailed = true; }
+  }
   collectUsage = (key, usage) => {
     if (live && key === answerId) {
+      if (baseline && meta.upstreamDoneMs === null) {
+        meta.upstreamDoneMs = now();
+        try { probe?.upstreamDone(meta.upstreamDoneMs); }
+        catch { probeFailed = true; }
+      }
       meta.usage = usage;
       record('usage', usage);
     }
@@ -98,7 +184,7 @@ async function capture({ id, question, expected }, url) {
       throw Error('unexpected upstream');
     }
     const request = JSON.parse(options.body);
-    if (natural && meta.calls === 1 && request.stream === false &&
+    if (repairMode && meta.calls === 1 && request.stream === false &&
         meta.repair.calls < (meta.repair.config.maxRequests ?? 1)) {
       const payload = JSON.parse(request.input);
       const schema = request.text?.format;
@@ -106,6 +192,10 @@ async function capture({ id, question, expected }, url) {
           request.previous_response_id || schema?.name !== 'ui_repairs' || !schema.strict ||
           payload.question !== question || !Array.isArray(payload.targets) || !payload.targets.length ||
           payload.targets.length > meta.repair.config.maxTargets) throw Error('unexpected repair request');
+      if (baseline && (Object.keys(request).some(field => !allowedRepairFields.has(field)) ||
+          Object.keys(payload).some(field => field !== 'question' && field !== 'targets') ||
+          typeof request.instructions !== 'string' || containsEvaluationMaterial(request.instructions) ||
+          request.max_output_tokens !== (baselineConfig.repair.maxOutputTokens ?? undefined))) throw Error('unexpected repair options');
       meta.repair.calls++;
       const attempt = { batch: meta.repair.calls, usage: null };
       meta.repair.requests.push(attempt);
@@ -128,12 +218,16 @@ async function capture({ id, question, expected }, url) {
       }
     }
     if (meta.calls !== 0) throw Error('unexpected extra request');
-    meta.calls++;
     if (request.input !== question || !request.stream || request.store !== false ||
         request.instructions !== instructions ||
         !['tools', 'text', 'tool_choice', 'parallel_tool_calls'].every(k => isDeepStrictEqual(request[k], format[k]))) {
       throw Error('unexpected body');
     }
+    if (baseline && (Object.keys(request).some(field => !allowedMainFields.has(field)) || request.stream !== true ||
+        request.model !== baselineConfig.model || request.max_output_tokens !== (baselineConfig.maxOutputTokens ?? undefined))) {
+      throw Error('unexpected generation options');
+    }
+    meta.calls++;
     meta.model = request.model;
     record('request', { model: request.model, stream: request.stream, store: request.store,
       instructionsHash: createHash('sha256').update(request.instructions).digest('hex'),
@@ -160,10 +254,11 @@ async function capture({ id, question, expected }, url) {
   let browserRun;
   try {
     const body = live ? { answerId, protocol, mode: 'live', question }
-      : { answerId, protocol, mode: 'mock', scenario: id === 'TEMP' ? 'temperature' : 'invalid', question };
+      : { answerId, protocol, mode: 'mock', scenario: baseline || id === 'TEMP' ? 'temperature' : 'invalid', question };
     const submitOnce = async () => {
       if (submitted) throw Error('禁止重复提交');
       submitted = true;
+      if (baseline) meta.submissions++;
       start = performance.now();
       meta.started = new Date().toISOString();
       record('start', meta);
@@ -192,9 +287,14 @@ async function capture({ id, question, expected }, url) {
         const message = JSON.parse(frame.slice(6));
         const ms = now();
         record('event', message);
-        if (!parseStreamMessage(message, answerId)) throw Error('invalid SSE');
+        const verified = parseStreamMessage(message, answerId);
+        if (!verified) throw Error('invalid SSE');
+        if (probe && !probeFailed) {
+          try { probe.push(verified); }
+          catch { probeFailed = true; }
+        }
         events.push({ ms, message });
-        if (natural && message.type === 'repair.status') meta.repair.progress.push({ ms, ...message });
+        if (repairMode && message.type === 'repair.status') meta.repair.progress.push({ ms, ...message });
         if (message.type === 'model.delta') {
           raw += message.delta;
           meta.firstText ??= ms;
@@ -234,13 +334,19 @@ async function capture({ id, question, expected }, url) {
     record('capture-failed', { name: error.name, frames: events.length, chars: raw.length, pendingVersion: meta.versions });
     throw error;
   } finally {
-    globalThis.fetch = local;
+    globalThis.fetch = baseline ? denyUpstream : local;
     collectUsage = undefined;
-    writeFileSync(file + '.json', JSON.stringify({ meta, events }), { mode: 0o600 });
+    if (baseline) {
+      try { meta.early = await probe?.finish(meta.upstreamDoneMs); }
+      catch { probeFailed = true; }
+      if (probeFailed || !meta.early) meta.early = { success: false, reason: 'probe-error' };
+      record('early', meta.early);
+    }
+    writeFileSync(file + '.json', JSON.stringify({ meta, events }), { mode: 0o600, flag: baseline ? 'wx' : 'w' });
   }
 
-  // 捕获完成后在本地逐块审计，不让额外分析阻塞真实上游读取。
-  const compiler = new SourceCompiler(answerId, { recover: true, protocol });
+  // 保留历次快照复核。基线只对完整原文做一次严格编译。
+  const compiler = baseline ? undefined : new SourceCompiler(answerId, { recover: true, protocol });
   const runtime = new RuntimeController(answerId, await createQuickJSEngine());
   const types = new Set();
   function visit(node) { types.add(node.type); node.children?.forEach(visit); }
@@ -252,10 +358,10 @@ async function capture({ id, question, expected }, url) {
   const rejected = [];
   try {
     for (const { message } of events) {
-      if (message.type === 'model.delta') inspect(compiler.append(message.delta));
+      if (compiler && message.type === 'model.delta') inspect(compiler.append(message.delta));
       if (message.type === 'program.snapshot') {
         const result = await runtime.apply(message.program);
-        if (natural && result.status === 'committed') {
+        if (repairMode && result.status === 'committed') {
           meta.committedVersion = message.program.version;
           meta.committedRepairs = events.find(e => e.message.type === 'repair.records' &&
             e.message.version === message.program.version)?.message.repairs ?? [];
@@ -267,11 +373,11 @@ async function capture({ id, question, expected }, url) {
         record('runtime', { version: message.program.version, views, result });
       }
     }
-    if (live && raw) {
+    const completed = meta.end === 'answer.complete' || meta.end === 'partial';
+    if (live && raw && (!baseline || completed)) {
       // 上游截断时，强制收尾会产生第二个误导性的“未闭合”诊断。
-      if (meta.end === 'answer.complete' || meta.end === 'partial') inspect(compiler.finish());
+      if (compiler && completed) inspect(compiler.finish());
       try {
-        const completed = meta.end === 'answer.complete' || meta.end === 'partial';
         if (completed && protocol !== 'legacy') meta.protocolValid = false;
         validateSourceProtocol(raw, protocol);
         if (completed && protocol !== 'legacy') meta.protocolValid = true;
@@ -302,7 +408,10 @@ async function capture({ id, question, expected }, url) {
     meta.rejected = rejected.length;
     record('audit', { diagnostics, rejected, meta, finalTree: last.tree });
     writeFileSync(file + '.json', JSON.stringify({ meta, events }), { mode: 0o600 });
-    console.log(JSON.stringify({ id, http: meta.http, error: meta.error, network: meta.network,
+    if (baseline) console.log(JSON.stringify({ id, protocol, http: meta.http, usage: meta.usage,
+      calls: meta.calls, repairCalls: meta.repair.calls, end: meta.end, strict: meta.strictCompiled,
+      early: meta.early.success, versions: meta.versions, rejected: meta.rejected, elapsed: meta.elapsed }));
+    else console.log(JSON.stringify({ id, http: meta.http, error: meta.error, network: meta.network,
       protocol, usage: meta.usage, protocolValid: meta.protocolValid, rawMatches: meta.rawMatches, firstInteractionMs: meta.firstInteractionMs,
       strict: meta.strictCompiled, repairCalls: meta.repair?.calls, changes: meta.committedRepairs?.map(r => r.code),
       style: meta.style, businessTarget: meta.businessTarget, interaction: meta.interaction,
@@ -310,19 +419,30 @@ async function capture({ id, question, expected }, url) {
       diagnostics: meta.diagnostics.map(d => [d.stage, d.line, d.column, d.message]), types: meta.types }));
     if (live && meta.http !== 200) throw Error('未取得正常上游响应，停止后续请求');
     if (meta.repair?.requests.some(r => r.http !== 200)) throw Error('修复请求异常，停止后续请求');
+    if (baseline && live && (!['answer.complete', 'answer.error', 'partial'].includes(meta.end) ||
+        ['模型流意外断开。', '模型请求失败。'].includes(meta.error))) throw Error('上游流中断，停止后续请求');
   } finally {
     runtime.dispose();
   }
 }
 
-try {
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  for (const id of ids) {
-    await capture(cases.find(item => item.id === id), 'http://127.0.0.1:' + server.address().port + '/api/answer');
+if (baseline) globalThis.fetch = denyUpstream;
+if (ids.length) {
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    for (const id of ids) {
+      await capture(caseMap.get(id), 'http://127.0.0.1:' + server.address().port + '/api/answer');
+    }
+  } catch (error) {
+    if (!baseline) throw error;
+    console.error('泛化基线已停止，请检查批次证据。');
+    process.exitCode = 1;
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    await browser?.close();
   }
-} finally {
-  server.close();
-  server.closeAllConnections();
-  await browser?.close();
+} else if (baseline) {
+  console.log('基线清单没有待采集槽位。');
 }

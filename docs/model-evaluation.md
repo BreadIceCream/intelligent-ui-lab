@@ -7,7 +7,7 @@
 | 离线模拟 | [六种固定场景](../apps/server/src/model/mock.ts) | SDK、本地流、编译、交互与异常恢复 |
 | 页面试用 | [11 道公开题](../fixtures/model-lab-cases.json) | 用真实模式提交指定问题或编辑自己的草稿 |
 | 脚本专项 | [固定题](../tests/live/cases.json) · [自然错误题](../tests/live/natural.json) · [动态题](../tests/live/dynamic.json) | 在相同问题上比较输出、运行、修复与交互 |
-| 泛化评测 | [30 道题](#真实评测题库)，每题独立生成三次 | 按[验收标准](acceptance-criteria.md#6-真实模型与泛化评测)统计，专项结果不代替这 90 次测试 |
+| 泛化评测 | [30 道题](#真实评测题库)，每题独立生成三次 | [v11 真实基线](generalization-baseline.md)按[验收标准](acceptance-criteria.md#6-真实模型与泛化评测)统计。86/90 达到预登记目标，含 1 次本地恢复 |
 
 ## 离线复现
 
