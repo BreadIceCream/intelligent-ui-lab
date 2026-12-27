@@ -1,5 +1,5 @@
 import { compileSource, nativeGlobals } from '@iui/compiler';
-import { componentTypes, iconNames, imageAssets, type UINode } from '@iui/protocol';
+import { componentMetadata, componentTypes, iconNames, imageAssets, modelProtocols, type UINode } from '@iui/protocol';
 import { expect, it, vi } from 'vitest';
 import dynamicCases from '../../../../tests/live/dynamic.json';
 import { buildInstructions } from './prompt';
@@ -49,7 +49,7 @@ const components = {
 } satisfies Record<UINode['type'], string>;
 
 it('lists the full shared registry exactly once and documents compilable properties', () => {
-  const prompt = buildInstructions('legacy');
+  const prompt = buildInstructions('legacy', 'expanded');
   const entries = Array.from(prompt.matchAll(/^(\w+) \[(容器|叶节点)\] (.*)$/gmu));
   expect(entries.map(([, name]) => name)).toEqual(componentTypes);
   const source = [
@@ -80,7 +80,7 @@ it('lists the full shared registry exactly once and documents compilable propert
 });
 
 it('includes shared defaults, allowed values and the distinction between event and property binding', () => {
-  const prompt = buildInstructions('legacy');
+  const prompt = buildInstructions('legacy', 'expanded');
   expect(prompt).toMatch(/^Slider .*value\* 数值，min\? 数值（默认 0），max\? 数值（默认 100）/mu);
   expect(prompt).toMatch(/^Image .*aspectRatio\?\* 16:9\/4:3\/1:1（默认 "16:9"），fit\?\* cover\/contain（默认 "cover"）/mu);
   expect(prompt).toMatch(/^Badge .*tone\?\* neutral\/success\/warning\/info（默认 "neutral"）/mu);
@@ -90,6 +90,64 @@ it('includes shared defaults, allowed values and the distinction between event a
   expect(prompt).toContain('value={n} onChange={setN} 绑定同一已声明状态');
   expect(prompt).toContain('onClick={() => setN(n + 1)}');
   expect(prompt).not.toMatch(/\bfallback\b|\bsetTo\b/u);
+});
+
+it.each(modelProtocols)('expands every compact %s field back to the shared contract', protocol => {
+  const instructions = buildInstructions(protocol);
+  const expanded = buildInstructions(protocol, 'expanded');
+  const [catalog, ...examples] = instructions.split(exampleHeading);
+  const [, ...expandedExamples] = expanded.split(exampleHeading);
+  expect(examples).toHaveLength(3);
+  expect(examples).toEqual(expandedExamples);
+  expect(catalog).toContain('禁止外部模块、网络、异步任务、动态执行、原型反射、随机数和宿主接口');
+  expect(catalog).toContain('禁用 id、source、className、style、展开和重复属性');
+  expect(catalog).toContain('源文至多 64 KiB UTF-8');
+
+  const containers = /^容器 = (.+)$/mu.exec(catalog)![1].split(' ');
+  expect(containers).toEqual(componentTypes.filter(type => componentMetadata[type].container));
+  const [, commonAndEntries] = catalog.split('\n公共属性\n');
+  const [commonText, entriesText] = commonAndEntries.split('\n组件与属性\n');
+  const common = new Map<string, [label: string, detail: string]>();
+  for (const line of commonText.split('\n')) {
+    const [labels, detail] = line.split(' = ');
+    expect(detail).toBeTruthy();
+    for (const label of labels.split(' ')) {
+      const [, field] = /^(\w+)\??\*?$/u.exec(label)!;
+      expect(common.has(field)).toBe(false);
+      expect(['tone', 'variant', 'weight', 'value', 'onChange']).not.toContain(field);
+      common.set(field, [label, detail]);
+    }
+  }
+
+  const rows = Array.from(entriesText.matchAll(/^(\w+) (.+?)。 (.+)$/gmu));
+  expect(rows.map(([, name]) => name)).toEqual(componentTypes);
+  expect(rows).toHaveLength(entriesText.trimEnd().split('\n').length);
+  const referenced = new Set<string>();
+  for (const [index, [, name, parameters, use]] of rows.entries()) {
+    const { fields, control, use: intendedUse } = componentMetadata[componentTypes[index]];
+    expect(use).toBe(intendedUse);
+    const actual = parameters.split(/,(?=\w)/u).map(parameter => {
+      const literal = /^(\w+\??\*?) (.+)$/u.exec(parameter);
+      if (literal) return literal.slice(1);
+      referenced.add(parameter);
+      return common.get(parameter);
+    });
+    const expected = Object.entries(fields).filter(([field]) => field !== 'source').map(([field, definition]) => {
+      if (field === control?.event) {
+        expect(definition.required).toBe(true);
+        expect(definition.target).toBeUndefined();
+        return [field, control.event === 'onClick' ? 'setter 回调' : `与 ${control.prop} 对应的 setter`];
+      }
+      const requiresValue = name === 'Value' && field === 'value';
+      const label = `${field}${definition.required || requiresValue ? '' : '?'}${definition.target === undefined ? '' : '*'}`;
+      const notes = [requiresValue ? undefined : definition.rule,
+        definition.defaultValue === undefined ? undefined : `默认 ${JSON.stringify(definition.defaultValue)}`].filter(Boolean);
+      const detail = definition.values ? definition.values.join('/') : definition.description;
+      return [label, detail + (notes.length ? `（${notes.join('，')}）` : '')];
+    });
+    expect(actual, name).toEqual(expected);
+  }
+  expect(referenced).toEqual(new Set(common.keys()));
 });
 
 it('compiles the actual mixed-source example in the SDK instructions', () => {
@@ -167,15 +225,19 @@ it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations i
   expect(nativeGlobals.has('fetch')).toBe(false);
 });
 
-it('builds versioned instructions without SDK settings, secrets or evaluation topics', () => {
-  const baseline = buildInstructions('legacy');
+it.each([
+  ['expanded', 'Intelligent UI 输出指令 v10'],
+  ['compact', 'Intelligent UI 输出指令 v11'],
+] as const)('builds versioned %s instructions without SDK settings, secrets or evaluation topics', (layout, heading) => {
+  const instructions = () => layout === 'expanded' ? buildInstructions('legacy', 'expanded') : buildInstructions('legacy');
+  const baseline = instructions();
   try {
     vi.stubEnv('OPENAI_API_KEY', 'test-model-secret-marker');
     vi.stubEnv('OPENAI_MODEL', 'test-model-name-marker');
     vi.stubEnv('OPENAI_BASE_URL', 'https://example.test/prompt-marker');
-    const prompt = buildInstructions('legacy');
+    const prompt = instructions();
     expect(prompt).toBe(baseline);
-    expect(prompt).toMatch(/^Intelligent UI 输出指令 v10\n/u);
+    expect(prompt.startsWith(`${heading}\n`)).toBe(true);
     expect(prompt).not.toMatch(/OPENAI_|test-model-|https?:\/\/|温度|摄氏|华氏|松饼|食谱|配料|阶梯|计价|留出题/u);
   } finally {
     vi.unstubAllEnvs();
@@ -185,7 +247,7 @@ it('builds versioned instructions without SDK settings, secrets or evaluation to
 it.each(['cfg', 'json'] as const)('gives %s its own format and keeps the shared component registry', protocol => {
   const prompt = buildInstructions(protocol);
   const entries = (value: string) => value.match(/^\w+ \[(?:容器|叶节点)\].*$/gmu);
-  expect(entries(prompt)).toEqual(entries(buildInstructions('legacy')));
+  expect(entries(buildInstructions(protocol, 'expanded'))).toEqual(entries(buildInstructions('legacy', 'expanded')));
   expect(prompt).not.toMatch(/```|围栏/u);
   expect(prompt).toContain('每个 jsx 块可含一个或多个并列的顶层组件');
   const [, interaction, collection, dynamicView] = prompt.split(exampleHeading);

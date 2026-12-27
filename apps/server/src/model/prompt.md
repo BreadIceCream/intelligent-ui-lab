@@ -1,6 +1,8 @@
 # 模型输出指令
 
-`buildInstructions(protocol)` 根据显式协议生成中文版 v10 指令，传给 Responses 请求的 `instructions`。问题原样放在 `input`。三组共享组件目录、默认值和计算语义，按协议分别编码外层说明与固定示例。
+`buildInstructions(protocol)` 根据显式协议生成中文版 v11 指令，传给 Responses 请求的 `instructions`。问题原样放在 `input`。三组共享组件目录、默认值和计算语义，按协议分别编码外层说明与固定示例。`buildInstructions(protocol, 'expanded')` 保留 v10 全量排版，用于离线对照。
+
+v11 将重复且完全一致的字段定义列在公共属性表中。`?` 表示可省略，`*` 表示支持动态绑定。组件行只列字段名时查公共定义，有说明时采用该行的约束。`tone`、`variant`、`weight` 的值域和 `value`、`onChange` 的类型或绑定要求直接写在适用组件行。容器集中列出，其余为叶节点。目录逐字段对照 Shared，三种协议保留 v10 的格式、安全约束和固定示例。
 
 v10 说明数组和对象状态、函数式 setter、容器内的动态子表达式和稳定键。示例在容器内以 `map` 生成可编辑的条目，由行事件更新对应记录，再用条件表达式切换预览。每种输出协议都编译实际发给模型的示例。留出题独立登记在[模型评测](../../../../docs/model-evaluation.md#动态界面专项)。
 

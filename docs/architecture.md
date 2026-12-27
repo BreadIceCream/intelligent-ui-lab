@@ -84,6 +84,8 @@ flowchart TB
 
 新增属性优先沿用 React 和主流组件库中含义相符的名称与取值。例如输入控件沿用 [React 的 `value` 和 `onChange`](https://react.dev/reference/react-dom/components/textarea)，本项目的回调直接接收新值。含义相同的枚举优先引用共享定义，例如 `Button` 和 `CopyButton` 共用按钮变体。含义不同的同名属性保留各自的取值，例如 `Text.weight` 表示字重，`Divider.weight` 表示线宽。[MUI Button](https://mui.com/material-ui/api/button/) 与 [Divider](https://mui.com/material-ui/api/divider/) 的 `variant` 也各有适用范围。扩展枚举时同时验证模型指令、静态与动态绑定、客户端主题和异常值恢复。
 
+系统指令从 Shared 的同一份字段定义生成。公共说明按取值和行为复用，`tone`、`variant`、`weight` 等容易混淆的枚举按组件各自表述。模型仍可在单次响应中使用整个目录，输出协议和 JSX 语法不变。[目录一致性测试](../packages/protocol/src/component-field-consistency.test.ts)检查例外理由与字段漂移，[指令示例测试](../fixtures/prompt-execution.test.ts)把模型收到的示例编译后交给 QuickJS 操作，检查实际读数和列表身份。
+
 Shared 只放跨端定义、可序列化数据结构及平台无关的校验逻辑。Server 和 Client 均可依赖 Shared，Shared 不反向引入任何一端。组件契约描述可用能力，Client 的组件注册表将名称映射到真实视图。
 
 ### 2.3 Client 负责执行、状态和呈现
