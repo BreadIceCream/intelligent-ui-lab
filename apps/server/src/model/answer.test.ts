@@ -1,6 +1,8 @@
 import { maxModelSourceBytes, type StreamMessage } from '@iui/protocol';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { defaultLiveTimeoutMs, runAnswer, shouldCompile } from './answer';
+import { RuntimeController } from '../../../../packages/runtime/src/controller';
+import { createQuickJSEngine } from '../../../../packages/runtime/src/quickjs';
 import { readModelConfig } from './config';
 import { ModelError, streamModel } from './provider';
 
@@ -15,6 +17,51 @@ const request = { mode: 'mock', protocol: 'legacy', scenario: 'prose', answerId:
 const live = { mode: 'live', protocol: 'legacy', answerId: 'live', question: request.question } as const;
 
 beforeEach(() => { vi.resetAllMocks(); });
+
+it.each(['cfg', 'json', 'legacy'] as const)('isolates a closed broken script and keeps %s interactive', async protocol => {
+  const blocks = [
+    { js: 'const [n, setN] = useState(20);' },
+    { jsx: '<Slider label="温度" value={n} onChange={setN} />' },
+    { js: 'const secretResult = n * ;' },
+    { js: 'const total = secretResult + 2; const independent = n * 1.8 + 32;' },
+    { jsx: '<Value value={total} />' },
+    { jsx: '<Value value={independent} />' },
+    { md: '后续说明' },
+  ];
+  const parts = blocks.map((block, i) => {
+    const [kind, value] = Object.entries(block)[0];
+    if (protocol === 'json') return (i ? ',' : '{"blocks":[') + JSON.stringify(block) + (i === blocks.length - 1 ? ']}' : '');
+    if (protocol === 'cfg') return '@@' + kind + '\n' + value + '\n@@end\n';
+    return kind === 'js' ? '```js live\n' + value + '\n```\n' : value + '\n';
+  });
+  vi.mocked(streamModel).mockImplementationOnce(async function* () { yield* parts; });
+  const output = channel();
+  await runAnswer({ ...live, protocol }, output);
+  expect(output.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+  const diagnostics = output.log.filter(event => event.type === 'diagnostic');
+  expect(diagnostics.filter(event => event.stage === 'parse')).toMatchObject([{ recoverable: true }]);
+  expect(JSON.stringify(diagnostics)).not.toContain('secretResult');
+  const runtime = new RuntimeController(live.answerId, await createQuickJSEngine());
+  try {
+    let changed = false;
+    for (const event of output.log) {
+      if (event.type !== 'program.snapshot') continue;
+      const { program } = event;
+      expect(await runtime.apply(program)).toMatchObject({ status: 'committed' });
+      if (!changed && program.bindings.length) {
+        const { nodeId, eventId } = program.bindings[0];
+        expect(await runtime.dispatch({ type: 'change', nodeId, eventId, value: 30 }, program.version))
+          .toMatchObject({ status: 'committed' });
+        changed = true;
+      }
+    }
+    const children = runtime.getSnapshot().tree?.children ?? [];
+    expect(children.filter(n => n.type === 'Value')).toMatchObject([{ props: { value: 86 } }]);
+    expect(children.at(-1)?.type).toBe('Markdown');
+  } finally {
+    runtime.dispose();
+  }
+});
 
 it('reports visual repairs against the untouched live source with no follow-up call', async () => {
   const raw = '<Text content="说明" size="large" />';

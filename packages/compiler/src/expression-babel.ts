@@ -15,6 +15,7 @@ export type Helper = '$read' | '$array' | '$string';
 type Permissions = {
   check(node: t.Node, depth: number): void;
   resolve(name: string): Binding | undefined;
+  auditMissing?(node: t.Identifier): boolean;
   callback(node: t.Expression, depth: number): t.Expression;
   use(helper: Helper): void;
 };
@@ -121,6 +122,9 @@ export function lowerExpression(root: t.Node, depth: number, permissions: Permis
           return replace(node);
         case 'Identifier': {
           const binding = permissions.resolve(node.name);
+          if ((!binding || binding.kind === 'pending') && permissions.auditMissing?.(node)) {
+            return replace(t.numericLiteral(0));
+          }
           if (binding?.kind !== 'value') fail(node, '该引用必须是已声明的值');
           return replace(binding.code);
         }

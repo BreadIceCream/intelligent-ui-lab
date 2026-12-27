@@ -15,6 +15,7 @@ type EventBinding = { state: string } & (
   | { value?: Scalar; action?: never }
   | { value?: never; action: { source: string; writes: string[] } }
 );
+type ScriptOptions = { auditMissing?: ReadonlySet<Identifier>; reservedChecks?: number };
 
 const reservedNames = new Set(['__proto__', 'constructor', 'prototype', '$event', 'Math', 'useState', 'eval', 'arguments']);
 const propertyRead = 'const $read = (v, k) => { if (v !== null && (typeof v === "object" || typeof v === "string") && Object.hasOwn(v, k)) return v[k]; throw new TypeError("缺少自身字段"); };';
@@ -76,9 +77,13 @@ export class ScriptScope {
   readonly #declarations: string[] = [];
   readonly #helpers = new Set<Helper>();
   #nextId = 0;
-  #visited = 0;
+  #visited;
 
-  constructor(private readonly expressionCompiler: ExpressionCompiler = 'babel') {}
+  constructor(private readonly expressionCompiler: ExpressionCompiler = 'babel', private readonly options: ScriptOptions = {}) {
+    this.#visited = options.reservedChecks ?? 0;
+  }
+
+  get visitedNodes(): number { return this.#visited; }
 
   add(body: Statement[]): void {
     const statements = this.#block(body, this.#scope, { kind: 'top' }, 0);
@@ -345,9 +350,12 @@ export class ScriptScope {
   #expression(node: Node, scope: Scope, depth: number): Expression {
     // Only the comparison path parses the legacy emitter's checked output.
     if (this.expressionCompiler === 'legacy') return parseExpression(this.#legacyExpression(node, scope, depth));
+    const { auditMissing } = this.options;
     return lowerExpression(node, depth, {
       check: (child, level) => this.#check(child, level),
       resolve: name => lookup(scope, name),
+      // 审计仍检查同一声明的其余表达式，产物不会进入可执行快照。
+      auditMissing: auditMissing && (child => auditMissing.has(child)),
       callback: (child, level) => this.#callback(child, scope, level),
       use: helper => this.#helpers.add(helper),
     });

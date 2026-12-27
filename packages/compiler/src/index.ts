@@ -3,6 +3,8 @@ import type { JSXElement } from '@babel/types';
 import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type SourceItem } from '@iui/parser';
 import { applyRepairRecords, modelProtocols, type ModelProtocol, type ProgramSnapshot, type RepairRecord } from '@iui/protocol';
 import { repairAttributes } from './attributes-recovery';
+import { isolateDependencies, type DependencyIssue } from './dependencies';
+export type { DependencyIssue } from './dependencies';
 import { createIdentityPlan } from './identity';
 import { CompileError, CompileLimitError, type CompileDiagnostic } from './diagnostic';
 import { checkSourceSize, compileItems, parse } from './program';
@@ -89,6 +91,15 @@ export class SourceCompiler {
   readonly #protocol: ModelProtocol;
   readonly #skipped = new Set<number>();
   #lastFenceHint?: number;
+  #issues: DependencyIssue[] = [];
+
+  get issues(): readonly DependencyIssue[] {
+    return this.#issues;
+  }
+
+  get hasUnresolvedErrors(): boolean {
+    return !!(this.#skipped.size || this.#issues.length);
+  }
 
   constructor(private readonly answerId: string, private readonly options: { recover?: boolean; protocol: ModelProtocol }) {
     requireProtocol(options?.protocol);
@@ -114,21 +125,36 @@ export class SourceCompiler {
       checkSourceSize(fullText);
       if (!fullText.startsWith(this.#source)) {
         this.#skipped.clear();
+        this.#issues = [];
         this.#lastFenceHint = undefined;
         this.#blockParser = undefined;
         this.#lastCompiledBlockCount = undefined;
       }
       this.#source = fullText;
       const protocol = this.#protocol;
-      let items = protocol === 'legacy' ? parse(fullText, final)
-        : readBlocks(this.#blockParser ??= new BlockSourceParser(protocol), fullText, final);
+      let items = protocol === 'legacy' ? parse(fullText, final, this.options.recover)
+        : readBlocks(this.#blockParser ??= new BlockSourceParser(protocol, this.options.recover), fullText, final);
       const blockCount = this.#blockParser && items.length;
       if (!final && blockCount !== undefined && blockCount === this.#lastCompiledBlockCount) return {};
       // Reserve identities before filtering. Keep both the raw stream and parser cache immutable.
       const identities = this.options.recover ? createIdentityPlan(items) : undefined;
+      let reservedChecks = 0;
       if (this.options.recover) {
         const repaired = repairAttributes(items, fullText, protocol);
-        items = repaired.items;
+        const isolated = isolateDependencies(repaired.items, fullText, protocol);
+        items = isolated.items;
+        reservedChecks = isolated.discardedChecks;
+        const seen = new Set(this.#issues.map(issue => issue.key));
+        this.#issues = isolated.issues;
+        if (this.#issues.length > 64) throw new CompileLimitError('compile', 1, '局部脚本错误超过恢复上限');
+        for (const issue of this.#issues) {
+          if (seen.has(issue.key) || issue.kind === 'blocked') continue;
+          const syntax = issue.kind === 'syntax';
+          (result.diagnostics ??= []).push({
+            stage: syntax ? 'parse' : 'compile', line: issue.line, column: issue.column,
+            message: syntax ? '完整代码块语法无效，已隔离' : '计算引用了未声明的值，已隔离',
+          });
+        }
         if (repaired.repairs.length) {
           try { applyRepairRecords(fullText, repaired.repairs); }
           catch { throw new CompileLimitError('compile', 1, '修复记录或有效源码超过限制'); }
@@ -136,13 +162,13 @@ export class SourceCompiler {
         }
       }
       if (this.#skipped.size) items = omitElements(items, this.#skipped);
-      if (!final && items.length === 0 && this.#version === 0) return {};
+      if (!final && items.length === 0 && this.#version === 0) return result;
 
       let program: ProgramSnapshot;
       for (;;) {
         try {
           // 重新构造完整草案，失败节点已经登记的输出、动作、ID 不得进入下一次尝试。
-          program = compileItems(items, this.answerId, undefined, identities);
+          program = compileItems(items, this.answerId, undefined, identities, reservedChecks);
           break;
         } catch (error) {
           if (!this.options.recover || !(error instanceof CompileError) ||
@@ -172,7 +198,7 @@ export class SourceCompiler {
         }
       }
       this.#lastCompiledBlockCount = blockCount;
-      if (this.#skipped.size && !program.root.children?.length) return result;
+      if (this.hasUnresolvedErrors && !program.root.children?.length) return result;
       if (isDeepStrictEqual(program, this.#lastPublished)) return result;
 
       this.#lastPublished = structuredClone(program);

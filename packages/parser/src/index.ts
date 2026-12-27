@@ -7,9 +7,21 @@ import { SourceError } from './source-error';
 export { validateBlockProtocol } from './blocks';
 export { SourceError, SourceProtocolError } from './source-error';
 
+// 区间使用原文 UTF-16 偏移，左闭右开。正文已解码，行列从 1 开始。
+export type SourceFault = {
+  kind: 'js' | 'jsx';
+  start: number;
+  end: number;
+  content: string;
+  line: number;
+  column: number;
+  errorLine: number;
+  errorColumn: number;
+};
+
 export type SourceItem = { line: number } & (
   | { kind: 'markdown'; content: string; maskedLiveFence?: number }
-  | { kind: 'script'; body: Statement[] }
+  | { kind: 'script'; body: Statement[]; fault?: SourceFault }
   | { kind: 'jsx'; node: JSXElement }
 );
 
@@ -25,6 +37,8 @@ const emailAutolink = /^ {0,3}<[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A
 const maxJsxDepth = 64;
 const maxJsxProbeUnits = 512 * 1024;
 
+class SourceSyntaxError extends SourceError {}
+
 function possibleLiveOpener(text: string): boolean {
   const match = /^ {0,3}(`{1,3})([^`]*)$/u.exec(text);
   if (!match) return false;
@@ -35,7 +49,7 @@ function possibleLiveOpener(text: string): boolean {
 function syntaxError(error: unknown, line: number): never {
   if (error instanceof SyntaxError) {
     const { loc, message, pos } = error as ParseError;
-    throw new SourceError(loc?.line ?? line, message.replace(/ \(\d+:\d+\)$/u, ''), loc && loc.column + 1, pos);
+    throw new SourceSyntaxError(loc?.line ?? line, message.replace(/ \(\d+:\d+\)$/u, ''), loc && loc.column + 1, pos);
   }
   if (error instanceof RangeError) throw new SourceError(line, '语法嵌套过深');
   throw error;
@@ -63,7 +77,7 @@ function parseJsx(text: string, start: number, line: number, column: number): JS
       ...jsxOptions, startLine: line, startIndex: start, startColumn: column,
     });
     if (expression.type !== 'JSXElement') {
-      throw new SourceError(line, '需要独立的 JSX 组件元素', undefined, expression.start ?? undefined);
+      throw new SourceSyntaxError(line, '需要独立的 JSX 组件元素', undefined, expression.start ?? undefined);
     }
     return expression;
   } catch (error) {
@@ -97,31 +111,33 @@ function mapLocations(roots: Node[], position: (offset: number) => Position): vo
   }
 }
 
-function parseBlock(block: SourceBlock, decoder: BlockDecoder): SourceItem {
+function parseBlock(block: SourceBlock, decoder: BlockDecoder, recover: boolean): SourceItem {
   const { kind, content, start, end, offsets } = block;
   // JSON 转义可以用多个原文字符表示一个解码后的 UTF-16 码元。
   const position = (offset: number) => decoder.position(offsets ? offsets[offset] ?? end : start + offset);
-  const { line } = position(0);
+  const { line, column } = decoder.position(start);
+  if (kind === 'md') return { kind: 'markdown', line, content };
   try {
-    switch (kind) {
-      case 'md': return { kind: 'markdown', line, content };
-      case 'js': {
-        const body = parseScript(content, 0, content.length, 1);
-        mapLocations(body, position);
-        return { kind: 'script', line, body };
-      }
-      case 'jsx': {
-        const node = parseJsx(content, 0, 1, 0);
-        if (content.slice(0, node.start!).trim() || content.slice(node.end!).trim()) {
-          throw new SourceError(1, '需要独立的 JSX 组件元素', undefined, node.start ?? undefined);
-        }
-        mapLocations([node], position);
-        return { kind: 'jsx', line: node.loc!.start.line, node };
-      }
+    if (kind === 'js') {
+      const body = parseScript(content, 0, content.length, 1);
+      mapLocations(body, position);
+      return { kind: 'script', line, body };
     }
+    const node = parseJsx(content, 0, 1, 0);
+    if (content.slice(0, node.start!).trim() || content.slice(node.end!).trim()) {
+      throw new SourceSyntaxError(1, '需要独立的 JSX 组件元素', undefined, node.start ?? undefined);
+    }
+    mapLocations([node], position);
+    return { kind: 'jsx', line: node.loc!.start.line, node };
   } catch (error) {
     if (!(error instanceof SourceError)) throw error;
     const raw = position(error.offset ?? 0);
+    if (recover && error instanceof SourceSyntaxError) {
+      return {
+        kind: 'script', line, body: [],
+        fault: { kind, start, end, content, line, column: column + 1, errorLine: raw.line, errorColumn: raw.column + 1 },
+      };
+    }
     throw new SourceError(raw.line, error.message, raw.column + 1, raw.index);
   }
 }
@@ -132,7 +148,7 @@ export class BlockSourceParser {
   readonly #items: SourceItem[] = [];
   #syntaxError?: SourceError;
 
-  constructor(protocol: BlockProtocol) {
+  constructor(protocol: BlockProtocol, private readonly recover = false) {
     this.#decoder = new BlockDecoder(protocol);
   }
 
@@ -140,7 +156,7 @@ export class BlockSourceParser {
     if (this.#syntaxError) throw this.#syntaxError;
     this.#decoder.read(source, final, block => {
       try {
-        this.#items.push(parseBlock(block, this.#decoder));
+        this.#items.push(parseBlock(block, this.#decoder, this.recover));
       } catch (error) {
         if (error instanceof SourceError) this.#syntaxError = error;
         throw error;
@@ -291,7 +307,7 @@ function sourceLines(source: string) {
   return lines;
 }
 
-export function parseSource(source: string, final: boolean): SourceItem[] {
+export function parseSource(source: string, final: boolean, recover = false): SourceItem[] {
   const items: SourceItem[] = [];
   const lines = sourceLines(source);
   let live: { line: number; start: number } | undefined;
@@ -303,7 +319,20 @@ export function parseSource(source: string, final: boolean): SourceItem[] {
     const fence = fenceLine.exec(text);
     if (live) {
       if ((terminated || final) && fence?.[1] === '```' && whitespace.test(fence[2])) {
-        items.push({ kind: 'script', line: live.line, body: parseScript(source, live.start, start, live.line + 1) });
+        const { line: openerLine, start: bodyStart } = live;
+        const bodyLine = openerLine + 1;
+        try {
+          items.push({ kind: 'script', line: openerLine, body: parseScript(source, bodyStart, start, bodyLine) });
+        } catch (error) {
+          if (!recover || !(error instanceof SourceSyntaxError)) throw error;
+          items.push({
+            kind: 'script', line: openerLine, body: [],
+            fault: {
+              kind: 'js', start: bodyStart, end: start, content: source.slice(bodyStart, start),
+              line: bodyLine, column: 1, errorLine: error.line, errorColumn: error.column ?? 1,
+            },
+          });
+        }
         live = undefined;
       }
       continue;

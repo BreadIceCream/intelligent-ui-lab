@@ -31,9 +31,9 @@ export function checkSourceSize(source: string): void {
   }
 }
 
-export function parse(source: string, final: boolean): SourceItem[] {
+export function parse(source: string, final: boolean, recover = false): SourceItem[] {
   try {
-    return parseSource(source, final);
+    return parseSource(source, final, recover);
   } catch (error) {
     if (error instanceof SourceError) throw new CompileError('parse', error.line, error.message, error.column);
     throw error;
@@ -125,10 +125,11 @@ function validationSite(
 
 export function compileItems(
   items: SourceItem[], answerId: string, expressionCompiler?: ExpressionCompiler, identities?: IdentityPlan,
+  reservedChecks = 0,
 ): ProgramSnapshot {
   const root = { id: 'root', type: 'Box', props: {}, children: [] as DraftNode[] };
   const sites = new Map<string, NodeSite>([[root.id, { line: 1 }]]);
-  const scope = new ScriptScope(expressionCompiler);
+  const scope = new ScriptScope(expressionCompiler, { reservedChecks });
   const draft: DraftProgram = { targets: [], bindings: [] };
   const outputs = new Map<string, string>();
 

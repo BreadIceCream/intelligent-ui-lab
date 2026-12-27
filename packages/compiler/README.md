@@ -52,7 +52,8 @@ const rows = series.map(item => [item.name, String(item.score)]);
 
 - `compileSource(source, answerId, protocol)` 同步校验完整文本，返回 `version: 1` 的快照。`protocol` 必须指定 `cfg`、`legacy` 或 `json`。输入异常抛出 `CompileError`，包含 `stage`、从 1 开始的 `line` 和 `message`。可定位时还提供从 1 开始的 `column`。
 - `new SourceCompiler(answerId, { protocol })` 维护单条回答会话。`append(text)` 追加字符串，`finish()` 结束输入并校验所选协议，`replace(fullText, final = false)` 用给定原文修复会话。对字节流，调用方用支持流式解码的 `TextDecoder` 处理 UTF-8 分块。
-- 模型流可设置 `{ protocol, recover: true }`。已定位的局部 JSX 错误会移除对应子树及其绑定，本次新增的错误放在 `diagnostics`，可与剩余有效内容的 `snapshot` 一起返回。执行块语法错误、资源超限等全局错误放在 `diagnostic`，会保留最近发布的快照。
+- 模型流可设置 `{ protocol, recover: true }`。编译器先为原始模板预留标识，按共享元数据修正安全的静态视觉属性。边界明确的语法错误隔离到已闭合的代码块，未声明引用隔离到声明及其传递依赖。局部 JSX 错误移除相应子树和绑定，独立内容继续发布。A 协议的未闭合结构、协议外壳错误和资源超限仍会阻止本次更新。
+- `diagnostics` 仅含新增的局部错误，`diagnostic` 表示全局失败。`issues` 提供服务端脚本分析结果，含原文片段，禁止直接写入诊断或生产日志。通过 `hasUnresolvedErrors` 判断当前快照是否完整。
 - `source` 返回当前原文，包括暂存的尾行和语法错误的文本。超限的更新被拒收，原文保留此前接受的文本。
 - `append` 和未结束的 `replace` 可在 `legacy` 中提交可解析的 JSX 前缀，在 `cfg` 和 `json` 中提交已闭合的内容块。首次出现有效内容或完成输入后发布快照。追加时，已就绪节点和事件保留其 ID。
 - 每次操作同步返回 `{ snapshot }`、`{ diagnostic }` 或 `{}`。诊断阶段为 `input`、`protocol`、`parse`、`compile`、`validate`。无新有效载荷时返回 `{}`。只有发布快照才递增版本，调用方可以继续使用上一份快照和客户端状态，待修复后再应用候选快照。

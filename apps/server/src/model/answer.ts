@@ -9,6 +9,7 @@ class OutputError extends Error {}
 const componentFields = Object.values(componentMetadata).flatMap(component => Object.entries(component.fields));
 const propertyNames = new Set(componentFields.map(([name]) => name));
 const safeExpressionErrors = new Set([
+  '计算引用了未声明的值，已隔离', '局部脚本错误超过恢复上限',
   '普通代码围栏内的 js live 不会执行，请检查围栏配对',
   '函数参数只支持简单标识符或浅层解构', '参数解构只允许绑定简单标识符',
   '对象参数解构只允许静态字段', '禁止读取或声明保留字段', '同一作用域不能重复声明变量',
@@ -39,6 +40,7 @@ function safeDiagnosticMessage({ stage, message }: CompileDiagnostic): string {
     case 'input':
       return '原文超过 64 KiB 的 UTF-8 大小上限。';
     case 'parse':
+      if (message === '完整代码块语法无效，已隔离') return '完整代码块语法无效，已隔离。';
       if (message === 'js live 围栏缺少结束行') return '执行块缺少结束围栏。';
       if (message === 'JSX 组件结束后请另起一行') return 'JSX 组件结束后需要换行。';
       if (message === 'JSX 组件未闭合' || message.startsWith('Expected corresponding JSX closing tag')) {
