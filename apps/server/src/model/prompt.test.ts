@@ -2,6 +2,7 @@ import { compileSource, nativeGlobals } from '@iui/compiler';
 import { componentMetadata, componentTypes, iconNames, imageAssets, modelProtocols, type UINode } from '@iui/protocol';
 import { expect, it, vi } from 'vitest';
 import dynamicCases from '../../../../tests/live/dynamic.json';
+import foundationCases from '../../../../tests/live/foundations.json';
 import { buildInstructions } from './prompt';
 
 const fence = '```';
@@ -195,6 +196,30 @@ it.each(modelProtocols)('%s scopes optional fields to their owners even when typ
   expect(instructions).toContain('字段词典只解释类型，不授予属性');
 });
 
+it.each(modelProtocols)('%s keeps numeric input bounds on the control and captions the readout separately', protocol => {
+  const prompt = buildInstructions(protocol);
+  for (const { question, expected } of foundationCases) {
+    expect(prompt).not.toContain(question);
+    expect(prompt).not.toContain(expected);
+  }
+  const selection = prompt.split(exampleHeading)[4];
+  const program = compileSource(selection, 'prompt-readout', protocol);
+  const [marks, range, result] = program.root.children!;
+  expect(marks.type).toBe('MultiSelect');
+  expect(range).toMatchObject({ type: 'RangeSlider', props: { label: expect.any(String), min: 0, max: 10 } });
+  expect(result.type).toBe('Row');
+  const [name, output] = result.children!;
+  expect(name).toMatchObject({ type: 'Text', props: { content: expect.stringMatching(/\S/u) } });
+  expect(output.type).toBe('Value');
+  expect(program.targets).toContainEqual({ nodeId: output.id, prop: 'value', output: expect.any(String) });
+  for (const prop of ['label', 'min', 'max', 'onChange']) expect(output.props).not.toHaveProperty(prop);
+  for (const property of ['label', 'min', 'max']) {
+    const value = property === 'label' ? "'说明'" : '1';
+    const wrong = selection.replace('<Value ', `<Value ${property}={${value}} `);
+    expect(() => compileSource(wrong, 'prompt-readout', protocol)).toThrow(`不支持的属性 ${property}`);
+  }
+});
+
 it('compiles the actual mixed-source example in the SDK instructions', () => {
   const prompt = buildInstructions('legacy');
   const [, example] = prompt.split(exampleHeading);
@@ -271,8 +296,8 @@ it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations i
 });
 
 it.each([
-  ['expanded', 'Intelligent UI 输出指令 v13-expanded'],
-  ['compact', 'Intelligent UI 输出指令 v13'],
+  ['expanded', 'Intelligent UI 输出指令 v14-expanded'],
+  ['compact', 'Intelligent UI 输出指令 v14'],
 ] as const)('builds versioned %s instructions without SDK settings, secrets or evaluation topics', (layout, heading) => {
   const instructions = () => layout === 'expanded' ? buildInstructions('legacy', 'expanded') : buildInstructions('legacy');
   const baseline = instructions();
