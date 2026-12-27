@@ -4,7 +4,7 @@ import { ArrowUp, Square } from 'lucide-react';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { RuntimeTree } from '../runtime/RuntimeTree';
 import { useAnswerStream, type AnswerPhase } from '../stream/use-answer-stream';
-import { ModelSource, sourceLineRanges, sourcePosition, type SourceLocation } from './ModelSource';
+import { ModelSource, sourceLineRanges, sourcePosition, type ModelSourceView, type SourceLocation } from './ModelSource';
 import '../stream/stream.css';
 import './model.css';
 
@@ -65,13 +65,14 @@ export function ModelPage() {
   const [scenario, setScenario] = useState<keyof typeof scenarios>('温度换算');
   const [drafts, setDrafts] = useState({ mock: '', live: '' });
   const [formError, setFormError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<(SourceLocation & { index: number }) | null>(null);
+  const [sourceView, setSourceView] = useState<ModelSourceView>('raw');
+  const [selected, setSelected] = useState<(SourceLocation & { diagnosticIndex?: number }) | null>(null);
   const answer = useAnswerStream<ModelRequest>({
     url: '/api/answer',
     unavailableMessage: '服务器暂时无法开始生成。请重试。',
     interruptedMessage: '连接在生成完成前中断。',
   });
-  const { phase, controller, version, entries, error } = answer;
+  const { phase, controller, version, recovery, entries, error } = answer;
   const running = phase === 'running';
   const mode = sources[source];
   const mock = mode === 'mock';
@@ -86,7 +87,13 @@ export function ModelPage() {
   const displayError = (finished ? runtimeError : null) ?? error;
   const diagnostics = useMemo(() => entries.flatMap(({ diagnostic }) => diagnostic ? [diagnostic] : []), [entries]);
   const hasDiagnostics = diagnostics.length > 0;
-  const lines = useMemo(() => hasDiagnostics ? sourceLineRanges(answer.rawText) : [], [answer.rawText, hasDiagnostics]);
+  const canLocate = hasDiagnostics || !!recovery?.repairs.length;
+  const lines = useMemo(() => canLocate ? sourceLineRanges(answer.rawText) : [], [answer.rawText, canLocate]);
+
+  function locate(position: SourceLocation & { diagnosticIndex?: number }) {
+    setSourceView('raw');
+    setSelected(position);
+  }
 
   function fillExample() {
     if (!canComplete) return;
@@ -110,6 +117,7 @@ export function ModelPage() {
     if (answer.start({ ...request, protocol: protocols[protocol] })) {
       setFormError(null);
       setAnswerSettings({ source, protocol });
+      setSourceView('raw');
       setSelected(null);
     }
   }
@@ -199,7 +207,8 @@ export function ModelPage() {
         </div>
         <div className="model-panes">
           {compare && <ModelSource key={controller?.answerId} text={answer.rawText} running={running}
-            lines={lines} selected={selected} />}
+            lines={lines} selected={selected} recovery={recovery} version={version}
+            view={sourceView} onViewChange={setSourceView} onLocateRepair={locate} />}
           <div className="model-rendered">
             {compare && (
               <div className="model-pane-heading">
@@ -231,8 +240,8 @@ export function ModelPage() {
                       <span>{Object.hasOwn(diagnosticStages, stage) ? diagnosticStages[stage] : '生成检查'}</span>
                       {recoverable && <span className="model-diagnostic-skipped">已跳过</span>}
                       {compare && lines[line - 1] ? (
-                        <button type="button" aria-controls="model-raw" aria-current={selected?.index === index ? 'location' : undefined}
-                          onClick={() => setSelected({ index, line, column })}>定位到{position}</button>
+                        <button type="button" aria-controls="model-raw" aria-current={selected?.diagnosticIndex === index ? 'location' : undefined}
+                          onClick={() => locate({ diagnosticIndex: index, line, column })}>定位到{position}</button>
                       ) : <span>{position}</span>}
                     </div>
                     <p>{message}</p>

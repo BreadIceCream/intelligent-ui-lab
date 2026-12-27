@@ -43,7 +43,7 @@ describe('recovering model stream', () => {
   it('does not publish actions or output expressions from an invalid element', () => {
     const compiler = new SourceCompiler('abc', { recover: true, protocol: 'legacy' });
     const bad = '<Box bad><Button label="丢弃" onClick={() => setRate(8)} /></Box>\n' +
-      '<Progress label="丢弃" value={rate + 1} size="nonsense" />\n';
+      '<Progress label="" value={rate + 1} size="nonsense" />\n';
     const result = compiler.append(prefix + bad + suffix);
     expect(result.diagnostics).toHaveLength(2);
     expect(result.snapshot?.bindings).toHaveLength(1);

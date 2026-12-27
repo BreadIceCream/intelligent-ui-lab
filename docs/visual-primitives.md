@@ -1,6 +1,6 @@
 # 从 12 张截图拆解基础组件
 
-这是一套教学项目的公开接口。截图能说明视觉效果，无法证明 ChatGPT 内部组件名称、字体文件或精确像素值。设计依据包括 [OpenAI 对 Intelligent UI 的实现说明](https://openai.com/index/how-we-built-intelligent-ui/) 中关于默认值和自由组合的思路，以及 [Apps SDK 的视觉指南](https://developers.openai.com/apps-sdk/concepts/ui-guidelines/) 中关于系统字体、颜色、间距和图标的建议。
+这里记录开源实现的组件契约。截图能说明视觉效果，无法证明 ChatGPT 内部组件名称、字体文件或精确像素值。设计依据包括 [OpenAI 对 Intelligent UI 的实现说明](https://openai.com/index/how-we-built-intelligent-ui/) 中关于默认值和自由组合的思路，以及 [Apps SDK 的视觉指南](https://developers.openai.com/apps-sdk/concepts/ui-guidelines/) 中关于系统字体、颜色、间距和图标的建议。
 
 ## 默认要做到哪一步
 

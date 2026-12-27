@@ -1,7 +1,9 @@
 export { componentMetadata, type ComponentField, type ComponentDefinition } from './component-metadata';
+export { ignoredRecoveryAttributes, type ComponentFieldRecovery } from './component-metadata';
 export { isCalendarDate } from './calendar-date';
 export { maxModelSourceBytes, modelScenarios, modelProtocols, parseModelRequest } from './stream';
-export type { ModelRequest, ModelProtocol } from './stream';
+export type { ModelRequest, ModelProtocol, RepairRecord } from './stream';
+export { applyRepairRecords } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';
 export type {
   BadgeTone, Diagnostic, IconName, ImageAspectRatio, ImageAsset, ImageFit, ProgramSnapshot, Scalar, Spacing, TextColor,

@@ -16,11 +16,17 @@ type Domain<T> =
   [T] extends [string[][]] ? 'matrix' :
   [T] extends [number[]] ? 'numbers' : never;
 type Sample<T> = T extends (infer Value)[] ? readonly Sample<Value>[] : T;
+export type ComponentFieldRecovery =
+  | { readonly kind: 'choice'; readonly aliases?: Readonly<Record<string, string>> }
+  | { readonly kind: 'numberChoice' }
+  | { readonly kind: 'boolean' };
+
 type FieldSpec<T> = {
   domain: Domain<NonNullable<T>>;
   rule?: string;
   fixed?: boolean;
   defaultValue?: NonNullable<T>;
+  recovery?: ComponentFieldRecovery;
 } & ({ sample: Sample<NonNullable<T>> } | { optional: true });
 type Contracts = {
   [C in Component]: {
@@ -40,17 +46,37 @@ function optional<const Kind>(domain: Kind, rule?: string) {
 function fixed<T>(spec: T) { return { ...spec, fixed: true }; }
 function preset<T, const D extends Scalar>(spec: T, defaultValue: D) { return { ...spec, defaultValue }; }
 
+const choiceRecovery = Object.freeze({ kind: 'choice' } as const);
+const sizeRecovery = Object.freeze({ kind: 'choice', aliases: Object.freeze({ medium: 'md', large: 'lg' }) } as const);
+const numberChoiceRecovery = Object.freeze({ kind: 'numberChoice' } as const);
+const booleanRecovery = Object.freeze({ kind: 'boolean' } as const);
+
+function recoverable<T extends { optional: true }>(spec: T, recovery: ComponentFieldRecovery) {
+  return { ...spec, recovery };
+}
+
+function visualChoice<const Values extends readonly string[]>(values: Values) {
+  return recoverable(optional(values), choiceRecovery);
+}
+
+// 只允许忽略已登记的展示属性。值仍须由编译器检查为无害的静态字面量。
+export const ignoredRecoveryAttributes = Object.freeze({ className: 'classList' } as const);
+
 const label = fixed(required('nonEmpty', '示例'));
 const content = required('text', '示例');
 const boolean = optional('flag');
-const size = optional(sizes);
-const buttonAppearance = { size, variant: optional(buttonVariants), icon: fixed(optional(iconNames)) };
-const tone = optional(tones);
-const align = optional(alignments);
-const density = optional(densities);
-const typography = { size, weight: optional(weights) };
-const layout = { padding: optional(spacing), gap: optional(spacing) };
-const panel = { ...layout, align, radius: optional(radii), surface: optional(surfaces), border: boolean };
+const visualBoolean = recoverable(boolean, booleanRecovery);
+const size = recoverable(optional(sizes), sizeRecovery);
+const radius = recoverable(optional(radii), sizeRecovery);
+const gap = recoverable(optional(spacing), sizeRecovery);
+const columns = recoverable(optional(gridColumns), numberChoiceRecovery);
+const buttonAppearance = { size, variant: visualChoice(buttonVariants), icon: fixed(visualChoice(iconNames)) };
+const tone = visualChoice(tones);
+const align = visualChoice(alignments);
+const density = visualChoice(densities);
+const typography = { size, weight: visualChoice(weights) };
+const layout = { padding: recoverable(optional(spacing), sizeRecovery), gap };
+const panel = { ...layout, align, radius, surface: visualChoice(surfaces), border: visualBoolean };
 const change = { label, onChange: required('event', 'event'), disabled: preset(boolean, false), size };
 const numberControl = { ...change, value: required('numeric', 1), min: fixed(preset(optional('numeric'), 0)), max: fixed(preset(optional('numeric'), 100)) };
 const textControl = { ...change, value: content, placeholder: fixed(optional('text')) };
@@ -60,12 +86,12 @@ const chartData = {
   label, labels: required('strings', ['示例'], '非空且每项非空'),
   values: required('numbers', [1], '与 labels 等长且均非负'), unit: optional('text'),
 };
-const chart = { ...chartData, tone, showGrid: boolean };
+const chart = { ...chartData, tone, showGrid: visualBoolean };
 const dateRule = '0001–9999 年的有效公历日期，格式为 YYYY-MM-DD';
 
 const contracts: Contracts = {
   Box: { container: true, fields: panel, use: '纵向布局，默认透明、无边框。' },
-  Text: { fields: { content, ...typography, align, color: optional(textColors) }, use: '短正文，默认常规字重、主色。' },
+  Text: { fields: { content, ...typography, align, color: visualChoice(textColors) }, use: '短正文，默认常规字重、主色。' },
   Markdown: { fields: { content, density }, use: '容器中的 Markdown 段落、列表或字面代码，换行写成 JSON 转义。' },
   Slider: {
     fields: {
@@ -75,15 +101,15 @@ const contracts: Contracts = {
     use: '调节数值，min < max 且 value 在闭区间内。min、max、value 均为整数时缺省步长为 1，否则任意步长。默认中性色。',
   },
   Button: {
-    fields: { label, onClick: required('event', 'event'), disabled: preset(boolean, false), ...buttonAppearance, fullWidth: boolean },
+    fields: { label, onClick: required('event', 'event'), disabled: preset(boolean, false), ...buttonAppearance, fullWidth: visualBoolean },
     use: '点击时更新状态。默认主按钮、按内容定宽。',
   },
-  Row: { container: true, fields: { ...layout, align, justify: optional(justifications), wrap: boolean }, use: '横向布局，默认基线对齐、两端分布、不换行。' },
-  Grid: { container: true, fields: { ...layout, columns: optional(gridColumns) }, use: '响应式多列布局，默认最多两列，空间不足会换行。' },
+  Row: { container: true, fields: { ...layout, align, justify: visualChoice(justifications), wrap: visualBoolean }, use: '横向布局，默认基线对齐、两端分布、不换行。' },
+  Grid: { container: true, fields: { ...layout, columns }, use: '响应式多列布局，默认最多两列，空间不足会换行。' },
   Heading: { fields: { content, level: optional(headingLevels), align }, use: '结构标题，默认二级。' },
-  Divider: { fields: { variant: optional(dividerVariants), weight: optional(dividerWeights) }, use: '分隔线，默认细实线。' },
+  Divider: { fields: { variant: visualChoice(dividerVariants), weight: visualChoice(dividerWeights) }, use: '分隔线，默认细实线。' },
   Progress: {
-    fields: { label, value: required('numeric', 1, '0–100'), size, tone: optional(progressTones), showLabel: boolean },
+    fields: { label, value: required('numeric', 1, '0–100'), size, tone: visualChoice(progressTones), showLabel: boolean },
     use: '展示完成百分比，默认中性色。showLabel 为 false 时隐藏可见标签和读数，保留可访问名称。',
   },
   Input: { fields: textControl, use: '单行文本。' },
@@ -94,28 +120,28 @@ const contracts: Contracts = {
       value: optional('numeric', '与 source 二选一'), source: fixed(optional('nonEmpty', '静态树数字控件引用')),
       scale: fixed(preset(optional('numeric'), 1)), offset: fixed(preset(optional('numeric'), 0)),
       precision: preset(optional('integer', '0–6，非整数四舍五入保留的小数位数'), 2), unit: optional('text'),
-      prefix: optional('text'), tone: optional(valueTones), emphasis: boolean, ...typography,
+      prefix: optional('text'), tone: visualChoice(valueTones), emphasis: visualBoolean, ...typography,
     },
     use: '显示 value × scale + offset，要求有限结果。源文一律提供 value。',
   },
   Card: { container: true, fields: panel, use: '突出一组相关内容，默认有主题表面、边框和圆角。' },
-  List: { container: true, fields: { ordered: preset(boolean, false), marker: optional(listMarkers), density }, use: '列表，默认项目符号，ordered 为 true 时编号。' },
+  List: { container: true, fields: { ordered: preset(boolean, false), marker: visualChoice(listMarkers), density }, use: '列表，默认项目符号，ordered 为 true 时编号。' },
   Disclosure: {
-    container: true, fields: { label, defaultOpen: fixed(preset(boolean, false)), variant: optional(disclosureVariants), size },
+    container: true, fields: { label, defaultOpen: fixed(preset(boolean, false)), variant: visualChoice(disclosureVariants), size },
     use: '展示可展开的补充说明，默认普通折叠样式。',
   },
   Image: {
-    fields: { asset: fixed(required(imageAssets, imageAssets[0])), alt: fixed(content), aspectRatio: preset(optional(imageAspectRatios), '16:9'), fit: preset(optional(imageFits), 'cover'), width: optional(imageWidths), radius: optional(radii) },
+    fields: { asset: fixed(required(imageAssets, imageAssets[0])), alt: fixed(content), aspectRatio: preset(visualChoice(imageAspectRatios), '16:9'), fit: preset(visualChoice(imageFits), 'cover'), width: visualChoice(imageWidths), radius },
     use: '显示本地配图，默认全宽，alt 描述图片。',
   },
-  Icon: { fields: { name: fixed(required(iconNames, iconNames[0])), label, size, color: optional(textColors), tile: boolean }, use: '单色图标，label 提供可访问名称。' },
-  Avatar: { fields: { name: label, size, shape: optional(avatarShapes) }, use: '姓名头像，默认圆形。' },
-  Badge: { fields: { content, tone: preset(optional(badgeTones), 'neutral'), variant: optional(badgeVariants), size, dot: boolean }, use: '状态徽标，默认浅底。可加状态点。' },
-  CodeBlock: { fields: { code: fixed(content), language: fixed(optional('text')), wrap: boolean, size }, use: '字面代码，默认长行横向滚动。' },
+  Icon: { fields: { name: fixed(required(iconNames, iconNames[0])), label, size, color: visualChoice(textColors), tile: visualBoolean }, use: '单色图标，label 提供可访问名称。' },
+  Avatar: { fields: { name: label, size, shape: visualChoice(avatarShapes) }, use: '姓名头像，默认圆形。' },
+  Badge: { fields: { content, tone: preset(visualChoice(badgeTones), 'neutral'), variant: visualChoice(badgeVariants), size, dot: visualBoolean }, use: '状态徽标，默认浅底。可加状态点。' },
+  CodeBlock: { fields: { code: fixed(content), language: fixed(optional('text')), wrap: visualBoolean, size }, use: '字面代码，默认长行横向滚动。' },
   Table: {
     fields: {
       caption: label, columns: required('strings', ['示例'], '非空且每项非空'), rows: required('matrix', [['示例']], '每行与 columns 等长'),
-      density, striped: boolean, align,
+      density, striped: visualBoolean, align,
       columnAligns: { ...optional('strings', '与 columns 等长，每项为 start、center 或 end'), sample: ['start'] },
       emphasisColumn: { ...optional('integer', '从 0 起算，须为现有列索引'), sample: 0 },
     },
@@ -131,9 +157,9 @@ const contracts: Contracts = {
     use: '展示一组或两组数据趋势，默认强调色、有网格。',
   },
   Switch: { fields: checkControl, use: '开关，状态为布尔。' },
-  Textarea: { fields: { ...textControl, rows: { ...optional('integer', '2–12'), sample: 3 }, monospace: boolean }, use: '多行文本，默认显示三行。可用等宽字体编辑代码。' },
+  Textarea: { fields: { ...textControl, rows: { ...optional('integer', '2–12'), sample: 3 }, monospace: visualBoolean }, use: '多行文本，默认显示三行。可用等宽字体编辑代码。' },
   RadioGroup: { fields: { ...choiceControl, orientation: optional(orientations) }, use: '平铺单选，默认纵排。' },
-  SegmentedControl: { fields: { ...choiceControl, fullWidth: boolean }, use: '切换少量并列选项，默认按内容定宽。' },
+  SegmentedControl: { fields: { ...choiceControl, fullWidth: visualBoolean }, use: '切换少量并列选项，默认按内容定宽。' },
   Stepper: {
     fields: { ...numberControl, value: required('safeInteger', 1), min: fixed(preset(optional('safeInteger'), 0)), max: fixed(preset(optional('safeInteger'), 100)) },
     use: '按 1 增减，min < max 且 value 在闭区间内。',
@@ -153,17 +179,17 @@ const contracts: Contracts = {
   Link: {
     fields: {
       label, href: fixed(required('text', 'https://example.com/', '显式 HTTPS、有主机名且无凭据、空白或反斜杠')),
-      size, variant: optional(linkVariants),
+      size, variant: visualChoice(linkVariants),
     },
     use: '显示目标主机名，用户主动点击时在隔离窗口打开。默认普通链接。',
   },
   Show: { container: true, fields: { when: required('flag', true) }, use: '当 when 为 true 时显示子节点。' },
   Carousel: {
-    container: true, fields: { label, columns: preset(optional(gridColumns), 3), gap: optional(spacing) },
+    container: true, fields: { label, columns: preset(columns, 3), gap },
     use: '横向浏览子节点，默认显示最多三列。',
   },
   Formula: {
-    fields: { expression: required('text', '\\frac{a}{b}'), inline: boolean, size },
+    fields: { expression: required('text', '\\frac{a}{b}'), inline: visualBoolean, size },
     use: '排版数学表达式，默认独立显示。无效表达式回退为字面文本。',
   },
   DonutChart: { fields: { ...chartData, size }, use: '显示分类占比和合计，允许所有值为零。' },
@@ -194,6 +220,7 @@ export interface ComponentField {
   readonly rule?: string;
   readonly target?: Kind | CollectionKind;
   readonly defaultValue?: Scalar;
+  readonly recovery?: ComponentFieldRecovery;
   readonly sample: Scalar | readonly unknown[];
 }
 
@@ -205,7 +232,7 @@ export interface ComponentDefinition {
 }
 
 type Spec = { domain: keyof typeof domains | readonly (string | number)[]; sample?: Scalar | readonly unknown[];
-  rule?: string; defaultValue?: Scalar; fixed?: boolean; optional?: true };
+  rule?: string; defaultValue?: Scalar; fixed?: boolean; optional?: true; recovery?: ComponentFieldRecovery };
 
 const domains = {
   text: ['string', '字符串'], nonEmpty: ['string', '非空字符串'], event: ['string', '状态引用'],
@@ -223,7 +250,7 @@ function describeField(spec: Spec): ComponentField {
   const sample = spec.sample ?? spec.defaultValue ?? values?.[0] ??
     (kind === 'number' ? 1 : kind === 'boolean' ? false : '示例');
   return Object.freeze({ kind, required: !spec.optional, values, description, rule: spec.rule,
-    target, defaultValue: spec.defaultValue, sample });
+    target, defaultValue: spec.defaultValue, sample, ...(spec.recovery && { recovery: spec.recovery }) });
 }
 
 function describeComponent(type: Component): ComponentDefinition {

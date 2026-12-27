@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { componentTypes, type ModelRequest, type Scalar } from '@iui/protocol';
+import { componentTypes, type ModelRequest, type RepairRecord, type Scalar } from '@iui/protocol';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { temperatureReplay } from '../../../../fixtures/runtime';
@@ -69,6 +69,14 @@ function click(name: string) {
 function status(label: string) {
   return waitFor(() => expect(screen.getByTestId('model-status').textContent).toBe(label));
 }
+
+const originalValue = 'background="<img src=x>"';
+const sourcePrefix = '说明\r\n😀 <Box ';
+const repairSource = `${sourcePrefix}${originalValue} />\n`;
+const visualRepair: RepairRecord = {
+  method: 'local', code: 'visual.omit', start: sourcePrefix.length, end: sourcePrefix.length + originalValue.length,
+  replacement: '', line: 2, column: sourcePrefix.length - sourcePrefix.indexOf('\n'),
+};
 
 afterEach(() => {
   cleanup();
@@ -317,6 +325,125 @@ it('locates multiple diagnostics in unmodified live text and continues updating 
   expect(screen.queryByTestId('model-diagnostic')).toBeNull();
   expect(screen.queryByTestId('model-raw')).toBeNull();
   expect(screen.getByTestId('model-status').textContent).toBe('正在生成');
+});
+
+it('compares original text and committed repairs through streaming and partial completion', async () => {
+  const { connections, fetch } = mockAnswerTransport();
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示控件');
+  click('提交问题');
+  const [connection] = connections;
+
+  connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource },
+    { type: 'repair.records', version: 2, repairs: [visualRepair] });
+  const raw = await screen.findByTestId('model-raw');
+  expect(raw.textContent).toBe(repairSource);
+  expect(screen.queryByRole('tablist')).toBeNull();
+
+  connection.send(connection.snapshot(2));
+  const original = await screen.findByRole('tab', { name: '原文' });
+  const slider = screen.getByRole('slider');
+  fireEvent.change(slider, { target: { value: '30' } });
+  const effective = screen.getByRole('tab', { name: '有效源码' });
+  const records = screen.getByRole('tab', { name: '修复记录' });
+  original.focus();
+  fireEvent.keyDown(original, { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(effective);
+  expect(effective.getAttribute('aria-selected')).toBe('true');
+  const effectiveText = repairSource.replace(originalValue, visualRepair.replacement);
+  expect(screen.getByTestId('model-effective-source').textContent).toBe(effectiveText);
+  click('复制有效源码');
+  await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(effectiveText));
+
+  fireEvent.keyDown(effective, { key: 'End' });
+  expect(document.activeElement).toBe(records);
+  const entry = screen.getByTestId('model-repair-entry');
+  expect(entry.textContent).toContain('省略无效的可选外观属性');
+  expect(entry.textContent).toContain(originalValue);
+  expect(entry.textContent).toContain('（空）');
+  expect(entry.querySelector('img')).toBeNull();
+  click(`定位到第 2 行第 ${visualRepair.column} 列`);
+  expect(document.activeElement).toBe(raw);
+  expect(raw.textContent).toBe(repairSource);
+  expect(raw.querySelector('.model-raw-column')?.textContent).toBe('b');
+  click('复制原文');
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(repairSource));
+
+  const tail = '<Text tone="quiet" />\n';
+  const tailRepair: RepairRecord = {
+    method: 'local', code: 'visual.alias', start: repairSource.length + tail.indexOf('"quiet"'),
+    end: repairSource.length + tail.indexOf('"quiet"') + '"quiet"'.length,
+    replacement: '"secondary"', line: 3, column: tail.indexOf('"quiet"') + 1,
+  };
+  connection.send({ type: 'model.delta', delta: tail });
+  await waitFor(() => expect(raw.textContent).toBe(repairSource + tail));
+  fireEvent.click(effective);
+  expect(screen.getByTestId('model-effective-source').textContent).toBe(effectiveText);
+
+  connection.send({ type: 'repair.records', version: 4, repairs: [visualRepair, tailRepair] },
+    connection.snapshot(4), { type: 'answer.error', message: '部分组件无法显示。', partial: true });
+  await status('部分完成');
+  expect(screen.getByTestId('model-error').textContent).toBe('部分组件无法显示。');
+  expect(screen.getByTestId('model-effective-source').textContent).toBe(effectiveText + tail.replace('"quiet"', '"secondary"'));
+  expect(screen.getByRole('slider')).toBe(slider);
+  expect(screen.getByRole<HTMLInputElement>('slider').value).toBe('30');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('retains the previous recovery when a newer snapshot is rejected and clears it on retry', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示控件');
+  click('提交问题');
+  const [first] = connections;
+  first.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource },
+    { type: 'repair.records', version: 2, repairs: [visualRepair] }, first.snapshot(2));
+  const effective = await screen.findByRole('tab', { name: '有效源码' });
+  fireEvent.click(effective);
+  first.send({ type: 'repair.records', version: 3, repairs: [{
+    ...visualRepair, method: 'model', code: 'model.replace', replacement: 'background="bad"',
+  }] },
+    { type: 'program.snapshot', program: { ...first.snapshot(3).program, outputs: ['invalidName'] } },
+    { type: 'diagnostic', stage: 'compile', line: 2, recoverable: true, message: '新版未通过校验。' });
+  await screen.findByText('新版未通过校验。');
+  expect(screen.getByTestId('model-effective-source').textContent).toBe(repairSource.replace(originalValue, visualRepair.replacement));
+
+  click('取消');
+  await status('已取消');
+  expect(effective.getAttribute('aria-selected')).toBe('true');
+  click('提交问题');
+  expect(screen.queryByRole('tablist')).toBeNull();
+  expect(screen.queryByTestId('model-raw')).toBeNull();
+  await act(async () => first.send({ type: 'repair.records', version: 4, repairs: [visualRepair] }, first.snapshot(4)));
+  connections[1].send({ type: 'answer.start' }, { type: 'model.delta', delta: '下一次回答' },
+    connections[1].snapshot(2), { type: 'answer.complete' });
+  await status('已完成');
+  expect(screen.queryByRole('tablist')).toBeNull();
+  expect(screen.getByTestId('model-raw').textContent).toBe('下一次回答');
+});
+
+it.each([
+  { label: '过期版本', version: 2, snapshot: 2, end: visualRepair.end, error: '已过期' },
+  { label: '不匹配的快照', version: 3, snapshot: 4, end: visualRepair.end, error: '不匹配' },
+  { label: '越界区间', version: 3, snapshot: 3, end: repairSource.length + 1, error: '原文区间无效' },
+])('rejects repair records with $label while keeping the committed preview', async ({ version, snapshot, end, error }) => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示控件');
+  click('提交问题');
+  const [connection] = connections;
+  connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2));
+  const slider = await screen.findByRole('slider');
+  connection.send({ type: 'repair.records', version, repairs: [{ ...visualRepair, end }] }, connection.snapshot(snapshot));
+  await status('已中断');
+  expect(screen.getByTestId('model-error').textContent).toContain(error);
+  expect(screen.queryByRole('tablist')).toBeNull();
+  expect(screen.getByRole('slider')).toBe(slider);
 });
 
 it.each([false, true])('fails when a partial terminal message has no usable preview (empty snapshot: %s)', async (empty) => {

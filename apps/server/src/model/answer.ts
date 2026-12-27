@@ -112,6 +112,9 @@ export async function runAnswer(
       throw new OutputError(result.diagnostic.stage === 'protocol' ? '模型输出不符合所选协议。' : '模型输出未通过编译。');
     }
     if (result.snapshot) {
+      if (request.mode === 'live' && result.repairs?.length) {
+        await channel.send({ ...envelope, type: 'repair.records', version: result.snapshot.version, repairs: result.repairs });
+      }
       await channel.send({ ...envelope, type: 'program.snapshot', program: result.snapshot });
       latest = result.snapshot;
     }

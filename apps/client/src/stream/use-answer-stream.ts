@@ -1,6 +1,6 @@
-import { maxModelSourceBytes, type StreamMessage } from '@iui/protocol';
+import { applyRepairRecords, maxModelSourceBytes, type RepairRecord, type StreamMessage } from '@iui/protocol';
 import type { RuntimeResult } from '@iui/runtime';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
 import { readStreamMessages, StreamReadError } from './read-stream';
 
@@ -19,9 +19,16 @@ interface MessageEntry {
   diagnostic?: AnswerDiagnostic;
 }
 
+export interface AnswerRecovery {
+  effectiveText: string;
+  repairs: readonly RepairRecord[];
+}
+
 interface AnswerView {
   phase: AnswerPhase;
   rawText: string;
+  version: number;
+  recovery: AnswerRecovery | null;
   controller: RuntimeController | null;
   entries: readonly MessageEntry[];
   error: string | null;
@@ -40,10 +47,9 @@ interface StreamOptions {
   interruptedMessage: string;
 }
 
-const emptyView: AnswerView = { phase: 'idle', controller: null, rawText: '', entries: [], error: null };
-const initialSnapshot = { version: 0 };
-const getInitialSnapshot = () => initialSnapshot;
-const idleSubscription = () => () => {};
+const emptyView: AnswerView = {
+  phase: 'idle', controller: null, rawText: '', version: 0, recovery: null, entries: [], error: null,
+};
 
 function post(url: string, payload: object, signal: AbortSignal) {
   return fetch(url, {
@@ -59,11 +65,6 @@ export function useAnswerStream<Request extends { answerId: string }>({
 }: StreamOptions) {
   const [view, setView] = useState(emptyView);
   const active = useRef<Session | null>(null);
-  const { version } = useSyncExternalStore<{ version: number }>(
-    view.controller?.subscribe ?? idleSubscription,
-    view.controller?.getSnapshot ?? getInitialSnapshot,
-    getInitialSnapshot,
-  );
 
   function release() {
     const session = active.current;
@@ -74,10 +75,12 @@ export function useAnswerStream<Request extends { answerId: string }>({
 
   useEffect(() => release, []);
 
-  function update(session: Session, entry?: MessageEntry, error: string | null = null) {
+  function update(session: Session, entry?: MessageEntry, error: string | null = null,
+    committed?: Pick<AnswerView, 'version' | 'recovery'>) {
     const { phase, controller } = session;
     setView((current) => current.controller === controller ? {
       ...current,
+      ...committed,
       phase,
       entries: entry ? [...current.entries, entry] : current.entries,
       error,
@@ -100,10 +103,12 @@ export function useAnswerStream<Request extends { answerId: string }>({
     const { answerId } = controller;
     const live = 'mode' in request && request.mode === 'live';
     const encoder = new TextEncoder();
+    let rawText = '';
     let sourceBytes = 0;
     let endsWithHighSurrogate = false;
     let started = false;
     let phaseOnError: AnswerPhase = 'interrupted';
+    let pending: { version: number; recovery: AnswerRecovery } | undefined;
 
     try {
       const response = await post(url, { ...request, answerId }, signal);
@@ -111,6 +116,9 @@ export function useAnswerStream<Request extends { answerId: string }>({
       for await (const message of readStreamMessages(response, answerId, unavailableMessage)) {
         if (!listening(session)) return;
         if (message.type === 'answer.start' ? started : !started) throw new StreamReadError('流消息顺序无效。');
+        if (pending && (message.type !== 'program.snapshot' || message.program.version !== pending.version)) {
+          throw new StreamReadError('修复记录与程序快照不匹配。');
+        }
 
         switch (message.type) {
           case 'answer.start':
@@ -126,9 +134,23 @@ export function useAnswerStream<Request extends { answerId: string }>({
             endsWithHighSurrogate = /[\uD800-\uDBFF]$/u.test(delta);
             if (sourceBytes > maxModelSourceBytes) throw new StreamReadError('模型原文超过大小限制。');
             // 原文只属于当前用户提交的这次回答，不复制到消息日志。
+            rawText += delta;
+            const receivedText = rawText;
             setView(current => current.controller === controller
-              ? { ...current, rawText: current.rawText + delta }
+              ? { ...current, rawText: receivedText }
               : current);
+            break;
+          }
+          case 'repair.records': {
+            if (!live) throw new StreamReadError('当前来源不接受模型修复记录。');
+            const { version, repairs } = message;
+            if (version <= controller.getSnapshot().version) throw new StreamReadError('修复记录对应的版本已过期。');
+            try {
+              const effectiveText = applyRepairRecords(rawText, repairs);
+              pending = { version, recovery: { effectiveText, repairs } };
+            } catch {
+              throw new StreamReadError('修复记录中的原文区间无效。');
+            }
             break;
           }
           case 'program.snapshot': {
@@ -137,7 +159,10 @@ export function useAnswerStream<Request extends { answerId: string }>({
             const detail = result.status === 'rejected'
               ? `${result.diagnostic.phase} ${result.diagnostic.path} ${result.diagnostic.message}`
               : undefined;
-            update(session, { type: message.type, version: message.program.version, result: result.status, detail });
+            const { version } = message.program;
+            const committed = result.status === 'committed' ? { version, recovery: pending?.recovery ?? null } : undefined;
+            pending = undefined;
+            update(session, { type: message.type, version, result: result.status, detail }, null, committed);
             break;
           }
           case 'diagnostic': {
@@ -203,5 +228,5 @@ export function useAnswerStream<Request extends { answerId: string }>({
     if (active.current) finish(active.current, 'cancelled');
   }
 
-  return { ...view, version, start, resume, cancel };
+  return { ...view, start, resume, cancel };
 }

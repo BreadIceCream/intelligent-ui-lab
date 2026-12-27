@@ -6,9 +6,9 @@ import {
 } from '@iui/protocol';
 import { CompileError, CompileLimitError } from './diagnostic';
 import { ScriptScope, type ExpressionCompiler } from './expression';
+import { maxTemplateDepth, maxTemplateNodes, type IdentityPlan } from './identity';
 
 const maxSourceBytes = 64 * 1024;
-const maxTemplateDepth = 64;
 const encoder = new TextEncoder();
 
 type DraftNode = { id: string; type: string; props: Record<string, unknown>; children?: DraftNode[] };
@@ -123,16 +123,17 @@ function validationSite(
   return site ?? { line: error.path === '$.answerId' ? 1 : lastLine };
 }
 
-export function compileItems(items: SourceItem[], answerId: string, expressionCompiler?: ExpressionCompiler): ProgramSnapshot {
+export function compileItems(
+  items: SourceItem[], answerId: string, expressionCompiler?: ExpressionCompiler, identities?: IdentityPlan,
+): ProgramSnapshot {
   const root = { id: 'root', type: 'Box', props: {}, children: [] as DraftNode[] };
   const sites = new Map<string, NodeSite>([[root.id, { line: 1 }]]);
   const scope = new ScriptScope(expressionCompiler);
   const draft: DraftProgram = { targets: [], bindings: [] };
   const outputs = new Map<string, string>();
 
-  function makeNode(type: string, site: NodeSite): DraftNode {
-    if (sites.size >= 1024) limit(site, '模板最多 1024 个节点');
-    const id = `n${sites.size}`;
+  function makeNode(type: string, site: NodeSite, id = `n${sites.size}`): DraftNode {
+    if (sites.size >= maxTemplateNodes) limit(site, `模板最多 ${maxTemplateNodes} 个节点`);
     sites.set(id, site);
     return { id, type, props: Object.create(null) };
   }
@@ -156,14 +157,15 @@ export function compileItems(items: SourceItem[], answerId: string, expressionCo
 
   function compileElement(jsx: JSXElement, depth: number): DraftNode {
     const start = jsx.openingElement;
-    if (depth > maxTemplateDepth) limit(at(start), '模板最多 64 层');
+    if (depth > maxTemplateDepth) limit(at(start), `模板最多 ${maxTemplateDepth} 层`);
     if (start.name.type !== 'JSXIdentifier') fail(at(start), '只能使用注册的组件名');
     const type = start.name.name;
     if (!Object.hasOwn(componentMetadata, type)) fail(at(start), `未知组件 ${type}`);
     const component = type as UINode['type'];
     const { fields, container, control } = componentMetadata[component];
     const attributes = new Map<string, JSXAttribute>();
-    const node = makeNode(type, { ...at(start), element: jsx, attributes });
+    const identity = jsx.start == null ? undefined : identities?.elements.get(jsx.start);
+    const node = makeNode(type, { ...at(start), element: jsx, attributes }, identity?.nodeId);
     const { props, id: nodeId } = node;
     let handler: { expression: Expression; attribute: JSXAttribute } | undefined;
     let controlState: string | undefined;
@@ -212,7 +214,7 @@ export function compileItems(items: SourceItem[], answerId: string, expressionCo
       if (control.event === 'onChange' && !controlState) {
         fail(at(attributes.get(control.prop) ?? start), `${control.prop} 必须绑定已声明状态`);
       }
-      const eventId = `e${draft.bindings.length + 1}`;
+      const eventId = identity?.eventId ?? `e${draft.bindings.length + 1}`;
       props[control.event] = eventId;
       const { expression, attribute } = handler;
       const action = compileAttribute(attribute, () => scope.action(expression, controlState));
@@ -251,7 +253,7 @@ export function compileItems(items: SourceItem[], answerId: string, expressionCo
     if (item.kind === 'script') scope.add(item.body);
     else if (item.kind === 'jsx') root.children.push(element(item.node, 2));
     else {
-      const node = makeNode('Markdown', { line: item.line });
+      const node = makeNode('Markdown', { line: item.line }, identities?.markdown.get(item));
       node.props.content = item.content;
       root.children.push(node);
     }

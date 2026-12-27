@@ -9,6 +9,16 @@ const sourceEncoder = new TextEncoder();
 
 export const modelProtocols = ['cfg', 'legacy', 'json'] as const;
 export type ModelProtocol = typeof modelProtocols[number];
+export type RepairRecord = {
+  method: 'local' | 'model';
+  code: string;
+  /** UTF-16 offsets in the unmodified response, end exclusive. */
+  start: number;
+  end: number;
+  replacement: string;
+  line: number;
+  column: number;
+};
 export type ModelRequest = { answerId: string; question: string; protocol: ModelProtocol } & (
   | { mode: 'mock'; scenario: typeof modelScenarios[number] }
   | { mode: 'live' }
@@ -23,6 +33,7 @@ export type ReplayRequest = {
 export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'answer.start' }
   | { type: 'model.delta'; delta: string }
+  | { type: 'repair.records'; version: number; repairs: RepairRecord[] }
   | { type: 'program.snapshot'; program: ProgramSnapshot }
   | { type: 'diagnostic'; stage: string; line: number; message: string; column?: number; recoverable?: boolean }
   | { type: 'answer.paused' }
@@ -68,6 +79,59 @@ function positiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
+function readRepairs(raw: unknown): RepairRecord[] | null {
+  if (!Array.isArray(raw) || raw.length > 64 || Reflect.ownKeys(raw).length !== raw.length + 1) return null;
+  let cursor = 0;
+  let bytes = 0;
+  const repairs: RepairRecord[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = Object.getOwnPropertyDescriptor(raw, i)?.value;
+    if (!record(item) || !exact(item, 'method', 'code', 'start', 'end', 'replacement', 'line', 'column')) return null;
+    const { method, code, start, end, replacement, line, column } = item;
+    if ((method !== 'local' && method !== 'model') || !text(code, 160) ||
+        typeof start !== 'number' || !Number.isSafeInteger(start) || start < cursor ||
+        !positiveInteger(end) || end <= start || end > maxModelSourceBytes ||
+        !positiveInteger(line) || !positiveInteger(column) ||
+        typeof replacement !== 'string' || replacement.length > 16384) return null;
+    bytes += sourceEncoder.encode(replacement).byteLength;
+    if (bytes > maxModelSourceBytes) return null;
+    repairs.push({ method, code, start, end, replacement, line, column });
+    cursor = end;
+  }
+  return repairs;
+}
+
+/** For inspection only. Display text must never become executable input on the client. */
+export function applyRepairRecords(source: string, repairs: readonly RepairRecord[]): string {
+  const records = readRepairs(repairs);
+  if (!records || source.length > maxModelSourceBytes) throw new Error('修复记录无效');
+  let output = '';
+  let cursor = 0;
+  let index = 0;
+  let line = 1;
+  let lineStart = 0;
+  const insidePair = (at: number) =>
+    /[\uD800-\uDBFF]/.test(source[at - 1]) && /[\uDC00-\uDFFF]/.test(source[at]);
+  for (const item of records) {
+    if (item.end > source.length) throw new Error('修复区间超出原文');
+    while (index < item.start) {
+      const char = source[index++];
+      if (char === '\r' && source[index] === '\n') index++;
+      if (char === '\r' || char === '\n' || char === '\u2028' || char === '\u2029') {
+        line++;
+        lineStart = index;
+      }
+    }
+    if (line !== item.line || item.start - lineStart + 1 !== item.column ||
+        insidePair(item.start) || insidePair(item.end)) throw new Error('修复位置与原文不匹配');
+    output += source.slice(cursor, item.start) + item.replacement;
+    cursor = item.end;
+  }
+  output += source.slice(cursor);
+  if (sourceEncoder.encode(output).length > maxModelSourceBytes) throw new Error('修复后原文超限');
+  return output;
+}
+
 export function parseModelRequest(input: unknown): ModelRequest | null {
   if (!record(input)) return null;
   const { answerId, question, mode, scenario, protocol } = input;
@@ -100,6 +164,11 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
       if (!fields('program')) return null;
       const result = validateProgram(input.program);
       return result.ok && result.program.answerId === answerId ? { ...base, type, program: result.program } : null;
+    }
+    case 'repair.records': {
+      if (!fields('version', 'repairs') || !positiveInteger(input.version)) return null;
+      const repairs = readRepairs(input.repairs);
+      return repairs && { ...base, type, repairs, version: input.version };
     }
     case 'diagnostic': {
       const { stage, line, message, column, recoverable } = input;

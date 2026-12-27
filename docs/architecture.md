@@ -2,7 +2,7 @@
 
 **自定义组件及其默认视觉样式由 Client 实现。** Shared 定义组件允许哪些属性、缺省行为和事件。Server 用这份契约指导模型生成内容，并校验、编译和分发程序。用户拖动滑块时，Client 直接更新本地状态并重新计算结果。
 
-本文描述 L3 Web 原型的目标架构。Phase 1 实现共享节点契约和 Web 端本地预览，Phase 2 通过[客户端运行时](../packages/runtime/README.md)回放完整程序快照。Phase 3 引入[语法解析](../packages/parser/README.md)和[服务端编译](../packages/compiler/README.md)。Phase 4 通过同源 HTTP 回放完整链路，Phase 5 接入官方 SDK，默认使用离线模拟。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
+本项目以尽量完整复刻 Intelligent UI 能力、构建高可用的开源实现为目标。L3 Web 是当前里程碑。Phase 1 实现共享节点契约和 Web 端本地预览，Phase 2 通过[客户端运行时](../packages/runtime/README.md)回放完整程序快照。Phase 3 引入[语法解析](../packages/parser/README.md)和[服务端编译](../packages/compiler/README.md)。Phase 4 通过同源 HTTP 回放完整链路，Phase 5 接入官方 SDK，默认使用离线模拟。项目借鉴 [OpenAI 的公开设计](https://openai.com/index/how-we-built-intelligent-ui/)，自行选择共享契约、传输方式和执行策略。实现顺序见[开发流程](development-workflow.md)，通过条件见[验收标准](acceptance-criteria.md)。
 
 ## 1. 总体架构
 

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { applyRepairRecords, type RepairRecord } from './stream';
 import { temperatureReplay } from '../../../fixtures/runtime';
 import { isAnswerId, maxModelSourceBytes, modelScenarios, parseModelRequest, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
 
@@ -31,6 +32,25 @@ it('requires an explicit model source and rejects credentials and routing overri
 
 const base = { schemaVersion: 1, answerId: 'temperature' };
 const parse = (value: unknown) => parseStreamMessage(value, base.answerId);
+
+it('checks ordered repair spans, limits, exact fields and non-accessor arrays', () => {
+  const edit: RepairRecord = {
+    method: 'local', start: 2, end: 4, line: 1, column: 3, code: '类型转换', replacement: 'lg',
+  };
+  const message = { ...base, type: 'repair.records', version: 1, repairs: [edit] };
+  expect(parse(message)).toEqual(message);
+  expect(applyRepairRecords('😀xx 后文', [edit])).toBe('😀lg 后文');
+  expect(() => applyRepairRecords('abc', [edit])).toThrow();
+  expect(() => applyRepairRecords('😀xx', [{ ...edit, line: 2 }])).toThrow();
+  expect(() => applyRepairRecords('😀xx', [{ ...edit, start: 1, column: 2 }])).toThrow();
+  expect(applyRepairRecords('\r\nxx', [{ ...edit, line: 2, column: 1 }])).toBe('\r\nlg');
+  expect(parse({ ...message, version: 0 })).toBeNull();
+  const unsafe = Object.defineProperty([], 0, { get() { throw Error('getter ran'); } });
+  for (const repairs of [[edit, edit], new Array(2), unsafe, [{ ...edit, start: -1 }],
+    [{ ...edit, replacement: 'a'.repeat(16385) }], [{ ...edit, token: 'unexpected' }]]) {
+    expect(parse({ ...message, repairs })).toBeNull();
+  }
+});
 const program = temperatureReplay[1];
 
 it('accepts the finite replay matrix and rejects arbitrary source', () => {

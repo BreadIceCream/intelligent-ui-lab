@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { JSXElement } from '@babel/types';
 import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type SourceItem } from '@iui/parser';
-import { modelProtocols, type ModelProtocol, type ProgramSnapshot } from '@iui/protocol';
+import { applyRepairRecords, modelProtocols, type ModelProtocol, type ProgramSnapshot, type RepairRecord } from '@iui/protocol';
+import { repairAttributes } from './attributes-recovery';
+import { createIdentityPlan } from './identity';
 import { CompileError, CompileLimitError, type CompileDiagnostic } from './diagnostic';
 import { checkSourceSize, compileItems, parse } from './program';
 
@@ -46,6 +48,7 @@ export function compileSource(source: string, answerId: string, protocol: ModelP
 }
 
 export type CompileResult = {
+  repairs?: RepairRecord[];
   snapshot?: ProgramSnapshot;
   diagnostic?: CompileDiagnostic;
   /** 仅返回本次新增且已隔离的局部错误。 */
@@ -121,6 +124,17 @@ export class SourceCompiler {
         : readBlocks(this.#blockParser ??= new BlockSourceParser(protocol), fullText, final);
       const blockCount = this.#blockParser && items.length;
       if (!final && blockCount !== undefined && blockCount === this.#lastCompiledBlockCount) return {};
+      // Reserve identities before filtering. Keep both the raw stream and parser cache immutable.
+      const identities = this.options.recover ? createIdentityPlan(items) : undefined;
+      if (this.options.recover) {
+        const repaired = repairAttributes(items, fullText, protocol);
+        items = repaired.items;
+        if (repaired.repairs.length) {
+          try { applyRepairRecords(fullText, repaired.repairs); }
+          catch { throw new CompileLimitError('compile', 1, '修复记录或有效源码超过限制'); }
+          result.repairs = repaired.repairs;
+        }
+      }
       if (this.#skipped.size) items = omitElements(items, this.#skipped);
       if (!final && items.length === 0 && this.#version === 0) return {};
 
@@ -128,7 +142,7 @@ export class SourceCompiler {
       for (;;) {
         try {
           // 重新构造完整草案，失败节点已经登记的输出、动作、ID 不得进入下一次尝试。
-          program = compileItems(items, this.answerId);
+          program = compileItems(items, this.answerId, undefined, identities);
           break;
         } catch (error) {
           if (!this.options.recover || !(error instanceof CompileError) ||

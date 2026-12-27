@@ -16,6 +16,20 @@ const live = { mode: 'live', protocol: 'legacy', answerId: 'live', question: req
 
 beforeEach(() => { vi.resetAllMocks(); });
 
+it('reports visual repairs against the untouched live source with no follow-up call', async () => {
+  const raw = '<Text content="说明" size="large" />';
+  vi.mocked(streamModel).mockImplementationOnce(async function* () { yield raw; });
+  const output = channel();
+  await runAnswer(live, output);
+  expect(output.log).toMatchObject([
+    { type: 'answer.start' }, { type: 'model.delta', delta: raw },
+    { type: 'repair.records', version: 1, repairs: [{ method: 'local', code: 'visual.alias' }] },
+    { type: 'program.snapshot', program: { version: 1, root: { children: [{ props: { size: 'lg' } }] } } },
+    { type: 'answer.complete' },
+  ]);
+  expect(streamModel).toHaveBeenCalledTimes(1);
+});
+
 it.each(['cfg', 'json'] as const)('publishes the first complete %s control before the next upstream chunk', async protocol => {
   const script = 'const [n, setN] = useState(20);';
   const slider = '<Slider label="摄氏温度" value={n} onChange={setN} size="lg" tone="accent" unit="℃" />';
