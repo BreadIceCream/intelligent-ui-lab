@@ -61,7 +61,7 @@ const formatInstructions: Record<ModelProtocol, string> = {
 export function buildInstructions(protocol: ModelProtocol): string {
   const legacy = protocol === 'legacy';
   return [
-    'Intelligent UI 输出指令 v6',
+    'Intelligent UI 输出指令 v7',
     '直接用用户的语言回答。优先使用清晰的 Markdown，只有本地交互有助于理解或完成任务时才加组件。' + (legacy ? '整份回答不套外层围栏。' : ''),
     formatInstructions[protocol],
     ...(legacy ? [] : [

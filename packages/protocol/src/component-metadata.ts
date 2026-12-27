@@ -62,7 +62,8 @@ function visualChoice<const Values extends readonly string[]>(values: Values) {
 // 只允许忽略已登记的展示属性。值仍须由编译器检查为无害的静态字面量。
 export const ignoredRecoveryAttributes = Object.freeze({ className: 'classList' } as const);
 
-const label = fixed(required('nonEmpty', '示例'));
+// 展示文案可由状态或计算结果提供。资源选择、事件身份与结构约束单独固定。
+const label = required('nonEmpty', '示例');
 const content = required('text', '示例');
 const boolean = optional('flag');
 const visualBoolean = recoverable(boolean, booleanRecovery);
@@ -79,7 +80,7 @@ const layout = { padding: recoverable(optional(spacing), sizeRecovery), gap };
 const panel = { ...layout, align, radius, surface: visualChoice(surfaces), border: visualBoolean };
 const change = { label, onChange: required('event', 'event'), disabled: preset(boolean, false), size };
 const numberControl = { ...change, value: required('numeric', 1), min: fixed(preset(optional('numeric'), 0)), max: fixed(preset(optional('numeric'), 100)) };
-const textControl = { ...change, value: content, placeholder: fixed(optional('text')) };
+const textControl = { ...change, value: content, placeholder: optional('text') };
 const checkControl = { ...change, checked: required('flag', false) };
 const choiceControl = { ...change, value: content, options: required('strings', ['示例'], '非空且各项非空、不重复，须包含 value') };
 const chartData = {
@@ -131,7 +132,7 @@ const contracts: Contracts = {
     use: '展示可展开的补充说明，默认普通折叠样式。',
   },
   Image: {
-    fields: { asset: fixed(required(imageAssets, imageAssets[0])), alt: fixed(content), aspectRatio: preset(visualChoice(imageAspectRatios), '16:9'), fit: preset(visualChoice(imageFits), 'cover'), width: visualChoice(imageWidths), radius },
+    fields: { asset: fixed(required(imageAssets, imageAssets[0])), alt: content, aspectRatio: preset(visualChoice(imageAspectRatios), '16:9'), fit: preset(visualChoice(imageFits), 'cover'), width: visualChoice(imageWidths), radius },
     use: '显示本地配图，默认全宽，alt 描述图片。',
   },
   Icon: { fields: { name: fixed(required(iconNames, iconNames[0])), label, size, color: visualChoice(textColors), tile: visualBoolean }, use: '单色图标，label 提供可访问名称。' },

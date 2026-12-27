@@ -231,15 +231,18 @@ try {
           });
         }
         await tryAction('checklist-one', async () => {
-          const box = preview.getByRole('checkbox', { name: /确认智能体与基准集|运行环境已配置/ });
+          const box = preview.getByRole('checkbox', { name: /确认实验输入与名称|确认智能体与基准集|运行环境已配置/ });
           if (await box.count() !== 1) throw new Error('无法唯一识别清单项');
           await box.check();
         });
+        item.checks.labChecklistCountUpdated = /1\s*\/\s*4/.test(await preview.innerText());
         await tryAction('copy-configuration', async () => {
           const copy = preview.getByRole('button', { name: /复制/ });
           if (await copy.count() !== 1) throw new Error('无法唯一识别复制按钮');
           await copy.click();
         });
+        const labCopied = item.steps.find(step => step.step === 'copy-configuration');
+        item.checks.labCopyIncludesCurrentTaskAndCost = labCopied ? labCopied.clipboard.some(text => /110/.test(text) && /18[.]48/.test(text)) : null;
         await tryAction('reset-defaults', async () => {
           const reset = preview.getByRole('button', { name: /恢复默认|重置/ });
           if (await reset.count() !== 1) throw new Error('无法唯一识别重置按钮');
@@ -381,8 +384,22 @@ try {
             const search = preview.getByRole('textbox', { name: /搜索|商品/ });
             if (await search.count() !== 1) throw new Error('无法唯一识别搜索框');
             await search.fill('不存在的商品');
+            await page.waitForTimeout(500);
+            item.observations.opsEmptySearchInput = await search.inputValue();
+          });
+          const empty = item.steps.find(entry => entry.step === 'ops-search-empty');
+          item.checks.opsEmptySearchRetained = empty ? item.observations.opsEmptySearchInput === '不存在的商品' : null;
+          item.checks.opsEmptyMessage = empty ? /没有匹配|无匹配|暂无/.test(empty.text) : null;
+          item.checks.opsEmptyStats = empty ? /匹配行数\s*0(?:\D|$)/.test(empty.text) && /总建议补货量\s*0(?:\D|$)/.test(empty.text) : null;
+          item.checks.opsEmptyNoRows = empty ? await preview.locator('table tbody tr').count() === 0 : null;
+          await tryAction('ops-clear-filters', async () => {
+            const buttons = preview.getByRole('button', { name: /清空筛选/ });
+            if (await buttons.count() < 1) throw new Error('未找到清空筛选按钮');
+            await buttons.first().click();
             await page.waitForTimeout(250);
           });
+          const cleared = item.steps.find(entry => entry.step === 'ops-clear-filters');
+          item.checks.opsClearRestores = cleared ? /匹配行数\s*4(?:\D|$)/.test(cleared.text) && /总建议补货量\s*30\s*件/.test(cleared.text) : null;
         }
         if (id === 'POWER') {
           naturalCheck('initialContains80And10', 'initial', [80, 10]);
@@ -432,25 +449,34 @@ try {
           naturalCheck('venue8Contains9', 'plan-venue-8', [9]);
           const taskRow = name => preview.locator('.iui-row').filter({ hasText: new RegExp(`^\\s*${name}\\s*(?:未完成|已完成)`) });
           const printRow = taskRow('印刷'), designRow = taskRow('物料设计');
-          const printButton = printRow.getByRole('button');
+          const dynamicPrint = preview.getByRole('button', { name: /印刷.*(?:标记完成|已完成)/ });
+          const dynamicDesign = preview.getByRole('button', { name: /物料设计.*(?:标记完成|已完成)/ });
+          const dynamic = await dynamicPrint.count() === 1 && await dynamicDesign.count() === 1;
+          const printButton = dynamic ? dynamicPrint : printRow.getByRole('button');
+          item.observations.planDynamicButtons = dynamic;
           item.checks.printInitiallyDisabled = await printButton.count() === 1 ? await printButton.isDisabled() : null;
           await tryAction('plan-design-complete', async () => {
-            const button = designRow.getByRole('button', { name: '勾选完成' });
-            if (await button.count() !== 1) throw new Error('无法唯一识别设计任务按钮');
+            const button = dynamic ? dynamicDesign : designRow.getByRole('button', { name: '勾选完成' });
+            if (await button.count() !== 1 || !await button.isEnabled()) throw new Error('无法唯一识别可用设计任务按钮');
             await button.click();
+            await page.waitForTimeout(250);
           });
           await tryAction('plan-print-complete', async () => {
-            const button = printRow.getByRole('button', { name: '勾选完成' });
+            const button = dynamic ? dynamicPrint : printRow.getByRole('button', { name: '勾选完成' });
             if (await button.count() !== 1 || !await button.isEnabled()) throw new Error('印刷任务无法勾选');
             await button.click();
+            await page.waitForTimeout(250);
           });
+          item.checks.printCompletedAfterDesign = await printButton.count() === 1
+            ? dynamic ? /已完成/.test(await printButton.innerText()) : /已完成/.test(await printRow.innerText()) : null;
           await tryAction('plan-design-uncheck', async () => {
-            const button = designRow.getByRole('button', { name: '取消完成' });
-            if (await button.count() !== 1) throw new Error('无法唯一识别设计任务取消按钮');
+            const button = dynamic ? dynamicDesign : designRow.getByRole('button', { name: '取消完成' });
+            if (await button.count() !== 1 || !await button.isEnabled()) throw new Error('无法唯一识别设计任务取消按钮');
             await button.click();
+            await page.waitForTimeout(250);
           });
           item.checks.printClearedAfterDesign = await printButton.count() === 1
-            ? /未完成/.test(await printRow.innerText()) && await printButton.isDisabled() : null;
+            ? (dynamic ? /标记完成/.test(await printButton.innerText()) : /未完成/.test(await printRow.innerText())) && await printButton.isDisabled() : null;
           await naturalButton('plan-copy', /复制/);
           await naturalButton('plan-reset', /恢复默认|重置/);
         }

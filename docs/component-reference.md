@@ -48,7 +48,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onChange` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
@@ -69,7 +69,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onClick` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
@@ -124,7 +124,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `value` | number | 是 | — | 是 | 0–100 |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `tone` | neutral / accent / success / warning / violet | 否 | — | 是 | — |
@@ -138,12 +138,12 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onChange` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `value` | string | 是 | — | 是 | — |
-| `placeholder` | string | 否 | — | 否 | — |
+| `placeholder` | string | 否 | — | 是 | — |
 
 ## Checkbox
 
@@ -153,7 +153,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onChange` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
@@ -169,7 +169,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onChange` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
@@ -223,7 +223,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `defaultOpen` | boolean | 否 | `false` | 否 | — |
 | `variant` | plain / card | 否 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
@@ -235,7 +235,7 @@
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `asset` | alpine / coast | 是 | — | 否 | — |
-| `alt` | string | 是 | — | 否 | — |
+| `alt` | string | 是 | — | 是 | — |
 | `aspectRatio` | 16:9 / 4:3 / 1:1 | 否 | `"16:9"` | 是 | — |
 | `fit` | cover / contain | 否 | `"cover"` | 是 | — |
 | `width` | full / half / third | 否 | — | 是 | — |
@@ -248,7 +248,7 @@
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `name` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external | 是 | — | 否 | — |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `color` | primary / secondary | 否 | — | 是 | — |
 | `tile` | boolean | 否 | — | 是 | — |
@@ -259,7 +259,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `name` | string | 是 | — | 否 | — |
+| `name` | string | 是 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `shape` | circle / square | 否 | — | 是 | — |
 
@@ -292,7 +292,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `caption` | string | 是 | — | 否 | — |
+| `caption` | string | 是 | — | 是 | — |
 | `columns` | string[] | 是 | — | 是 | 非空且每项非空 |
 | `rows` | string[][] | 是 | — | 是 | 每行与 columns 等长 |
 | `density` | compact / regular | 否 | — | 是 | — |
@@ -307,7 +307,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `labels` | string[] | 是 | — | 是 | 非空且每项非空 |
 | `values` | number[] | 是 | — | 是 | 与 labels 等长且均非负 |
 | `unit` | string | 否 | — | 是 | — |
@@ -320,7 +320,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `labels` | string[] | 是 | — | 是 | 非空且每项非空 |
 | `values` | number[] | 是 | — | 是 | 与 labels 等长且均非负 |
 | `unit` | string | 否 | — | 是 | — |
@@ -338,7 +338,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onChange` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
@@ -352,12 +352,12 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onChange` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `value` | string | 是 | — | 是 | — |
-| `placeholder` | string | 否 | — | 否 | — |
+| `placeholder` | string | 否 | — | 是 | — |
 | `rows` | number | 否 | — | 是 | 2–12 |
 | `monospace` | boolean | 否 | — | 是 | — |
 
@@ -369,7 +369,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onChange` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
@@ -385,7 +385,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onChange` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
@@ -401,7 +401,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onChange` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
@@ -417,7 +417,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `onChange` | string | 是 | — | 否 | — |
 | `disabled` | boolean | 否 | `false` | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
@@ -444,7 +444,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `href` | string | 是 | — | 否 | 显式 HTTPS、有主机名且无凭据、空白或反斜杠 |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `variant` | plain / outline | 否 | — | 是 | — |
@@ -463,7 +463,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `columns` | 1 / 2 / 3 / 4 | 否 | `3` | 是 | — |
 | `gap` | none / sm / md / lg | 否 | — | 是 | — |
 
@@ -483,7 +483,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `labels` | string[] | 是 | — | 是 | 非空且每项非空 |
 | `values` | number[] | 是 | — | 是 | 与 labels 等长且均非负 |
 | `unit` | string | 否 | — | 是 | — |
@@ -495,7 +495,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `levels` | string[][] | 是 | — | 是 | 非空且各层非空，节点名均非空且全局唯一 |
 | `edges` | string[][] | 是 | — | 是 | 每项为 [来源名, 目标名]，只可连向更靠下的层 |
 | `tone` | neutral / accent | 否 | — | 是 | — |
@@ -506,7 +506,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `label` | string | 是 | — | 否 | — |
+| `label` | string | 是 | — | 是 | — |
 | `labels` | string[] | 是 | — | 是 | 非空且每项非空 |
 | `latitudes` | number[] | 是 | — | 是 | 与 labels 等长，纬度范围为 −90 到 90 |
 | `longitudes` | number[] | 是 | — | 是 | 与 labels 等长，经度范围为 −180 到 180 |

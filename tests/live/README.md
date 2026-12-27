@@ -25,6 +25,15 @@ node tests/live/run.mjs --live natural-a --protocol cfg --natural TEMP FILTER LA
 
 ### 单次对照和固定故障
 
+对于已收到完整终态的样本，可在本机重新编译并离线回放界面。下列命令保留原始分段，独立生成新快照。不调用上游，不能把重新编译的结果算作新生成或模型修复。
+
+```sh
+node tests/live/rebuild-view.mjs native-cfg-02 native-view-03 OPS PLAN LAB
+node tests/live/replay.mjs native-view-03 OPS PLAN LAB
+```
+
+首轮、复验与重放的区别见[自然错误验收报告](../../docs/natural-recovery-evaluation.md)。
+
 如本机保留首轮自然错误记录，可运行 `node tests/live/check-computation.mjs`，用现有编译器对 LAB、OPS、PLAN 的原始 CFG 前缀做严格和增量编译。测试额外追加最小读数控件核对状态联动，不能把这些读数算作真实模型生成的完整界面。
 
 首次生成对照保持 `IUI_ENABLE_MODEL_REPAIR=0`。修复专项使用固定的残缺温度换算与缺标签的湿度滑块，单独记录请求格式、响应、用量、各次试算与交互结果。先运行 `node tests/live/repair.mjs --offline repair-a`。离线通过且已授权后，`node tests/live/repair.mjs --live repair-b` 在真实模式可用时明确发起一次付费修复请求。此命令独立于网页自动修复开关，未配置时使用主模型和专项默认值，不更改本地设置。批次名不可重复使用，证据见 `test-results/<批次名>/repair.ndjson`。

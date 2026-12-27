@@ -152,7 +152,8 @@ function labelTarget(node: t.JSXElement, items: SourceItem[], source: string): R
   if ((!openingElement.selfClosing && !node.closingElement) || !t.isJSXIdentifier(name) ||
       name.start == null || name.end == null || !Object.hasOwn(componentMetadata, name.name)) return;
   const { fields, control } = componentMetadata[name.name as UINode['type']];
-  if (!fields.label?.required || fields.label.description !== '非空字符串' || fields.label.target ||
+  if (!fields.label?.required || fields.label.kind !== 'string' ||
+      fields.label.description !== '非空字符串' ||
       attributes.some(attribute => !t.isJSXAttribute(attribute) || t.isJSXIdentifier(attribute.name, { name: 'label' }))) return;
   const sample = t.jsxAttribute(t.jsxIdentifier('label'), t.stringLiteral('示例'));
   const candidate = { ...node, openingElement: { ...openingElement, attributes: [...attributes, sample] } };

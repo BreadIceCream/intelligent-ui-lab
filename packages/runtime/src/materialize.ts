@@ -20,7 +20,10 @@ function applyTargets(program: ProgramSnapshot, state: Readonly<Values>, outputs
   }
 
   function visit(node: UINode): unknown {
-    const mapped = { id: node.id, type: node.type, props: { ...node.props, ...overrides.get(node.id) } };
+    const props: Record<string, unknown> = { ...node.props, ...overrides.get(node.id) };
+    const mapped = { id: node.id, type: node.type, props };
+    // 模板与输出已校验。只为激活的分支构造当前视图，重新显示时从原模板完整生成。
+    if (node.type === 'Show' && props.when === false) return { ...mapped, children: [] };
     return node.children === undefined ? mapped : { ...mapped, children: node.children.map(visit) };
   }
 
