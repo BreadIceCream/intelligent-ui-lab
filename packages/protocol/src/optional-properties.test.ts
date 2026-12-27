@@ -26,14 +26,14 @@ const cases: Record<(typeof componentTypes)[number], Case> = {
   Divider: { base: {}, overrides: { variant: 'dashed', weight: 'thick' } },
   List: { base: {}, defaults: { ordered: false }, overrides: { density: 'regular', marker: 'none' } },
   Disclosure: { base: { label: '展开详情' }, defaults: { defaultOpen: false }, overrides: { variant: 'card', size: 'sm' } },
-  Image: { base: { asset: 'alpine', alt: '群山' }, defaults: { aspectRatio: '16:9', fit: 'cover' }, overrides: { radius: 'sm', width: 'third' } },
+  Image: { base: { asset: 'alpine', alt: '群山' }, defaults: { aspectRatio: '16:9', fit: 'cover' }, overrides: { radius: 'sm', width: 'third', loading: 'lazy' } },
   Icon: { base: { name: 'check', label: '已完成' }, overrides: { size: 'sm', color: 'primary', name: 'shield', tile: true } },
   Avatar: { base: { name: '李雨' }, overrides: { size: 'lg', shape: 'square' } },
   Badge: { base: { content: '提醒' }, defaults: { tone: 'neutral' }, overrides: { size: 'md', variant: 'outline', tone: 'info', dot: true } },
   CodeBlock: { base: { code: '<p>示例</p>' }, overrides: { wrap: true, size: 'sm' } },
   Table: {
     base: { caption: '表格', columns: ['花费'], rows: [['车费']] },
-    overrides: { density: 'compact', striped: false, align: 'center', columnAligns: ['end'], emphasisColumn: 0 },
+    overrides: { density: 'compact', striped: false, align: 'center', columnAligns: ['end'], emphasisColumn: 0, sortable: true },
   },
   BarChart: { base: chart, overrides: { tone: 'accent', showGrid: false } },
   LineChart: { base: chart, overrides: { tone: 'neutral', showGrid: true, seriesName: '今年', compareName: '去年', compareValues: [8] } },
@@ -70,13 +70,37 @@ const cases: Record<(typeof componentTypes)[number], Case> = {
   DonutChart: { base: chart, overrides: { values: [0], unit: '元', size: 'sm' } },
   Diagram: { base: { label: '流程', levels: [['起点'], ['终点']], edges: [['起点', '终点']] }, overrides: { tone: 'accent' } },
   GeoMap: { base: { label: '极点', labels: ['北极', '南极'], latitudes: [90, -90], longitudes: [-180, 180] }, overrides: { tone: 'neutral' } },
+  Stack: { base: {}, defaults: { direction: 'column', wrap: false }, overrides: { direction: 'row', wrap: true, gap: 'sm', justify: 'between' } },
+  Spacer: { base: {}, defaults: { size: 'md', orientation: 'vertical', grow: false }, overrides: { size: 'lg', orientation: 'horizontal', grow: true } },
+  ScrollArea: { base: { label: '滚动' }, defaults: { height: 'md' }, overrides: { height: 'sm' } },
+  AspectRatio: { base: {}, defaults: { ratio: '16:9' }, overrides: { ratio: '1:1' } },
+  NumberInput: { base: { ...control, value: 2.5 }, defaults: range, overrides: { step: 0.5, prefix: '约', unit: '元' } },
+  RangeSlider: { base: { ...control, value: [20, 80] }, defaults: range, overrides: { step: 2, prefix: '约', unit: '元', tone: 'accent', showBounds: true } },
+  Combobox: { base: choiceControl, defaults: enabled, overrides: { placeholder: '搜索' } },
+  MultiSelect: { base: { ...choiceControl, value: [] }, defaults: enabled, overrides: { value: ['浅色', '深色'], placeholder: '多选' } },
+  Tabs: { base: choiceControl, defaults: { ...enabled, variant: 'line' }, overrides: { variant: 'pill', size: 'lg' } },
+  Tooltip: { base: { label: '提示', content: '详细说明' }, defaults: { placement: 'top' }, overrides: { placement: 'right' } },
+  Popover: { base: { label: '展开' }, defaults: { placement: 'bottom' }, overrides: { placement: 'left', title: '更多选项' } },
+  Dialog: { base: { label: '查看', title: '详情' }, defaults: { size: 'md' }, overrides: { size: 'lg', description: '附加信息' } },
+  Spinner: { base: { label: '等待' }, defaults: { size: 'md', tone: 'neutral' }, overrides: { size: 'sm', tone: 'accent' } },
+  Skeleton: { base: { label: '等待' }, defaults: { size: 'md', lines: 3, animate: true }, overrides: { size: 'lg', lines: 5, animate: false } },
+  Alert: { base: { content: '信息' }, defaults: { tone: 'neutral' }, overrides: { title: '提醒', tone: 'danger' } },
+  AreaChart: { base: chart, overrides: { tone: 'accent', showGrid: false, unit: '元' } },
+  ScatterChart: {
+    base: { label: '坐标', labels: ['样本'], xValues: [-1], yValues: [0] },
+    overrides: { xLabel: '月份', yLabel: '差额', tone: 'accent', showGrid: true },
+  },
 };
 
-const containers = new Set<string>(['Box', 'Card', 'Row', 'Grid', 'List', 'Disclosure', 'Show', 'Carousel']);
+const containers = new Set<string>(['Box', 'Card', 'Row', 'Grid', 'List', 'Disclosure', 'Show', 'Carousel',
+  'Stack', 'ScrollArea', 'AspectRatio', 'Tabs', 'Popover', 'Dialog']);
 
 function node(type: keyof typeof cases, props: Record<string, unknown>) {
   const leaf = { id: type, type, props };
-  return containers.has(type) ? { ...leaf, children: [] } : leaf;
+  if (!containers.has(type)) return leaf;
+  const children = type === 'Tabs' && Array.isArray(props.options)
+    ? props.options.map((_, index) => ({ id: `panel${index}`, type: 'Box', props: {}, children: [] })) : [];
+  return { ...leaf, children };
 }
 
 describe('可选语义属性', () => {
@@ -113,7 +137,7 @@ describe('可选语义属性', () => {
     { type: 'Grid', field: 'align', value: 'center', cause: '未声明' },
     { type: 'Text', field: 'size', value: '14px', cause: 'sm 或 md 或 lg' },
     { type: 'Text', field: 'weight', value: 'bold', cause: 'normal 或 medium 或 semibold' },
-    { type: 'Text', field: 'color', value: 'accent', cause: 'primary 或 secondary' },
+    { type: 'Text', field: 'color', value: 'danger', cause: 'primary 或 secondary 或 accent 或 success 或 warning' },
     { type: 'Heading', field: 'level', value: 'h3', cause: '1 或 2 或 3' },
     { type: 'Heading', field: 'level', value: 1.5, cause: '1 或 2 或 3' },
     { type: 'Markdown', field: 'density', value: 'cozy', cause: 'compact 或 regular' },

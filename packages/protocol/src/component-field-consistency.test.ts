@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { componentMetadata, type ComponentDefinition, type ComponentField } from './component-metadata';
 import {
-  badgeTones, badgeVariants, disclosureVariants, dividerVariants, dividerWeights, iconNames, linkVariants,
-  progressTones, sizes, valueTones, type UINode,
+  alertTones, badgeTones, badgeVariants, disclosureVariants, dividerVariants, dividerWeights, iconNames, linkVariants,
+  orientations, progressTones, sizes, tabVariants, valueTones, type UINode,
 } from './types';
 
 type Component = UINode['type'];
@@ -25,26 +25,33 @@ const boundFamilies = [
 const semanticFamilies: Readonly<Record<string, readonly SemanticFamily[]>> = {
   weight: [{ components: ['Divider'], values: dividerWeights, reason: '分隔线按笔画宽度选择，文字按字重选择。' }],
   value: [
-    { components: ['Slider'], kind: 'number', reason: '可交互数值受滑块上下界及步长约束。' },
+    { components: ['Slider', 'NumberInput'], kind: 'number', reason: '数值输入受上下界及所选步长约束。' },
+    { components: ['RangeSlider'], kind: 'number[]', reason: '区间滑块同时读写两个有序数值端点。' },
     { components: ['Stepper'], kind: 'number', reason: '整步输入只接受安全整数。' },
     { components: ['Progress'], kind: 'number', reason: '进度值表示 0–100 的百分比。' },
     { components: ['Value'], kind: 'number', reason: '只读数值与源控件引用二选一。' },
     { components: ['DatePicker'], kind: 'string', reason: '日期输入使用有效公历日期字符串。' },
-    { components: ['Select', 'RadioGroup', 'SegmentedControl'], kind: 'string', reason: '选中项必须属于当前选项；文本框接收自由输入。' },
+    { components: ['Select', 'RadioGroup', 'SegmentedControl', 'Combobox', 'Tabs'], kind: 'string', reason: '选中项必须属于当前选项；文本框接收自由输入。' },
+    { components: ['MultiSelect'], kind: 'string[]', reason: '允许清空，所选值唯一且均属于当前选项。' },
   ],
   min: boundFamilies,
   max: boundFamilies,
+  step: [{ components: ['RangeSlider'], kind: 'number', reason: '区间的两个端点均须按步长对齐。' }],
+  options: [{ components: ['MultiSelect'], kind: 'option[]', reason: '选项均须有效，当前选中值允许有零个或多个。' }],
   tone: [
     { components: ['Progress'], values: progressTones, reason: '进度可展示成功、警告及紫色色阶。' },
     { components: ['Value'], values: valueTones, reason: '数值读数支持重点及成功、警告状态。' },
     { components: ['Badge'], values: badgeTones, reason: '状态徽标有信息色，缺省为中性。' },
+    { components: ['Alert'], values: alertTones, reason: '通知的色调对应信息、成功、警告和错误四种语义。' },
   ],
   variant: [
     { components: ['Divider'], values: dividerVariants, reason: '分隔线区分实线和虚线。' },
     { components: ['Disclosure'], values: disclosureVariants, reason: '折叠说明区分普通和卡片布局。' },
     { components: ['Badge'], values: badgeVariants, reason: '徽标区分浅底和描边。' },
     { components: ['Link'], values: linkVariants, reason: '链接区分普通文字和描边外观。' },
+    { components: ['Tabs'], values: tabVariants, reason: '选项卡区分下划线和药丸外观。' },
   ],
+  orientation: [{ components: ['Spacer'], values: orientations, reason: '方向只影响间距轴，单选方向还影响键盘导航。' }],
   columns: [{ components: ['Table'], kind: 'string[]', reason: '表格定义表头文字；网格和轮播指定展示列数。' }],
   name: [{ components: ['Icon'], values: iconNames, reason: '图标使用本地注册名；头像使用人的姓名。' }],
   rows: [{ components: ['Textarea'], kind: 'number', reason: '多行输入指定可见高度行数；表格使用二维数据行。' }],
@@ -57,6 +64,14 @@ const declarationVariations: readonly {
   { component: 'CopyButton', prop: 'label', field: 'required', value: false, reason: '标签可省略，由复制控件提供默认文案。' },
   { component: 'CopyButton', prop: 'disabled', field: 'defaultValue', value: undefined, reason: '省略时按可用绘制，校验器无需补出 false。' },
   { component: 'Carousel', prop: 'columns', field: 'defaultValue', value: 3, reason: '轮播显式默认三列，网格的缺省列数由布局决定。' },
+  { component: 'Spacer', prop: 'size', field: 'defaultValue', value: 'md', reason: '固定占位缺省使用中等间距。' },
+  { component: 'Dialog', prop: 'size', field: 'defaultValue', value: 'md', reason: '对话框缺省使用中等宽度。' },
+  { component: 'Spinner', prop: 'size', field: 'defaultValue', value: 'md', reason: '旋转指示器缺省使用中等尺寸。' },
+  { component: 'Skeleton', prop: 'size', field: 'defaultValue', value: 'md', reason: '骨架行缺省使用中等字号高度。' },
+  { component: 'Spinner', prop: 'tone', field: 'defaultValue', value: 'neutral', reason: '等待指示器默认采用中性色。' },
+  { component: 'Stack', prop: 'wrap', field: 'defaultValue', value: false, reason: '堆叠布局约定显式补回不换行。' },
+  { component: 'Popover', prop: 'placement', field: 'defaultValue', value: 'bottom', reason: '弹出区在触发点下方留出内容空间。' },
+  { component: 'Dialog', prop: 'title', field: 'required', value: true, reason: '模态对话框必须有可访问的标题。' },
 ];
 
 function byName(catalog: Catalog): Map<string, FieldUse[]> {
@@ -153,13 +168,15 @@ describe('同名组件属性', () => {
     expect(inconsistencies(componentMetadata)).toEqual([]);
     for (const use of byName(componentMetadata).get('size') ?? []) expect(use.field.values).toBe(sizes);
 
-    const { Slider, Stepper, DatePicker } = componentMetadata;
-    for (const { fields } of [Slider, Stepper, DatePicker]) {
+    const { Slider, Stepper, DatePicker, NumberInput, RangeSlider, MultiSelect } = componentMetadata;
+    for (const { fields } of [Slider, Stepper, DatePicker, NumberInput]) {
       expect(domainOf(fields.min)).toEqual(domainOf(fields.value));
       expect(domainOf(fields.max)).toEqual(domainOf(fields.value));
     }
     expect(DatePicker.fields.min.rule).toBe(DatePicker.fields.value.rule);
     expect(DatePicker.fields.max.rule).toBe(DatePicker.fields.value.rule);
+    expect(RangeSlider.control).toEqual({ event: 'onChange', prop: 'value', kind: 'number[]' });
+    expect(MultiSelect.control).toEqual({ event: 'onChange', prop: 'value', kind: 'string[]' });
   });
 
   it('自动发现新组件接入后未声明的同名属性差异', () => {

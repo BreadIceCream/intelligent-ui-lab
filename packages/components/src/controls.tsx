@@ -1,4 +1,4 @@
-import type { UINode } from '@iui/protocol';
+import { effectiveSliderStep, type UINode } from '@iui/protocol';
 import { formatNumber } from './format-number';
 import { useId, type CSSProperties } from 'react';
 import { IconGlyph } from './content';
@@ -24,7 +24,7 @@ export function Slider({ label, min, max, value, size, tone, step, prefix, unit,
     ? (value - min) / span
     : (value / 2 - min / 2) / (max / 2 - min / 2);
   // 有小数时允许任意步长，避免原生滑块舍入已校验的值。
-  const inputStep = step ?? ([min, max, value].every(Number.isInteger) ? 1 : 'any');
+  const inputStep = effectiveSliderStep(min, max, value, step) ?? 'any';
   const displayValue = `${prefix ?? ''}${formatNumber(value)}${unit ? ` ${unit}` : ''}`;
   const style = { '--iui-slider-progress': `${progress * 100}%` } as CSSProperties;
 

@@ -11,6 +11,15 @@ const readinessCard = {
   ],
 };
 
+const tastingNotes = [
+  ['01', '云南 保山 · 水洗', '红茶、杏仁、蜂蜜。冷却后甜感更清楚。'],
+  ['02', '埃塞俄比亚 耶加雪菲 · 水洗', '茉莉、柠檬皮、白桃。入口轻盈，尾段清爽。'],
+  ['03', '哥伦比亚 蕙兰 · 蜜处理', '橙皮、红糖、太妃糖。温度下降后酸甜更平衡。'],
+  ['04', '肯尼亚 涅里 · 水洗', '黑加仑、西柚、乌梅。明亮酸质延续到尾韵。'],
+  ['05', '危地马拉 安提瓜 · 水洗', '可可、苹果、黄糖。质地圆润，余味带奶油感。'],
+  ['06', '哥斯达黎加 塔拉珠 · 蜜处理', '黄桃、柑橘、花蜜。口感饱满，回甜明显。'],
+];
+
 export const primitives = {
   Box: {
     id: 'box',
@@ -106,7 +115,11 @@ export const primitives = {
     type: 'Select',
     props: {
       label: '研磨粗细',
-      options: ['细研磨', '中研磨', '粗研磨'],
+      options: [
+        { label: '细研磨', value: '细研磨' },
+        { label: '中研磨', value: '中研磨' },
+        { label: '粗研磨', value: '粗研磨' },
+      ],
       value: '中研磨',
       onChange: 'event_grind_size',
     },
@@ -160,7 +173,7 @@ export const primitives = {
   Icon: {
     id: 'icon',
     type: 'Icon',
-    props: { name: 'flask', label: '实验烧瓶' },
+    props: { name: 'book', label: '阅读笔记' },
   },
   Avatar: {
     id: 'avatar',
@@ -225,12 +238,22 @@ export const primitives = {
   RadioGroup: {
     id: 'radio-group',
     type: 'RadioGroup',
-    props: { label: '滤纸类型', options: ['漂白滤纸', '原色滤纸'], value: '漂白滤纸', onChange: 'event_filter_paper' },
+    props: {
+      label: '滤纸类型',
+      options: [{ label: '漂白滤纸', value: '漂白滤纸' }, { label: '原色滤纸', value: '原色滤纸' }],
+      value: '漂白滤纸',
+      onChange: 'event_filter_paper',
+    },
   },
   SegmentedControl: {
     id: 'segmented-control',
     type: 'SegmentedControl',
-    props: { label: '冲煮方式', options: ['热饮', '冰饮'], value: '热饮', onChange: 'event_brew_style' },
+    props: {
+      label: '冲煮方式',
+      options: [{ label: '热饮', value: '热饮' }, { label: '冰饮', value: '冰饮' }],
+      value: '热饮',
+      onChange: 'event_brew_style',
+    },
   },
   Stepper: {
     id: 'stepper',
@@ -346,6 +369,164 @@ export const primitives = {
       longitudes: [-122.42, 139.69],
     },
   },
+  Stack: {
+    id: 'stack',
+    type: 'Stack',
+    props: {},
+    children: [
+      { id: 'stack-prep', type: 'Badge', props: { content: '备料', tone: 'neutral' } },
+      { id: 'stack-bloom', type: 'Badge', props: { content: '闷蒸 30 秒', tone: 'info' } },
+      { id: 'stack-pour', type: 'Badge', props: { content: '注水 240 毫升', tone: 'success' } },
+    ],
+  },
+  Spacer: {
+    id: 'spacer',
+    type: 'Spacer',
+    props: {},
+  },
+  ScrollArea: {
+    id: 'scroll-area',
+    type: 'ScrollArea',
+    props: { label: '杯测记录' },
+    children: tastingNotes.map(([id, name, notes]) => ({
+      id: `tasting-${id}`,
+      type: 'Box',
+      props: { gap: 'sm', padding: 'md' },
+      children: [
+        { id: `tasting-${id}-title`, type: 'Heading', props: { content: name, level: 3 } },
+        { id: `tasting-${id}-notes`, type: 'Text', props: { content: notes, color: 'secondary' } },
+        { id: `tasting-${id}-rule`, type: 'Divider', props: {} },
+      ],
+    })),
+  },
+  AspectRatio: {
+    id: 'aspect-ratio',
+    type: 'AspectRatio',
+    props: {},
+    children: [
+      { id: 'aspect-alpine', type: 'Image', props: { asset: 'alpine', alt: '阿尔卑斯山和晨光下的湖泊' } },
+    ],
+  },
+  NumberInput: {
+    id: 'number-input',
+    type: 'NumberInput',
+    props: { label: '咖啡粉重量', value: 15, min: 8, max: 30, unit: '克', onChange: 'event_coffee_grams' },
+  },
+  RangeSlider: {
+    id: 'range-slider',
+    type: 'RangeSlider',
+    props: { label: '冲煮水温区间', value: [90, 96], min: 80, max: 100, unit: '°C', onChange: 'event_temperature_range' },
+  },
+  Combobox: {
+    id: 'combobox',
+    type: 'Combobox',
+    props: {
+      label: '咖啡豆产区',
+      options: [
+        { label: '云南 保山', value: 'baoshan' }, { label: '埃塞俄比亚 耶加雪菲', value: 'yirgacheffe' },
+        { label: '哥伦比亚 蕙兰', value: 'huila' }, { label: '肯尼亚 涅里', value: 'nyeri' },
+      ],
+      value: 'baoshan',
+      onChange: 'event_origin',
+    },
+  },
+  MultiSelect: {
+    id: 'multi-select',
+    type: 'MultiSelect',
+    props: {
+      label: '杯测风味',
+      options: [
+        { label: '柑橘', value: 'citrus' }, { label: '红茶', value: 'black-tea' },
+        { label: '蜂蜜', value: 'honey' }, { label: '可可', value: 'cocoa' },
+      ],
+      value: [],
+      onChange: 'event_flavor_notes',
+    },
+  },
+  Tabs: {
+    id: 'tabs',
+    type: 'Tabs',
+    props: {
+      label: '阅读清单',
+      options: [{ label: '正在读', value: 'reading' }, { label: '待读', value: 'queued' }],
+      value: 'reading',
+      onChange: 'event_reading_tab',
+    },
+    children: [
+      {
+        id: 'tabs-reading', type: 'Box', props: { gap: 'sm' }, children: [
+          { id: 'tabs-reading-title', type: 'Heading', props: { content: '《看不见的城市》', level: 3 } },
+          { id: 'tabs-reading-note', type: 'Text', props: { content: '伊塔洛·卡尔维诺 · 读到「城市与记忆」', color: 'secondary' } },
+        ],
+      },
+      {
+        id: 'tabs-queued', type: 'Box', props: { gap: 'sm' }, children: [
+          { id: 'tabs-queued-title', type: 'Heading', props: { content: '《海边的房间》', level: 3 } },
+          { id: 'tabs-queued-note', type: 'Text', props: { content: '黄丽群 · 下一次读书会讨论', color: 'secondary' } },
+        ],
+      },
+    ],
+  },
+  Tooltip: {
+    id: 'tooltip',
+    type: 'Tooltip',
+    props: { label: '什么是闷蒸？', content: '少量热水浸湿咖啡粉，让烘焙残留的气体先释放出来。' },
+  },
+  Popover: {
+    id: 'popover',
+    type: 'Popover',
+    props: { label: '查看配方来源' },
+    children: [
+      { id: 'popover-record', type: 'Text', props: { content: '来自 12 月 12 日手冲实验。浅焙、15 克咖啡粉，使用 240 毫升软水。' } },
+      { id: 'popover-copy', type: 'CopyButton', props: { label: '复制配方', text: '浅焙咖啡粉 15 g · 水 240 mL · 92°C' } },
+    ],
+  },
+  Dialog: {
+    id: 'dialog',
+    type: 'Dialog',
+    props: { label: '查阅实验记录', title: '12 月 12 日 · 手冲杯测' },
+    children: [
+      { id: 'dialog-details', type: 'Text', props: { content: '水温 92°C，分三段注水，共用时 2 分 45 秒。' } },
+      { id: 'dialog-result', type: 'Text', props: { content: '杯测记录：蜂蜜与杏仁的香气，入口甜感清晰。', color: 'success' } },
+    ],
+  },
+  Spinner: {
+    id: 'spinner',
+    type: 'Spinner',
+    props: { label: '正在读取杯测记录' },
+  },
+  Skeleton: {
+    id: 'skeleton',
+    type: 'Skeleton',
+    props: { label: '正在读取书摘' },
+  },
+  Alert: {
+    id: 'alert',
+    type: 'Alert',
+    props: { content: '温度计尚未校准。先对照冰水和沸水的读数，再记录实验温度。' },
+  },
+  AreaChart: {
+    id: 'area-chart',
+    type: 'AreaChart',
+    props: {
+      label: '手冲各阶段的累计注水',
+      labels: ['开始', '30 秒', '1 分', '1 分 30 秒', '2 分', '2 分 30 秒'],
+      values: [0, 45, 100, 155, 205, 240],
+      unit: '毫升',
+    },
+  },
+  ScatterChart: {
+    id: 'scatter-chart',
+    type: 'ScatterChart',
+    props: {
+      label: '实验运行偏差',
+      labels: ['基线 A', '基线 B', '检索 A', '检索 B', '缓存 A', '缓存 B'],
+      xValues: [-8, 2, -3, 7, -15, -10],
+      yValues: [-2, 2, 5, 8, 1, 6],
+      xLabel: '用时差（秒）',
+      yLabel: '解决率差（百分点）',
+    },
+  },
 } satisfies Record<UINode['type'], unknown>;
 
 export const customPrimitiveProps = {
@@ -357,16 +538,16 @@ export const customPrimitiveProps = {
   Disclosure: { variant: 'card', size: 'lg' },
   Divider: { variant: 'dashed', weight: 'thick' },
   Heading: { level: 1, align: 'center' },
-  Text: { size: 'lg', weight: 'semibold', align: 'center', color: 'secondary' },
+  Text: { size: 'lg', weight: 'semibold', align: 'center', color: 'accent' },
   Markdown: { density: 'compact' },
-  Image: { radius: 'lg', width: 'half' },
-  Icon: { size: 'lg', color: 'secondary', tile: true },
+  Image: { radius: 'lg', width: 'half', loading: 'lazy' },
+  Icon: { size: 'lg', color: 'success', tile: true },
   Avatar: { size: 'lg', shape: 'square' },
   Badge: { tone: 'info', size: 'lg', variant: 'outline', dot: true },
   CodeBlock: { wrap: true, size: 'lg' },
   Value: { size: 'lg', weight: 'normal', prefix: '$', tone: 'success', emphasis: true },
   Progress: { size: 'lg', tone: 'success', showLabel: false },
-  Table: { density: 'compact', striped: true, columnAligns: ['start', 'end', 'end'], emphasisColumn: 2 },
+  Table: { density: 'compact', striped: true, columnAligns: ['start', 'end', 'end'], emphasisColumn: 2, sortable: true },
   BarChart: { tone: 'neutral', showGrid: false },
   LineChart: { tone: 'neutral', showGrid: false },
   Button: { size: 'lg', variant: 'secondary', icon: 'check', fullWidth: true },
@@ -388,6 +569,23 @@ export const customPrimitiveProps = {
   DonutChart: { size: 'lg' },
   Diagram: { tone: 'neutral' },
   GeoMap: { tone: 'neutral' },
+  Stack: { direction: 'row', gap: 'lg', padding: 'md', align: 'center', justify: 'between', wrap: true },
+  Spacer: { size: 'lg', orientation: 'horizontal', grow: true },
+  ScrollArea: { height: 'sm' },
+  AspectRatio: { ratio: '1:1' },
+  NumberInput: { size: 'lg', step: 0.5 },
+  RangeSlider: { size: 'lg', tone: 'accent', step: 2, showBounds: false },
+  Combobox: { size: 'lg', placeholder: '搜索产区，例如云南' },
+  MultiSelect: { size: 'lg', placeholder: '选择杯测到的风味' },
+  Tabs: { size: 'lg', variant: 'pill' },
+  Tooltip: { placement: 'bottom' },
+  Popover: { title: '实验笔记', placement: 'right' },
+  Dialog: { size: 'lg', description: '同一批次、同一研磨刻度，两位记录者独立杯测。' },
+  Spinner: { size: 'lg', tone: 'accent' },
+  Skeleton: { size: 'lg', lines: 4, animate: false },
+  Alert: { title: '校准温度计', tone: 'warning' },
+  AreaChart: { tone: 'neutral', showGrid: false },
+  ScatterChart: { tone: 'neutral', showGrid: false },
 } as const satisfies Record<UINode['type'], Record<string, unknown>>;
 
 export function customPrimitive(type: UINode['type']) {

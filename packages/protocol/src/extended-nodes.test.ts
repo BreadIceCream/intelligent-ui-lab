@@ -141,9 +141,9 @@ describe('Value 的数值来源', () => {
 
   test.each([
     { source: 'missing', siblings: [], message: '节点不存在' },
-    { source: 'root', siblings: [], message: 'Slider 或 Stepper 节点' },
-    { source: 'reading', siblings: [], message: 'Slider 或 Stepper 节点' },
-    { source: 'other-reading', siblings: [value({ source: 'reading' }, 'other-reading')], message: 'Slider 或 Stepper 节点' },
+    { source: 'root', siblings: [], message: 'Slider、Stepper 或 NumberInput 节点' },
+    { source: 'reading', siblings: [], message: 'Slider、Stepper 或 NumberInput 节点' },
+    { source: 'other-reading', siblings: [value({ source: 'reading' }, 'other-reading')], message: 'Slider、Stepper 或 NumberInput 节点' },
     { source: 'slider', siblings: [slider({ value: 0, max: 2 })], message: '换算结果' },
     { source: 'slider', siblings: [slider({ value: 0, min: -2, max: 1 })], message: '换算结果' },
   ])('拒绝非法引用 $source：$message', ({ source, siblings, message }) => {

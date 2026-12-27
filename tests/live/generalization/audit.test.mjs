@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { auditRecord, loadRuntime } from './audit.mjs';
 import { generalizationCases } from './cases.mjs';
-import { changingNumbers, changingReadouts, numericCheck, textChecks, visibleView } from './audit-checks.mjs';
+import { changingNumbers, changingReadouts, locateControl, numericCheck, textChecks, visibleView } from './audit-checks.mjs';
 import { plans } from './audit-plans.mjs';
 
 const tools = await loadRuntime();
@@ -127,4 +127,43 @@ test('登记的全部题号都有离线规则，文字题处理多种可见文�
     assert(checks.every(item => item.pass === true), content);
     assert.deepEqual(unnecessary, []);
   }
+});
+
+test('真实单选审计从带单位标签定位 Combobox 并提交记录里的值', async () => {
+  const result = await fixture(16, [{
+    states: { session: 'original' }, source: 'return {pace: state.session === "first" ? 5 : state.session === "second" ? 6 : 0};',
+    outputs: ['pace'],
+    root: box(node('session', 'Combobox', { label: '选择跑步记录', value: 'original', onChange: 'session', options: [
+      { label: '请选择', value: 'original' }, { label: '25 分钟', value: 'first' }, { label: '30 分钟', value: 'second' },
+    ] }), node('pace', 'Value', { value: 0, unit: '分钟/公里' })),
+    targets: [target('session', 'value', 'session'), { nodeId: 'pace', prop: 'value', output: 'pace' }],
+    bindings: [binding('session', 'session', 'session')],
+  }]);
+  assert.equal(result.pass, true, JSON.stringify(result.checks));
+  assert.deepEqual(result.actions.map(step => step.event?.value), ['first', 'second']);
+});
+
+test('可见视图只提供已激活面板的控件，不将浮层、折叠区和多选当作单选', () => {
+  const field = (id, label = id) => node(id, 'NumberInput', { label, value: 2, min: 0, max: 10, onChange: `e-${id}` });
+  const container = (id, type, props, ...children) => ({ id, type, props, children });
+  const tree = box(
+    container('dialog', 'Dialog', { label: '查看说明', title: '隐藏标题' }, field('hidden-dialog')),
+    container('popover', 'Popover', { label: '打开选项' }, field('hidden-popover')),
+    container('disclosure', 'Disclosure', { label: '展开', defaultOpen: false }, field('hidden-disclosure')),
+    container('show', 'Show', { when: false }, field('hidden-show')),
+    container('tabs', 'Tabs', { label: '面板', value: 'current', onChange: 'e-tabs',
+      options: [{ label: '其他', value: 'other' }, { label: '当前', value: 'current' }] },
+    container('inactive', 'Box', {}, field('hidden-tab'), node('hidden-text', 'Text', { content: '不应审计' })),
+    container('active', 'Box', {}, field('shown'), node('multi', 'MultiSelect', { label: '标签', value: ['one'],
+      options: [{ label: '标签一', value: 'one' }, { label: '标签二', value: 'two' }], onChange: 'e-multi' }),
+    node('range', 'RangeSlider', { label: '区间', value: [1, 5], min: 0, max: 10, onChange: 'e-range' }))),
+  );
+  const result = visibleView(tree, tools.formatNumber);
+  assert.deepEqual(result.controls.map(control => control.id), ['tabs', 'shown', 'multi', 'range']);
+  assert.deepEqual(result.readouts, []);
+  assert.deepEqual(locateControl(result, { kind: 'choice', label: /标签二/u }), []);
+  assert.deepEqual(locateControl(result, { kind: 'choice', label: /其他/u }).map(entry => entry.value), ['other']);
+  assert.deepEqual(locateControl(result, { kind: 'multiSelect', label: /标签/u, value: ['标签二', 'one'] }).map(entry => entry.value), [['two', 'one']]);
+  assert.deepEqual(locateControl(result, { kind: 'range', label: /区间/u, value: [2, 7] }).map(entry => entry.value), [[2, 7]]);
+  assert.deepEqual(locateControl(result, { kind: 'number', label: /不存在/u, value: 3, fallback: true }).map(entry => entry.control.id), ['shown']);
 });

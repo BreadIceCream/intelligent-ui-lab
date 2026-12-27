@@ -1,12 +1,14 @@
-import type { UINode } from '@iui/protocol';
+import type { ProgramSnapshot, UINode } from '@iui/protocol';
 import {
   AlignLeft,
   Box,
   BrainCircuit,
   CalendarDays,
+  ChartArea,
   ChartColumn,
   ChartLine,
   ChartPie,
+  ChartScatter,
   ChefHat,
   ChevronDown,
   CircleDot,
@@ -27,30 +29,39 @@ import {
   Images,
   LayoutTemplate,
   ListOrdered,
+  LoaderCircle,
   MapPinned,
+  MessageCircleQuestionMark,
+  PanelTop,
   Pilcrow,
   Plane,
   PlayCircle,
   Radio,
   RectangleHorizontal,
+  Rows3,
+  Scan,
   Search,
   SeparatorHorizontal,
   Shapes,
   Sigma,
   SlidersHorizontal,
+  Space,
   SquareCheck,
   SquareChevronDown,
+  SquareDashed,
   SquarePlus,
   Table2,
   Tag,
   TextCursorInput,
   Thermometer,
   ToggleLeft,
+  TriangleAlert,
   Workflow,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { brewExperiment } from '../../../../fixtures/brew-experiment';
 import { customPrimitive, primitives } from '../../../../fixtures/primitives';
 import recipe from '../../../../fixtures/recipe.json';
 import temperature from '../../../../fixtures/temperature.json';
@@ -59,15 +70,16 @@ import trip from '../../../../fixtures/trip.json';
 const exampleGroup = '组合示例';
 type NodeType = UINode['type'];
 
-export interface Sample {
+export type Sample = {
   id: string;
   label: string;
   category: string;
   icon: LucideIcon;
-  tree: unknown;
-  customTree?: unknown;
   intro?: { title: string; description: string };
-}
+} & (
+  | { tree: unknown; customTree?: unknown; program?: never }
+  | { program: ProgramSnapshot; tree?: never; customTree?: never }
+);
 
 export const defaultSample: Sample = {
   id: 'recipe',
@@ -81,6 +93,7 @@ const examples: Sample[] = [
   defaultSample,
   { id: 'temperature', label: '温度调节', category: exampleGroup, icon: Thermometer, tree: temperature },
   { id: 'trip', label: '出行预算', category: exampleGroup, icon: Plane, tree: trip },
+  { id: 'brew-experiment', label: '手冲实验筛选', category: exampleGroup, icon: FlaskConical, program: brewExperiment },
 ];
 
 const componentDetails = {
@@ -88,7 +101,7 @@ const componentDetails = {
   Row: { icon: Columns2, title: '横向布局', description: '并排排列子节点，适合将名称和读数放在同一行。' },
   Grid: { icon: Grid2X2, title: '响应式网格', description: '并列展示多组内容，在空间不足时换成单列。' },
   Heading: { icon: Heading, title: '标题', description: '用 content 设置正文或分组的标题。' },
-  Text: { icon: AlignLeft, title: '纯文本', description: '用 content 修改文字，用 color 设置文字层次。' },
+  Text: { icon: AlignLeft, title: '纯文本', description: '用 color 设置文字层次，包括强调、成功和警告三种语义色。' },
   Markdown: { icon: FileText, title: 'Markdown 文档', description: '在 content 中编写标题、列表与围栏代码块。' },
   Divider: { icon: SeparatorHorizontal, title: '分隔线', description: '用于分开相邻内容，宽度跟随父容器。' },
   Value: { icon: Hash, title: '数值读数', description: '可设置数值、单位和小数位，也可绑定同一棵树中的数值输入。' },
@@ -97,19 +110,19 @@ const componentDetails = {
   Button: { icon: RectangleHorizontal, title: '按钮', description: '点击或按 Enter 触发事件，可在检查器查看结果。' },
   Input: { icon: TextCursorInput, title: '文本输入框', description: '输入文字会产生字符串事件，可编辑初始值与占位提示。' },
   Checkbox: { icon: SquareCheck, title: '复选框', description: '勾选和取消分别产生 true 与 false。' },
-  Select: { icon: ChevronDown, title: '下拉选择器', description: '从浮层中选择一项，确认后产生字符串事件。' },
+  Select: { icon: ChevronDown, title: '下拉选择器', description: '确认后提交选项的字符串值。选项记录的 label 可与提交值分开设置。' },
   Card: { icon: LayoutTemplate, title: '卡片', description: '用边框归纳一组相关内容，可用 padding 与 gap 调整间距。' },
   List: { icon: ListOrdered, title: '列表', description: '将每个子节点作为一项，使用 ordered 切换编号。' },
   Disclosure: { icon: SquareChevronDown, title: '折叠面板', description: '展开标题以查看内容，可用 defaultOpen 设置默认状态。' },
   Show: { icon: Eye, title: '条件显示', description: '将 when 设为 false 可隐藏下方卡片，设回 true 可再次显示。' },
   Carousel: { icon: Images, title: '横向轮播', description: '横向浏览图文卡片，可用 columns 和 gap 调整可见项数量与间距。' },
-  Image: { icon: ImageIcon, title: '图片', description: '选用已注册的本地图片并提供替代文本，可调整宽高比。' },
+  Image: { icon: ImageIcon, title: '图片', description: '选用已注册的本地图片并提供替代文本。自定义预设启用延迟加载。' },
   Icon: { icon: Shapes, title: '图标', description: '用 name 选择内置图标，label 提供可访问名称，tile 添加底板。' },
   Avatar: { icon: CircleUserRound, title: '头像', description: '用 name 指定人员名称，头像显示对应的姓名缩写。' },
   Badge: { icon: Tag, title: '徽标', description: '用简短文本标示状态，可编辑 tone 切换语义色。' },
   CodeBlock: { icon: FileCode2, title: '代码块', description: '按原样显示 code 中的文字，可通过 language 标注语言。' },
   Formula: { icon: Sigma, title: '数学公式', description: '用 expression 编写 LaTeX 公式，可通过 inline 切换行内样式。' },
-  Table: { icon: Table2, title: '表格', description: '可分别设置列对齐方式，并强调一列重要数据。' },
+  Table: { icon: Table2, title: '表格', description: '自定义预设支持排序。重复点击或按回车操作同一列标题可恢复原序。' },
   BarChart: { icon: ChartColumn, title: '柱状图', description: '比较各类别的数值，可编辑标签、数值和单位。' },
   LineChart: { icon: ChartLine, title: '折线图', description: '悬停或用键盘聚焦数据点，同时查看两个系列的读数。' },
   DonutChart: { icon: ChartPie, title: '环形图', description: '比较各类成本和合计。为零的类别仍保留在图例中。' },
@@ -123,13 +136,31 @@ const componentDetails = {
   DatePicker: { icon: CalendarDays, title: '日期选择器', description: '选择范围内的一天，检查器会记录 YYYY-MM-DD 格式的输入事件。' },
   CopyButton: { icon: Copy, title: '复制按钮', description: '点击按钮将 text 复制到剪贴板，可在源码中修改待复制的文本。' },
   Link: { icon: ExternalLink, title: '外部链接', description: '链接展示目标主机，激活后在新窗口打开 HTTPS 页面。' },
+  Stack: { icon: Rows3, title: '堆叠布局', description: '排列同组内容。切换自定义预设可查看横向排列与换行。' },
+  Spacer: { icon: Space, title: '弹性留白', description: '在下面两项之间查看固定留白和横向弹性留白。' },
+  ScrollArea: { icon: ListOrdered, title: '滚动区域', description: '在区域内滚动或按方向键，查看其余杯测记录。' },
+  AspectRatio: { icon: Scan, title: '宽高比容器', description: '同一张图片可以放进宽屏或方形容器。' },
+  NumberInput: { icon: Hash, title: '数字输入框', description: '直接输入重量，或用方向键微调。自定义预设以 0.5 克为步长。' },
+  RangeSlider: { icon: SlidersHorizontal, title: '区间滑块', description: '分别调整最低与最高水温，检查器会显示由两个数值组成的区间。' },
+  Combobox: { icon: Search, title: '可搜索的单选框', description: '输入产区名称进行筛选，选中后提交产区标识。' },
+  MultiSelect: { icon: SquareCheck, title: '多选框', description: '选择或取消多个杯测风味，检查器会显示当前全部选项的标识。' },
+  Tabs: { icon: Columns2, title: '标签页', description: '点击或使用方向键在两份清单之间切换。' },
+  Tooltip: { icon: MessageCircleQuestionMark, title: '提示气泡', description: '悬停或聚焦按钮查看释义，按 Esc 关闭。' },
+  Popover: { icon: PanelTop, title: '浮层', description: '打开按钮阅读配方来源，也可以在浮层中复制配方。' },
+  Dialog: { icon: LayoutTemplate, title: '对话框', description: '打开实验记录后使用 Tab 键浏览，按 Esc 关闭。' },
+  Spinner: { icon: LoaderCircle, title: '加载指示器', description: '用于等待时间未知的任务，搭配可读的状态说明。' },
+  Skeleton: { icon: SquareDashed, title: '骨架屏', description: '为即将载入的书摘预留位置。自定义预设有四行静态占位。' },
+  Alert: { icon: TriangleAlert, title: '提示消息', description: '同一条消息可以作为普通提示，也可以用警告色突出。' },
+  AreaChart: { icon: ChartArea, title: '面积图', description: '展示累计注水量，可在图表数据中核对各阶段读数。' },
+  ScatterChart: { icon: ChartScatter, title: '散点图', description: '同时查看用时与解决率的偏差，两条坐标轴都支持负值。' },
 } satisfies Record<NodeType, { icon: LucideIcon; title: string; description: string }>;
 
 const componentGroups = {
-  布局与容器: ['Box', 'Row', 'Grid', 'Card', 'List', 'Disclosure', 'Show', 'Carousel', 'Divider'],
+  布局与容器: ['Box', 'Row', 'Grid', 'Stack', 'Spacer', 'ScrollArea', 'AspectRatio', 'Card', 'List', 'Disclosure', 'Tabs', 'Show', 'Carousel', 'Divider'],
   内容与媒体: ['Heading', 'Text', 'Markdown', 'Image', 'Icon', 'Avatar', 'Badge', 'CodeBlock', 'Formula'],
-  数据展示: ['Value', 'Progress', 'Table', 'BarChart', 'LineChart', 'DonutChart', 'Diagram', 'GeoMap'],
-  输入与操作: ['Button', 'Slider', 'Stepper', 'Input', 'Textarea', 'Checkbox', 'Switch', 'Select', 'RadioGroup', 'SegmentedControl', 'DatePicker', 'CopyButton', 'Link'],
+  数据展示: ['Value', 'Progress', 'Table', 'BarChart', 'LineChart', 'AreaChart', 'ScatterChart', 'DonutChart', 'Diagram', 'GeoMap'],
+  输入与操作: ['Button', 'Slider', 'RangeSlider', 'Stepper', 'NumberInput', 'Input', 'Textarea', 'Checkbox', 'Switch', 'Select', 'Combobox', 'MultiSelect', 'RadioGroup', 'SegmentedControl', 'DatePicker', 'CopyButton', 'Link'],
+  反馈与浮层: ['Tooltip', 'Popover', 'Dialog', 'Spinner', 'Skeleton', 'Alert'],
 } satisfies Record<string, NodeType[]>;
 
 const groups = [

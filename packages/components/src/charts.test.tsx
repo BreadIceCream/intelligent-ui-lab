@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Diagram, DonutChart, GeoMap, LineChart } from './charts';
+import { AreaChart, Diagram, DonutChart, GeoMap, LineChart, ScatterChart } from './charts';
 
 afterEach(cleanup);
 
@@ -37,6 +37,54 @@ describe('图形数据', () => {
     expect(readings()).toEqual(['53 %', '67 %']);
     fireEvent.keyDown(points[2], { key: 'Escape' });
     expect(readings()).toEqual([]);
+  });
+
+  it('面积图共用读数与焦点交互，零值和极大值都保留有效坐标', () => {
+    const { rerender } = render(
+      <AreaChart label="净收入" labels={['四月', '五月']} values={[1.005, Number.MAX_VALUE]} unit="元" />,
+    );
+    const figure = screen.getByRole('figure', { name: '净收入' });
+    expect(figure.querySelector('.iui-chart-area')?.getAttribute('points')).toBeTruthy();
+    expect(Array.from(figure.querySelectorAll('dd'), (value) => value.textContent)).toEqual(['1.01 元', `${Number.MAX_VALUE} 元`]);
+    expect(figure.querySelector('svg')?.outerHTML).not.toMatch(/NaN|Infinity/u);
+    const points = screen.getAllByRole('button');
+    act(() => points[0].focus());
+    fireEvent.keyDown(points[0], { key: 'End' });
+    expect(document.activeElement).toBe(points[1]);
+    expect(figure.querySelector('.iui-line-readout b')?.textContent).toBe(`${Number.MAX_VALUE} 元`);
+
+    rerender(<AreaChart label="净收入" labels={['四月']} values={[0]} tone="neutral" showGrid={false} />);
+    expect(figure.querySelector('circle')?.getAttribute('cy')).toBe('119');
+    expect(figure.querySelector('.iui-chart-gridline')).toBeNull();
+    expect(figure.querySelector('dd')?.textContent).toBe('0');
+  });
+
+  it('散点图独立投影两轴的正负值，保留轴名、标签和格式化读数', () => {
+    const { rerender } = render(
+      <ScatterChart
+        label="测量"
+        labels={['起点', '中点', '终点']}
+        xValues={[-Number.MAX_VALUE, 0, Number.MAX_VALUE]}
+        yValues={[Number.MAX_VALUE, 0, -Number.MAX_VALUE]}
+        xLabel="温差"
+        yLabel="海拔"
+      />,
+    );
+    const figure = screen.getByRole('figure', { name: '测量' });
+    const coordinates = () => Array.from(figure.querySelectorAll('circle'), (point) => `${point.getAttribute('cx')},${point.getAttribute('cy')}`);
+    expect(coordinates()).toEqual(['10,9', '200,110', '390,211']);
+    expect(figure.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(figure.querySelectorAll('.iui-chart-gridline')).toHaveLength(10);
+    expect(Array.from(figure.querySelectorAll('dt'), (point) => point.textContent)).toEqual(['起点', '中点', '终点']);
+    expect(Array.from(figure.querySelectorAll('dd'), (point) => point.textContent)).toEqual([
+      `温差 -${Number.MAX_VALUE}`, `海拔 ${Number.MAX_VALUE}`, '温差 0', '海拔 0', `温差 ${Number.MAX_VALUE}`, `海拔 -${Number.MAX_VALUE}`,
+    ]);
+
+    rerender(<ScatterChart label="测量" labels={['小数']} xValues={[1.005]} yValues={[-0.005]} showGrid={false} tone="neutral" />);
+    expect(coordinates()).toEqual(['200,110']);
+    expect(figure.querySelector('.iui-chart-gridline')).toBeNull();
+    expect(figure.getAttribute('data-tone')).toBe('neutral');
+    expect(Array.from(figure.querySelectorAll('dd'), (point) => point.textContent)).toEqual(['X 1.01', 'Y -0.01']);
   });
 
   it('在环图中保留零值类别，避免零值或极大合计破坏环形绘制', () => {

@@ -1,4 +1,5 @@
-import type { Diagnostic, UIEvent, UINode } from '@iui/protocol';
+import { Badge, Stack } from '@iui/components';
+import { validateProgram, type Diagnostic, type UIEvent, type UINode } from '@iui/protocol';
 import { prepareTree, TreeRenderer } from '@iui/renderer-react';
 import {
   Activity,
@@ -15,8 +16,11 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import labMark from '../lab-mark.svg';
+import { RuntimeTree } from '../runtime/RuntimeTree';
 import { defaultSample, SampleDirectory, type Sample } from './SampleDirectory';
 import { JsonText, SourceEditor } from './SourceEditor';
+import { useProgramPreview } from './useProgramPreview';
+import './preview-examples.css';
 
 const defaultSource = JSON.stringify(defaultSample.tree, null, 2);
 const ReplayPage = lazy(async () => ({ default: (await import('../runtime/ReplayPage')).ReplayPage }));
@@ -60,20 +64,18 @@ const emptySession: Session = {
   eventCount: 0,
 };
 
-function prepareSource(source: string): ReturnType<typeof prepareTree> {
-  let data: unknown;
+function parseSource(source: string): { ok: true; data: unknown } | { ok: false; error: Diagnostic } {
   try {
-    data = JSON.parse(source);
+    return { ok: true, data: JSON.parse(source) };
   } catch (error) {
     const details = error instanceof Error ? error.message : '';
     return { ok: false, error: { path: '$', message: `JSON 格式无效。${details}` } };
   }
-
-  return prepareTree(data);
 }
 
 function readSource(source: string, session = emptySession): Session {
-  const result = prepareSource(source);
+  const parsed = parseSource(source);
+  const result = parsed.ok ? prepareTree(parsed.data) : parsed;
   if (result.ok) {
     return {
       ...emptySession,
@@ -87,15 +89,13 @@ function readSource(source: string, session = emptySession): Session {
 }
 
 function updateControl(node: UINode, event: Exclude<UIEvent, { type: 'click' }>): UINode {
-  if (node.children) {
-    return { ...node, children: node.children.map((child) => updateControl(child, event)) };
+  if (node.id !== event.nodeId) {
+    return node.children ? { ...node, children: node.children.map((child) => updateControl(child, event)) } : node;
   }
-
-  if (node.id !== event.nodeId) return node;
 
   switch (event.type) {
     case 'change':
-      return node.type === 'Slider' || node.type === 'Stepper'
+      return node.type === 'Slider' || node.type === 'Stepper' || node.type === 'NumberInput'
         ? { ...node, props: { ...node.props, value: event.value } }
         : node;
     case 'input':
@@ -107,10 +107,35 @@ function updateControl(node: UINode, event: Exclude<UIEvent, { type: 'click' }>)
         ? { ...node, props: { ...node.props, checked: event.value } }
         : node;
     case 'select':
-      return node.type === 'Select' || node.type === 'RadioGroup' || node.type === 'SegmentedControl'
+      return node.type === 'Select' || node.type === 'RadioGroup' || node.type === 'SegmentedControl' ||
+        node.type === 'Combobox' || node.type === 'Tabs'
+        ? { ...node, props: { ...node.props, value: event.value } }
+        : node;
+    case 'range':
+      return node.type === 'RangeSlider'
+        ? { ...node, props: { ...node.props, value: event.value } }
+        : node;
+    case 'multiSelect':
+      return node.type === 'MultiSelect'
         ? { ...node, props: { ...node.props, value: event.value } }
         : node;
   }
+}
+
+function StaticPreview({ tree, onEvent, showSampleContext }: {
+  tree: UINode; onEvent: (event: UIEvent) => void; showSampleContext: boolean;
+}) {
+  const preview = <TreeRenderer tree={tree} onEvent={onEvent} />;
+  if (!showSampleContext) return preview;
+  if (tree.type === 'AspectRatio') return <div className="preview__ratio-example">{preview}</div>;
+  if (tree.type !== 'Spacer') return preview;
+  return (
+    <Stack direction={tree.props.orientation === 'horizontal' ? 'row' : 'column'} gap="none" align="start" wrap>
+      <Badge tone="info" content="称粉" />
+      {preview}
+      <Badge tone="success" content="润湿滤纸" />
+    </Stack>
+  );
 }
 
 function useThemeToggle() {
@@ -170,6 +195,7 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   const [pending, setPending] = useState<PendingSelection | null>(null);
   const [{ draft, revision }, setEditor] = useState({ draft: initialSource, revision: 0 });
   const [session, setSession] = useState(() => readSource(initialSource));
+  const programPreview = useProgramPreview();
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const catalogToggle = useRef<HTMLButtonElement>(null);
@@ -177,8 +203,11 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   const discardNotice = useRef<HTMLDivElement>(null);
 
   const { sample, preset } = selection;
-  const { tree, previewRevision, appliedSource, error, latestEvent, eventCount } = session;
+  const { tree, previewRevision, appliedSource, error } = session;
+  const latestEvent = programPreview.snapshot?.lastEvent ?? session.latestEvent;
+  const eventCount = programPreview.snapshot?.eventCount ?? session.eventCount;
   const hasDraft = draft !== (appliedSource ?? initialSource);
+  const sourceLabel = sample.program ? '程序快照 JSON' : '节点树 JSON';
 
   useEffect(() => {
     if (inspecting && window.matchMedia?.('(width < 70rem)').matches) {
@@ -192,9 +221,26 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     discardNotice.current?.focus({ preventScroll: true });
   }, [pending]);
 
-  function applySource(source: string) {
+  function applySource(source: string, isProgram = sample.program !== undefined) {
     setPending(null);
-    setSession((current) => readSource(source, current));
+    if (!isProgram) {
+      programPreview.clear();
+      setSession((current) => readSource(source, current));
+      return;
+    }
+
+    const parsed = parseSource(source);
+    const checked = parsed.ok ? validateProgram(parsed.data) : parsed;
+    if (!checked.ok) {
+      programPreview.cancel();
+      setSession((current) => ({ ...current, error: { diagnostic: checked.error, source } }));
+      return;
+    }
+    void programPreview.run(checked.program, (result) => {
+      setSession((current) => result.ok
+        ? { ...emptySession, appliedSource: source, previewRevision: current.previewRevision + 1 }
+        : { ...current, error: { diagnostic: result.diagnostic, source } });
+    });
   }
 
   function closeCatalog() {
@@ -203,11 +249,15 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   }
 
   function loadPreset(next: Selection) {
-    const tree = next.preset === 'custom' ? next.sample.customTree ?? next.sample.tree : next.sample.tree;
-    const source = JSON.stringify(tree, null, 2);
+    const content = next.sample.program ?? (next.preset === 'custom' ? next.sample.customTree ?? next.sample.tree : next.sample.tree);
+    const source = JSON.stringify(content, null, 2);
     setSelection(next);
     setEditor((current) => ({ draft: source, revision: current.revision + 1 }));
-    applySource(source);
+    if (next.sample.program) {
+      programPreview.clear();
+      setSession((current) => ({ ...emptySession, appliedSource: source, previewRevision: current.previewRevision + 1 }));
+    }
+    applySource(source, next.sample.program !== undefined);
   }
 
   function requestPreset(next: Selection, action: PendingSelection['action'] = 'switch') {
@@ -258,11 +308,11 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     <div className="diagnostic" role="alert">
       <TriangleAlert size={18} strokeWidth={1.75} aria-hidden="true" />
       <div>
-        <strong>{draft === error.source ? '节点树无法应用' : '上次提交失败'}</strong>
+        <strong>{draft === error.source ? `${sample.program ? '程序快照' : '节点树'}无法应用` : '上次提交失败'}</strong>
         <p>{error.diagnostic.message}</p>
         <code>{error.diagnostic.path}</code>
         {error.diagnostic.nodeId && <code>{error.diagnostic.nodeId}</code>}
-        {tree && <p>保留上次有效预览。</p>}
+        {(tree ?? programPreview.snapshot?.tree) && <p>保留上次有效预览。</p>}
       </div>
     </div>
   );
@@ -364,11 +414,17 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
           )}
           {tree && (
             <div className="preview__document" data-testid="tree-preview">
-              <TreeRenderer key={previewRevision} tree={tree} onEvent={receiveEvent} />
+              <StaticPreview key={previewRevision} tree={tree} onEvent={receiveEvent} showSampleContext={tree.type === sample.id} />
             </div>
           )}
+          {programPreview.controller && (
+            <div className="preview__document" data-testid="tree-preview">
+              <RuntimeTree key={previewRevision} controller={programPreview.controller} />
+            </div>
+          )}
+          {programPreview.snapshot?.diagnostic && <p role="alert">{programPreview.snapshot.diagnostic.message}</p>}
           <div className="preview__feedback" role="status">
-            {latestEvent?.type === 'click' && (
+            {programPreview.loading ? '正在运行实验…' : latestEvent?.type === 'click' && (
               <><Check size={16} strokeWidth={1.75} aria-hidden="true" />已触发点击事件（第 {eventCount} 次）</>
             )}
           </div>
@@ -377,12 +433,13 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
         <aside className="inspector" id="inspector" aria-label="检查器" ref={inspector} hidden={!inspecting}>
           <section className="source-panel" aria-labelledby="source-heading">
             <div className="inspector__heading">
-              <h2 id="source-heading"><CodeXml size={16} strokeWidth={1.75} aria-hidden="true" />节点树 JSON</h2>
+              <h2 id="source-heading"><CodeXml size={16} strokeWidth={1.75} aria-hidden="true" />{sourceLabel}</h2>
               {hasDraft && <span className="source-status">未应用</span>}
             </div>
             <SourceEditor
               key={revision}
               value={draft}
+              label={sourceLabel}
               onChange={(source) => setEditor((current) => ({ ...current, draft: source }))}
             />
             {inspecting && diagnostic}

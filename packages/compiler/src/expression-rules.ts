@@ -1,5 +1,5 @@
 import * as t from '@babel/types';
-import { isReservedStateName, maxStateDepth, type StateValue } from '@iui/protocol';
+import { isReservedStateName, maxStateDepth, type ComponentField, type StateValue } from '@iui/protocol';
 import { CompileError, CompileLimitError } from './diagnostic';
 
 export function fail(node: t.Node, message: string, ErrorType = CompileError): never {
@@ -21,6 +21,26 @@ export function literal(node: t.Expression, depth = 0): unknown {
     if (!values.includes(undefined)) return values;
   }
   return undefined;
+}
+
+export function literalAttribute(node: t.Expression, kind: ComponentField['kind']): unknown {
+  if (kind !== 'option[]' || !t.isArrayExpression(node)) return literal(node);
+  const options = node.elements.map(item => {
+    if (!item) fail(node, '数组不能含空项');
+    if (t.isSpreadElement(item)) return undefined;
+    if (!t.isObjectExpression(item)) return literal(item);
+    const option: Record<string, unknown> = Object.create(null);
+    for (const property of item.properties) {
+      if (!t.isObjectProperty(property) || property.computed || !t.isExpression(property.value)) return undefined;
+      const key = t.isIdentifier(property.key) ? property.key.name : t.isStringLiteral(property.key) ? property.key.value : undefined;
+      if (key === undefined || key === '__proto__') return undefined;
+      const value = literal(property.value);
+      if (value === undefined) return undefined;
+      option[key] = value;
+    }
+    return option;
+  });
+  return options.includes(undefined) ? undefined : options;
 }
 
 export function stateLiteral(node: t.Node | null | undefined, owner: t.Node, depth = 0): StateValue {
@@ -53,6 +73,6 @@ export function checkEventCallback(node: t.Expression, change: boolean): void {
     fail(node, '事件需要直接 setter 或同步函数回调');
   }
   if (node.params.length > (change ? 1 : 0)) {
-    fail(node, '控件回调最多接收一个标量参数，按钮回调不接收参数');
+    fail(node, '控件回调最多接收一个值参数，按钮回调不接收参数');
   }
 }

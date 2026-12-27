@@ -13,11 +13,13 @@ node tests/live/run.mjs --offline generalization-smoke --protocol cfg --baseline
 
 ## 真实请求
 
-真实评测会产生费用。确认已获得授权并在本机项目根目录的 `.env` 启用真实模式及模型修复，核对模型、超时与修复预算。下例使用 CFG，**不指定题号会串行提交全部 90 次独立主请求**，每题还可能按服务端配置发起额外修复。第一次采集时也可以在 `--baseline` 后单独列出题号以限定范围。SDK 不重试，不传历史，不将测试目标加入指令。
+真实评测会产生费用。确认已获得授权并在本机项目根目录的 `.env` 启用真实模式及模型修复，核对模型、超时与修复预算。下例使用 CFG，**不指定题号会提交全部 90 次独立主请求**，每题还可能按服务端配置发起额外修复。第一次采集时也可以在 `--baseline` 后单独列出题号以限定范围。SDK 不重试，不传历史，不将测试目标加入指令。
 
 ```sh
-node tests/live/run.mjs --live generalization-live --protocol cfg --baseline
+node tests/live/run.mjs --live generalization-live --protocol cfg --baseline --workers 3
 ```
+
+默认串行。指定 `--workers 3` 时最多有三个题目同时运行，主生成和同题修复仍受本机配置限制。每题的 SDK 观察和进程相互隔离。发现任务进程失败后停止领取新题，并等待已开始的请求写完。并发数应匹配本机和上游可用容量，比较耗时要注明调度方式。浏览器采集单独串行运行。
 
 清单位于本机 `test-results/<批次>/manifest.json`。若过程意外中止，在完全相同的实现、题库、配置和指令下追加 `--resume` 可补充原计划中尚无记录的槽位。任一同名 JSON 或 NDJSON 已存在就不能覆盖。失败、残缺和重试结果分开报告。不要在采集过程中修改实现、评测题库、脚本、配置或提交版本。
 

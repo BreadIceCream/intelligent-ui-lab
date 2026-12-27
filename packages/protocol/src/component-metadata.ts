@@ -1,8 +1,9 @@
 import {
-  alignments, avatarShapes, badgeTones, badgeVariants, buttonVariants, componentTypes, densities,
+  alertTones, alignments, avatarShapes, badgeTones, badgeVariants, buttonVariants, componentTypes, densities,
   disclosureVariants, dividerVariants, dividerWeights, gridColumns, headingLevels, iconNames, imageAspectRatios,
-  imageAssets, imageFits, imageWidths, justifications, linkVariants, listMarkers, orientations, progressTones,
-  radii, sizes, spacing, surfaces, textColors, tones, valueTones, weights, type CollectionKind, type UINode, type Scalar,
+  imageAssets, imageFits, imageLoadings, imageWidths, justifications, linkVariants, listMarkers, orientations, placements,
+  progressTones, radii, sizes, skeletonLines, spacing, stackDirections, surfaces, tabVariants, textColors, tones, valueTones, weights,
+  type ChoiceOptions, type CollectionKind, type UINode, type Scalar,
 } from './types';
 
 type Component = UINode['type'];
@@ -14,7 +15,8 @@ type Domain<T> =
   [T] extends [boolean] ? 'flag' :
   [T] extends [string[]] ? 'strings' :
   [T] extends [string[][]] ? 'matrix' :
-  [T] extends [number[]] ? 'numbers' : never;
+  [T] extends [number[]] ? 'numbers' :
+  [T] extends [ChoiceOptions] ? 'options' : never;
 type Sample<T> = T extends (infer Value)[] ? readonly Sample<Value>[] : T;
 export type ComponentFieldRecovery =
   | { readonly kind: 'choice'; readonly aliases?: Readonly<Record<string, string>> }
@@ -80,11 +82,18 @@ const density = visualChoice(densities);
 const typography = { size, weight: visualChoice(weights) };
 const layout = { padding: recoverable(optional(spacing), sizeRecovery), gap };
 const panel = { ...layout, align, radius, surface: visualChoice(surfaces), border: visualBoolean };
+const flex = { ...layout, align, justify: visualChoice(justifications), wrap: visualBoolean };
 const change = { label, onChange: required('event', 'event'), disabled: preset(boolean, false), size };
 const numberControl = { ...change, value: required('numeric', 1), min: fixed(preset(optional('numeric'), 0)), max: fixed(preset(optional('numeric'), 100)) };
+const step = fixed(optional('numeric', '正数，max 和 value 均须从 min 按整步到达'));
+const stepped = { step, prefix: optional('text'), unit: optional('text') };
 const textControl = { ...change, value: content, placeholder: optional('text') };
 const checkControl = { ...change, checked: required('flag', false) };
-const choiceControl = { ...change, value: content, options: required('strings', ['示例'], '非空且各项非空、不重复，须包含 value') };
+const optionRule = '非空同质数组。每项为非空字符串，或有非空 label 和 value 的记录。值唯一';
+const options = required('options', ['示例'], `${optionRule}，须包含 value`);
+const choiceControl = { ...change, value: content, options };
+const title = optional('nonEmpty');
+const sized = preset(size, 'md');
 const chartData = {
   label, labels: required('strings', ['示例'], '非空且每项非空'),
   values: required('numbers', [1], '与 labels 等长且均非负'), unit: optional('text'),
@@ -98,8 +107,7 @@ const contracts: Contracts = {
   Markdown: { fields: { content, density }, use: '容器中的 Markdown 段落、列表或字面代码，换行写成 JSON 转义。' },
   Slider: {
     fields: {
-      ...numberControl, tone, step: fixed(optional('numeric', '正数，max 和 value 均须从 min 按整步到达')),
-      prefix: optional('text'), unit: optional('text'), showBounds: boolean,
+      ...numberControl, tone, ...stepped, showBounds: boolean,
     },
     use: '调节数值，min < max 且 value 在闭区间内。min、max、value 均为整数时缺省步长为 1，否则任意步长。默认中性色。',
   },
@@ -107,7 +115,7 @@ const contracts: Contracts = {
     fields: { label, onClick: required('event', 'event'), disabled: preset(boolean, false), ...buttonAppearance, fullWidth: visualBoolean },
     use: '点击时更新状态。默认主按钮、按内容定宽。',
   },
-  Row: { container: true, fields: { ...layout, align, justify: visualChoice(justifications), wrap: visualBoolean }, use: '横向布局，默认基线对齐、两端分布、不换行。' },
+  Row: { container: true, fields: flex, use: '横向布局，默认基线对齐、两端分布、不换行。' },
   Grid: { container: true, fields: { ...layout, columns }, use: '响应式多列布局，默认最多两列，空间不足会换行。' },
   Heading: { fields: { content, level: optional(headingLevels), align }, use: '结构标题，默认二级。' },
   Divider: { fields: { variant: visualChoice(dividerVariants), weight: visualChoice(dividerWeights) }, use: '分隔线，默认细实线。' },
@@ -134,7 +142,7 @@ const contracts: Contracts = {
     use: '展示可展开的补充说明，默认普通折叠样式。',
   },
   Image: {
-    fields: { asset: fixed(required(imageAssets, imageAssets[0])), alt: content, aspectRatio: preset(visualChoice(imageAspectRatios), '16:9'), fit: preset(visualChoice(imageFits), 'cover'), width: visualChoice(imageWidths), radius },
+    fields: { asset: fixed(required(imageAssets, imageAssets[0])), alt: content, aspectRatio: preset(visualChoice(imageAspectRatios), '16:9'), fit: preset(visualChoice(imageFits), 'cover'), width: visualChoice(imageWidths), radius, loading: optional(imageLoadings) },
     use: '显示本地配图，默认全宽，alt 描述图片。',
   },
   Icon: { fields: { name: required(iconNames, iconNames[0]), label, size, color: visualChoice(textColors), tile: visualBoolean }, use: '单色图标，label 提供可访问名称。' },
@@ -144,11 +152,11 @@ const contracts: Contracts = {
   Table: {
     fields: {
       caption: label, columns: required('strings', ['示例'], '非空且每项非空'), rows: required('matrix', [['示例']], '每行与 columns 等长'),
-      density, striped: visualBoolean, align,
+      density, striped: visualBoolean, align, sortable: boolean,
       columnAligns: { ...optional('strings', '与 columns 等长，每项为 start、center 或 end'), sample: ['start'] },
       emphasisColumn: { ...optional('integer', '从 0 起算，须为现有列索引'), sample: 0 },
     },
-    use: '精确数值或条目对照，默认无条纹、起始对齐。',
+    use: '精确数值或条目对照，默认无条纹、起始对齐。sortable 开启时可按列排序。',
   },
   BarChart: { fields: chart, use: '比较单组分类数据，默认强调色、有网格。' },
   LineChart: {
@@ -211,10 +219,61 @@ const contracts: Contracts = {
     },
     use: '在离线示意地图上标注地点。',
   },
+  Stack: {
+    container: true, fields: { direction: preset(visualChoice(stackDirections), 'column'), ...flex, wrap: preset(visualBoolean, false) },
+    use: '沿行或列排列子节点，默认纵向且不换行。',
+  },
+  Spacer: {
+    fields: { size: sized, orientation: preset(visualChoice(orientations), 'vertical'), grow: preset(visualBoolean, false) },
+    use: '保留固定间距，grow 启用时占据剩余空间。',
+  },
+  ScrollArea: { container: true, fields: { label, height: preset(size, 'md') }, use: '固定令牌高度的滚动容器。' },
+  AspectRatio: { container: true, fields: { ratio: preset(visualChoice(imageAspectRatios), '16:9') }, use: '以固定比例展示子节点。' },
+  NumberInput: {
+    fields: { ...numberControl, ...stepped },
+    use: '输入有限数并支持微调。min < max，value 在闭区间内。显式指定 step 时，max 和 value 须从 min 按整步到达。',
+  },
+  RangeSlider: {
+    fields: {
+      ...numberControl, ...stepped,
+      value: required('numbers', [20, 80], '两个有序有限数，均在 min 到 max 的闭区间内'),
+      step: fixed(optional('numeric', '正数，max 和两个端点均须从 min 按整步到达')),
+      tone, showBounds: boolean,
+    },
+    use: '调节区间的两个端点。min < max。min、max、两个端点均为整数时缺省步长为 1，否则任意步长。',
+  },
+  Combobox: { fields: { ...choiceControl, placeholder: textControl.placeholder }, use: '筛选并选择一个选项，提交字符串值。' },
+  MultiSelect: {
+    fields: { ...change, value: required('strings', [], '可以为空，不重复且每项都是当前选项的值'),
+      options: required('options', ['示例'], optionRule), placeholder: textControl.placeholder },
+    use: '选择零个或多个选项，提交字符串数组。',
+  },
+  Tabs: {
+    container: true, fields: { ...choiceControl, variant: preset(visualChoice(tabVariants), 'line') },
+    use: '由 value 和 onChange 控制选中的标签页。options 与直接子节点按顺序一一对应，动态列表放在面板内。',
+  },
+  Tooltip: { fields: { label, content, placement: preset(visualChoice(placements), 'top') }, use: '悬停或聚焦时展示简短说明。' },
+  Popover: { container: true, fields: { label, title, placement: preset(visualChoice(placements), 'bottom') }, use: '点击后在触发点旁展开子节点。' },
+  Dialog: { container: true, fields: { label, title: label, description: textControl.placeholder, size: sized }, use: '点击后打开模态对话框。' },
+  Spinner: { fields: { label, size: sized, tone: preset(tone, 'neutral') }, use: '以可访问标签说明等待状态。' },
+  Skeleton: {
+    fields: { label, lines: preset(recoverable(optional(skeletonLines), numberChoiceRecovery), 3), size: sized, animate: preset(visualBoolean, true) },
+    use: '显示加载占位，默认三行并启用动画。',
+  },
+  Alert: { fields: { content, title, tone: preset(visualChoice(alertTones), 'neutral') }, use: '展示状态、提醒或错误反馈。' },
+  AreaChart: { fields: chart, use: '用面积展示一组数值趋势，默认强调色、有网格。' },
+  ScatterChart: {
+    fields: {
+      label, labels: chartData.labels, xValues: required('numbers', [0], '与 labels 等长，允许负数'),
+      yValues: required('numbers', [0], '与 labels 等长，允许负数'), xLabel: title, yLabel: title, tone, showGrid: visualBoolean,
+    },
+    use: '展示成对的数值点位，默认强调色、有网格。',
+  },
 };
 
 
 type Kind = 'number' | 'string' | 'boolean';
+type ControlKind = Kind | 'number[]' | 'string[]';
 export interface ComponentField {
   readonly kind: Kind | CollectionKind;
   readonly required: boolean;
@@ -231,7 +290,7 @@ export interface ComponentDefinition {
   readonly use: string;
   readonly container: boolean;
   readonly fields: Readonly<Record<string, ComponentField>>;
-  readonly control?: { event: 'onClick' } | { event: 'onChange'; prop: 'value' | 'checked'; kind: Kind };
+  readonly control?: { event: 'onClick' } | { event: 'onChange'; prop: 'value' | 'checked'; kind: ControlKind };
 }
 
 type Spec = { domain: keyof typeof domains | readonly (string | number)[]; sample?: Scalar | readonly unknown[];
@@ -241,7 +300,7 @@ const domains = {
   text: ['string', '字符串'], nonEmpty: ['string', '非空字符串'], event: ['string', '状态引用'],
   numeric: ['number', '数值'], integer: ['number', '整数'], safeInteger: ['number', '安全整数'],
   flag: ['boolean', '布尔'], strings: ['string[]', '字符串[]'], matrix: ['string[][]', '字符串[][]'],
-  numbers: ['number[]', '数值[]'],
+  numbers: ['number[]', '数值[]'], options: ['option[]', '选项[]'],
 } as const;
 
 function describeField(spec: Spec): ComponentField {
@@ -264,7 +323,9 @@ function describeComponent(type: Component): ComponentDefinition {
   if (fields.onClick) control = { event: 'onClick' };
   else if (fields.onChange) {
     const kind = fields[prop]?.target;
-    if (kind !== 'boolean' && kind !== 'number' && kind !== 'string') throw new Error(`${type} 缺少可写的 ${prop}`);
+    if (kind !== 'boolean' && kind !== 'number' && kind !== 'string' && kind !== 'number[]' && kind !== 'string[]') {
+      throw new Error(`${type} 缺少可写的 ${prop}`);
+    }
     control = { event: 'onChange', prop, kind };
   }
   return Object.freeze({ use, container: !!container, fields: Object.freeze(fields),

@@ -1,6 +1,7 @@
 import type { UINode } from '@iui/protocol';
 import { formatNumber } from './format-number';
 import { useId, type ReactNode } from 'react';
+import './text-colors.css';
 
 type Props<T extends UINode['type']> = Extract<UINode, { type: T }>['props'];
 type LayoutProps<T extends 'Box' | 'Row' | 'Grid'> = Props<T> & { children: ReactNode };

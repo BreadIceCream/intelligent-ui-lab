@@ -1,5 +1,5 @@
 import {
-  isCollectionKind, isReservedStateName, maxStateBytes, maxStateDepth, maxStateEntries,
+  isChoiceOptions, isCollectionKind, isReservedStateName, maxStateBytes, maxStateDepth, maxStateEntries,
   type Scalar, type StateValue,
 } from '@iui/protocol';
 import { outputBudget, type CollectionOutputKinds, type OutputValues, type Values } from './engine';
@@ -178,7 +178,7 @@ export function readCollectionKinds(value: unknown, names: readonly string[]): C
     for (const key of keys) {
       if (typeof key !== 'string' || !expected.has(key)) return;
       const kind = readField(value, key);
-      if (kind !== 'data' && (typeof kind !== 'string' || !isCollectionKind(kind))) return;
+      if (kind !== 'data' && kind !== 'stringOption[]' && (typeof kind !== 'string' || !isCollectionKind(kind))) return;
       collections[key] = kind;
     }
     return collections;
@@ -214,6 +214,13 @@ export function readOutputValues(
         case 'number[]': output = reader.readArray(field, readNumber); break;
         case 'string[]': output = reader.readArray(field, readString); break;
         case 'string[][]': output = reader.readArray(field, row => reader.readArray(row, readString)); break;
+        case 'option[]':
+        case 'stringOption[]': {
+          const options = reader.readArray(field, item => typeof item === 'string' ? readString(item) :
+            kind === 'option[]' ? reader.readData(item, 2) : undefined);
+          if (isChoiceOptions(options)) output = options;
+          break;
+        }
         case 'data':
           reader.countEntries(1);
           output = reader.readData(field, 1);

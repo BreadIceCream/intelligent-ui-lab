@@ -1,0 +1,17 @@
+:is(.iui-text, .iui-icon)[data-color='accent'] {
+  --iui-semantic-color: var(--iui-accent);
+  --iui-semantic-surface: var(--iui-accent-soft);
+  color: var(--iui-semantic-color);
+}
+
+:is(.iui-text, .iui-icon)[data-color='success'] {
+  --iui-semantic-color: var(--iui-success);
+  --iui-semantic-surface: var(--iui-success-soft);
+  color: var(--iui-semantic-color);
+}
+
+:is(.iui-text, .iui-icon)[data-color='warning'] {
+  --iui-semantic-color: var(--iui-warning);
+  --iui-semantic-surface: var(--iui-warning-soft);
+  color: var(--iui-semantic-color);
+}

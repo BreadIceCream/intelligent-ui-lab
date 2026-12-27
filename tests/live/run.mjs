@@ -7,9 +7,14 @@ import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { availableParallelism } from 'node:os';
+import { runQueue, runSlot } from './queue.mjs';
 
 const [mode, run, ...args] = process.argv.slice(2);
 const protocol = args[0] === '--protocol' ? args.splice(0, 2)[1] : undefined;
+const workersIndex = args.indexOf('--workers');
+const workerArg = workersIndex < 0 ? '1' : args.splice(workersIndex, 2)[1];
+const workers = /^[1-9]\d*$/u.test(workerArg ?? '') ? Number(workerArg) : 0;
 const baseline = args.includes('--baseline');
 const resume = args.includes('--resume');
 const natural = !baseline && args[0] === '--natural';
@@ -19,9 +24,10 @@ const requestedIds = baseline ? args.filter(arg => arg !== '--baseline' && arg !
   : withBrowser ? args.slice(1) : args;
 const live = mode === '--live';
 const usage = '用法：node tests/live/run.mjs --offline|--live <批次名> --protocol cfg|legacy|json [--natural] [--browser] <题号...>。'
-  + '泛化基线：--protocol cfg --baseline [--resume] [G01R1 ...]。';
+  + '泛化基线：--protocol cfg --baseline [--resume] [G01R1 ...]。非浏览器模式可加 --workers 3。';
 if ((!live && mode !== '--offline') || !/^[a-z0-9][a-z0-9_-]{0,50}$/i.test(run ?? '') ||
     !['cfg', 'legacy', 'json'].includes(protocol) ||
+    !workers || workers > Math.max(3, availableParallelism()) || (withBrowser && workers !== 1) ||
     (baseline ? protocol !== 'cfg' || args.length - requestedIds.length !== (resume ? 2 : 1) : resume || !requestedIds.length) ||
     new Set(requestedIds).size !== requestedIds.length ||
     (withBrowser && requestedIds.some(id => !['TEMP', 'FILTER', 'LAB'].includes(id)))) {
@@ -29,7 +35,7 @@ if ((!live && mode !== '--offline') || !/^[a-z0-9][a-z0-9_-]{0,50}$/i.test(run ?
 }
 const readCaseFile = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
 const cases = baseline ? (await import('./generalization/cases.mjs')).generalizationCases : [
-  ...readCaseFile('./cases.json'), ...readCaseFile('./dynamic.json'),
+  ...readCaseFile('./cases.json'), ...readCaseFile('./dynamic.json'), ...readCaseFile('./foundations.json'),
   ...(natural ? readCaseFile('./natural.json') : []), readCaseFile('./temperature.json'),
 ];
 const caseMap = new Map(cases.map(item => [item.id, item]));
@@ -65,8 +71,8 @@ const { readModelConfig } = await load('apps/server/src/model/config.ts');
 const instructions = buildInstructions(protocol);
 const version = instructions.split('\n')[0];
 const containsEvaluationMaterial = text => cases.some(({ question, expected }) => text.includes(question) || text.includes(expected));
-if (baseline && (version !== 'Intelligent UI 输出指令 v11' || containsEvaluationMaterial(instructions))) {
-  throw Error('基线系统指令必须使用不含题干与验收答案的 v11。');
+if (baseline && (!/^Intelligent UI 输出指令 v[1-9]\d*$/u.test(version) || containsEvaluationMaterial(instructions))) {
+  throw Error('基线必须使用带版本标记且不含题干与验收答案的正式指令。');
 }
 const { requestFormat } = await load('apps/server/src/model/formats.ts');
 const format = requestFormat(protocol);
@@ -122,6 +128,12 @@ function planBaseline() {
 }
 
 const ids = baseline ? planBaseline() : requestedIds;
+if (workers > 1) {
+  const flags = baseline ? ['--baseline', '--resume'] : natural ? ['--natural'] : [];
+  const options = [mode, run, '--protocol', protocol, ...flags];
+  await runQueue(ids, workers, id => runSlot(options, id));
+  process.exit(0);
+}
 const createEarlyProbe = baseline && ids.length ? (await import('./generalization/early.mjs')).createEarlyProbe : undefined;
 const browser = withBrowser ? await (await import('./protocol-browser.mjs')).createProtocolBrowser(dir) : null;
 let collectUsage;

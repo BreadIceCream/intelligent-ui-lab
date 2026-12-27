@@ -6,7 +6,7 @@ import { compileSource, SourceCompiler } from './index';
 
 const js = 'const [rows,setRows] = useState([{id:1}]);';
 const jsx = `<Box>
-  <Button label="重置😀" icon="plus" onClick={()=>setRows([{id:1}])}/>
+  <Button label="重置😀" icon="previously-unregistered" onClick={()=>setRows([{id:1}])}/>
   {rows.map(row => {
     return <Card key={row.id}>
       {row.id > 0 && <Button label="删除" icon="arrow-up" onClick={()=>setRows([])}/>}
@@ -27,7 +27,7 @@ it.each(modelProtocols)('%s 动态子树与静态按钮共用视觉修复策略�
   const result = compiler.replace(raw, true);
   expect(result.repairs?.map(r=>r.code)).toEqual(['visual.omit', 'visual.omit']);
   const effective = applyRepairRecords(raw, result.repairs!);
-  expect(effective).toBe(encode(protocol, jsx.replace('icon="plus"', '').replace('icon="arrow-up"', '')));
+  expect(effective).toBe(encode(protocol, jsx.replace('icon="previously-unregistered"', '').replace('icon="arrow-up"', '')));
   expect(compiler.source).toEqual(raw);
   expect(result.snapshot).toEqual(compileSource(effective, 'icons', protocol));
   const runtime = new RuntimeController('icons', await createQuickJSEngine());

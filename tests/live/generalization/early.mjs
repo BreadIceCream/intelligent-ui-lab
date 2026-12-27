@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { optionEntries, visibleChildren } from './audit-checks.mjs';
 
 const workerKind = 'iui-early-interaction';
 const maxSnapshots = 1024;
@@ -27,8 +28,7 @@ function visibleNodes(root) {
   function visit(node) {
     if (node.type === 'Show' && !node.props.when) return;
     nodes.set(node.id, node);
-    if (node.type === 'Disclosure' && !node.props.defaultOpen) return;
-    const children = node.children ?? [];
+    const children = visibleChildren(node);
     for (const child of node.type === 'Carousel' ? children.slice(0, node.props.columns ?? 3) : children) visit(child);
   }
   if (root) visit(root);
@@ -37,11 +37,26 @@ function visibleNodes(root) {
 
 function numberSample(node) {
   const { value, min, max } = node.props;
-  const step = node.type === 'Stepper' ? 1 : node.props.step ?? ([min, max, value].every(Number.isInteger) ? 1 : undefined);
+  const step = node.type === 'Stepper' ? 1 : node.props.step ??
+    (node.type === 'Slider' && [min, max, value].every(Number.isInteger) ? 1 : undefined);
   const candidates = step
     ? [value + step, value - step, ...(node.type === 'Slider' ? [min, max] : [])]
     : [value / 2 + max / 2, value / 2 + min / 2, min, max];
   return candidates.find(next => Number.isFinite(next) && next >= min && next <= max && next !== value);
+}
+
+function rangeSample({ value: [low, high], min, max, step }) {
+  const bounds = [low, high, min, max];
+  const precision = Math.max(0, ...bounds.map(value => {
+    const [coefficient, exponent = '0'] = value.toString().split('e');
+    return (coefficient.split('.')[1]?.length ?? 0) - Number(exponent);
+  }));
+  // 区间控件没有显式步长时，也给拖柄选取与其显示精度一致的候选步长。
+  const increment = step ?? (precision ? 10 ** -Math.max(2, precision) : 1);
+  return [[low - increment, high], [low, high + increment], [low + increment, high], [low, high - increment],
+    [min, high], [low, max], [high, high], [low, low]]
+    .find(([start, end]) => Number.isFinite(start) && Number.isFinite(end) && start >= min && end <= max &&
+      start <= end && (low !== start || high !== end));
 }
 
 function dateSample({ value, min, max }) {
@@ -61,14 +76,23 @@ function controlSample(node) {
   switch (type) {
     case 'Slider':
     case 'Stepper':
+    case 'NumberInput':
       return change('change', numberSample(node));
+    case 'RangeSlider':
+      return change('range', rangeSample(props));
     case 'Switch':
     case 'Checkbox':
       return change('check', !props.checked, 'checked');
     case 'Select':
     case 'RadioGroup':
     case 'SegmentedControl':
-      return change('select', props.options.find(option => option !== props.value));
+    case 'Combobox':
+    case 'Tabs':
+      return change('select', optionEntries(props.options).find(option => option.value !== props.value)?.value);
+    case 'MultiSelect': {
+      const next = optionEntries(props.options).find(option => !props.value.includes(option.value));
+      return change('multiSelect', next ? [...props.value, next.value] : props.value.slice(1));
+    }
     case 'Input':
     case 'Textarea': {
       const number = props.value.trim() && Number(props.value);
@@ -95,6 +119,7 @@ function firstCandidate(tree) {
 
 function display(node) {
   if (!node) return undefined;
+  if (node.type === 'Dialog' || node.type === 'Popover') return { type: node.type, props: { label: node.props.label } };
   const { onClick, onChange, ...props } = node.props;
   return { type: node.type, props };
 }
@@ -182,7 +207,7 @@ async function runProbeWorker(answerId) {
     const after = runtime.getSnapshot();
     const changes = changedStates(before.state, after.state);
     const actual = candidate.field ? visibleNodes(after.tree).get(candidate.event.nodeId)?.props[candidate.field] : undefined;
-    const visible = candidate.field ? Object.is(actual, candidate.event.value) : undefined;
+    const visible = candidate.field ? isDeepStrictEqual(actual, candidate.event.value) : undefined;
     const visuals = candidate.field ? undefined : displayChanges(before.tree, after.tree);
     const effective = result.status === 'committed' && changes.size > 0 && (visible ?? visuals.size > 0);
     if (effective) {
@@ -192,7 +217,7 @@ async function runProbeWorker(answerId) {
         const nodes = visibleNodes(snapshot.tree);
         if (!candidate.field) return matches(visuals, key => display(nodes.get(key)));
         const control = nodes.get(candidate.event.nodeId);
-        return control?.type === candidate.component && Object.is(control.props[candidate.field], candidate.event.value);
+        return control?.type === candidate.component && isDeepStrictEqual(control.props[candidate.field], candidate.event.value);
       };
     }
     parentPort.postMessage({ kind: 'attempt', version: before.version, status: result.status,

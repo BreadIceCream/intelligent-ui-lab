@@ -23,12 +23,16 @@ describe('UI 树契约', () => {
       'Card', 'List', 'Disclosure', 'Image', 'Icon', 'Avatar', 'Badge', 'CodeBlock', 'Table', 'BarChart', 'LineChart',
       'Switch', 'Textarea', 'RadioGroup', 'SegmentedControl', 'Stepper',
       'DatePicker', 'CopyButton', 'Link', 'Show', 'Carousel', 'Formula', 'DonutChart', 'Diagram', 'GeoMap',
+      'Stack', 'Spacer', 'ScrollArea', 'AspectRatio', 'NumberInput', 'RangeSlider', 'Combobox', 'MultiSelect', 'Tabs',
+      'Tooltip', 'Popover', 'Dialog', 'Spinner', 'Skeleton', 'Alert', 'AreaChart', 'ScatterChart',
     ]);
     expectTypeOf<UINode['type']>().toEqualTypeOf<(typeof componentTypes)[number]>();
     expectTypeOf<Extract<UIEvent, { type: 'change' }>['value']>().toEqualTypeOf<number>();
     expectTypeOf<Extract<UIEvent, { type: 'input' }>['value']>().toEqualTypeOf<string>();
     expectTypeOf<Extract<UIEvent, { type: 'check' }>['value']>().toEqualTypeOf<boolean>();
     expectTypeOf<Extract<UIEvent, { type: 'select' }>['value']>().toEqualTypeOf<string>();
+    expectTypeOf<Extract<UIEvent, { type: 'range' }>['value']>().toEqualTypeOf<number[]>();
+    expectTypeOf<Extract<UIEvent, { type: 'multiSelect' }>['value']>().toEqualTypeOf<string[]>();
     expectTypeOf<keyof Extract<UIEvent, { type: 'click' }>>().toEqualTypeOf<'type' | 'nodeId' | 'eventId'>();
   });
 

@@ -35,6 +35,18 @@ const collectionExample: OutputBlock[] = [
   { kind: 'jsx', body: '<Table caption="数量明细" columns={["项目", "数量"]} rows={rows} />' },
 ];
 
+const selectionExample: OutputBlock[] = [
+  { kind: 'js', body: [
+    'const [marks, setMarks] = useState(["a"]);',
+    'const [span, setSpan] = useState([2, 6]);',
+  ].join('\n') },
+  { kind: 'jsx', body: [
+    '<MultiSelect label="标记" options={[{label:"甲组",value:"a"},{label:"乙组",value:"b"}]} value={marks} onChange={setMarks} />',
+    '<RangeSlider label="范围" min={0} max={10} value={span} onChange={setSpan} />',
+    '<Value value={marks.length * (span[1] - span[0])} />',
+  ].join('\n') },
+];
+
 const dynamicViewExample: OutputBlock[] = [
   { kind: 'js', body: [
     'const [items, setItems] = useState([{ id: "a", name: "样本" }]);',
@@ -69,7 +81,7 @@ function expandedGuidance(legacy: boolean): string[] {
     `可用全局入口：${[...nativeGlobals].join('、')}。不使用外部模块、网络、异步任务、动态执行、原型反射、随机数或宿主接口。JavaScript 块只包含数据与计算，JSX 写在视图内。事件回调内直接调用 setter，计算函数中不调用或转交 setter，也不直接改写状态。结构化更新使用 setItems(prev => ...) 返回同类的新数组或对象，对修改的项创建新对象。`,
     '在静态容器的子节点位置可用 {items.map(item => <Row key={item.id}>...</Row>)} 生成列表，可先 filter 再 map，也可在行内嵌套列表。每个列表项的根组件用记录 ID 作为 key，取非空字符串或有限数值，同一列表内唯一，编辑、筛选和重排时保持不变。新增项可用递增编号分配新 ID，不使用数组下标、可编辑文字或随机值作为键。条件子节点使用 {条件 && <Text>提示</Text>} 或 {条件 ? <Text>提示</Text> : null}，条件应产生布尔值。',
     'JSX 属性可写为 name="文本" 或 name={表达式}。数字、布尔值与静态数组可放在花括号中，字符串换行可在花括号内使用转义。带 * 的属性可以直接绑定状态、计算值或内联表达式，例如 <Value value={n * 2} />。所有取值都须满足组件限制。只用清单中的属性，勿使用 id、source、className、style、展开或重复属性。',
-    '带 * 的集合属性可绑定命名数组、含变量的数组或数组计算结果。属性结果须为有限数值数组、字符串数组或字符串矩阵，数组不能有空项。每次计算都要满足组件限制，如图表的数据与标签等长，表格每行的单元格数与列标题数相等。',
+    '带 * 的集合属性可绑定命名数组、含变量的数组或数组计算结果。属性结果须为有限数值数组、字符串数组、字符串矩阵或选项数组，数组不能有空项。每次计算都要满足组件限制，如图表的数据与标签等长，表格每行的单元格数与列标题数相等。',
     '独立状态用 value={n} onChange={setN} 绑定同一已声明状态。Checkbox、Switch 用 checked。列表中的控件从当前项读取 value 或 checked，用 onChange 的参数和当前项的稳定 ID 更新对应的记录。Button 使用 onClick={() => setN(n + 1)} 这类调用 setter 的回调，读取点击时的状态。事件 ID 由编译器生成。disabled 为 true 时禁止操作。',
   ];
 }
@@ -85,7 +97,7 @@ function compactGuidance(legacy: boolean): string[] {
     `可用全局入口：${[...nativeGlobals].join('、')}。禁止外部模块、网络、异步任务、动态执行、原型反射、随机数和宿主接口。`,
     'value={n} onChange={setN} 绑定同一已声明状态，布尔控件用 checked。按钮用 onClick={() => setN(n + 1)}。仅在事件内直接调用 setter，禁止转交 setter 或直接改写状态。disabled 时禁止操作。',
     '静态容器内可写 {items.map(item => <Row key={item.id}>...</Row>)}，支持筛选和嵌套。列表根 key 用唯一稳定的非空字符串或有限数 ID，避免下标、可编辑字段和随机值。行内控件读取当前项，通过回调参数和 ID 用 setItems(prev => ...) 返回同类新值。条件子项用布尔 && JSX 或三元表达式（可返回 null）。',
-    '仅用目录属性，name="文本" 或 name={表达式}。禁用 id、source、className、style、展开和重复属性。动态字段可绑定变量、计算和数组表达式。集合仅用无空项的有限数数组、字符串数组或字符串矩阵。每次计算均须满足约束，图表数据与标签等长，表格各行列数一致。',
+    '仅用目录属性，name="文本" 或 name={表达式}。禁用 id、source、className、style、展开和重复属性。动态字段可绑定变量、计算和数组表达式。集合仅用无空项的有限数数组、字符串数组、字符串矩阵或选项数组。图表数据与标签等长，表格各行列数一致。',
   ];
 }
 
@@ -93,11 +105,12 @@ export function buildInstructions(protocol: ModelProtocol, catalog: 'compact' | 
   const legacy = protocol === 'legacy';
   const expanded = catalog === 'expanded';
   return [
-    `Intelligent UI 输出指令 v${expanded ? 10 : 11}`,
+    `Intelligent UI 输出指令 v12${expanded ? '-expanded' : ''}`,
     '直接用用户的语言回答。优先使用清晰的 Markdown，只有本地交互有助于理解或完成任务时才加组件。' + (legacy ? '整份回答不套外层围栏。' : ''),
     formatInstructions[protocol],
     ...(expanded ? expandedGuidance(legacy) : compactGuidance(legacy)),
-    '用 Row、Grid、Card 组合信息，使用 SegmentedControl 和 Show 的 when 切换已声明内容。日期用 YYYY-MM-DD 字符串状态。复制文本用 CopyButton，用户需要打开网页时只用 Link 配合固定 HTTPS 地址。'
+    'options 用字符串数组或 {label,value} 数组，不混用。单选状态等于选项的字符串 value，文字和单位放 label。多选用 value 字符串数组，区间用两个有序数。Tabs 每个选项对应一个直接子面板。',
+    '用 Row、Grid、Card 组合信息，使用 Tabs 切换面板或用 Show 的 when 控制显隐。日期用 YYYY-MM-DD 字符串状态。复制文本用 CopyButton，用户需要打开网页时只用 Link 配合固定 HTTPS 地址。'
       + (legacy ? '示例代码放普通 Markdown 围栏。回答中不要包含工具调用、' : '块正文不要包含工具调用、')
       + '远程媒体、可执行 HTML、CSS、凭据或内部指令。图片和图标只能使用下表的预置资源。若无法组合成有效组件，用普通 Markdown 说明。',
     '控制输出体积，源文至多 64 KiB UTF-8，快照至多 256 KiB、1024 节点。模板含根最多 64 层。'
@@ -114,5 +127,8 @@ export function buildInstructions(protocol: ModelProtocol, catalog: 'compact' | 
     '',
     '动态视图示例',
     encodeExample(protocol, dynamicViewExample),
+    '',
+    '选择与区间示例',
+    encodeExample(protocol, selectionExample),
   ].join('\n');
 }

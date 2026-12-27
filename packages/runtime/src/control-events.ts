@@ -1,4 +1,5 @@
-import { validateTree, type Diagnostic, type ProgramSnapshot, type UIEvent, type UINode } from '@iui/protocol';
+import { choiceOptions, effectiveSliderStep, validateTree, type Diagnostic, type ProgramSnapshot, type UIEvent, type UINode } from '@iui/protocol';
+import { readStateSnapshot } from './output-values';
 
 type EventFailure = { ok: false; diagnostic: Diagnostic };
 export type EventInput = { ok: true; event: UIEvent } | EventFailure;
@@ -33,7 +34,8 @@ export function readControlEvent(input: unknown): EventInput {
   const { nodeId, eventId, type, value } = fields;
   if (typeof nodeId !== 'string' || nodeId.trim() === '') return invalid('$.event.nodeId', '事件缺少节点标识');
   if (typeof eventId !== 'string' || eventId.trim() === '') return invalid('$.event.eventId', '事件缺少事件标识', nodeId);
-  if (type !== 'change' && type !== 'input' && type !== 'check' && type !== 'select' && type !== 'click') {
+  if (type !== 'change' && type !== 'input' && type !== 'check' && type !== 'select' && type !== 'click' &&
+      type !== 'range' && type !== 'multiSelect') {
     return invalid('$.event.type', '事件类型不受支持', nodeId);
   }
   if (Object.keys(fields).some((key) => key !== 'nodeId' && key !== 'eventId' && key !== 'type' && key !== 'value')) {
@@ -55,24 +57,43 @@ export function readControlEvent(input: unknown): EventInput {
     case 'select':
       if (typeof value === 'string') return { ok: true, event: { ...identity, type, value } };
       return invalid('$.event.value', '此类事件必须携带字符串', nodeId);
+    case 'range': {
+      const range = readStateSnapshot({ value })?.values.value;
+      if (Array.isArray(range) && range.length === 2 && range.every(item => typeof item === 'number') && range[0] <= range[1]) {
+        Object.freeze(range);
+        return { ok: true, event: { ...identity, type, value: range } };
+      }
+      return invalid('$.event.value', '区间事件需要两个有序有限数值', nodeId);
+    }
+    case 'multiSelect': {
+      const selected = readStateSnapshot({ value })?.values.value;
+      if (Array.isArray(selected) && selected.every(item => typeof item === 'string') && new Set(selected).size === selected.length) {
+        Object.freeze(selected);
+        return { ok: true, event: { ...identity, type, value: selected } };
+      }
+      return invalid('$.event.value', '多选事件需要无重复且未超限的字符串数组', nodeId);
+    }
   }
 }
 
 function findNode(node: UINode, id: string): UINode | undefined {
   if (node.id === id) return node;
+  if (node.type === 'Tabs') {
+    const index = choiceOptions(node.props.options).findIndex(option => option.value === node.props.value);
+    const selected = node.children[index];
+    return selected === undefined ? undefined : findNode(selected, id);
+  }
   for (const child of node.children ?? []) {
     const match = findNode(child, id);
     if (match !== undefined) return match;
   }
 }
 
-function numericViolation(node: Extract<UINode, { type: 'Slider' | 'Stepper' }>, value: number): string | undefined {
+function numericViolation(node: Extract<UINode, { type: 'Slider' | 'Stepper' | 'NumberInput' | 'RangeSlider' }>, value: number | number[]): string | undefined {
   const props = { ...node.props, value };
-  // 缺省步长与原生滑块组件一致，整数组合按 1 移动，其余组合允许任意步长。
-  const effectiveProps = node.type === 'Slider' && node.props.step === undefined &&
-    [node.props.min, node.props.max, node.props.value].every(Number.isInteger)
-    ? { ...props, step: 1 }
-    : props;
+  const step = node.type === 'Slider' || node.type === 'RangeSlider'
+    ? effectiveSliderStep(node.props.min, node.props.max, node.props.value, node.props.step) : undefined;
+  const effectiveProps = step === undefined ? props : { ...props, step };
   const candidate = validateTree({ id: node.id, type: node.type, props: effectiveProps });
   return candidate.ok ? undefined : candidate.error.message;
 }
@@ -91,11 +112,17 @@ export function resolveControlEvent(program: ProgramSnapshot, tree: UINode, even
 
   switch (node.type) {
     case 'Slider':
-    case 'Stepper': {
+    case 'Stepper':
+    case 'NumberInput': {
       if (type !== 'change') break;
       const violation = numericViolation(node, event.value);
       if (violation !== undefined) return invalid('$.event.value', violation, nodeId);
       return accepted;
+    }
+    case 'RangeSlider': {
+      if (type !== 'range') break;
+      const violation = numericViolation(node, event.value);
+      return violation === undefined ? accepted : invalid('$.event.value', violation, nodeId);
     }
     case 'DatePicker': {
       if (type !== 'input') break;
@@ -113,9 +140,19 @@ export function resolveControlEvent(program: ProgramSnapshot, tree: UINode, even
     case 'Select':
     case 'RadioGroup':
     case 'SegmentedControl':
+    case 'Combobox':
+    case 'Tabs':
       if (type !== 'select') break;
-      if (!node.props.options.includes(event.value)) return invalid('$.event.value', '值不在当前控件的选项中', nodeId);
+      if (!choiceOptions(node.props.options).some(option => option.value === event.value)) {
+        return invalid('$.event.value', '值不在当前控件的选项中', nodeId);
+      }
       return accepted;
+    case 'MultiSelect': {
+      if (type !== 'multiSelect') break;
+      const options = new Set(choiceOptions(node.props.options).map(option => option.value));
+      if (!event.value.every(value => options.has(value))) return invalid('$.event.value', '值不在当前控件的选项中', nodeId);
+      return accepted;
+    }
     case 'Button':
       if (type === 'click' && (binding.action !== undefined || binding.value !== undefined)) return accepted;
       break;

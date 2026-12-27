@@ -1,27 +1,15 @@
 # 模型输出指令
 
-`buildInstructions(protocol)` 根据显式协议生成中文版 v11 指令，传给 Responses 请求的 `instructions`。问题原样放在 `input`。三组共享组件目录、默认值和计算语义，按协议分别编码外层说明与固定示例。`buildInstructions(protocol, 'expanded')` 保留 v10 全量排版，用于离线对照。
+[buildInstructions](prompt.ts) 把显式选择的协议、v12 组件目录、权限约束和通用示例组成 Responses 的 `instructions`。用户问题单独写入 `input`。不发送验收预期、题号或本地回放。
 
-v11 将重复且完全一致的字段定义列在公共属性表中。`?` 表示可省略，`*` 表示支持动态绑定。组件行只列字段名时查公共定义，有说明时采用该行的约束。`tone`、`variant`、`weight` 的值域和 `value`、`onChange` 的类型或绑定要求直接写在适用组件行。容器集中列出，其余为叶节点。目录逐字段对照 Shared，三种协议保留 v10 的格式、安全约束和固定示例。
+## 目录与选项
 
-v10 说明数组和对象状态、函数式 setter、容器内的动态子表达式和稳定键。示例在容器内以 `map` 生成可编辑的条目，由行事件更新对应记录，再用条件表达式切换预览。每种输出协议都编译实际发给模型的示例。留出题独立登记在[模型评测](../../../../docs/model-evaluation.md#动态界面专项)。
+[目录生成](catalog.ts)按 Shared 的 [componentTypes](../../../../packages/protocol/src/types.ts) 顺序读取[字段契约](../../../../packages/protocol/src/component-metadata.ts)。`?` 表示可省略，`*` 表示可动态绑定。公共定义只合并相同的字段说明。具备独立语义的 `tone`、`variant`、`weight`、`value`、`onChange` 在各组件行内展开。使用 `buildInstructions(protocol, 'expanded')` 可生成同版的逐字段对照。
 
-v8 描述标准同步 JavaScript、局部执行生命周期、可访问的全局入口与 UI 契约。可用的原型方法随引擎提供。模型不能访问模块、宿主或动态执行入口。
+选择项可以是字符串，也可以为每项同时指定 `label` 和 `value`。显示名称和单位放在 `label`，实际选择值始终为字符串。多选受控值是唯一字符串数组，区间是两个有序数。Tabs 的每个选项直接对应一个面板。图标和图片只可引用预置名称。计算、事件和数据验证见[架构](../../../../docs/architecture.md#4-从源文本到用户操作)。
 
-v9 允许一个显式 JSX 块有多个根元素，先到的视图可以等候后置计算。按钮图标与图标名称可绑定到预置枚举，实际值仍须通过目录校验。
+## 协议与检查
 
-v7 通过共享目录将展示标签、占位文字、图片替代文字标为可绑定。资源标识、链接地址、事件权限仍由原有契约约束。
+A 组识别 Markdown、独立的 `js live` 执行块和 JSX。B 组用严格 JSON 包装块，C 组使用 Custom Tools 和 CFG。三组共用标准 JavaScript、JSX 及相同的四组实际示例。Markdown 与普通代码块只用于展示。[解析规则](../../../../packages/parser/README.md) · [编译边界](../../../../packages/compiler/README.md)
 
-v6 从编译器导入数据方法与标量转换能力，复用同一份运行时内建操作清单。参数与 const 共用浅层绑定规则。回调受词法作用域约束。新增数据能力需同步核对引擎实际支持、权限测试和模型说明。
-
-组件顺序取自 `componentTypes`，属性约束、枚举、默认值、动态绑定和受控事件取自 `componentMetadata`。指令将事件字段说明编排为 JSX 源文中的 setter 和回调，并要求 `Value` 提供 `value`。 [共享契约](../../../../packages/protocol/src/component-metadata.ts) [指令实现](prompt.ts)
-
-A 组混合 Markdown、`js live` 执行块和独立起行的 JSX。C 和 B 组在块外层标明内容类型，不在脚本块内写围栏，md 块永不执行。通用示例先声明预览状态并渲染复选框，再用纯函数计算显示文字，按钮通过 setter 回调重置状态。 [解析语法](../../../../packages/parser/README.md) [编译限制](../../../../packages/compiler/README.md)
-
-v3 新增日期、条件显示、图形、横向浏览、公式和用户主动操作。模型仍只能提交声明式节点和受限计算。Link 使用固定 HTTPS 地址，CopyButton 只能由用户主动复制。见[组合示例](../../../../fixtures/evaluation.md)。
-
-v5 补充浅层解构和金额展示建议。v4 补充动态集合绑定规则，并用同一滑块演示包含状态值的图表数组与通过 `map` 派生的表格行。
-
-调整注册组件时同步更新共享契约和组件样本。改动模型可见契约或示例时递增指令版本。示例只展示通用交互，留出题及答案独立保存。
-
-在工作区根目录运行 `pnpm exec vitest run apps/server/src/model/prompt.test.ts`，可检查组件目录覆盖、实际示例编译、默认值、普通围栏及配置隔离。
+更改组件、模型可见约束或示例时递增指令版本，更新预览和属性参考。运行 `pnpm test apps/server/src/model/prompt.test.ts fixtures/prompt-execution.test.ts` 验证目录与协议，再用 QuickJS 核对输入、数组派生、带键列表和范围选择。正式[题库](../../../../docs/model-evaluation.md#真实评测题库)不得用于提示示例。[v11 的实测结果](../../../../docs/generalization-baseline.md)只适用于该版本。

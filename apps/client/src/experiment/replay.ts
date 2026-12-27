@@ -3,7 +3,7 @@ import {
   modelProtocols, parseStreamMessage, sameStateKind,
   type ProgramSnapshot, type RepairRecord, type StateValue, type StreamMessage, type UIEvent, type UINode,
 } from '@iui/protocol';
-import type { RuntimeController, RuntimeSnapshot, VisualRecovery } from '@iui/runtime';
+import { readControlEvent, type RuntimeController, type RuntimeSnapshot, type VisualRecovery } from '@iui/runtime';
 import { stateDifference } from './journal';
 import {
   experimentFormat, maxExperimentBytes, maxExperimentOperations, maxExperimentSteps,
@@ -53,21 +53,12 @@ function stateName(value: unknown): value is string {
 
 function readEvent(input: unknown): UIEvent {
   if (!object(input)) reject('回放事件格式无效。');
-  const { nodeId, eventId, type, value } = input;
-  if (!nonEmpty(nodeId) || typeof eventId !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]*$/u.test(eventId)) {
+  const parsed = readControlEvent(input);
+  if (!parsed.ok) reject('回放事件类型或输入内容无效。');
+  if (!/^[A-Za-z][A-Za-z0-9_-]*$/u.test(parsed.event.eventId)) {
     reject('回放事件标识无效。');
   }
-  const fields = ['nodeId', 'eventId', 'type'];
-  const identity = { nodeId, eventId };
-  if (type === 'click' && exact(input, fields)) return { ...identity, type };
-  if (exact(input, [...fields, 'value'])) {
-    if (type === 'change' && typeof value === 'number' && Number.isFinite(value)) return { ...identity, type, value };
-    if (type === 'check' && typeof value === 'boolean') return { ...identity, type, value };
-    if ((type === 'input' || type === 'select') && typeof value === 'string') {
-      return { ...identity, type, value };
-    }
-  }
-  return reject('回放事件类型或输入内容无效。');
+  return parsed.event;
 }
 
 function readRecovery(input: unknown): VisualRecovery {
@@ -228,8 +219,10 @@ function eventType(component: UINode['type']): UIEvent['type'] | undefined {
   if (!control) return;
   if (control.event === 'onClick') return 'click';
   if (control.kind === 'number') return 'change';
+  if (control.kind === 'number[]') return 'range';
+  if (control.kind === 'string[]') return 'multiSelect';
   if (control.prop === 'checked') return 'check';
-  return component === 'Select' || component === 'RadioGroup' || component === 'SegmentedControl' ? 'select' : 'input';
+  return componentMetadata[component].fields.options ? 'select' : 'input';
 }
 
 function findNode(node: UINode, id: string): UINode | undefined {

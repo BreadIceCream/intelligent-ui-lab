@@ -1,6 +1,7 @@
 import { componentMetadata, type ComponentField } from './component-metadata';
+import { choiceOptions, readChoiceOptions } from './choice-options';
 import { readStateWrites } from './state-data';
-import type { DynamicView, StateValue, UINode, ViewTemplate } from './types';
+import type { ChoiceOptions, DynamicView, StateValue, UINode, ViewTemplate } from './types';
 import { readHttpsLink, validateTree } from './validate-tree';
 import { atField, atIndex, checkFields, fail, readArray, readNonEmptyString, readObject, type Site } from './validation-data';
 
@@ -39,7 +40,8 @@ function readTemplate(input: unknown, site: Site, states: Record<string, StateVa
     if (key === 'source' || key === control?.event || !Object.hasOwn(fields, key)) fail(propSite, '此属性不能用于模板静态属性');
     if (dynamic.has(key)) fail(propSite, '静态属性不能同时声明为动态属性');
     const field = fields[key];
-    if (!matchesKind(value, field.kind)) fail(propSite, `必须是${field.description}`);
+    if (field.kind === 'option[]') readChoiceOptions(value, propSite);
+    else if (!matchesKind(value, field.kind)) fail(propSite, `必须是${field.description}`);
     if (field.values && !field.values.some(option => value === option)) fail(propSite, `必须是 ${field.values.join(' 或 ')}`);
   }
   for (const [key, field] of Object.entries(fields)) {
@@ -52,9 +54,12 @@ function readTemplate(input: unknown, site: Site, states: Record<string, StateVa
 
   // 含动态字段时，属性之间的约束由实际实例通过整树校验。
   if (dynamic.size === 0) {
+    const children = type === 'Tabs' ? choiceOptions(props.options as ChoiceOptions).map((_, index) => ({
+      id: `panel_${index}`, type: 'Box', props: {}, children: [],
+    })) : [];
     const node = {
       id: 'template', type, props: { ...props, ...(control && { [control.event]: 'template' }) },
-      ...(container && { children: [] }),
+      ...(container && { children }),
     };
     const result = validateTree(node);
     if (!result.ok) fail({ ...site, path: site.path + result.error.path.slice(1) }, result.error.message);

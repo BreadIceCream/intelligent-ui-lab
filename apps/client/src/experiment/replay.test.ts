@@ -111,6 +111,58 @@ it('locates the current binding for a stable dynamic node even when the remember
   }
 });
 
+it('replays a labelled choice, a numeric interval, a string selection and a panel change without accepting forged payloads', async () => {
+  const original = await controller();
+  const replay = await controller();
+  const journal = new ExperimentJournal(meta);
+  const program = compileSource(source(
+    ['const [duration, setDuration] = useState("25");', 'const [span, setSpan] = useState([1, 5]);',
+      'const [colors, setColors] = useState([]);', 'const [panel, setPanel] = useState("概况");'].join('\n'),
+    [
+      '<Combobox label="运行时长" options={[{label:"25 分钟",value:"25"},{label:"30 分钟",value:"30"}]} value={duration} onChange={setDuration}/>',
+      '<RangeSlider label="区间" min={0} max={10} value={span} onChange={setSpan}/>',
+      '<MultiSelect label="颜色" options={["红","蓝"]} value={colors} onChange={setColors}/>',
+      '<Tabs label="详情" options={["概况","明细"]} value={panel} onChange={setPanel}><Text>概况</Text><Text>明细</Text></Tabs>',
+      '<Value value={Number(duration) + (span[1] - span[0]) * colors.length}/>',
+    ].join('\n'),
+  ), answerId, 'legacy');
+  try {
+    journal.stream({ ...envelope, type: 'answer.start' });
+    await publish(journal, original, program);
+    journal.stream({ ...envelope, type: 'answer.complete' });
+    journal.finish('complete');
+    function target(state: string) {
+      const { nodeId, eventId } = program.bindings.find(item => item.state === state)!;
+      return { nodeId, eventId };
+    }
+    const colors = ['红', '蓝'];
+    for (const event of [
+      { type: 'select', ...target('duration'), value: '30' },
+      { type: 'range', ...target('span'), value: [2, 9] },
+      { type: 'multiSelect', ...target('colors'), value: colors },
+      { type: 'select', ...target('panel'), value: '明细' },
+    ] satisfies UIEvent[]) {
+      expect(await interact(journal, original, 1, event)).toEqual({ status: 'committed' });
+    }
+    colors.length = 0;
+    const text = serializeReplay(journal.getSnapshot());
+    const record = parseExperiment(text);
+    expect(await replayExperiment(record, replay, new AbortController().signal)).toEqual({ operations: 5, mismatches: 0 });
+    expect(replay.getSnapshot().state).toEqual({ duration: '30', span: [2, 9], colors: ['红', '蓝'], panel: '明细' });
+    expect(replay.getSnapshot().tree?.children?.at(-1)?.props).toMatchObject({ value: 44 });
+    expect(replay.getSnapshot().tree).toEqual(original.getSnapshot().tree);
+    for (const patch of [{ type: 'multiSelect', value: ['2', '9'] }, { value: [2] }, { value: ['2', '9'] }, { extra: true }]) {
+      const file = JSON.parse(text);
+      const input = file.steps.find((step: ExperimentStep) => step.kind === 'input' && step.event.type === 'range');
+      Object.assign(input.event, patch);
+      expect(() => parseExperiment(JSON.stringify(file))).toThrow(/事件|输入/);
+    }
+  } finally {
+    original.dispose();
+    replay.dispose();
+  }
+});
+
 function completeRecord(steps: readonly ExperimentStep[] = []) {
   return {
     ...meta, format: experimentFormat, phase: 'complete', elapsedMs: 0, truncated: false,

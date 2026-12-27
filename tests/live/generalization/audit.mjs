@@ -4,6 +4,7 @@ import { readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { generalizationCases } from './cases.mjs';
 import { changingNumbers, changingReadouts, chartCheck, feedbackCheck, locateControl, numericCheck, textChecks, visibleView } from './audit-checks.mjs';
 import { plans } from './audit-plans.mjs';
@@ -41,6 +42,8 @@ function successfulChecks(report, reason) {
 function currentMatches(control, action, value) {
   if (!control) return false;
   if (action.kind === 'number' && typeof control.value === 'string') return control.value.trim() !== '' && Number(control.value) === Number(value);
+  if (action.kind === 'multiSelect') return Array.isArray(control.value) && isDeepStrictEqual(new Set(control.value), new Set(value));
+  if (action.kind === 'range') return isDeepStrictEqual(control.value, value);
   return typeof value === 'number' ? control.value === value : Object.is(control.value, value);
 }
 

@@ -212,6 +212,22 @@ const guestTools = `
         }
       }
 
+      function choices(value, allowRecords) {
+        const values = new Set();
+        let records;
+        return array(value, item => {
+          const record = typeof item !== "string";
+          if (records !== undefined && records !== record) return false;
+          records = record;
+          if (record && (!allowRecords || !isRecord(item) || ownKeys(item).length !== 2)) return false;
+          const label = record ? dataField(item, "label") : item;
+          const key = record ? dataField(item, "value") : item;
+          if (typeof label !== "string" || !label.trim() || typeof key !== "string" || !key.trim() || values.has(key)) return false;
+          values.add(key);
+          return record ? data(item, 2) : scalar(item, "string");
+        }) && values.size > 0;
+      }
+
       try {
         append("{");
         for (let index = 0; index < expected.length; index++) {
@@ -228,6 +244,8 @@ const guestTools = `
             case "number[]": valid = array(value, item => scalar(item, "number")); break;
             case "string[]": valid = array(value, item => scalar(item, "string")); break;
             case "string[][]": valid = array(value, row => array(row, item => scalar(item, "string"))); break;
+            case "option[]": valid = choices(value, true); break;
+            case "stringOption[]": valid = choices(value, false); break;
             case "data":
               countEntries(1);
               valid = data(value, 1);

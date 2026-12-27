@@ -33,12 +33,12 @@ const overrides = {
   Divider: { variant: 'dashed', weight: 'thick' },
   List: { density: 'compact', marker: 'none' },
   Disclosure: { variant: 'card', size: 'lg' },
-  Image: { radius: 'lg', width: 'third' },
+  Image: { radius: 'lg', width: 'third', loading: 'lazy' },
   Icon: { size: 'sm', color: 'secondary' },
   Avatar: { size: 'lg', shape: 'square' },
   Badge: { size: 'sm', variant: 'outline' },
   CodeBlock: { wrap: true, size: 'sm' },
-  Table: { density: 'compact', striped: true, align: 'end' },
+  Table: { density: 'compact', striped: true, align: 'end', sortable: true },
   BarChart: { tone: 'accent', showGrid: false },
   LineChart: { tone: 'accent', showGrid: false },
   Value: { size: 'lg', weight: 'medium' },
@@ -53,6 +53,23 @@ const overrides = {
   Textarea: { size: 'lg', rows: 6 },
   RadioGroup: { size: 'lg', orientation: 'horizontal' },
   SegmentedControl: { size: 'lg', fullWidth: true },
+  Stack: { direction: 'row', align: 'center', justify: 'between', gap: 'lg', wrap: true, padding: 'md' },
+  Spacer: { orientation: 'horizontal', grow: true, size: 'md' },
+  ScrollArea: { height: 'lg' },
+  AspectRatio: { ratio: '4:3' },
+  NumberInput: { prefix: '¥', size: 'lg', unit: '元' },
+  RangeSlider: { prefix: '¥', size: 'sm', showBounds: false, tone: 'accent' },
+  Combobox: { placeholder: '查找一项', size: 'sm' },
+  MultiSelect: { placeholder: '选择多项', size: 'lg' },
+  Tabs: { variant: 'pill', size: 'lg' },
+  Dialog: { description: '查看参数', size: 'lg' },
+  Tooltip: { placement: 'right' },
+  Popover: { placement: 'bottom', title: '更多信息' },
+  Spinner: { size: 'lg', tone: 'accent' },
+  Skeleton: { size: 'sm', lines: 4, animate: false },
+  Alert: { title: '已完成', tone: 'success' },
+  AreaChart: { tone: 'accent', showGrid: false },
+  ScatterChart: { xLabel: '分钟', yLabel: '距离', tone: 'accent', showGrid: false },
 } satisfies { [Type in NodeType]: Partial<NodeOfType<Type>['props']> };
 
 function prepareValidTree(input: unknown): UINode {
@@ -111,6 +128,14 @@ describe('Component property mappings', () => {
     const view = registryElement({ ...slider, props });
 
     expect(view.props).toMatchObject({ label: slider.props.label, onChange: expect.any(Function) });
+    expect(view.props).not.toHaveProperty('style');
+    expect(view.props).not.toHaveProperty('onInput');
+  });
+
+  it.each(componentTypes)('does not forward undeclared DOM attributes from %s', type => {
+    const node = prepareValidTree(primitives[type]);
+    Object.assign(node.props, { style: { display: 'none' }, onInput: 'untrusted' });
+    const view = registryElement(node);
     expect(view.props).not.toHaveProperty('style');
     expect(view.props).not.toHaveProperty('onInput');
   });

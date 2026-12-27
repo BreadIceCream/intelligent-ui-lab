@@ -1,5 +1,5 @@
-const numericTypes = new Set(['Slider', 'Stepper']);
-const choiceTypes = new Set(['Select', 'RadioGroup', 'SegmentedControl']);
+const numericTypes = new Set(['Slider', 'Stepper', 'NumberInput']);
+const choiceTypes = new Set(['Select', 'RadioGroup', 'SegmentedControl', 'Combobox', 'Tabs']);
 const checkboxTypes = new Set(['Checkbox', 'Switch']);
 const textTypes = new Set(['Text', 'Heading', 'Markdown', 'Badge']);
 const chartTypes = new Set(['BarChart', 'LineChart', 'DonutChart']);
@@ -9,11 +9,28 @@ export function normalized(text) {
   return String(text ?? '').normalize('NFKC').replaceAll('−', '-').trim();
 }
 
+export function optionEntries(options) {
+  return options.map(option => typeof option === 'string' ? { label: option, value: option } : option);
+}
+
+export function visibleChildren({ type, props, children = [] }) {
+  // 浮层开关和折叠状态由渲染器持有，本地回放只观察未操作其触发器的默认状态。
+  if (type === 'Dialog' || type === 'Popover' || (type === 'Show' && !props.when) ||
+      (type === 'Disclosure' && !props.defaultOpen)) return [];
+  if (type === 'Tabs') {
+    const active = optionEntries(props.options).findIndex(option => option.value === props.value);
+    return children[active] ? [children[active]] : [];
+  }
+  return children;
+}
+
 export function controlEvents(node) {
-  const { type, props } = node;
+  const { type } = node;
   if (numericTypes.has(type)) return 'change';
   if (choiceTypes.has(type)) return 'select';
   if (checkboxTypes.has(type)) return 'check';
+  if (type === 'MultiSelect') return 'multiSelect';
+  if (type === 'RangeSlider') return 'range';
   if (type === 'Input' || type === 'Textarea' || type === 'DatePicker') return 'input';
   if (type === 'Button') return 'click';
   return undefined;
@@ -60,10 +77,8 @@ export function visibleView(tree, formatNumber) {
     }
     if (chartTypes.has(type)) charts.push({ id, type, label: props.label, labels: props.labels, values: props.values,
       ...(props.compareValues && { compareValues: props.compareValues }) });
-    if ((type === 'Show' && !props.when) || (type === 'Disclosure' && !props.defaultOpen)) return;
-
     let preceding = context;
-    for (const child of node.children ?? []) {
+    for (const child of visibleChildren(node)) {
       read(child, preceding);
       // 紧邻的简短说明可为独立 Value 提供语义。长段落和带数字的例子不标作标签。
       if ((child.type === 'Heading' || child.type === 'Text') && child.props.content.length <= 45 && !/\d/u.test(child.props.content)) {
@@ -75,9 +90,14 @@ export function visibleView(tree, formatNumber) {
   return { controls, readouts, charts, components };
 }
 
+function optionMatches(option, target) {
+  const matches = text => target instanceof RegExp ? target.test(normalized(text)) : normalized(target) === normalized(text);
+  return matches(option.label) || matches(option.value);
+}
+
 function choiceMatches(view, target) {
-  const matches = view.controls.flatMap(control => control.options?.flatMap(option =>
-    target.test(normalized(option)) ? [{ control, value: option }] : []) ?? []);
+  const matches = view.controls.filter(control => control.event === 'select').flatMap(control =>
+    optionEntries(control.options).filter(option => optionMatches(option, target)).map(option => ({ control, value: option.value })));
   if (matches.length) return matches;
   return view.controls.filter(control => control.event === 'click' && target.test(normalized(control.label)))
     .map(control => ({ control }));
@@ -85,8 +105,16 @@ function choiceMatches(view, target) {
 
 export function locateControl(view, action) {
   if (action.kind === 'choice') return choiceMatches(view, action.label);
-  if (action.kind === 'check') return view.controls.filter(control =>
-    control.event === 'check' && action.label.test(normalized(control.label))).map(control => ({ control, value: action.value }));
+  if (action.kind === 'check' || action.kind === 'range') return view.controls.filter(control =>
+    control.event === action.kind && action.label.test(normalized(control.label))).map(control => ({ control, value: action.value }));
+  if (action.kind === 'multiSelect') return view.controls.filter(control =>
+    control.event === 'multiSelect' && action.label.test(normalized(control.label))).flatMap(control => {
+    const options = optionEntries(control.options);
+    const matches = action.value.map(target => options.filter(option => optionMatches(option, target)));
+    if (matches.some(selection => selection.length !== 1)) return [];
+    const value = matches.map(([option]) => option.value);
+    return new Set(value).size === value.length ? [{ control, value }] : [];
+  });
   const candidates = view.controls.filter(control => control.event === 'change' ||
     (['Input', 'Textarea'].includes(control.type) && (action.label.test(normalized(control.label)) ||
       /^-?\d+(?:\.\d+)?$/u.test(normalized(control.value)))));

@@ -65,12 +65,13 @@ function levelsForEdges(edges: unknown[]): string[][] | undefined {
   if (remaining === 0 && levels.length > 0) return levels;
 }
 
-export function fillCollectionSamples(type: UINode['type'], props: Props, dynamic: DynamicFields): void {
+export function fillCollectionSamples(type: UINode['type'], props: Props, dynamic: DynamicFields, childCount?: number): void {
   switch (type) {
     case 'Table':
       fillTableSamples(props, dynamic);
       break;
     case 'BarChart':
+    case 'AreaChart':
     case 'DonutChart':
       fillSeriesSamples(props, dynamic, ['values']);
       break;
@@ -80,11 +81,29 @@ export function fillCollectionSamples(type: UINode['type'], props: Props, dynami
     case 'GeoMap':
       fillSeriesSamples(props, dynamic, ['latitudes', 'longitudes']);
       break;
+    case 'ScatterChart':
+      fillSeriesSamples(props, dynamic, ['xValues', 'yValues']);
+      break;
     case 'Select':
     case 'RadioGroup':
     case 'SegmentedControl':
+    case 'Combobox':
       if (dynamic.has('options') && typeof props.value === 'string') props.options = [props.value];
       break;
+    case 'MultiSelect':
+      if (dynamic.has('options') && Array.isArray(props.value)) {
+        props.options = props.value.length ? [...props.value] : ['示例'];
+      }
+      break;
+    case 'Tabs': {
+      if (!dynamic.has('options') || typeof props.value !== 'string') break;
+      const total = childCount ?? 1;
+      if (!Number.isSafeInteger(total) || total < 0 || total > maxProgramBytes / 4) break;
+      const options = new Set<string>(total ? [props.value] : []);
+      for (let index = 1; options.size < total; index++) options.add(`面板 ${index}`);
+      props.options = [...options];
+      break;
+    }
     case 'Diagram':
       if (dynamic.has('edges')) props.edges = [];
       else if (dynamic.has('levels') && Array.isArray(props.edges)) {

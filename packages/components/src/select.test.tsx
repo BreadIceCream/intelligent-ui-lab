@@ -104,6 +104,19 @@ describe('Select', () => {
     expect(trigger.textContent).toBe('Banana');
   });
 
+  it('以标签搜索并显示记录型选项，只提交对应值', () => {
+    const onChange = vi.fn();
+    render(<Select label="配速" value="30" options={[
+      { label: '30 分钟', value: '30' }, { label: '快速 15 分钟', value: '15' },
+    ]} onChange={onChange} />);
+    const trigger = screen.getByRole('combobox', { name: '配速' });
+    expect(trigger.textContent).toBe('30 分钟');
+    fireEvent.keyDown(trigger, { key: '快' });
+    expect(trigger.getAttribute('aria-activedescendant')).toBe(screen.getByRole('option', { name: '快速 15 分钟' }).id);
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    expect(onChange.mock.calls).toEqual([['15']]);
+  });
+
   it('以指针确认字符串，卸载时清理浮层', () => {
     const { trigger, onChange, unmount } = setup();
     fireEvent.click(trigger);

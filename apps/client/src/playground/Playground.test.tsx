@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { componentTypes } from '@iui/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { customPrimitiveProps } from '../../../../fixtures/primitives';
 import { Playground } from './Playground';
 
@@ -14,6 +14,13 @@ function selectSample(name: string) {
   const entry = directory.getByText(name, { exact: true }).closest('li');
   if (!entry) throw new Error(`找不到样本 ${name}`);
   fireEvent.click(within(entry).getByRole('button', { name }));
+}
+
+async function selectDeferredSample(name: 'RangeSlider' | 'NumberInput' | 'Tabs' | 'Combobox' | 'MultiSelect') {
+  selectSample(name);
+  // 让 Vitest 完成本次选择触发的真实模块加载，再核对渲染与事件。
+  await act(async () => { await vi.dynamicImportSettled(); });
+  return within(screen.getByTestId('tree-preview'));
 }
 
 function openInspector() {
@@ -324,6 +331,57 @@ describe('Playground', () => {
     fireEvent.click(iced);
     expect(iced.checked).toBe(true);
     expect(latestEvent()).toEqual({ type: 'select', nodeId: 'segmented-control', eventId: 'event_brew_style', value: '冰饮' });
+  });
+
+  it('submits and renders the range, fractional number and active tab in their individual previews', async () => {
+    render(<Playground />);
+    openInspector();
+
+    await selectDeferredSample('RangeSlider');
+    fireEvent.click(preset('自定义'));
+    const lower = within(screen.getByTestId('tree-preview')).getByRole('slider', { name: '冲煮水温区间下限' });
+    fireEvent.keyDown(lower, { key: 'ArrowRight' });
+    expect(lower.getAttribute('aria-valuetext')).toBe('92 °C');
+    expect(latestEvent()).toEqual({ type: 'range', nodeId: 'range-slider', eventId: 'event_temperature_range', value: [92, 96] });
+
+    await selectDeferredSample('NumberInput');
+    fireEvent.click(preset('自定义'));
+    const grams = within(screen.getByTestId('tree-preview')).getByRole<HTMLInputElement>('spinbutton', { name: '咖啡粉重量' });
+    fireEvent.change(grams, { target: { value: '15.5' } });
+    expect(grams.getAttribute('aria-valuetext')).toBe('15.5 克');
+    expect(latestEvent()).toEqual({ type: 'change', nodeId: 'number-input', eventId: 'event_coffee_grams', value: 15.5 });
+
+    const tabs = await selectDeferredSample('Tabs');
+    expect(tabs.getByRole('tabpanel', { name: '正在读' }).textContent).toContain('看不见的城市');
+    fireEvent.click(screen.getByRole('tab', { name: '待读' }));
+    expect(screen.getByRole('tabpanel', { name: '待读' }).textContent).toContain('海边的房间');
+    expect(screen.queryByText('《看不见的城市》')).toBeNull();
+    expect(latestEvent()).toEqual({ type: 'select', nodeId: 'tabs', eventId: 'event_reading_tab', value: 'queued' });
+  });
+
+  it('renders choice labels while search and multiple selection submit separate identifiers', async () => {
+    render(<Playground />);
+    openInspector();
+    const combobox = await selectDeferredSample('Combobox');
+    const origin = combobox.getByRole<HTMLInputElement>('combobox', { name: '咖啡豆产区' });
+    act(() => origin.focus());
+    fireEvent.input(origin, { inputType: 'insertText', target: { value: '肯尼亚' } });
+    const originList = await screen.findByRole('listbox', { name: '咖啡豆产区' });
+    fireEvent.click(within(originList).getByRole('option', { name: '肯尼亚 涅里' }));
+    await waitFor(() => expect(origin.value).toBe('肯尼亚 涅里'));
+    expect(latestEvent()).toEqual({ type: 'select', nodeId: 'combobox', eventId: 'event_origin', value: 'nyeri' });
+
+    const multiSelect = await selectDeferredSample('MultiSelect');
+    fireEvent.click(multiSelect.getByRole('button', { name: '展开杯测风味选项' }));
+    const list = await screen.findByRole('listbox', { name: '杯测风味' });
+    fireEvent.click(within(list).getByRole('option', { name: '柑橘' }));
+    fireEvent.click(within(list).getByRole('option', { name: '蜂蜜' }));
+    expect(screen.getByRole('button', { name: '移除柑橘' })).toBeDefined();
+    expect(screen.getByRole('button', { name: '移除蜂蜜' })).toBeDefined();
+    expect(latestEvent()).toEqual({ type: 'multiSelect', nodeId: 'multi-select', eventId: 'event_flavor_notes', value: ['citrus', 'honey'] });
+    fireEvent.click(screen.getByRole('button', { name: '移除柑橘' }));
+    expect(screen.queryByRole('button', { name: '移除柑橘' })).toBeNull();
+    expect(latestEvent()).toEqual({ type: 'multiSelect', nodeId: 'multi-select', eventId: 'event_flavor_notes', value: ['honey'] });
   });
 
   it('updates trip amounts from the stepper and restores the sample state', () => {

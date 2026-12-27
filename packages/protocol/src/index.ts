@@ -1,13 +1,15 @@
 export { componentMetadata, type ComponentField, type ComponentDefinition } from './component-metadata';
 export { ignoredRecoveryAttributes, type ComponentFieldRecovery } from './component-metadata';
 export { normalizeVisualValue } from './visual-recovery';
+export { choiceOptions, isChoiceOptions } from './choice-options';
 export { isCalendarDate } from './calendar-date';
+export { effectiveSliderStep, sliderStepAlignment } from './slider-step';
 export { maxModelSourceBytes, modelScenarios, modelProtocols, parseModelRequest, Utf8ByteCounter, utf8ByteLength } from './stream';
 export type { AnswerUsage, ModelRequest, ModelProtocol, RepairRecord, RepairStatus } from './stream';
 export { applyRepairRecords } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';
 export type {
-  BadgeTone, Diagnostic, DynamicView, IconName, ImageAspectRatio, ImageAsset, ImageFit, ProgramSnapshot, Scalar, Spacing,
+  BadgeTone, ChoiceOption, ChoiceOptions, Diagnostic, DynamicView, IconName, ImageAspectRatio, ImageAsset, ImageFit, ProgramSnapshot, Scalar, Spacing,
   StateValue, TextColor, UIEvent, UINode, ValidationResult, ViewTemplate,
 } from './types';
 export { isReservedStateName, isStateValue, maxStateBytes, maxStateDepth, maxStateEntries, reservedStateNames, sameStateKind } from './state-data';
@@ -16,6 +18,7 @@ export { validateProgram } from './validate-program';
 export { isAnswerId, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
 export type { ReplayRequest, StreamMessage } from './stream';
 export { alignments, avatarShapes, badgeVariants, buttonVariants, densities, disclosureVariants, dividerVariants, dividerWeights, gridColumns, headingLevels, imageWidths, justifications, linkVariants, listMarkers, orientations, progressTones, radii, sizes, spacing, surfaces, textColors, tones, valueTones, weights } from './types';
+export { alertTones, imageLoadings, placements, skeletonLines, stackDirections, tabVariants } from './types';
 export { targetKind } from './program-targets';
 export { collectionOutputKinds, isCollectionKind } from './program-targets';
 export { fillCollectionSamples } from './collection-samples';

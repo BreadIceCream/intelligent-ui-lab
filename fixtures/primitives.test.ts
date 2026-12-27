@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { componentTypes, validateTree, type UINode } from '../packages/protocol/src/index';
+import { choiceOptions, componentTypes, validateProgram, validateTree, type UINode } from '../packages/protocol/src/index';
+import { brewExperiment } from './brew-experiment';
 import markdown from './markdown.json';
 import { customPrimitive, customPrimitiveProps, primitives } from './primitives';
 import recipe from './recipe.json';
@@ -40,9 +41,27 @@ describe('基础组件样本', () => {
   test('图片默认样本使用协议的宽高比与填充行为', () => {
     expect(primitives.Image.props).toEqual({ asset: 'coast', alt: '海岸线与海面' });
   });
+
+  test('原有选择器样本改用选项记录后，仍保留展示文字和提交值', () => {
+    const original = {
+      Select: ['细研磨', '中研磨', '粗研磨'],
+      RadioGroup: ['漂白滤纸', '原色滤纸'],
+      SegmentedControl: ['热饮', '冰饮'],
+    };
+    for (const type of ['Select', 'RadioGroup', 'SegmentedControl'] as const) {
+      const { options } = primitives[type].props;
+      expect(options).toEqual(original[type].map(label => ({ label, value: label })));
+      expect(choiceOptions(options)).toEqual(choiceOptions(original[type]));
+    }
+  });
 });
 
 describe('组合示例', () => {
+  test('手冲实验的程序快照可在检查器中往返并通过校验', () => {
+    const result = validateProgram(JSON.parse(JSON.stringify(brewExperiment)));
+    expect(result).toMatchObject({ ok: true, program: { answerId: 'brew-experiment', states: brewExperiment.states } });
+  });
+
   test('出行预算的明细与总费用共享人数来源', () => {
     const result = validateTree(trip);
     expect(result).toMatchObject({

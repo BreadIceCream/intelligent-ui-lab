@@ -7,7 +7,7 @@ type EditEvent = Exclude<UIEvent, { type: 'click' }>;
 type PendingEdit = { controller: RuntimeController; version: number; event: EditEvent };
 
 function collectEditedNumbers(node: UINode, edits: ReadonlyMap<string, EditEvent>, numbers: Map<string, number>) {
-  if ((node.type === 'Slider' || node.type === 'Stepper') && edits.has(node.id)) {
+  if ((node.type === 'Slider' || node.type === 'Stepper' || node.type === 'NumberInput') && edits.has(node.id)) {
     numbers.set(node.id, node.props.value);
   }
   node.children?.forEach((child) => collectEditedNumbers(child, edits, numbers));
@@ -15,6 +15,7 @@ function collectEditedNumbers(node: UINode, edits: ReadonlyMap<string, EditEvent
 
 function withEdits(node: UINode, edits: ReadonlyMap<string, EditEvent>, numbers: ReadonlyMap<string, number>): UINode {
   if (node.children) {
+    // Tabs 切换会改变允许接收输入的面板，等控制器提交成功后再切换。
     let children: UINode[] | undefined;
     for (const [index, child] of node.children.entries()) {
       const edited = withEdits(child, edits, numbers);
@@ -37,7 +38,7 @@ function withEdits(node: UINode, edits: ReadonlyMap<string, EditEvent>, numbers:
 
   switch (event.type) {
     case 'change':
-      return node.type === 'Slider' || node.type === 'Stepper'
+      return node.type === 'Slider' || node.type === 'Stepper' || node.type === 'NumberInput'
         ? { ...node, props: { ...node.props, value: event.value } }
         : node;
     case 'input':
@@ -49,9 +50,13 @@ function withEdits(node: UINode, edits: ReadonlyMap<string, EditEvent>, numbers:
         ? { ...node, props: { ...node.props, checked: event.value } }
         : node;
     case 'select':
-      return node.type === 'Select' || node.type === 'RadioGroup' || node.type === 'SegmentedControl'
+      return node.type === 'Select' || node.type === 'RadioGroup' || node.type === 'SegmentedControl' || node.type === 'Combobox'
         ? { ...node, props: { ...node.props, value: event.value } }
         : node;
+    case 'range':
+      return node.type === 'RangeSlider' ? { ...node, props: { ...node.props, value: event.value } } : node;
+    case 'multiSelect':
+      return node.type === 'MultiSelect' ? { ...node, props: { ...node.props, value: event.value } } : node;
   }
 }
 

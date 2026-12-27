@@ -15,6 +15,11 @@ type LineChartProps = ChartProps & {
   compareName?: string;
   compareValues?: readonly number[];
 };
+type ScatterChartProps = Omit<Extract<UINode, { type: 'ScatterChart' }>['props'], 'labels' | 'xValues' | 'yValues'> & {
+  labels: readonly string[];
+  xValues: readonly number[];
+  yValues: readonly number[];
+};
 type DonutChartProps = Omit<Extract<UINode, { type: 'DonutChart' }>['props'], 'labels' | 'values'>
   & Pick<ChartProps, 'labels' | 'values'>;
 type GeoMapProps = Omit<Extract<UINode, { type: 'GeoMap' }>['props'], 'labels' | 'latitudes' | 'longitudes'> & {
@@ -27,15 +32,40 @@ function formatValue(value: number): string {
   return Math.abs(value) >= 1e21 ? value.toString() : formatNumber(value);
 }
 
+type PlotBounds = { top: number; bottom: number; left: number; right: number };
+
+function PlotGrid({ plot, ticks, vertical }: { plot: PlotBounds; ticks: readonly number[]; vertical?: boolean }) {
+  return ticks.map((tick) => {
+    const y = plot.top + (plot.bottom - plot.top) * tick;
+    const x = plot.left + (plot.right - plot.left) * tick;
+    return (
+      <g key={tick}>
+        <line className="iui-chart-gridline" x1={plot.left} x2={plot.right} y1={y} y2={y} />
+        {vertical && <line className="iui-chart-gridline" x1={x} x2={x} y1={plot.top} y2={plot.bottom} />}
+      </g>
+    );
+  });
+}
+
+function chartScale(minimum: number, maximum: number) {
+  const span = maximum - minimum;
+  if (span === 0) return () => 0.5;
+  if (Number.isFinite(span)) return (value: number) => (value - minimum) / span;
+  // 两个极值跨过 0 时，先减半以避免求差溢出。
+  const halfMinimum = minimum / 2;
+  const halfSpan = maximum / 2 - halfMinimum;
+  return (value: number) => (value / 2 - halfMinimum) / halfSpan;
+}
+
 function Chart({
   label, labels, values, unit, tone, showGrid, kind, seriesName, compareName, compareValues,
-}: LineChartProps & { kind: 'bar' | 'line' }) {
+}: LineChartProps & { kind: 'bar' | 'line' | 'area' }) {
   const titleId = useId();
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const [tabIndex, setTabIndex] = useState(0);
-  const line = kind === 'line';
-  const comparison = line && compareName !== undefined && compareValues !== undefined;
+  const hasTrend = kind !== 'bar';
+  const comparison = kind === 'line' && compareName !== undefined && compareValues !== undefined;
   const series = [{ name: seriesName ?? '主序列', values, key: 'primary' }];
   if (comparison) series.push({ name: compareName, values: compareValues, key: 'comparison' });
   const plot = { top: 9, bottom: comparison ? 189 : 119, left: 10, right: 390 };
@@ -55,7 +85,8 @@ function Chart({
   const slot = (plot.right - plot.left) / Math.max(labels.length, 1);
   const barWidth = Math.min(slot * 0.56, 36);
   const pointX = (index: number) => plot.left + slot * (index + 0.5);
-  const pointY = (value: number) => plot.bottom - (value - low) / (high - low) * plotHeight;
+  const scale = chartScale(low, high);
+  const pointY = (value: number) => plot.bottom - scale(value) * plotHeight;
   const activeIndex = hoveredIndex ?? focusedIndex ?? -1;
   const activePoint = activeIndex >= 0 && activeIndex < labels.length;
   const pointValues = (index: number) => series.map(({ name, values: points }) =>
@@ -106,28 +137,28 @@ function Chart({
               {ticks.map(t => <span key={t}>{formatValue(high - t * (high - low))}{unit}</span>)}
             </div>}
             <svg className="iui-chart-plot" viewBox={`0 0 400 ${plot.bottom + 9}`} aria-hidden="true" focusable="false">
-              {showGrid !== false && ticks.map((t) => {
-                const y = plot.top + plotHeight * t;
-                return <line className="iui-chart-gridline" key={t} x1={plot.left} x2={plot.right} y1={y} y2={y} />;
-              })}
+              {showGrid !== false && <PlotGrid plot={plot} ticks={ticks} />}
               <line className="iui-chart-baseline" x1={plot.left} x2={plot.right} y1={plot.bottom} y2={plot.bottom} />
               {activePoint && (
                 <line className="iui-line-guide" x1={pointX(activeIndex)} x2={pointX(activeIndex)} y1={plot.top} y2={plot.bottom} />
               )}
-              {series.map(({ key, values: points }) => (
-                <g key={key} data-series={key}>
-                  {line && <polyline className="iui-chart-line" points={points.map((value, index) => `${pointX(index)},${pointY(value)}`).join(' ')} />}
-                  {points.map((value, index) => {
-                    const x = pointX(index);
-                    const y = pointY(value);
-                    return !line && y < plot.bottom
-                      ? <rect className="iui-chart-bar" key={index} x={x - barWidth / 2} y={y} width={barWidth} height={plot.bottom - y} rx={3} />
-                      : <circle className="iui-chart-point" key={index} cx={x} cy={y} r={activeIndex === index ? 4.5 : 3.5} />;
-                  })}
-                </g>
-              ))}
+              {series.map(({ key, values: points }) => {
+                const coordinates = points.map((value, index) => ({ x: pointX(index), y: pointY(value) }));
+                const path = hasTrend ? coordinates.map(({ x, y }) => `${x},${y}`).join(' ') : undefined;
+                return (
+                  <g key={key} data-series={key}>
+                    {kind === 'area' && coordinates.length > 1 && (
+                      <polygon className="iui-chart-area" points={`${pointX(0)},${plot.bottom} ${path} ${pointX(points.length - 1)},${plot.bottom}`} />
+                    )}
+                    {hasTrend && <polyline className="iui-chart-line" points={path} />}
+                    {coordinates.map(({ x, y }, index) => hasTrend || y >= plot.bottom
+                      ? <circle className="iui-chart-point" key={index} cx={x} cy={y} r={activeIndex === index ? 4.5 : 3.5} />
+                      : <rect className="iui-chart-bar" key={index} x={x - barWidth / 2} y={y} width={barWidth} height={plot.bottom - y} rx={3} />)}
+                  </g>
+                );
+              })}
             </svg>
-            {line && (
+            {hasTrend && (
               <div className="iui-line-targets" role="group" aria-label="数据点">
                 {labels.map((pointLabel, index) => (
                   <button
@@ -192,8 +223,77 @@ export function BarChart(props: ChartProps) {
   return <Chart {...props} kind="bar" />;
 }
 
+export function AreaChart(props: ChartProps) {
+  return <Chart {...props} kind="area" />;
+}
+
 export function LineChart(props: LineChartProps) {
   return <Chart {...props} kind="line" />;
+}
+
+function scatterAxis(values: readonly number[]) {
+  let minimum = Infinity;
+  let maximum = -Infinity;
+  for (const value of values) {
+    minimum = Math.min(minimum, value);
+    maximum = Math.max(maximum, value);
+  }
+  return { minimum, maximum, scale: chartScale(minimum, maximum) };
+}
+
+const scatterPlot = { top: 9, bottom: 211, left: 10, right: 390 };
+const scatterTicks = [0, 0.25, 0.5, 0.75, 1];
+
+export function ScatterChart({ label, labels, xValues, yValues, xLabel = 'X', yLabel = 'Y', tone, showGrid }: ScatterChartProps) {
+  const titleId = useId();
+  const xAxis = scatterAxis(xValues);
+  const yAxis = scatterAxis(yValues);
+  const { left, right, top, bottom } = scatterPlot;
+
+  return (
+    <figure className="iui-chart" aria-labelledby={titleId} data-kind="scatter" data-tone={tone} data-show-grid={showGrid}>
+      <figcaption id={titleId}>{label}</figcaption>
+      {labels.length === 0 ? <p className="iui-chart-empty">暂无数据</p> : (
+        <>
+          <div className="iui-scatter-plot" aria-hidden="true">
+            <span className="iui-scatter-y-title">{yLabel}</span>
+            <div className="iui-scatter-y-range">
+              <span>{formatValue(yAxis.maximum)}</span>
+              {yAxis.minimum !== yAxis.maximum && <span>{formatValue(yAxis.minimum)}</span>}
+            </div>
+            <svg className="iui-chart-plot" viewBox="0 0 400 220" aria-hidden="true" focusable="false">
+              {showGrid !== false && <PlotGrid plot={scatterPlot} ticks={scatterTicks} vertical />}
+              <line className="iui-chart-baseline" x1={left} x2={right} y1={bottom} y2={bottom} />
+              <line className="iui-chart-baseline" x1={left} x2={left} y1={top} y2={bottom} />
+              {labels.map((_, index) => (
+                <circle
+                  className="iui-chart-point iui-scatter-point"
+                  key={index}
+                  cx={left + (right - left) * xAxis.scale(xValues[index])}
+                  cy={bottom - (bottom - top) * yAxis.scale(yValues[index])}
+                  r={3.5}
+                />
+              ))}
+            </svg>
+            <div className="iui-scatter-x-range">
+              <span>{formatValue(xAxis.minimum)}</span>
+              {xAxis.minimum !== xAxis.maximum && <span>{formatValue(xAxis.maximum)}</span>}
+            </div>
+            <span className="iui-scatter-x-title">{xLabel}</span>
+          </div>
+          <dl className="iui-chart-data">
+            {labels.map((pointLabel, index) => (
+              <div key={index}>
+                <dt>{pointLabel}</dt>
+                <dd><span>{xLabel} </span>{formatValue(xValues[index])}</dd>
+                <dd><span>{yLabel} </span>{formatValue(yValues[index])}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
+    </figure>
+  );
 }
 
 export function DonutChart({ label, labels, values, unit, size }: DonutChartProps) {

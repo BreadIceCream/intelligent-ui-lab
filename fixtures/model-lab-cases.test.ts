@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import standard from '../tests/live/cases.json';
 import dynamic from '../tests/live/dynamic.json';
+import foundations from '../tests/live/foundations.json';
 import natural from '../tests/live/natural.json';
 import temperature from '../tests/live/temperature.json';
 
@@ -17,10 +18,16 @@ const titles = {
   DYNORDER: '文具采购单',
   DYNTASK: '搬家检查表',
   DYNFILTER: '借阅筛选',
+  LABEL: '轮播时长',
+  WINDOW: '工作坊筛选',
+  PANELS: '阅览室预约',
+  PLOTS: '观测记录',
+  LAYER: '活动报名',
+  CART: '行内多选',
 };
 
 it('keeps each public lab input identical to its registered evaluation question', async () => {
-  const all = [temperature, ...standard, ...natural, ...dynamic];
+  const all = [temperature, ...standard, ...natural, ...dynamic, ...foundations];
   const cases = Object.entries(titles).map(([id, title]) => {
     const matches = all.filter(item => item.id === id);
     expect(matches).toHaveLength(1);

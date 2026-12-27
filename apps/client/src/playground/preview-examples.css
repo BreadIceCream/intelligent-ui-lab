@@ -1,0 +1,3 @@
+.preview__ratio-example > .iui-aspect-ratio > .iui-image {
+  aspect-ratio: inherit;
+}

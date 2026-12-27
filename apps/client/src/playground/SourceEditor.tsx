@@ -21,8 +21,9 @@ export function JsonText({ source }: { source: string }) {
   return <>{tokens}{source.slice(offset)}</>;
 }
 
-export function SourceEditor({ value, onChange }: {
+export function SourceEditor({ value, label = '节点树 JSON', onChange }: {
   value: string;
+  label?: string;
   onChange: (value: string) => void;
 }) {
   const numbers = useRef<HTMLDivElement>(null);
@@ -48,7 +49,7 @@ export function SourceEditor({ value, onChange }: {
           <JsonText source={value} />{'\n'}
         </pre>
         <textarea
-          aria-label="节点树 JSON"
+          aria-label={label}
           autoCapitalize="off"
           autoComplete="off"
           spellCheck={false}

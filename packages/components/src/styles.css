@@ -625,3 +625,12 @@
 
   .iui-checkbox input:checked + svg { display: none; }
 }
+
+.iui-control-pending {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.5rem;
+  color: var(--iui-secondary);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}

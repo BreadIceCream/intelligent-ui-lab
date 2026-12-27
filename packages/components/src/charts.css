@@ -43,6 +43,11 @@
   stroke-width: 2;
 }
 
+.iui-chart-area {
+  fill: var(--iui-chart-ink);
+  fill-opacity: 0.18;
+}
+
 .iui-chart-point {
   fill: var(--iui-surface);
   stroke: var(--iui-chart-ink);
@@ -75,6 +80,65 @@
   font-variant-numeric: tabular-nums;
 }
 
+.iui-scatter-plot {
+  display: grid;
+  grid-template-columns: fit-content(26%) minmax(0, 1fr);
+  gap: var(--iui-space-unit);
+  direction: ltr;
+  color: var(--iui-secondary);
+  font: var(--iui-font-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.iui-scatter-y-title {
+  grid-column: 1 / -1;
+}
+
+.iui-scatter-y-title,
+.iui-scatter-x-title {
+  font-weight: 600;
+}
+
+.iui-scatter-y-range,
+.iui-scatter-x-range {
+  display: flex;
+  justify-content: space-between;
+}
+
+.iui-scatter-y-range {
+  flex-direction: column;
+  text-align: end;
+}
+
+.iui-scatter-x-range,
+.iui-scatter-x-title {
+  grid-column: 2;
+}
+
+.iui-scatter-x-range {
+  gap: var(--iui-space-sm);
+  padding-inline: 2.5%;
+}
+
+.iui-scatter-x-range > :last-child {
+  text-align: end;
+}
+
+.iui-scatter-plot :is(.iui-scatter-x-range, .iui-scatter-y-range):has(> :only-child) {
+  justify-content: center;
+}
+
+.iui-scatter-x-title {
+  text-align: center;
+}
+
+.iui-chart .iui-scatter-point {
+  fill: var(--iui-chart-ink);
+  stroke: var(--iui-surface);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
 @media (forced-colors: active) {
   .iui-chart {
     --iui-chart-ink: LinkText;
@@ -86,5 +150,10 @@
 
   .iui-chart-point {
     fill: Canvas;
+  }
+
+  .iui-chart .iui-scatter-point {
+    fill: CanvasText;
+    stroke: Canvas;
   }
 }

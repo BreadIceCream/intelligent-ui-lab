@@ -5,7 +5,7 @@ import {
   type Diagnostic, type ProgramSnapshot, type UINode,
 } from '@iui/protocol';
 import { CompileError, CompileLimitError } from './diagnostic';
-import { literal } from './expression-rules';
+import { literalAttribute } from './expression-rules';
 import { ScriptScope } from './expression';
 import { pendingViews } from './native-policy';
 import { maxTemplateDepth, maxTemplateNodes, type IdentityPlan } from './identity';
@@ -173,20 +173,21 @@ export function compileItems(
         handler = { expression: expr, attribute };
         continue;
       }
-      const value = compileAttribute(attribute, () => literal(expr));
+      const value = compileAttribute(attribute, () => literalAttribute(expr, field.kind));
       if (value !== undefined) {
         props[key] = value;
         continue;
       }
       if (!field.target) fail(at(attribute), `${key} 不允许动态绑定`);
       dynamic.add(key);
-      // 集合状态经过目标字段的派生输出通道，仍逐项验证类型与形状。
+      const controlled = control?.event === 'onChange' && key === control.prop;
+      // 只有受控集合输入能直接读取并写回集合状态，其他集合目标仍走派生通道。
       if (expr.type === 'Identifier' && scope.states.has(expr.name)
-        && !(isCollectionKind(field.target) && Array.isArray(scope.states.get(expr.name)))) {
-        if (isCollectionKind(field.target)) fail(at(attribute), `${key} 的集合属性需要派生值`);
+        && (controlled || !isCollectionKind(field.target) || !Array.isArray(scope.states.get(expr.name)))) {
+        if (!controlled && isCollectionKind(field.target)) fail(at(attribute), `${key} 的集合属性需要派生值`);
         props[key] = scope.states.get(expr.name);
         draft.targets.push({ nodeId, prop: key, state: expr.name });
-        if (control?.event === 'onChange' && key === control.prop) controlState = expr.name;
+        if (controlled) controlState = expr.name;
       } else {
         const code = compileAttribute(attribute, () => scope.expression(expr));
         props[key] = field.sample;
@@ -245,7 +246,7 @@ export function compileItems(
         bind(node, key, ['""', ...parts].join(' + '));
       } else props[key] = jsx.children.map(child => child.type === 'JSXText' ? child.value : '').join('');
     }
-    fillCollectionSamples(component, props, dynamic);
+    fillCollectionSamples(component, props, dynamic, node.children?.length);
     return node;
   }
 

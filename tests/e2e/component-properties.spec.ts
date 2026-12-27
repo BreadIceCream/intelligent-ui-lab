@@ -154,12 +154,13 @@ async function interact(page: Page, tree: Node) {
     await preview(page).getByRole(tree.type === 'Checkbox' ? 'checkbox' : 'switch', { name: p.label }).click();
     expected = { type: 'check', nodeId: tree.id, eventId: p.onChange, value: !p.checked };
   } else {
-    const value = (p.options as string[]).find(item => item !== p.value)!;
+    const option = (p.options as Array<string | { label: string; value: string }>).map(item => typeof item === 'string' ? { label: item, value: item } : item).find(item => item.value !== p.value)!;
+    const { label, value } = option;
     if (tree.type === 'Select') {
       await preview(page).getByRole('combobox', { name: p.label }).click();
-      await page.getByRole('option', { name: value, exact: true }).click();
+      await page.getByRole('option', { name: label, exact: true }).click();
     } else {
-      await preview(page).getByRole('radio', { name: value, exact: true }).click();
+      await preview(page).getByRole('radio', { name: label, exact: true }).click();
     }
     expected = { type: 'select', nodeId: tree.id, eventId: p.onChange, value };
   }

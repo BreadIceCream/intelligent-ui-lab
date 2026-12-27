@@ -1,7 +1,7 @@
 import * as t from '@babel/types';
 import { componentMetadata, type UINode, type ViewTemplate } from '@iui/protocol';
 import { CompileLimitError } from './diagnostic';
-import { checkEventCallback, fail, literal } from './expression-rules';
+import { checkEventCallback, fail, literalAttribute } from './expression-rules';
 import { maxTemplateDepth, maxTemplateNodes } from './identity';
 
 type ViewEvent = { expression: t.Expression; writes: Set<string>; change: boolean; directState?: string };
@@ -37,7 +37,7 @@ function readElement(node: t.JSXElement, site: number): ViewSite {
     if (t.isJSXEmptyExpression(expression)) fail(attribute, '属性表达式不能为空');
     attributes.set(name, expression);
     if (name === 'key' || name === control?.event) continue;
-    const constant = literal(expression);
+    const constant = literalAttribute(expression, fields[name].kind);
     if (constant !== undefined) props[name] = constant;
     else {
       if (!fields[name].target) fail(attribute, `${name} 不允许动态绑定`);

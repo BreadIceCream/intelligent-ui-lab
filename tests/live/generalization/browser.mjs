@@ -3,14 +3,21 @@ import { createRequire } from 'node:module';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { generalizationCases } from './cases.mjs';
 
 // 仅重放已有的下游消息，任何非本地请求均被拦截。
 const [batch, ...ids] = process.argv.slice(2);
 if (!batch || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/.test(batch)) throw new Error('用法：node tests/live/generalization/browser.mjs <batch> [G01R1 ...]');
-const known = new Map(generalizationCases.map(item => [item.id, item]));
+const foundations = ids[0] === '--foundations';
+if (foundations) ids.shift();
+const registered = foundations
+  ? JSON.parse(await readFile(new URL('../foundations.json', import.meta.url), 'utf8'))
+    .map(item => ({ ...item, interactive: true, holdout: false }))
+  : generalizationCases;
+const known = new Map(registered.map(item => [item.id, item]));
 if (new Set(ids).size !== ids.length || ids.some(id => !known.has(id))) throw new Error('题号未知或重复');
-const cases = ids.length ? ids.map(id => known.get(id)) : generalizationCases;
+const cases = ids.length ? ids.map(id => known.get(id)) : registered;
 const batchRoot = resolve('test-results', batch);
 const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}-${randomBytes(3).toString('hex')}`;
 const output = resolve(batchRoot, `browser-${runId}`);
@@ -24,7 +31,8 @@ const save = async () => writeFile(resolve(output, 'report.json'), JSON.stringif
 
 try {
   await server.listen();
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const channel = existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe') ? 'chrome' : undefined;
+  browser = await chromium.launch({ channel, headless: true });
   for (const item of cases) {
     const { id, index, round, interactive, holdout } = item;
     const caseRoot = resolve(output, id);
@@ -111,6 +119,7 @@ try {
         await page.getByRole('button', { name: '关闭模型响应' }).click();
       } else result.errors.push('未能打开模型响应以检查原文');
       const snapshot = async stage => {
+        await preview.locator('.iui-control-pending').first().waitFor({ state: 'hidden' });
         const info = await preview.evaluate(root => {
           const visible = element => {
             const style = getComputedStyle(element);
@@ -138,14 +147,14 @@ try {
       result.observations.componentNames = initial.componentNames;
       result.observations.visibleControlCount = initial.controls.length;
       if (interactive) {
-        const readouts = () => preview.locator('.iui-value, .iui-chart-data, table tbody, output, [role="progressbar"]').evaluateAll(nodes => nodes.filter(node => !node.closest('.iui-slider, .iui-stepper')).map(node => ({
+        const readouts = () => preview.locator('.iui-value, .iui-chart-data, table tbody, output, [role="progressbar"]').evaluateAll(nodes => nodes.filter(node => !node.closest('.iui-slider, .iui-stepper, .iui-range-control, .iui-number-input')).map(node => ({
           text: node.textContent?.trim() ?? '', value: node.getAttribute('aria-valuenow'),
         })));
         const candidates = [
           ['slider', 'input[type="range"]'],
-          ['number', 'input[type="number"]'],
+          ['number', 'input[type="number"], input[role="spinbutton"]'],
           ['check', 'input[type="checkbox"], input[type="radio"]'],
-          ['text', 'input[type="text"], input:not([type]), textarea'],
+          ['text', 'input[type="text"]:not([role]), input:not([type]):not([role]), textarea'],
           ['select', 'select'],
           ['combobox', '[role="combobox"]'],
           ['button', 'button'],
@@ -197,9 +206,10 @@ try {
                 if (!next) throw new Error('没有其他可选项');
                 await element.selectOption(next.value);
               } else if (kind === 'combobox') {
-                const current = (await element.innerText()).trim();
+                const current = detail.tag === 'input' ? await element.inputValue() : (await element.innerText()).trim();
                 await element.click();
                 const options = page.getByRole('option');
+                await options.first().waitFor({ state: 'visible', timeout: 2_000 });
                 const n = await options.count();
                 let chosen = false;
                 for (let j = 0; j < n; j++) {

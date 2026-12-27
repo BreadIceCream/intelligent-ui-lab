@@ -145,3 +145,86 @@ test('纯文字和错误结束均可安全收尾', async t => {
   const result = await failed.probe.finish(20);
   assert.equal(result.reason, 'terminal-unverified');
 });
+
+const text = id => ({ id, type: 'Text', props: { content: id } });
+const options = [{ label: '第一项（25 分钟）', value: 'first' }, { label: '第二项（30 分钟）', value: 'second' }];
+
+function singleControl(version, { type, value, props = {}, children }) {
+  return {
+    schemaVersion: 1, answerId, version, states: { selected: value }, source: 'return {};', outputs: [],
+    root: { id: 'sample', type, props: { label: '操作示例', value, onChange: 'e1', ...props }, ...(children && { children }) },
+    targets: [{ nodeId: 'sample', prop: 'value', state: 'selected' }], bindings: [{ nodeId: 'sample', eventId: 'e1', state: 'selected' }],
+  };
+}
+
+for (const { example, eventType, value } of [
+  { example: { type: 'NumberInput', value: 1.5, props: { min: 0, max: 3, step: 0.5 } }, eventType: 'change', value: 2 },
+  { example: { type: 'RangeSlider', value: [2, 5], props: { min: 0, max: 10 } }, eventType: 'range', value: [1, 5] },
+  { example: { type: 'Combobox', value: 'first', props: { options } }, eventType: 'select', value: 'second' },
+  { example: { type: 'MultiSelect', value: ['first'], props: { options } }, eventType: 'multiSelect', value: ['first', 'second'] },
+  { example: { type: 'Tabs', value: 'first', props: { options }, children: [text('first-panel'), text('second-panel')] },
+    eventType: 'select', value: 'second' },
+]) {
+  test(`${example.type} 探针使用可提交的值，追加版本后保持结果`, async t => {
+    const { probe, terminal, attempt, advance } = await setup(t);
+    const push = version => probe.push({ answerId, type: 'program.snapshot', program: singleControl(version, example) });
+    push(1);
+    const action = await wait(attempt);
+    assert.deepEqual(action.event, { nodeId: 'sample', eventId: 'e1', type: eventType, value });
+    assert.deepEqual(action.actual, value);
+    assert.equal(action.status, 'committed');
+    assert.equal(action.effective, true);
+    advance(20);
+    probe.upstreamDone(20);
+    push(2);
+    terminal();
+    const result = await probe.finish(20);
+    assert.equal(result.success, true);
+    assert.equal(result.retainedThroughVersion, 2);
+  });
+}
+
+function hiddenControls(showActiveInput) {
+  const control = id => ({ id, type: 'Slider', props: { label: id, value: 20, onChange: `change-${id}` } });
+  const container = (id, type, props, ...children) => ({ id, type, props, children });
+  const hidden = ['dialog-input', 'popover-input', 'show-input', 'disclosure-input', 'inactive-input'];
+  const numeric = showActiveInput ? [...hidden, 'active-input'] : hidden;
+  return {
+    schemaVersion: 1, answerId, version: 1, states: { tab: 'second', ...Object.fromEntries(numeric.map(id => [id, 20])) },
+    source: 'return {};', outputs: [],
+    root: container('root', 'Box', {},
+      container('dialog', 'Dialog', { label: '打开对话框', title: '详情' }, control('dialog-input')),
+      container('popover', 'Popover', { label: '打开浮层' }, control('popover-input')),
+      container('show', 'Show', { when: false }, control('show-input')),
+      container('details', 'Disclosure', { label: '折叠内容', defaultOpen: false }, control('disclosure-input')),
+      container('tabs', 'Tabs', { label: '视图', options, value: 'second', onChange: 'e-tabs', disabled: true },
+        container('first', 'Box', {}, control('inactive-input')),
+        container('second', 'Box', {}, showActiveInput ? control('active-input') : text('readout')))),
+    targets: [{ nodeId: 'tabs', prop: 'value', state: 'tab' }, ...numeric.map(id => ({ nodeId: id, prop: 'value', state: id }))],
+    bindings: [{ nodeId: 'tabs', eventId: 'e-tabs', state: 'tab' }, ...numeric.map(id => ({ nodeId: id, eventId: `change-${id}`, state: id }))],
+  };
+}
+
+test('早期探针跳过关闭的界面并选中活跃标签页里的控件', async t => {
+  const { probe, terminal, attempt, advance } = await setup(t);
+  probe.push({ answerId, type: 'program.snapshot', program: hiddenControls(true) });
+  const action = await wait(attempt);
+  assert.equal(action.event.nodeId, 'active-input');
+  assert.equal(action.status, 'committed');
+  advance(20);
+  probe.upstreamDone(20);
+  terminal();
+  assert.equal((await probe.finish(20)).success, true);
+});
+
+test('只存在隐藏或禁用的输入时不确认提前交互', async t => {
+  const { probe, terminal } = await setup(t);
+  probe.push({ answerId, type: 'program.snapshot', program: hiddenControls(false) });
+  probe.upstreamDone(20);
+  terminal();
+  const result = await probe.finish(20);
+  assert.equal(result.reason, 'no-usable-control');
+  assert.equal(result.finalVersion, 1);
+  assert.equal(result.readyVersion, null);
+  assert.equal(result.attemptedVersion, null);
+});

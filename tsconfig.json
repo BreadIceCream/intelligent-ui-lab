@@ -11,5 +11,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["apps", "packages", "fixtures", "tests", "*.config.ts"]
+  "include": ["apps", "packages", "fixtures", "tests", "*.config.ts"],
+  "exclude": ["**/node_modules", "**/dist", "**/test-results"]
 }

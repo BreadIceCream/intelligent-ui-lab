@@ -1,10 +1,11 @@
 import { isCalendarDate } from './calendar-date';
+import { choiceOptions, readChoiceOptions } from './choice-options';
 import { componentMetadata } from './component-metadata';
 import {
-  alignments, avatarShapes, badgeTones, badgeVariants, buttonVariants, componentTypes, densities, disclosureVariants,
+  alertTones, alignments, avatarShapes, badgeTones, badgeVariants, buttonVariants, componentTypes, densities, disclosureVariants,
   dividerVariants, dividerWeights, gridColumns, headingLevels, iconNames, imageAspectRatios, imageAssets, imageFits,
-  imageWidths, justifications, linkVariants, listMarkers, orientations, progressTones, radii, sizes, spacing,
-  surfaces, textColors, tones, valueTones, weights,
+  imageLoadings, imageWidths, justifications, linkVariants, listMarkers, orientations, placements, progressTones, radii,
+  sizes, skeletonLines, spacing, stackDirections, surfaces, tabVariants, textColors, tones, valueTones, weights,
   type UINode, type ValidationResult,
 } from './types';
 import { sliderStepAlignment } from './slider-step';
@@ -110,21 +111,28 @@ function readStep(value: unknown, site: Site): number {
   return step;
 }
 
-function readOptions(value: unknown, site: Site): string[] {
-  const items = readArray(value, site);
-  if (items.length === 0) {
-    fail(site, '选项数组至少要有一项');
+function readSingleChoice(props: DataObject, site: Site) {
+  const valueSite = atField(site, 'value');
+  const value = readString(props.value, valueSite);
+  const options = readChoiceOptions(props.options, atField(site, 'options'));
+  if (!choiceOptions(options).some(option => option.value === value)) {
+    fail(valueSite, '当前值必须与一个选项匹配');
   }
-  const options = new Set<string>();
-  for (const [index, item] of items.entries()) {
-    const itemSite = atIndex(site, index);
-    const option = readNonEmptyString(item, itemSite);
-    if (options.has(option)) {
-      fail(itemSite, '选项不能重复');
-    }
-    options.add(option);
-  }
-  return [...options];
+  return { value, options };
+}
+
+function checkNumericBounds(min: number, max: number, hasExplicitMax: boolean, site: Site): void {
+  if (min >= max) fail(atField(site, hasExplicitMax ? 'max' : 'min'), '最小值必须小于最大值');
+}
+
+function checkInRange(value: number, min: number, max: number, site: Site): void {
+  if (value < min || value > max) fail(site, `当前值必须在 ${min} 到 ${max} 之间`);
+}
+
+function checkStepAlignment(min: number, max: number, value: number, step: number, site: Site, valueSite: Site): void {
+  const aligned = sliderStepAlignment(min, max, value, step);
+  if (!aligned.max) fail(atField(site, 'max'), '最大值必须能从最小值按步长到达');
+  if (!aligned.value) fail(valueSite, '当前值必须能从最小值按步长到达');
 }
 
 function checkValueResult(value: number, scale: number, offset: number, site: Site): void {
@@ -140,7 +148,7 @@ function checkValueSources({ ids, numericRanges, valueSources }: TreeContext): v
     }
     const range = numericRanges.get(source);
     if (range === undefined) {
-      fail(site, '必须引用同一棵树中的 Slider 或 Stepper 节点');
+      fail(site, '必须引用同一棵树中的 Slider、Stepper 或 NumberInput 节点');
     }
     checkValueResult(range.min, scale, offset, site);
     checkValueResult(range.max, scale, offset, site);
@@ -265,6 +273,56 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
   }
 
   switch (type) {
+    case 'Stack': {
+      const style = readOptionalProps(props, propSite, { ...layout, align, justify: choice(justifications), wrap: readBoolean });
+      const direction = readChoice(props.direction, stackDirections, atField(propSite, 'direction'));
+      return { id, type, props: { ...style, direction }, children: readChildren(data.children, site, context, depth) };
+    }
+    case 'Spacer': {
+      const style = readOptionalProps(props, propSite, { size, orientation: choice(orientations), grow: readBoolean });
+      return { id, type, props: style };
+    }
+    case 'ScrollArea': {
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      const height = size(props.height, atField(propSite, 'height'));
+      return { id, type, props: { label, height }, children: readChildren(data.children, site, context, depth) };
+    }
+    case 'AspectRatio': {
+      const ratio = readChoice(props.ratio, imageAspectRatios, atField(propSite, 'ratio'));
+      return { id, type, props: { ratio }, children: readChildren(data.children, site, context, depth) };
+    }
+    case 'Popover': {
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      const style = readOptionalProps(props, propSite, { title: readNonEmptyString, placement: choice(placements) });
+      return { id, type, props: { label, ...style }, children: readChildren(data.children, site, context, depth) };
+    }
+    case 'Dialog': {
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      const title = readNonEmptyString(props.title, atField(propSite, 'title'));
+      const style = readOptionalProps(props, propSite, { description: readString, size });
+      return { id, type, props: { label, title, ...style }, children: readChildren(data.children, site, context, depth) };
+    }
+    case 'Tooltip': {
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      const content = readString(props.content, atField(propSite, 'content'));
+      const style = readOptionalProps(props, propSite, { placement: choice(placements) });
+      return { id, type, props: { label, content, ...style } };
+    }
+    case 'Spinner': {
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      const style = readOptionalProps(props, propSite, { size, tone });
+      return { id, type, props: { label, ...style } };
+    }
+    case 'Skeleton': {
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      const style = readOptionalProps(props, propSite, { lines: choice(skeletonLines), size, animate: readBoolean });
+      return { id, type, props: { label, ...style } };
+    }
+    case 'Alert': {
+      const content = readString(props.content, atField(propSite, 'content'));
+      const style = readOptionalProps(props, propSite, { title: readNonEmptyString, tone: choice(alertTones) });
+      return { id, type, props: { content, ...style } };
+    }
     case 'Box':
     case 'Row':
     case 'Card':
@@ -315,37 +373,49 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       return { id, type, props: { content, ...style } };
     }
     case 'Slider':
+    case 'NumberInput':
     case 'Stepper': {
       const extras = type === 'Slider'
         ? readOptionalProps(props, propSite, {
           size, tone, step: readStep, prefix: readString, unit: readString, showBounds: readBoolean,
         })
-        : readOptionalProps(props, propSite, { size });
+        : type === 'NumberInput'
+          ? readOptionalProps(props, propSite, { size, step: readStep, prefix: readString, unit: readString })
+          : readOptionalProps(props, propSite, { size });
       const label = readNonEmptyString(props.label, atField(propSite, 'label'));
       const readRangeNumber = type === 'Stepper' ? readSafeInteger : readNumber;
       const value = readRangeNumber(props, 'value', propSite);
       const min = readRangeNumber(props, 'min', propSite);
       const max = readRangeNumber(props, 'max', propSite);
-      if (min >= max) {
-        const bound = hasExplicitMax ? 'max' : 'min';
-        fail(atField(propSite, bound), '最小值必须小于最大值');
-      }
-      if (value < min || value > max) {
-        fail(atField(propSite, 'value'), `当前值必须在 ${min} 到 ${max} 之间`);
-      }
+      checkNumericBounds(min, max, hasExplicitMax, propSite);
+      const valueSite = atField(propSite, 'value');
+      checkInRange(value, min, max, valueSite);
       if ('step' in extras && typeof extras.step === 'number') {
-        const aligned = sliderStepAlignment(min, max, value, extras.step);
-        if (!aligned.max) {
-          fail(atField(propSite, 'max'), '最大值必须能从最小值按步长到达');
-        }
-        if (!aligned.value) {
-          fail(atField(propSite, 'value'), '当前值必须能从最小值按步长到达');
-        }
+        checkStepAlignment(min, max, value, extras.step, propSite, valueSite);
       }
       const disabled = readBoolean(props.disabled, atField(propSite, 'disabled'));
       const onChange = readEventId(props.onChange, atField(propSite, 'onChange'));
       context.numericRanges.set(id, { min, max });
       return { id, type, props: { label, value, min, max, disabled, onChange, ...extras } };
+    }
+    case 'RangeSlider': {
+      const common = readChangeProps(props, propSite);
+      const extras = readOptionalProps(props, propSite, { size, tone, step: readStep, prefix: readString, unit: readString, showBounds: readBoolean });
+      const min = readNumber(props, 'min', propSite);
+      const max = readNumber(props, 'max', propSite);
+      checkNumericBounds(min, max, hasExplicitMax, propSite);
+      const valueSite = atField(propSite, 'value');
+      const items = readArray(props.value, valueSite);
+      if (items.length !== 2) fail(valueSite, '区间必须有两个端点');
+      const value = items.map((item, index) => {
+        const itemSite = atIndex(valueSite, index);
+        const endpoint = readFiniteNumber(item, itemSite);
+        checkInRange(endpoint, min, max, itemSite);
+        if (extras.step !== undefined) checkStepAlignment(min, max, endpoint, extras.step, propSite, itemSite);
+        return endpoint;
+      });
+      if (value[0] > value[1]) fail(valueSite, '区间端点须按从小到大排列');
+      return { id, type, props: { ...common, min, max, value, ...extras } };
     }
     case 'Button': {
       const style = readOptionalProps(props, propSite, {
@@ -403,20 +473,42 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     }
     case 'Select':
     case 'RadioGroup':
-    case 'SegmentedControl': {
+    case 'SegmentedControl':
+    case 'Combobox': {
       const style = type === 'RadioGroup'
         ? readOptionalProps(props, propSite, { size, orientation: choice(orientations) })
         : type === 'SegmentedControl'
           ? readOptionalProps(props, propSite, { size, fullWidth: readBoolean })
-          : readOptionalProps(props, propSite, { size });
+          : type === 'Combobox'
+            ? readOptionalProps(props, propSite, { size, placeholder: readString })
+            : readOptionalProps(props, propSite, { size });
       const common = readChangeProps(props, propSite);
+      return { id, type, props: { ...common, ...readSingleChoice(props, propSite), ...style } };
+    }
+    case 'MultiSelect': {
+      const common = readChangeProps(props, propSite);
+      const style = readOptionalProps(props, propSite, { size, placeholder: readString });
+      const options = readChoiceOptions(props.options, atField(propSite, 'options'));
+      const allowed = new Set(choiceOptions(options).map(option => option.value));
+      const selected = new Set<string>();
       const valueSite = atField(propSite, 'value');
-      const value = readString(props.value, valueSite);
-      const options = readOptions(props.options, atField(propSite, 'options'));
-      if (!options.includes(value)) {
-        fail(valueSite, '当前值必须与一个选项匹配');
-      }
+      const value = readArray(props.value, valueSite).map((item, index) => {
+        const itemSite = atIndex(valueSite, index);
+        const entry = readString(item, itemSite);
+        if (!allowed.has(entry)) fail(itemSite, '当前值必须与一个选项匹配');
+        if (selected.has(entry)) fail(itemSite, '已选值不能重复');
+        selected.add(entry);
+        return entry;
+      });
       return { id, type, props: { ...common, value, options, ...style } };
+    }
+    case 'Tabs': {
+      const common = readChangeProps(props, propSite);
+      const style = readOptionalProps(props, propSite, { size, variant: choice(tabVariants) });
+      const selection = readSingleChoice(props, propSite);
+      const children = readChildren(data.children, site, context, depth);
+      if (children.length !== selection.options.length) fail(atField(site, 'children'), '面板数必须与选项数一致');
+      return { id, type, props: { ...common, ...selection, ...style }, children };
     }
     case 'DatePicker': {
       const style = readOptionalProps(props, propSite, { size, min: readDate, max: readDate });
@@ -432,7 +524,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       return { id, type, props: { ...common, value, ...style } };
     }
     case 'Image': {
-      const style = readOptionalProps(props, propSite, { radius, width: choice(imageWidths) });
+      const style = readOptionalProps(props, propSite, { radius, width: choice(imageWidths), loading: choice(imageLoadings) });
       const asset = readChoice(props.asset, imageAssets, atField(propSite, 'asset'));
       const alt = readString(props.alt, atField(propSite, 'alt'));
       const aspectRatio = readChoice(props.aspectRatio, imageAspectRatios, atField(propSite, 'aspectRatio'));
@@ -468,7 +560,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       return { id, type, props: { expression, ...style } };
     }
     case 'Table': {
-      const style = readOptionalProps(props, propSite, { density, striped: readBoolean, align });
+      const style = readOptionalProps(props, propSite, { density, striped: readBoolean, sortable: readBoolean, align });
       const caption = readNonEmptyString(props.caption, atField(propSite, 'caption'));
       const columns = readLabels(props.columns, atField(propSite, 'columns'));
       const rowsSite = atField(propSite, 'rows');
@@ -495,6 +587,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       return { id, type, props: { caption, columns, rows, ...style, ...columnStyle } };
     }
     case 'BarChart':
+    case 'AreaChart':
     case 'DonutChart':
     case 'LineChart': {
       const style = type === 'DonutChart'
@@ -516,6 +609,14 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
         fail(atField(propSite, missing), 'compareName 和 compareValues 必须同时提供');
       }
       return { id, type, props: { ...chart, ...compare } };
+    }
+    case 'ScatterChart': {
+      const style = readOptionalProps(props, propSite, { tone, showGrid: readBoolean, xLabel: readNonEmptyString, yLabel: readNonEmptyString });
+      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
+      const labels = readLabels(props.labels, atField(propSite, 'labels'));
+      const xValues = readSeries(props.xValues, atField(propSite, 'xValues'), labels.length, [-Infinity, Infinity]);
+      const yValues = readSeries(props.yValues, atField(propSite, 'yValues'), labels.length, [-Infinity, Infinity]);
+      return { id, type, props: { label, labels, xValues, yValues, ...style } };
     }
     case 'Diagram': {
       const style = readOptionalProps(props, propSite, { tone });

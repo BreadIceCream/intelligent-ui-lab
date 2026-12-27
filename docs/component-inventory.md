@@ -1,16 +1,18 @@
 # 基础组件选型与组合
 
-[Shared 组件目录](../packages/protocol/src/component-metadata.ts)登记了 39 种类型。[属性参考](component-reference.md)列出每种类型的字段、枚举、默认值和可绑定范围。选择组件时先确定用户需要阅读、比较或修改什么，再决定布局。
+[Shared 组件目录](../packages/protocol/src/component-metadata.ts)登记了 56 种类型。[属性参考](component-reference.md)列出每种类型的字段、枚举、默认值和可绑定范围。选择组件时先确定用户需要阅读、比较或修改什么，再决定布局。
 
 ## 按任务选择组件
 
 | 使用场景 | 注册类型 | 如何选择 |
 | --- | --- | --- |
-| 布局与分组 | `Box`、`Row`、`Grid`、`Card`、`List`、`Disclosure`、`Divider`、`Carousel` | 顺序内容用列表，横向比较用行或网格，补充细节用折叠面板，连续图文可用轮播 |
-| 文字与媒体 | `Heading`、`Text`、`Markdown`、`CodeBlock`、`Formula`、`Image`、`Icon`、`Avatar`、`Badge` | 标题表达层级，徽标标注状态，代码和公式各有独立的展示规则 |
-| 读数、图表与空间关系 | `Value`、`Progress`、`Table`、`BarChart`、`LineChart`、`DonutChart`、`Diagram`、`GeoMap` | 查明细用表格，比较类别用柱图，趋势可用双序列折线，占比用环图，流程和位置分别用示意图与地图 |
-| 编辑与选择 | `Input`、`Textarea`、`Checkbox`、`Switch`、`Select`、`RadioGroup`、`SegmentedControl`、`Slider`、`Stepper`、`DatePicker` | 数量逐项增减用步进器，范围试算用滑块。少量互斥项可平铺，选项多时使用下拉框 |
-| 操作与条件 | `Button`、`CopyButton`、`Link`、`Show` | 回调更新回答状态，复制与链接交给客户端处理，固定内容的显隐用条件容器 |
+| 排列与容纳 | `Box`、`Row`、`Grid`、`Card`、`List`、`Stack`、`Spacer`、`ScrollArea`、`AspectRatio`、`Divider` | 方向与换行可变时用堆叠，弹性空位分隔工具和读数。固定比例放预览，长列表在区域内滚动 |
+| 切换与补充说明 | `Disclosure`、`Carousel`、`Tabs`、`Tooltip`、`Popover`、`Dialog` | 同级面板用标签，不打断阅读的短解释用提示。可操作的浮层用弹出面板，需要暂时独占焦点时才用对话框 |
+| 内容与媒体 | `Heading`、`Text`、`Markdown`、`CodeBlock`、`Formula`、`Image`、`Icon`、`Avatar` | 标题表达层级。需要可读的源文或数学排版时使用对应的独立视图 |
+| 状态与反馈 | `Badge`、`Progress`、`Spinner`、`Skeleton`、`Alert` | 进度有明确数值时显示进度条，等待中保留内容占位，异常附具体操作提示 |
+| 读数与数据 | `Value`、`Table`、`BarChart`、`LineChart`、`AreaChart`、`ScatterChart`、`DonutChart`、`Diagram`、`GeoMap` | 数值可按列排序。面积图用于趋势，散点用于两组数值的关系。地图用离线轮廓 |
+| 编辑与选择 | `Input`、`NumberInput`、`Textarea`、`Checkbox`、`Switch`、`Select`、`Combobox`、`MultiSelect`、`RadioGroup`、`SegmentedControl`、`Slider`、`RangeSlider`、`Stepper`、`DatePicker` | 输入精确数字、调整上下限、搜索单选或组合筛选时选用相应的受控输入 |
+| 操作与条件 | `Button`、`CopyButton`、`Link`、`Show` | 回调更新回答状态，复制与链接由用户主动触发 |
 
 汇总读数使用 `Value`。例如 `<Value value={remainingDays} unit="天" tone="accent" />` 用主题强调色标出剩余天数，数值、精度与单位照常计算和展示。图表数据可绑定派生数组，例如 `values={[64, rate]}`，表格可绑定筛选与映射后的字符串矩阵。
 
@@ -24,9 +26,18 @@
 4. [实验评估](../fixtures/evaluation.md)把输入、分段选择、清单、图表、复制与重置组合成一个可操作的界面。
 5. 需要增删和重排时，在容器中以数组生成[带稳定键的子树](dynamic-views.md)。少量预定义视图可用 `Show` 切换，隐藏会卸载子树并关闭临时浮层，回答级状态保留。
 
+## 受控选择与区间
+
+单选也可以提交和标签不同的值。用 `options={[{label:"短片（8 秒）",value:"8"},{label:"长片（12 秒）",value:"12"}]}`，状态初值写成 `"8"`。点击长片后事件值为 `"12"`，可以直接用 `Number` 转成数字。所有选项需采用同一种记录形状，值必须唯一。
+
+- `RangeSlider` 的值是两个有序端点。`MultiSelect` 的值是唯一且属于当前选项的字符串数组，空数组表示全部取消。
+- `Tabs` 的选项与直接子节点一一对应。只有活动面板包含可操作内容。需要动态生成行时，把列表放在面板内。面板切换不会重置回答状态。
+- `Table` 启用 `sortable` 后，点击列头依次按升序、降序、原序显示。排序只作用于本地展示，原始行和其他视图不变。
+- 新交互以 [Base UI](https://base-ui.com/react/overview/quick-start) 和本项目的主题令牌实现。键盘检查参考 WAI 的[组合框](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/)、[双滑块](https://www.w3.org/WAI/ARIA/apg/patterns/slider-multithumb/)、[标签面板](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)和[模态对话框](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)模式。
+
 ## 资源和交互边界
 
-- 图片使用随应用打包的 `alpine`、`coast`。图标名称必须在[预置目录](component-reference.md#icon)内，可根据状态选择已登记图标。
+- 图片使用随应用打包的 `alpine`、`coast`。加载时保留比例，失败时显示替代文字。图标限[预置目录](component-reference.md#icon)中的 50 个名称，可根据状态切换。
 - `GeoMap` 用经纬度在离线轮廓上标记地点，采用等距圆柱投影并在反经线裁切，适合展示位置分布。[Natural Earth 陆地轮廓](https://github.com/topojson/world-atlas)
 - `Link` 使用静态 HTTPS 地址并显示目标主机，`CopyButton` 由用户点击触发并在失败时反馈。普通事件传递控件载荷，业务计算和状态更新交给运行时。
 - 日期使用 `YYYY-MM-DD`。`Formula` 通过 KaTeX 排版，超过 2048 个 UTF-16 码元时保留原文。`CodeBlock` 和普通 Markdown 代码示例只作展示。[公式实现](../packages/components/src/Formula.tsx)
@@ -93,6 +104,8 @@
 | 12 | 代码、居中分式、实体名称 | `CodeBlock` 展示，`Textarea` 与 `CopyButton` 绑定同一状态，`Formula` 排版，`List` 内放 `Link` | `language`、`wrap`、`monospace`、`inline`、`href` |
 
 ## 如何复验
+
+在组件库的「组合示例」选择「手冲实验筛选」。[七组杯测样本](../fixtures/brew-experiment.ts)中默认命中 6 组，平均 84.8 分。把水温上限调到 95°C、移除耶加雪菲、用时上限改为 2 分 30 秒、预算上限改为 4 元，结果依次为 5、3、1、0 组。重置后核对散点图和表格再次显示 6 组。这个示例用实际的 Worker 控制器运行，检查器可编辑程序快照。
 
 在组件库切换默认和自定义样式，核对对应的 JSON。打开[实验评估](http://localhost:5173/#lab)，把任务数从 100 调到 110，预计成本应从 16.80 变为 18.48。选择日期、勾选准备项并切换分析视图，核对摘要和复制内容是否随输入更新。[固定源文](../fixtures/evaluation.md)
 

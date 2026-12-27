@@ -4,6 +4,17 @@
 
 [12 道固定用例](cases.json)记录输入和期望。LAB 沿用真实模式用户示例，其余题目覆盖计算、不同数据结构及纯文字。另有[三道动态界面题](dynamic.json)，可用三个协议分别生成并回放。用例不写入系统指令。所有命令在仓库根目录运行。付费调用与常规测试隔离。
 
+## 基础组件专项
+
+[六道合成题](foundations.json)与模型实验下拉框同源，覆盖带单位的选项、精确输入、区间与多选、页签、浮层、图表排序和行内状态。先按下节做离线验收。以下真实命令需要上游授权及已启用模型修复，会产生费用。批次名必须和已有结果区分。
+
+```sh
+node tests/live/run.mjs --live foundation-live --protocol cfg --natural --workers 3 LABEL WINDOW PANELS PLOTS LAYER CART
+node tests/live/generalization/browser.mjs foundation-live --foundations
+```
+
+主生成逐题独立，保留第一份结果。并发模式只用于非浏览器采集，说明见[基线运行方式](generalization/README.md#真实请求)。第二行读取采集结果，在本机打开浏览器并拦截请求，留下原文、可见数据和尝试操作的证据。每题仍需根据实际界面操作并核对预期，生成成功不等于功能达标。
+
 ## 先离线
 
 运行 `pnpm typecheck`、`pnpm build`、`pnpm test --maxWorkers=3`、`pnpm test:e2e --workers=3 --trace retain-on-failure`。另可用下列命令确认日志采集。此模式使用固定的局部错误模拟流，只验证诊断、后续快照和日志机制，不统计为对应题目的真实结果。

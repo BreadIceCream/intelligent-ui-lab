@@ -3,6 +3,8 @@ import {
   Image, Input, LineChart, List, Markdown, Progress, RadioGroup, Row, SegmentedControl, Select, Slider,
   Stepper, Switch, Table, Text, Textarea, Value,
   Carousel, CopyButton, DatePicker, Diagram, DonutChart, Formula, GeoMap, Link, Show,
+  Alert, AreaChart, AspectRatio, Combobox, Dialog, MultiSelect, NumberInput, Popover, RangeSlider,
+  ScatterChart, ScrollArea, Skeleton, Spacer, Spinner, Stack, Tabs, Tooltip,
 } from '@iui/components';
 import { componentMetadata, type UIEvent, type UINode } from '@iui/protocol';
 import { Component, createContext, memo, use, useMemo, type ReactElement } from 'react';
@@ -57,7 +59,7 @@ function renderPanel(View: typeof Box) {
   );
 }
 
-function numericControlProps({ id, props }: NodeOfType<'Slider' | 'Stepper'>, { onEvent }: RenderContext) {
+function numericControlProps({ id, props }: NodeOfType<'Slider' | 'Stepper' | 'NumberInput'>, { onEvent }: RenderContext) {
   return {
     label: props.label,
     min: props.min,
@@ -88,7 +90,7 @@ function booleanControlProps({ id, props }: NodeOfType<'Checkbox' | 'Switch'>, {
 }
 
 function choiceControlProps(
-  { id, props }: NodeOfType<'Select' | 'RadioGroup' | 'SegmentedControl'>,
+  { id, props }: NodeOfType<'Select' | 'RadioGroup' | 'SegmentedControl' | 'Combobox' | 'Tabs'>,
   { onEvent }: RenderContext,
 ) {
   return {
@@ -134,6 +136,26 @@ function ValueNode({ node }: { node: NodeOfType<'Value'> }) {
 }
 
 export const rendererRegistry: RendererRegistry = {
+  Stack: ({ props, children }, context) =>
+    <Stack direction={props.direction} gap={props.gap} padding={props.padding} align={props.align} justify={props.justify} wrap={props.wrap}>{renderChildren(children, context)}</Stack>,
+  ScrollArea: ({ props, children }, context) =>
+    <ScrollArea label={props.label} height={props.height}>{renderChildren(children, context)}</ScrollArea>,
+  AspectRatio: ({ props, children }, context) =>
+    <AspectRatio ratio={props.ratio}>{renderChildren(children, context)}</AspectRatio>,
+  Spacer: ({ props }) => <Spacer size={props.size} orientation={props.orientation} grow={props.grow} />,
+  Popover: ({ props, children }, context) =>
+    <Popover label={props.label} title={props.title} placement={props.placement}>{renderChildren(children, context)}</Popover>,
+  Dialog: ({ props, children }, context) =>
+    <Dialog label={props.label} title={props.title} description={props.description} size={props.size}>{renderChildren(children, context)}</Dialog>,
+  Tooltip: ({ props }) => <Tooltip label={props.label} content={props.content} placement={props.placement} />,
+  Alert: ({ props }) => <Alert content={props.content} title={props.title} tone={props.tone} />,
+  Spinner: ({ props }) => <Spinner label={props.label} size={props.size} tone={props.tone} />,
+  Skeleton: ({ props }) =>
+    <Skeleton label={props.label} lines={props.lines} size={props.size} animate={props.animate} />,
+  AreaChart: ({ props }) =>
+    <AreaChart label={props.label} labels={props.labels} values={props.values} unit={props.unit} tone={props.tone} showGrid={props.showGrid} />,
+  ScatterChart: ({ props }) =>
+    <ScatterChart label={props.label} labels={props.labels} xValues={props.xValues} yValues={props.yValues} xLabel={props.xLabel} yLabel={props.yLabel} tone={props.tone} showGrid={props.showGrid} />,
   Carousel: ({ props, children }, context) => (
     <Carousel label={props.label} columns={props.columns} gap={props.gap}>{renderChildren(children, context)}</Carousel>
   ),
@@ -189,6 +211,7 @@ export const rendererRegistry: RendererRegistry = {
       alt={props.alt}
       aspectRatio={props.aspectRatio}
       fit={props.fit}
+      loading={props.loading}
       radius={props.radius}
       width={props.width}
     />
@@ -203,7 +226,7 @@ export const rendererRegistry: RendererRegistry = {
   ),
   Table: ({ props }) => <Table caption={props.caption} columns={props.columns} rows={props.rows}
       density={props.density} striped={props.striped} align={props.align}
-      columnAligns={props.columnAligns} emphasisColumn={props.emphasisColumn} />,
+      columnAligns={props.columnAligns} emphasisColumn={props.emphasisColumn} sortable={props.sortable} />,
   BarChart: ({ props }) => (
     <BarChart
       label={props.label}
@@ -226,6 +249,25 @@ export const rendererRegistry: RendererRegistry = {
       prefix={node.props.prefix} unit={node.props.unit} showBounds={node.props.showBounds} />
   ),
   Stepper: (node, context) => <Stepper {...numericControlProps(node, context)} />,
+  NumberInput: (node, context) => (
+    <NumberInput {...numericControlProps(node, context)} step={node.props.step} prefix={node.props.prefix} unit={node.props.unit} />
+  ),
+  RangeSlider: ({ id, props }, { onEvent }) => (
+    <RangeSlider min={props.min} max={props.max} step={props.step} value={props.value} disabled={props.disabled}
+      label={props.label} size={props.size} tone={props.tone} showBounds={props.showBounds} unit={props.unit} prefix={props.prefix}
+      onChange={value => onEvent({ type: 'range', nodeId: id, eventId: props.onChange, value })} />
+  ),
+  MultiSelect: ({ id, props }, { onEvent }) => (
+    <MultiSelect label={props.label} options={props.options} value={props.value} size={props.size}
+      disabled={props.disabled} placeholder={props.placeholder}
+      onChange={value => onEvent({ type: 'multiSelect', nodeId: id, eventId: props.onChange, value })} />
+  ),
+  Combobox: (node, context) => (
+    <Combobox {...choiceControlProps(node, context)} placeholder={node.props.placeholder} />
+  ),
+  Tabs: (node, context) => (
+    <Tabs {...choiceControlProps(node, context)} variant={node.props.variant}>{renderChildren(node.children, context)}</Tabs>
+  ),
   Button: ({ id, props }, { onEvent }) => (
     <Button
       label={props.label}
@@ -274,7 +316,7 @@ const RenderNode = memo(function RenderNode({ node, onEvent }: NodeProps) {
 });
 
 function collectNumericValues(node: UINode, values: Map<string, number>) {
-  if (node.type === 'Slider' || node.type === 'Stepper') values.set(node.id, node.props.value);
+  if (node.type === 'Slider' || node.type === 'Stepper' || node.type === 'NumberInput') values.set(node.id, node.props.value);
   node.children?.forEach((child) => collectNumericValues(child, values));
 }
 

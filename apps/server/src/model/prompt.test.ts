@@ -5,7 +5,7 @@ import dynamicCases from '../../../../tests/live/dynamic.json';
 import { buildInstructions } from './prompt';
 
 const fence = '```';
-const exampleHeading = /\n\n(?:通用交互示例|集合派生示例|动态视图示例)\n/u;
+const exampleHeading = /\n\n(?:通用交互示例|集合派生示例|动态视图示例|选择与区间示例)\n/u;
 const components = {
   DatePicker: '<DatePicker label="计划执行日期" min="2026-01-01" value={day} onChange={setDay} />',
   Show: '<Show when={flag}><Text content={day} /></Show>',
@@ -46,6 +46,23 @@ const components = {
   RadioGroup: '<RadioGroup label="方向" options={["左","右"]} value={selection} onChange={setSelection} orientation="horizontal" />',
   SegmentedControl: '<SegmentedControl label="方向" options={["左","右"]} value={selection} onChange={setSelection} fullWidth={true} />',
   Stepper: '<Stepper label="数量" value={quantity} onChange={setQuantity} />',
+  Stack: '<Stack direction="row" wrap><Text>对比</Text></Stack>',
+  Spacer: '<Spacer size="lg" />',
+  ScrollArea: '<ScrollArea label="记录"><Text>记录内容</Text></ScrollArea>',
+  AspectRatio: '<AspectRatio ratio="4:3"><Text>投影</Text></AspectRatio>',
+  NumberInput: '<NumberInput label="长度" value={n} onChange={setN} />',
+  RangeSlider: '<RangeSlider label="范围" value={span} onChange={setSpan} />',
+  MultiSelect: '<MultiSelect label="分类" options={["甲","乙"]} value={tags} onChange={setTags} />',
+  Combobox: '<Combobox label="偏好" options={[{label:"左侧",value:"左"},{label:"右侧",value:"右"}]} value={selection} onChange={setSelection} />',
+  Tabs: '<Tabs label="面板" options={["左","右"]} value={selection} onChange={setSelection}><Box/><Box/></Tabs>',
+  Tooltip: '<Tooltip label="解释" content="附加说明" />',
+  Popover: '<Popover label="阅读"><Text>详细内容</Text></Popover>',
+  Dialog: '<Dialog label="打开" title="调整偏好"><Text>内容</Text></Dialog>',
+  Spinner: '<Spinner label="加载中" />',
+  Skeleton: '<Skeleton label="准备详情" lines={2} />',
+  Alert: '<Alert tone="warning" content="请确认输入" />',
+  AreaChart: '<AreaChart label="趋势" labels={["甲","乙"]} values={[1,2]} />',
+  ScatterChart: '<ScatterChart label="位置" labels={["甲","乙"]} xValues={[2,3]} yValues={[1,2]} />',
 } satisfies Record<UINode['type'], string>;
 
 it('lists the full shared registry exactly once and documents compilable properties', () => {
@@ -60,13 +77,15 @@ it('lists the full shared registry exactly once and documents compilable propert
     'const [flag, setFlag] = useState(false);',
     'const [quantity, setQuantity] = useState(2);',
     'const [day, setDay] = useState("2026-12-26");',
+    'const [span, setSpan] = useState([1, 2]);',
+    'const [tags, setTags] = useState(["甲"]);',
     'const total = [1, 2].filter(item => item <= n).map(item => item * 2).reduce((sum, item) => sum + item, 0);',
     fence,
     ...componentTypes.map(name => components[name]),
   ].join('\n');
   const snapshot = compileSource(source, 'prompt-contract', 'legacy');
   expect(snapshot.root.children?.map(node => node.type)).toEqual(componentTypes);
-  expect(snapshot.bindings).toHaveLength(11);
+  expect(snapshot.bindings).toHaveLength(16);
   const text = snapshot.root.children?.find(node => node.type === 'Text');
   expect(snapshot.targets.filter(target => target.nodeId === text?.id).map(target => target.prop))
     .toEqual(['content', 'color']);
@@ -97,7 +116,7 @@ it.each(modelProtocols)('expands every compact %s field back to the shared contr
   const expanded = buildInstructions(protocol, 'expanded');
   const [catalog, ...examples] = instructions.split(exampleHeading);
   const [, ...expandedExamples] = expanded.split(exampleHeading);
-  expect(examples).toHaveLength(3);
+  expect(examples).toHaveLength(4);
   expect(examples).toEqual(expandedExamples);
   expect(catalog).toContain('禁止外部模块、网络、异步任务、动态执行、原型反射、随机数和宿主接口');
   expect(catalog).toContain('禁用 id、source、className、style、展开和重复属性');
@@ -226,8 +245,8 @@ it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations i
 });
 
 it.each([
-  ['expanded', 'Intelligent UI 输出指令 v10'],
-  ['compact', 'Intelligent UI 输出指令 v11'],
+  ['expanded', 'Intelligent UI 输出指令 v12-expanded'],
+  ['compact', 'Intelligent UI 输出指令 v12'],
 ] as const)('builds versioned %s instructions without SDK settings, secrets or evaluation topics', (layout, heading) => {
   const instructions = () => layout === 'expanded' ? buildInstructions('legacy', 'expanded') : buildInstructions('legacy');
   const baseline = instructions();

@@ -31,11 +31,11 @@ function locate<T extends UINode['type']>(controller: RuntimeController, type: T
 
 const tasks = [...readFileSync('docs/model-evaluation.md', 'utf8').matchAll(/^\| (\d\d) \| ([^|]+) \|/gmu)];
 
-it.each(modelProtocols)('%s 真实传入指令的三个示例在 QuickJS 上可交互，未混入评测题', async protocol => {
+it.each(modelProtocols)('%s 真实传入指令的四个示例在 QuickJS 上可交互，未混入评测题', async protocol => {
   const prompt = buildInstructions(protocol);
   expect(tasks).toHaveLength(30);
   for (const [, , question] of tasks) expect(prompt).not.toContain(question.trim());
-  const [, simple, chart, list] = prompt.split(/\n\n(?:通用交互示例|集合派生示例|动态视图示例)\n/u);
+  const [, simple, chart, list, selection] = prompt.split(/\n\n(?:通用交互示例|集合派生示例|动态视图示例|选择与区间示例)\n/u);
 
   await exercise(protocol, simple, async controller => {
     const box = locate(controller, 'Checkbox');
@@ -63,6 +63,22 @@ it.each(modelProtocols)('%s 真实传入指令的三个示例在 QuickJS 上可�
     await controller.dispatch({ type: 'check', value: true, nodeId: preview.id, eventId: preview.props.onChange }, 1);
     expect(locate(controller, 'Text').props.content).toBe('本地预览');
     expect(locate(controller, 'Input').id).toBe(item.id);
+    expect(controller.getSnapshot().eventCount).toBe(2);
+  });
+
+  await exercise(protocol, selection, async controller => {
+    const marks = locate(controller, 'MultiSelect');
+    const range = locate(controller, 'RangeSlider');
+    const result = () => locate(controller, 'Value').props.value;
+    expect(result()).toBe(4);
+    expect(await controller.dispatch({
+      type: 'multiSelect', value: ['a', 'b'], nodeId: marks.id, eventId: marks.props.onChange,
+    }, 1)).toEqual({ status: 'committed' });
+    expect(result()).toBe(8);
+    expect(await controller.dispatch({
+      type: 'range', value: [1, 9], nodeId: range.id, eventId: range.props.onChange,
+    }, 1)).toEqual({ status: 'committed' });
+    expect(result()).toBe(16);
     expect(controller.getSnapshot().eventCount).toBe(2);
   });
 });

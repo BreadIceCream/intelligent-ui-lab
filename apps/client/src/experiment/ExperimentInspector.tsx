@@ -57,6 +57,8 @@ const interactions: Record<UIEvent['type'], string> = {
   input: '输入文本',
   check: '切换选中状态',
   select: '选择选项',
+  range: '调整区间',
+  multiSelect: '更改多选',
   click: '点击控件',
 };
 

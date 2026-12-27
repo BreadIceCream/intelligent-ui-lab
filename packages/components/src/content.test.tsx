@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
-import { Avatar, Badge, BarChart, Card, CodeBlock, Disclosure, Icon, Image, LineChart, List, Table, Text } from './index';
+import type { ImageAsset } from '@iui/protocol';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Avatar, Badge, BarChart, Button, Card, CodeBlock, Disclosure, Icon, Image, LineChart, List, Table, Text } from './index';
 
 afterEach(cleanup);
 
@@ -75,6 +76,31 @@ describe('结构与媒体组件', () => {
     expect(image.getAttribute('data-width')).toBe('half');
   });
 
+  it('图片保持本地资源、加载策略和失败占位，切换资源后可以重新加载', () => {
+    const props = { alt: '山谷步道', aspectRatio: '4:3', fit: 'contain', radius: 'sm', width: 'half' } as const;
+    const { container, rerender } = render(<Image {...props} asset="alpine" loading="lazy" />);
+    const image = screen.getByRole('img', { name: props.alt });
+    expect(image.getAttribute('loading')).toBe('lazy');
+    rerender(<Image {...props} asset="alpine" loading="eager" />);
+    expect(image.getAttribute('loading')).toBe('eager');
+
+    fireEvent.error(image);
+    const placeholder = screen.getByRole('img', { name: props.alt });
+    expect(container.querySelector('img, [src]')).toBeNull();
+    expect(placeholder.textContent).toBe(props.alt);
+    expect(placeholder.getAttribute('data-aspect-ratio')).toBe('4:3');
+    expect(placeholder.getAttribute('data-width')).toBe('half');
+    expect(placeholder.getAttribute('data-radius')).toBe('sm');
+
+    rerender(<Image {...props} asset="coast" />);
+    expect(screen.getByRole('img', { name: props.alt }).getAttribute('src')).toBe(new URL('./assets/coast.svg', import.meta.url).href);
+    rerender(<Image {...props} asset="alpine" />);
+    expect(screen.getByRole('img', { name: props.alt }).tagName).toBe('IMG');
+    rerender(<Image {...props} asset={'https://example.invalid/image.svg' as ImageAsset} />);
+    expect(container.querySelector('img, [src]')).toBeNull();
+    expect(screen.getByRole('img', { name: props.alt }).textContent).toBe(props.alt);
+  });
+
   it('图标和头像提供名称，徽标显示原始文本与语义色', () => {
     render(
       <>
@@ -95,6 +121,35 @@ describe('结构与媒体组件', () => {
     expect(badge.getAttribute('data-tone')).toBe('success');
     expect(badge.getAttribute('data-size')).toBe('lg');
     expect(badge.getAttribute('data-variant')).toBe('outline');
+  });
+
+  it('图标和文字共用语义色，新增图形可作为按钮装饰', () => {
+    const onClick = vi.fn();
+    const colors = ['accent', 'success', 'warning'] as const;
+    const semanticStyles = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), './text-colors.css'), 'utf8');
+    render(
+      <>
+        <style>{semanticStyles}</style>
+        {colors.map((color) => (
+          <div key={color}>
+            <Text content={`${color} 文字`} color={color} />
+            <Icon name="check-circle" label={`${color} 图标`} color={color} tile />
+          </div>
+        ))}
+        <Button label="新增任务" icon="plus" onClick={onClick} />
+      </>,
+    );
+    for (const color of colors) {
+      const text = screen.getByText(`${color} 文字`);
+      const icon = screen.getByRole('img', { name: `${color} 图标` });
+      expect(getComputedStyle(text).getPropertyValue('--iui-semantic-color')).toBe(`var(--iui-${color})`);
+      expect(getComputedStyle(icon).getPropertyValue('--iui-semantic-color')).toBe(`var(--iui-${color})`);
+      expect(icon.querySelector('.lucide-circle-check')).toBeTruthy();
+    }
+    const button = screen.getByRole('button', { name: '新增任务' });
+    expect(button.querySelector('.lucide-plus')?.getAttribute('aria-hidden')).toBe('true');
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledOnce();
   });
 
   it('宽度、标记和对齐映射到局部样式', () => {
@@ -134,6 +189,40 @@ describe('数据组件', () => {
     expect(codeRegion.parentElement?.getAttribute('data-wrap')).toBe('true');
     expect(codeRegion.parentElement?.getAttribute('data-size')).toBe('sm');
     expect(container.querySelector('img, script')).toBeNull();
+  });
+
+  it('表头按钮稳定地按数值或文字排序，并可复原数据顺序', () => {
+    const columns = ['批次', '余额'];
+    const rows = [['批10', '10.20 元'], ['批2', '−2.1 元'], ['批1', '2.10 元'], ['批3', '-12.5 元'], ['批20', '10.2 元']];
+    const view = (nextRows = rows, sortable = true) => <Table caption="批次余额" columns={columns} rows={nextRows} sortable={sortable} />;
+    const { rerender } = render(view());
+    const rowNames = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0].textContent);
+    const balance = screen.getByRole('button', { name: '余额' });
+    const balanceHeader = screen.getByRole('columnheader', { name: '余额' });
+    balance.focus();
+    expect(document.activeElement).toBe(balance);
+    expect(balance.tagName).toBe('BUTTON');
+
+    fireEvent.click(balance);
+    expect(balanceHeader.getAttribute('aria-sort')).toBe('ascending');
+    expect(rowNames()).toEqual(['批3', '批2', '批1', '批10', '批20']);
+    expect(screen.getByRole('cell', { name: '−2.1 元' })).toBeTruthy();
+    fireEvent.click(balance);
+    expect(balanceHeader.getAttribute('aria-sort')).toBe('descending');
+    expect(rowNames()).toEqual(['批10', '批20', '批1', '批2', '批3']);
+    fireEvent.click(balance);
+    expect(balanceHeader.hasAttribute('aria-sort')).toBe(false);
+    expect(rowNames()).toEqual(rows.map(([name]) => name));
+    expect(screen.getByRole('status').textContent).toBe('当前按原始顺序排列');
+
+    const batch = screen.getByRole('button', { name: '批次' });
+    fireEvent.click(batch);
+    expect(rowNames()).toEqual(['批1', '批2', '批3', '批10', '批20']);
+    rerender(view([['批30', '20 元'], ['批2', '4 元']]));
+    expect(rowNames()).toEqual(['批2', '批30']);
+    rerender(view(rows, false));
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(rowNames()).toEqual(rows.map(([name]) => name));
   });
 
   it.each([

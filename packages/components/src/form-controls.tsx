@@ -1,4 +1,4 @@
-import type { UINode } from '@iui/protocol';
+import { choiceOptions, type ChoiceOption, type UINode } from '@iui/protocol';
 import { formatNumber } from './format-number';
 import { Minus, Plus } from 'lucide-react';
 import { useId } from 'react';
@@ -53,7 +53,7 @@ export function Textarea({ label, value, size, rows, placeholder, disabled, onCh
   );
 }
 
-type ChoiceProps = ControlProps<string> & { value: string; options: readonly string[] };
+type ChoiceProps = ControlProps<string> & { value: string; options: readonly string[] | readonly ChoiceOption[] };
 type RadioGroupProps = ChoiceProps & Pick<Extract<UINode, { type: 'RadioGroup' }>['props'], 'orientation'>;
 type SegmentedControlProps = ChoiceProps & Pick<Extract<UINode, { type: 'SegmentedControl' }>['props'], 'fullWidth'>;
 type ChoiceControlProps =
@@ -76,7 +76,7 @@ function ChoiceControl({ label, value, options, size, disabled, onChange, segmen
     >
       <legend>{label}</legend>
       <div className="iui-choice-options">
-        {options.map((option) => (
+        {choiceOptions(options).map(({ label: optionLabel, value: option }) => (
           <label key={option}>
             <input
               type="radio"
@@ -87,7 +87,7 @@ function ChoiceControl({ label, value, options, size, disabled, onChange, segmen
                 if (!disabled && event.currentTarget.checked) onChange(option);
               }}
             />
-            <span>{option}</span>
+            <span>{optionLabel}</span>
           </label>
         ))}
       </div>

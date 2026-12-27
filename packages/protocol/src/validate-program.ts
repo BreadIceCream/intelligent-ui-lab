@@ -1,5 +1,5 @@
 import { maxTemplateDepth, maxTemplateNodes, readProgramInput } from './program-input';
-import { controlTarget, recordOutputKind, rejectCollectionState, targetKind, type TargetKind } from './program-targets';
+import { checkStateTarget, controlTarget, matchesControlledState, recordOutputKind, targetKind } from './program-targets';
 import { lookupState, readStateValue, readStateWrites } from './state-data';
 import type { Diagnostic, ProgramSnapshot, Scalar, StateValue, UINode } from './types';
 import { readViews } from './validate-views';
@@ -77,7 +77,7 @@ function readTargets(
   input: unknown, site: Site, nodes: Map<string, IndexedNode>, states: Record<string, StateValue>, outputs: Set<string>,
 ): { targets: ProgramTarget[]; targetIndex: TargetIndex } {
   const targetIndex: TargetIndex = new Map();
-  const outputKinds = new Map<string, TargetKind>();
+  const outputKinds: Parameters<typeof recordOutputKind>[0] = new Map();
   const targets = readArray(input, site).map((item, index): ProgramTarget => {
     const itemSite = atIndex(site, index);
     const data = readObject(item, itemSite);
@@ -115,8 +115,8 @@ function readTargets(
         fail(stateSite, '必须声明 state 或 output');
       }
       const state = readName(data.state, stateSite);
-      rejectCollectionState(kind, stateSite);
-      if (typeof lookupState(state, states, stateSite) !== kind) {
+      checkStateTarget(node, prop, kind, stateSite);
+      if (!matchesControlledState(lookupState(state, states, stateSite), kind)) {
         fail(stateSite, '状态初值的类型与节点属性不兼容');
       }
       target = { ...base, state };
@@ -178,7 +178,7 @@ function readBindings(
     if (Object.hasOwn(data, 'value')) {
       fail(valueSite, '只有点击事件可以声明写入常量');
     }
-    if (typeof initial !== control.kind) {
+    if (!matchesControlledState(initial, control.kind)) {
       fail(stateSite, '事件载荷的类型与状态初值不兼容');
     }
     if (targets.get(nodeId)?.get(control.prop)?.state !== state) {

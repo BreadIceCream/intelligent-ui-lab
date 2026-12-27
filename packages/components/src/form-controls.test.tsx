@@ -102,3 +102,13 @@ it('步进器以整数步长改变数值，到端点和禁用时停止派发', (
   fireEvent.click(more);
   expect(onChange).not.toHaveBeenCalled();
 });
+
+it.each([RadioGroup, SegmentedControl])('单选记录的显示标签原样保留，选中后提交实际值', Component => {
+  const onChange = vi.fn();
+  render(<Component label="配送时间" value="30" options={[
+    { label: '30 分钟送达', value: '30' }, { label: '60 分钟送达', value: '60' },
+  ]} onChange={onChange} />);
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: '30 分钟送达' }).checked).toBe(true);
+  fireEvent.click(screen.getByRole('radio', { name: '60 分钟送达' }));
+  expect(onChange.mock.calls).toEqual([['60']]);
+});

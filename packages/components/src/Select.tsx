@@ -1,13 +1,14 @@
-import type { UINode } from '@iui/protocol';
+import { choiceOptions, type ChoiceOption, type UINode } from '@iui/protocol';
 import { Check, ChevronDown } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { useLayerContainer } from './layer-container';
 import './select.css';
 
 type SelectProps = {
   label: string;
   value: string;
-  options: readonly string[];
+  options: readonly string[] | readonly ChoiceOption[];
   size?: Extract<UINode, { type: 'Select' }>['props']['size'];
   disabled?: boolean;
   onChange: (value: string) => void;
@@ -51,15 +52,22 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement, window: 
 }
 
 export function Select({ label, value, options, size, disabled, onChange }: SelectProps) {
+  const choices = useMemo(() => choiceOptions(options), [options]);
   const id = useId();
   const listId = `${id}-listbox`;
   const labelId = `${id}-label`;
+  const { container, attachTrigger } = useLayerContainer();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const bindTrigger = useCallback((trigger: HTMLButtonElement | null) => {
+    triggerRef.current = trigger;
+    attachTrigger(trigger);
+  }, [attachTrigger]);
   const menuRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<string | null>(null);
   const scrollActive = useRef(true);
   const search = useRef({ letters: '', time: 0 });
-  const activeIndex = active === null ? -1 : options.indexOf(active);
+  const activeIndex = choices.findIndex(option => option.value === active);
+  const selectedLabel = choices.find(option => option.value === value)?.label ?? value;
   const open = !disabled && activeIndex >= 0;
 
   function close() {
@@ -140,18 +148,18 @@ export function Select({ label, value, options, size, disabled, onChange }: Sele
       case 'ArrowDown':
         event.preventDefault();
         if (!open) highlight(value);
-        else if (!event.altKey) highlight(options[Math.min(activeIndex + 1, options.length - 1)]);
+        else if (!event.altKey) highlight(choices[Math.min(activeIndex + 1, choices.length - 1)].value);
         return;
       case 'ArrowUp':
         if (event.altKey && !open) return;
         event.preventDefault();
         if (event.altKey && active !== null) commit(active);
-        else highlight(options[Math.max(activeIndex - 1, 0)]);
+        else highlight(choices[Math.max(activeIndex - 1, 0)]?.value ?? value);
         return;
       case 'Home':
       case 'End':
         event.preventDefault();
-        highlight(key === 'Home' ? options[0] : options[options.length - 1]);
+        highlight((key === 'Home' ? choices[0] : choices.at(-1))?.value ?? value);
         return;
       case 'Enter':
       case ' ':
@@ -179,9 +187,9 @@ export function Select({ label, value, options, size, disabled, onChange }: Sele
         search.current = { letters, time };
         const repeat = [...letters].every(character => character === letter);
         const start = repeat ? activeIndex + 1 : Math.max(0, activeIndex);
-        const match = [...options.slice(start), ...options.slice(0, start)]
-          .find(option => option.trimStart().toLocaleLowerCase().startsWith(repeat ? letter : letters));
-        highlight(match ?? active ?? value);
+        const match = [...choices.slice(start), ...choices.slice(0, start)]
+          .find(option => option.label.trimStart().toLocaleLowerCase().startsWith(repeat ? letter : letters));
+        highlight(match?.value ?? active ?? value);
       }
     }
   }
@@ -194,7 +202,7 @@ export function Select({ label, value, options, size, disabled, onChange }: Sele
     <div className="iui-field" data-size={size} data-disabled={disabled}>
       <label id={labelId} htmlFor={id}>{label}</label>
       <button
-        ref={triggerRef}
+        ref={bindTrigger}
         id={id}
         className="iui-select-trigger"
         type="button"
@@ -217,7 +225,7 @@ export function Select({ label, value, options, size, disabled, onChange }: Sele
           } else if (open) close();
         }}
       >
-        <span>{value}</span>
+        <span>{selectedLabel}</span>
         <ChevronDown className="iui-select-chevron" aria-hidden="true" />
       </button>
       {open && triggerRef.current && createPortal(
@@ -230,7 +238,7 @@ export function Select({ label, value, options, size, disabled, onChange }: Sele
           data-size={size}
           tabIndex={-1}
         >
-          {options.map((option, index) => (
+          {choices.map(({ label: optionLabel, value: option }, index) => (
             <div
               key={option}
               id={optionId(index)}
@@ -247,11 +255,11 @@ export function Select({ label, value, options, size, disabled, onChange }: Sele
               <span className="iui-select-indicator" aria-hidden="true">
                 {option === value && <Check />}
               </span>
-              <span>{option}</span>
+              <span>{optionLabel}</span>
             </div>
           ))}
         </div>,
-        triggerRef.current.ownerDocument.body,
+        container ?? triggerRef.current.ownerDocument.body,
       )}
     </div>
   );
