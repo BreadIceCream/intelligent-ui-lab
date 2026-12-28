@@ -1,23 +1,77 @@
-# @iui/runtime
+# `@iui/runtime`
 
-这个包将一份完整的程序快照和一条回答的当前状态转换成可渲染的 UI 树。工作区根目录执行 `pnpm exec vitest run packages/runtime` 可单独测试它。样本见[固定回放](../../fixtures/runtime.ts)，协议见[快照类型](../protocol/src/types.ts)。
+运行时把[程序快照](../protocol/src/types.ts)和一条回答的当前状态转换成可渲染的 UI 树。在仓库根目录执行 `pnpm exec vitest run packages/runtime` 可单独测试本包。 [固定回放样本](../../fixtures/runtime.ts)
 
-## 先读哪一层
+## 快照如何提交
 
-1. [控制器](src/controller.ts)负责回答归属、版本顺序、状态合并、失败回滚和订阅。只有整次操作成功才替换有效快照。候选计算期间若又发生输入，按最新值重算。
-2. [执行接口](src/engine.ts)接收同步函数体、结构化状态副本和允许的输出名。宿主依据已校验的目标声明，通过可选的第四个参数 `collections` 授权指定输出返回 `number[]`、`string[]` 或 `string[][]`。状态写入与动态视图单独授权 `data`，不扩大普通派生字段类型。测试可注入自定义执行引擎。
-3. [浏览器适配器](src/worker-engine.ts)从 `@iui/runtime/browser` 导入。每条回答拥有一个按需启动的模块 Worker，按顺序处理计算请求。初始化和执行分别设超时，故障后丢弃失效会话并在下次调用时重建。
-4. [执行端](src/worker-entry.ts)只向 [QuickJS](src/quickjs.ts) 传数据。业务程序在 WASM 客体中运行，Worker 不把自身 API 或宿主引用交给它。QuickJS 逐个读取自有数据属性，检查结果字段、集合深度、稠密性和有限数，再检查整个结果是否在 64 KiB UTF-8 预算内。错误仅跨边界传递类别。
-5. [输出映射](src/materialize.ts)复核引擎返回的字段、类型和大小。宿主复制合法集合，无需读取 getter 或调用 `toJSON`。将结果填入模板后再次执行 `validateTree`，检查图表数据长度、表格行宽等关联约束。通过全部校验才发布新树与状态。
+1. `RuntimeController` 检查回答归属与版本顺序，合并状态后试算候选。计算期间收到新输入时，按最新状态重算。失败保留最近一次成功提交的快照和界面。 [控制器](src/controller.ts)
+2. `ExecutionEngine` 接收同步函数体、结构化状态副本和允许的输出名。可选的 `collections` 参数为指定输出授权 `number[]`、`string[]`、`string[][]` 或 `option[]`。选项为字符串列表或同质的 `{ label, value }` 记录列表。状态写入与动态视图单独授权 `data`。 [执行接口](src/engine.ts)
+3. 浏览器从 `@iui/runtime/browser` 导入 `WorkerEngine`。每条回答按需启动模块 Worker，按顺序处理计算请求，默认启动时限 5 秒、单次请求时限 1 秒。故障会话会被丢弃，后续请求可启动新会话。 [浏览器适配器](src/worker-engine.ts)
+4. 每次求值在独立的 QuickJS WASM 客体中运行。启动时移除模型可访问的动态编译和模块加载入口，冻结内建对象，局部集合可以修改。执行预算为 16 MiB 堆、256 KiB 栈和 100 ms 求值时限。Worker 只交换声明的数据和错误类别。现有隔离验证覆盖单次求值和回答级会话。 [Worker 执行端](src/worker-entry.ts) · [QuickJS](src/quickjs.ts)
+5. 输出按声明核对字段、类型和大小，只读取自有数据属性。宿主将结果填入模板后用 `validateTree` 检查实际树及图表长度、表格行宽等跨字段约束。所有校验通过后才一起发布树、状态和绑定。 [输出映射](src/materialize.ts)
 
 ## 事件与回调
 
-直接 setter 将已校验的载荷写入对应状态。带计算的绑定使用 `action.source` 和 `action.writes`，通过相同的执行引擎计算一次事件的全部值。输入回调可读取宿主提供的 `state.$event`。宿主仅接受声明过且类型兼容的写入，按更新后的状态试算整棵树，成功后原子提交。动态视图在客体中重建事件闭包，使用结构路径定位实例，参见[动态视图](../../docs/dynamic-views.md)。
+直接 setter 用通过校验的控件载荷更新对应的候选状态。带计算的绑定用 `action.source` 和 `action.writes` 求取整次事件的写入，输入回调可读取 `state.$event`。宿主检查每个写入的目标和值，从候选状态重新计算整棵树。一次事件调用多个 setter 时，所有写入随同一个事务提交。
 
-## 扩展时的检查
+## 动态视图与结构化状态
 
-- 新增展示组件时，先在协议和渲染器登记。如果需要动态属性，在[共享元数据](../protocol/src/component-metadata.ts)中声明允许接收的标量或集合种类，并检查生成的属性参考。组件由宿主绘制，程序不需要 DOM 权限。
-- 更换计算引擎时，实现 `ExecutionEngine` 并复跑同一组回放。不得把由程序指定的对象或可执行回调直接送进视图。
-- 销毁回答时调用控制器的 `dispose()`。结束生成只停止接收版本，已展示的控件仍需交互，不能提前销毁。
+静态容器中可以嵌入列表或条件 JSX。如下 CFG 源文可交给 `compileSource(source, answerId, 'cfg')`，得到的快照用同一 `answerId` 的控制器加载。点击「添加」会创建新行，勾选和移除都只作用于对应业务 ID，移除最后一行会显示「暂无任务」。
 
-每次求值使用新建的 QuickJS 客体。启动时移除模型可访问的动态编译和模块加载入口，冻结内建对象，普通局部集合仍可修改。运行时只通过声明的输出和事件交换数据。当前测试覆盖单次程序与回答级隔离，不提供生产级多租户安全保证。
+```jsx
+@@js
+const [items, setItems] = useState([{id:"book", title:"读书", done:false}]);
+const [next, setNext] = useState(1);
+@@end
+@@jsx
+<Card>
+  <Button label="添加" onClick={() => {
+    setItems(prev => [...prev, {id:String(next), title:"任务 " + next, done:false}]);
+    setNext(n => n + 1);
+  }}/>
+  {items.map(item =>
+    <Row key={item.id}>
+      <Checkbox label={item.title} checked={item.done}
+        onChange={done => setItems(prev => prev.map(t => t.id === item.id ? {...t, done} : t))}/>
+      <Button label="移除" onClick={() => setItems(prev => prev.filter(t => t.id !== item.id))}/>
+    </Row>
+  )}
+  {items.length === 0 && <Text content="暂无任务"/>}
+</Card>
+@@end
+```
+
+编译器用 Babel 将容器内的 JSX 转成组件工厂，预先登记允许的组件、静态属性、可绑定字段和写入集合。Shared 校验模板和插入位置。QuickJS 返回模板号、业务键、动态字段及子项，宿主补齐静态属性、节点与事件标识。React 用节点 ID 协调列表。 [动态视图编译](../compiler/src/dynamic-view.ts) · [共享校验](../protocol/src/validate-views.ts) · [动态实例](src/dynamic-views.ts)
+
+列表根的 `key` 应取稳定的业务 ID。键非空，最多 128 个 UTF-16 码元，有限数字键转为字符串。同一列表层的键唯一，不同分组可以复用局部键。节点身份包括静态位置及祖先的模板和业务键，重排后可以继续定位同一条记录。用数组下标作键时，重排会改变下标所代表的记录。
+
+控制器只接受当前版本和已启用节点的事件。动态事件按稳定路径在新的 QuickJS 客体中重建闭包，因此读到的是本次事件处理时的状态。行移除后旧事件失效，重新插入同一业务键会得到新的事件 ID。流式快照保留同名且类型兼容的状态，避免将已填写的值恢复为初值。
+
+- 状态支持有限数值、布尔、字符串、稠密数组和普通记录。状态字段须为无环的纯数据，更新保持顶层类型。条件表达式可用 `null` 表示不显示子项。用 `map`、`filter` 和对象展开从旧记录构造新值，普通局部集合可以在单次求值中修改。
+- 状态和结构化输出分别受 64 KiB UTF-8、32 层及 4096 个条目限制。模板号、字段和子项也计入动态输出预算，可能在实际树达到 1024 个节点前触及上限。 [状态预算](../protocol/src/state-data.ts) · [输出预算](src/output-values.ts)
+- 行内文本可用 `Text`，Markdown 放在独立内容块。允许的属性、资源及可写状态仍受共享目录和模板授权限制。 [组件属性参考](../../docs/component-reference.md)
+
+## 交互性能与等价性
+
+各动态表达式独立求值，相关列表行可放在同一个表达式内，减少反复启动客体的开销。按事件重新求值可以直接使用当前状态，代价是需要重建事件闭包和结果树。A 协议的原文只追加、已解析条目等价、且上一版无需隔离或修复时，编译器可复用已有结果，跳过相同的程序构建。流末仍复核收尾。 [增量编译](../compiler/src/index.ts)
+
+QuickJS 按输出契约生成有界 JSON，Worker 转发文本并在浏览器接收端按原请求声明复核。控制器可直接使用已登记 Worker 入口校验过的结果，减少同线程重复遍历。自定义引擎可以返回对象，输出映射仍校验字段和结构。记录来源缓存只记忆内部槽检查，实际原型、描述符和值仍须读取校验。最终整树校验和事务提交适用于两种入口。 [Worker 接收端](src/worker-engine.ts) · [输出校验](src/output-values.ts)
+
+在仓库根目录执行 `node tests/live/benchmark-views.mjs` 可用本地 QuickJS 分别测量 10、50、100 行列表。每档勾选 15 次并核对目标行，耗时包含事件求值、状态校验和结果树重建。浏览器 Worker 通信与绘制需按[端到端性能标准](../../docs/acceptance-criteria.md#5-性能与测量方法)另测。
+
+### 历史同输入对照
+
+[动态交互性能专项](../../openspec/changes/archive/2026-12-27-accelerate-dynamic-interactions/verification.md)以提交 `e032f68` 为基线，前后版本在同一进程交替执行相同输入，每次勾选后比较完整树和状态。每档各版本 16 次，表内为排序后第 9 个样本。这组数字用于该次对照。
+
+| 列表规模 | 基线 | 专项版本 |
+| --- | ---: | ---: |
+| 10 行 | 67.3 ms | 42.7 ms |
+| 50 行 | 222.0 ms | 78.8 ms |
+| 100 行 | 414.0 ms | 124.6 ms |
+
+同次专项还逐段复验真实文具采购单回答。A 协议的 954 段原文增量在逐步程序输出一致的条件下，编译耗时中位数由 8.29 秒降到 2.95 秒。B、C 按完整块编译，对照差异很小。计时覆盖编译，模型生成单独记录。
+
+## 扩展与清理
+
+- 新组件需要在协议和渲染器登记。动态属性的值域与授权由[共享元数据](../protocol/src/component-metadata.ts)决定。更换引擎时实现 `ExecutionEngine`，用相同的回放检查快照、事件、校验及失败回滚。
+- 离开回答时调用控制器的 `dispose()`。只结束生成时保留控制器，用户仍可操作已展示的控件。

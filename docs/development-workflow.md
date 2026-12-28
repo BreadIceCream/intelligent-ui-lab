@@ -10,6 +10,7 @@
 git status --short
 openspec --version
 openspec list --json
+openspec instructions create --json
 openspec list --specs
 ```
 
@@ -35,7 +36,9 @@ openspec status --change $change
 openspec instructions proposal --change $change
 ```
 
-依照状态输出的依赖关系，依次读取 `proposal`、`specs`、`design` 和 `tasks` 的 instructions。变更名使用英文 kebab-case，正文用简体中文，保留结构标题和规范关键字。
+按状态输出的依赖关系读取 `proposal`、`specs`、`design` 和 `tasks` 的指引。每次写完产物再查状态。变更名使用英文 kebab-case，正文用简体中文，保留结构标题和规范关键字。
+
+纯文档或工具维护若不改变规格行为，可在变更的 `.openspec.yaml` 中设置 `skip_specs: true`，说明原因并核实 `specs` 状态为 `skipped`。只要行为发生变化，就要记录相应的规格增量。
 
 | 文件 | 要回答的问题 |
 | --- | --- |
@@ -56,20 +59,18 @@ openspec instructions apply --change $change
 
 跨端变更按 Shared 契约、两端实现、集成测试推进。可将不重叠的实现和验收分给子代理，明确文件边界、公共接口和证据。主负责人核对最终差异和测试结果，通过对应检查后才勾选任务。
 
-## 3. 如何验证一条流式回答
+## 3. 先离线验证，再按需实测
 
-### 离线优先
+### 离线检查
 
-使用[根目录说明](../README.md#运行检查)准备 Node、pnpm 和浏览器。下面的命令不调用真实模型。Playwright 要求本机 4173 端口可用。默认的 `test-results/browser/current/` 会在下次执行时清空。需要留证时用未占用的子目录，避免把 `--output` 指向结果根目录或采集批次。
+使用[根目录说明](../README.md#运行检查)准备 Node、pnpm 和浏览器。根目录的检查命令不调用真实模型。Playwright 要求本机 4173 端口可用。默认的 `test-results/browser/current/` 会在下次执行时清空。先运行类型检查、单元测试、构建和 Node 测试，再运行浏览器测试。需要留证时用未占用的子目录，避免把 `--output` 指向结果根目录或采集批次。
 
-```sh
-pnpm typecheck
-pnpm test
-pnpm build
-pnpm test:e2e --workers=2 --output=test-results/browser/my-change-e2e
+```powershell
+$run = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+pnpm test:e2e --workers=2 --output="test-results/browser/$change-$run"
 ```
 
-修改组件时，先验证单项，再检查组合。食谱从 3 份调到 6 份时，七种用量应一起翻倍。只有事件计数增加而用量不变，验收失败。目录生成结果由 `fixtures/component-reference.test.ts` 校验。不要为消除失败直接刷新快照。只有预期产物确实改变时才重新生成并审阅差异。
+修改组件时，先验证单项，再检查组合。食谱从 3 份调到 6 份时，七种用量应一起翻倍。只有事件计数增加而用量不变，验收失败。[派生文件](../fixtures/README.md#维护与验证)由测试核对。只有预期产物确实改变时才重新生成并审阅差异。
 
 ### 交互与恢复
 
@@ -82,20 +83,19 @@ pnpm test:e2e --workers=2 --output=test-results/browser/my-change-e2e
 
 离线通过且真实请求已获授权后，按[模型评测](model-evaluation.md)执行。显式指定协议，固定题目、模型和配置。记录原文增量、程序版本、服务端诊断、隔离执行、浏览器交互和用量，优先用同一份原文排查故障。独立新生成、原文重编、浏览器回放分别计分。
 
-```sh
-pnpm test fixtures/compile-benchmark.test.ts --silent=false
-node tests/live/benchmark-views.mjs
-```
+用 `pnpm test fixtures/compile-benchmark.test.ts --silent=false` 测量固定输入编译。按[离线性能对照](../tests/live/README.md#离线性能对照)分别测量传输、运行时和浏览器。独立运行性能测试，保留样本、负载条件、提交版本与工作区差异。按[性能验收](acceptance-criteria.md#5-性能与测量方法)标清各指标起止点，核对每次操作后的结果。
 
-第一条测量固定输入编译，第二条测量 Node 环境下列表事件至结果树提交。两者都不含浏览器绘制。完整指标定义见[性能验收](acceptance-criteria.md#5-性能与测量方法)。
+### 留存和排查
 
-分开测量[传输、记录与浏览器响应](../tests/live/README.md#离线性能对照)。性能测试单独运行，保留样本、负载条件、提交版本和工作区差异。比较延迟时同时验证每次操作后的读数，不以压缩大小推测交互耗时。
+- 新批次使用 `test-results/runs/<批次名>/`。检查日志、页面证据、性能测量、分析和演示分别保存在 `checks/`、`browser/`、`performance/`、`investigations/` 和 `demos/`。这些都是结果目录下的本机文件，详见[批次与证据](../tests/live/README.md#批次与证据)。
+- 已整理的工作区可从本地 `test-results/README.md` 开始，用 `catalog.csv` 查询旧路径。按批次保留原始增量、用量、首轮失败与离线复验。不要跨依赖链接递归清理，不要删除仍供离线复核使用的缓存。
+- 同一原文先检查上游终态，再检查分块、编译、程序提交和浏览器。输入框可能立即回显，判断业务结果要等待独立读数。若操作未真正执行，标为未验证并保留现场。按[故障归因](model-evaluation.md#故障归因与恢复案例)区分上游、模型、项目、工具和题意的问题。
 
 ## 4. 复核、归档与提交
 
 1. 核对新增文件、`git diff` 和验收清单。失败时先验证原因，不降低门槛或删除断言。只有能证明测试本身错误时才修正测试，保留首轮结果与复测依据。
 2. 在 `verification.md` 写明环境、样本、命令、结果、失败和未覆盖项。禁止提交凭据、原始对话、浏览器追踪和临时结果。
-3. 检查对外契约、职责和文档是否一致。运行 `openspec validate $change --strict`。使用 `$openspec-archive-change` 或 `openspec archive $change` 完成规格同步与归档。核对主规格保留已有场景且不含增量标题。
+3. 检查对外契约、职责和文档是否一致。依次运行 `openspec validate $change --strict` 和 `openspec instructions archive --change $change --json`，按 `$openspec-archive-change` 指引同步规格并归档。已有规格增量时先审阅合并，核对未变场景保留且主规格不含增量标题。无增量时核对跳过原因和主规格未变。
 4. 运行 `openspec validate --all --strict`、`openspec list --json` 和 `git diff --check`。检查暂存范围，按阶段提交并核对工作区。
 
 历史设计与证据见[归档变更](../openspec/changes/archive/)。单项变更归档不能替代 [L3 综合验收](acceptance-criteria.md#1-如何判定通过)。
