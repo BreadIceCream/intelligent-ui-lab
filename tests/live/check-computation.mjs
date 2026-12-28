@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { batchFile, readBatch } from './batch-paths.mjs';
 
 const { runnerImport } = createRequire(resolve('apps/client/package.json'))('vite');
 const load = async path => (await runnerImport(resolve(path))).module;
@@ -23,8 +24,9 @@ const probes = [
     before: [6, 0], after: [9, 0],
   },
 ];
+const batch = readBatch('natural-cfg-01');
 for (const { id, state, event, input, outputs, before, after, control } of probes) {
-  const { meta, events } = JSON.parse(await readFile(resolve('test-results/natural-cfg-01', id + '.json'), 'utf8'));
+  const { meta, events } = JSON.parse(await readFile(batchFile(batch, `${id}.json`), 'utf8'));
   assert.equal(meta.mode, '--live');
   assert.equal(meta.protocol, 'cfg');
   assert.equal(meta.end, 'answer.error');

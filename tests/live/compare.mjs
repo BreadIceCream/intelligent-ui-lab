@@ -1,9 +1,9 @@
 // 只读取本机记录。保留缺失数据，避免把重复采样或缺失用量当成成功/零消耗。
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { batchFile, readBatch } from './batch-paths.mjs';
 
 const batches = process.argv.slice(2);
-if (batches.length !== 3 || batches.some(b => !/^[a-z0-9][a-z0-9_-]{0,50}$/i.test(b))) {
+if (batches.length !== 3) {
   throw Error('用法：node tests/live/compare.mjs <C批次> <A批次> <B批次>');
 }
 const rows = [];
@@ -12,11 +12,11 @@ const formats = ['cfg', 'legacy', 'json'];
 let baseline;
 for (const [index, batch] of batches.entries()) {
   const protocol = formats[index];
+  const folder = readBatch(batch);
+  const read = (...parts) => JSON.parse(readFileSync(batchFile(folder, ...parts), 'utf8'));
   for (const id of ['TEMP', 'FILTER', 'LAB']) {
-    const folder = resolve('test-results', batch);
-    const read = name => JSON.parse(readFileSync(resolve(folder, name), 'utf8'));
     const { meta } = read(id + '.json');
-    const browser = read(id + '-' + protocol + '/report.json');
+    const browser = read(`${id}-${protocol}`, 'report.json');
     if (meta.mode !== '--live' || meta.id !== id || meta.protocol !== protocol || meta.calls !== 1 ||
         browser.id !== id || browser.protocol !== protocol) throw Error(batch + '/' + id + ' 的来源或协议不一致');
     const conditions = JSON.stringify([meta.model, meta.components, meta.fingerprint, meta.timeoutMs]);

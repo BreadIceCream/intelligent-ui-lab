@@ -4,6 +4,18 @@
 
 [12 道固定用例](cases.json)记录输入和期望。LAB 沿用真实模式用户示例，其余题目覆盖计算、不同数据结构及纯文字。另有[三道动态界面题](dynamic.json)，可用三个协议分别生成并回放。用例不写入系统指令。所有命令在仓库根目录运行。付费调用与常规测试隔离。
 
+## 本机目录
+
+命令接收批次名，例如 `agent-lab-01`，不要传路径。批次名以字母或数字开头，只用英文字母、数字、下划线和连字符，最多 81 个字符。避免使用保留目录名。
+
+| 位置 | 用途 |
+| --- | --- |
+| `test-results/runs/<批次名>/` | 采集、断流原文、审计、回放与汇总。批次内部的同名 JSON 与 NDJSON 以及子报告须一起保留 |
+| `test-results/browser/current/` | Playwright 的默认临时目录。留证时改用 `--output=test-results/browser/<唯一目录>` |
+| `checks/`、`performance/`、`investigations/`、`demos/` | 在 `test-results/` 下分别保存本机检查、性能对照、排错材料与演示 |
+
+迁移旧记录时整批移入 `runs/`。读取工具也能定位原先直接位于 `test-results/` 的单一批次。同名目录同时存在于新旧位置时会拒绝操作。旧记录可回放，续跑还需通过版本、实现、测试工具、题库和配置指纹校验。不要改写旧清单来绕过校验。
+
 ## 保护首轮记录
 
 每次使用独立的批次名。普通专项和自然错误专项只要发现同题的 `.json` 或 `.ndjson`，就会在提交前拒绝重复采集。泛化基线的 `--resume` 仅补齐两份文件都不存在的题目。中断后先保留原目录，用事件日志核对最后一次收到的内容，单独补测时换批次名。
@@ -63,7 +75,7 @@ node tests/live/replay.mjs native-view-03 OPS PLAN LAB
 
 如本机保留首轮自然错误记录，可运行 `node tests/live/check-computation.mjs`，用现有编译器对 LAB、OPS、PLAN 的原始 CFG 前缀做严格和增量编译。测试额外追加最小读数控件核对状态联动，不能把这些读数算作真实模型生成的完整界面。
 
-首次生成对照保持 `IUI_ENABLE_MODEL_REPAIR=0`。修复专项使用固定的残缺温度换算与缺标签的湿度滑块，单独记录请求格式、响应、用量、各次试算与交互结果。先运行 `node tests/live/repair.mjs --offline repair-a`。离线通过且已授权后，`node tests/live/repair.mjs --live repair-b` 在真实模式可用时明确发起一次付费修复请求。此命令独立于网页自动修复开关，未配置时使用主模型和专项默认值，不更改本地设置。批次名不可重复使用，证据见 `test-results/<批次名>/repair.ndjson`。
+首次生成对照保持 `IUI_ENABLE_MODEL_REPAIR=0`。修复专项使用固定的残缺温度换算与缺标签的湿度滑块，单独记录请求格式、响应、用量、各次试算与交互结果。先运行 `node tests/live/repair.mjs --offline repair-a`。离线通过且已授权后，`node tests/live/repair.mjs --live repair-b` 在真实模式可用时明确发起一次付费修复请求。此命令独立于网页自动修复开关，未配置时使用主模型和专项默认值，不更改本地设置。批次名不可重复使用，证据见 `test-results/runs/<批次名>/repair.ndjson`。
 
 需要项目根目录的本机配置和真实请求授权。以下命令会产生模型调用费用，每个题号提交一次，按顺序发送。选择未用过的批次名，保留首轮证据。上游网络故障或非 200 响应会中止后续付费请求，已经写出的事件仍可用于排查。
 
@@ -71,7 +83,7 @@ node tests/live/replay.mjs native-view-03 OPS PLAN LAB
 node tests/live/run.mjs --live sample-run --protocol cfg LAB BAR TABLE LINE DONUT Q21 FILTER DATE Q19 Q28 GEO DATA
 ```
 
-在 `test-results/<批次名>/` 查看文件。每题的 NDJSON 逐步追加合成输入、代码版本、指令和格式指纹、请求选项、HTTP 状态、下游 SSE、用量、编译诊断和实际快照。采集结束后按原始增量重新编译并运行快照，记录严格编译与最后有效版本是否相同、隔离执行拒绝的阶段及最终树。JSON 保存供浏览器回放的事件序列。Token 只取 API 终态报告的输入与输出总数。拒答、截断、取消或上游未返回时可能缺失，不能按零统计。
+在 `test-results/runs/<批次名>/` 查看文件。每题的 NDJSON 逐步追加合成输入、代码版本、指令和格式指纹、请求选项、HTTP 状态、下游 SSE、用量、编译诊断和实际快照。采集结束后按原始增量重新编译并运行快照，记录严格编译与最后有效版本是否相同、隔离执行拒绝的阶段及最终树。JSON 保存供浏览器回放的事件序列。Token 只取 API 终态报告的输入与输出总数。拒答、截断、取消或上游未返回时可能缺失，不能按零统计。
 
 ## 三组受控实验
 
@@ -98,7 +110,7 @@ node tests/live/compare.mjs sample-c sample-a sample-b
 node tests/live/recompile.mjs sample-run LAB FILTER BAR
 ```
 
-再回放浏览器。这里用保存的快照验证当时的渲染和交互，不能代替重编译。每题独立目录保留多次回放，最新报告在 `browser-replay/report.json`。
+再回放浏览器。这里用保存的快照验证当时的渲染和交互，不能代替重编译。每次回放都在批次下创建独立的 `browser-replay-<时间与随机后缀>/`，报告为其中的 `report.json`。命令行会打印完整路径。
 
 ```sh
 node tests/live/replay.mjs sample-run LAB BAR TABLE
@@ -123,7 +135,7 @@ node tests/live/replay.mjs sample-run LAB BAR TABLE
 
 ```powershell
 node tests/live/benchmark-stream.mjs
-pnpm test:e2e tests/e2e/stream-performance.spec.ts --workers=1 --output=test-results/local-perf
+pnpm test:e2e tests/e2e/stream-performance.spec.ts --workers=1 --output=test-results/browser/local-perf
 $env:IUI_BENCH_WORKER='1'
 try { pnpm test packages/runtime/src/worker-boundary.test.ts --silent=false } finally { Remove-Item Env:IUI_BENCH_WORKER }
 ```

@@ -60,13 +60,13 @@ openspec instructions apply --change $change
 
 ### 离线优先
 
-使用[根目录说明](../README.md#运行检查)准备 Node、pnpm 和浏览器。下面的命令不调用真实模型。Playwright 要求本机 4173 端口可用。需要保留旧结果时，用独立的输出目录。
+使用[根目录说明](../README.md#运行检查)准备 Node、pnpm 和浏览器。下面的命令不调用真实模型。Playwright 要求本机 4173 端口可用。默认的 `test-results/browser/current/` 会在下次执行时清空。需要留证时用未占用的子目录，避免把 `--output` 指向结果根目录或采集批次。
 
 ```sh
 pnpm typecheck
 pnpm test
 pnpm build
-pnpm test:e2e --workers=2 --output=test-results/my-change-e2e
+pnpm test:e2e --workers=2 --output=test-results/browser/my-change-e2e
 ```
 
 修改组件时，先验证单项，再检查组合。食谱从 3 份调到 6 份时，七种用量应一起翻倍。只有事件计数增加而用量不变，验收失败。目录生成结果由 `fixtures/component-reference.test.ts` 校验。不要为消除失败直接刷新快照。只有预期产物确实改变时才重新生成并审阅差异。

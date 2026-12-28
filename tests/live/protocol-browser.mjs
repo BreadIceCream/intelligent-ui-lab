@@ -69,7 +69,7 @@ export async function createProtocolBrowser(dir) {
     const target = new URL(url);
     if (target.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) || target.username || target.password) throw new Error('Capture endpoint must be local HTTP');
     const caseDir = resolve(output, `${id}-${protocol}`);
-    await mkdir(caseDir, { recursive: true });
+    await mkdir(caseDir);
     const run = active = { url: target.href, body, submit, used: false, started: null, errors: [] };
     const result = { id, protocol, firstInteractionMs: null, interaction: null, status: null, errors: run.errors, blocked: [] };
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN', serviceWorkers: 'block' });

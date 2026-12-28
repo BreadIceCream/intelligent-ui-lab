@@ -1,19 +1,22 @@
 // 用已完整接收的上游原文重建展示流。只生成离线快照，永不覆盖原始实测事件。
 import { createRequire } from 'node:module';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import { batchFile, readBatch, writeBatch } from './batch-paths.mjs';
 
 const [from, to, ...ids] = process.argv.slice(2);
-if (!ids.length || ![from, to, ...ids].every(s => /^[a-z0-9_-]{1,50}$/i.test(s ?? '')) || from === to) {
+if (!from || !to || from.toLowerCase() === to.toLowerCase() || !ids.length ||
+    ids.some(id => !/^[a-z0-9_-]{1,50}$/i.test(id)) || new Set(ids.map(id => id.toLowerCase())).size !== ids.length) {
   throw Error('用法 node tests/live/rebuild-view.mjs <原批次> <新批次> <题号...>');
 }
+const source = readBatch(from);
+const inputs = ids.map(id => [id, batchFile(source, `${id}.json`)]);
 const { runnerImport } = createRequire(resolve('apps/client/package.json'))('vite');
 const { SourceCompiler, compileSource } = (await runnerImport(resolve('packages/compiler/src/index.ts'))).module;
-const dir = resolve('test-results', to);
-await mkdir(dir, { recursive: true });
-for (const id of ids) {
-  const original = JSON.parse(await readFile(resolve('test-results', from, id + '.json'), 'utf8'));
+const dir = writeBatch(to, { exclusive: true });
+for (const [id, input] of inputs) {
+  const original = JSON.parse(await readFile(input, 'utf8'));
   const { protocol, question, expected, end } = original.meta;
   assert.ok(end === 'partial' || end === 'answer.complete', '不能将未完成的生成当作完整回答');
   const start = original.events.at(0).message;
@@ -41,6 +44,6 @@ for (const id of ids) {
   assert.deepEqual(last, { ...compileSource(compiler.source, answerId, protocol), version: last.version });
   events.push({ ms, message: { schemaVersion, answerId, type: 'answer.complete' } });
   const meta = { mode: 'offline-recompile', originalBatch: from, originalEnd: end, protocol, id, question, expected };
-  await writeFile(resolve(dir, id + '.json'), JSON.stringify({ meta, events }), { flag: 'wx', mode: 0o600 });
+  await writeFile(batchFile(dir, `${id}.json`), JSON.stringify({ meta, events }), { flag: 'wx', mode: 0o600 });
   console.log(JSON.stringify({ id, deltas: deltas.length, versions: last.version, strict: true }));
 }

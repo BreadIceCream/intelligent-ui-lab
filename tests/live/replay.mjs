@@ -1,16 +1,15 @@
 import { chromium } from '@playwright/test';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { createRequire } from 'node:module';
+import { batchFile, createBatchOutput, readBatch } from './batch-paths.mjs';
 
 const { createServer } = createRequire(resolve('apps/client/package.json'))('vite');
 
 // Only locally captured downstream SSE is replayed; no API request leaves the browser.
 const [batch, ...selected] = process.argv.slice(2);
-if (!batch || !/^[A-Za-z0-9_-]+$/.test(batch)) throw new Error('Usage: node tests/live/replay.mjs <batch> [case ID ...]');
-const root = resolve('test-results', batch);
-const output = resolve(root, 'browser-replay');
-await mkdir(output, { recursive: true });
+if (!batch) throw new Error('Usage: node tests/live/replay.mjs <batch> [case ID ...]');
+const root = readBatch(batch);
 const cases = JSON.parse(await readFile(resolve('tests/live/cases.json'), 'utf8'));
 cases.push(JSON.parse(await readFile(resolve('tests/live/temperature.json'), 'utf8')));
 // Natural cases are opt-in by explicit ID; the existing default set stays unchanged.
@@ -21,10 +20,12 @@ cases.push(...dynamicCases.filter(item => selected.includes(item.id)));
 const protocolLabels = { cfg: 'C · Custom Tools + CFG', legacy: 'A · 现有 Markdown', json: 'B · Structured Outputs' };
 const chosen = selected.length ? cases.filter(item => selected.includes(item.id)) : cases;
 if (chosen.length !== (selected.length || cases.length)) throw new Error('Unknown or duplicate case ID');
+const output = createBatchOutput(root, 'browser-replay');
+console.log(`回放报告：${resolve(output, 'report.json')}`);
 const server = await createServer({ root: 'apps/client', envDir: false, cacheDir: 'node_modules/.vite-playwright', server: { host: '127.0.0.1', port: 4173, strictPort: true } });
 let browser;
-const report = await readFile(resolve(output, 'report.json'), 'utf8').then(JSON.parse, () => ({}));
-const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}`;
+const report = {};
+const runId = basename(output);
 let caseOutput;
 async function save(id) {
   await writeFile(resolve(caseOutput, 'report.json'), JSON.stringify(report[id], null, 2), 'utf8');
@@ -35,12 +36,12 @@ try {
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   for (const testCase of chosen) {
     const { id, expected } = testCase;
-    caseOutput = resolve(output, id, runId);
-    await mkdir(caseOutput, { recursive: true });
+    caseOutput = resolve(output, id);
+    await mkdir(caseOutput);
     const item = report[id] = { runId, expected, checks: {}, observations: {}, steps: [], attempts: [], blocked: [], errors: [] };
     let context, page;
     try {
-      const record = JSON.parse(await readFile(resolve(root, `${id}.json`), 'utf8'));
+      const record = JSON.parse(await readFile(batchFile(root, `${id}.json`), 'utf8'));
       if (!Array.isArray(record.events)) throw new Error('Missing events array');
       const protocol = record.meta.protocol;
       if (!Object.hasOwn(protocolLabels, protocol)) throw new Error('记录缺少有效协议标识');

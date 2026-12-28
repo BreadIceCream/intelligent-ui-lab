@@ -2,13 +2,13 @@ import { chromium } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { batchFile, createBatchOutput, readBatch } from '../batch-paths.mjs';
 import { generalizationCases } from './cases.mjs';
 
 // 仅重放已有的下游消息，任何非本地请求均被拦截。
 const [batch, ...ids] = process.argv.slice(2);
-if (!batch || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/.test(batch)) throw new Error('用法：node tests/live/generalization/browser.mjs <batch> [G01R1 ...]');
+if (!batch) throw new Error('用法：node tests/live/generalization/browser.mjs <batch> [G01R1 ...]');
 const foundations = ids[0] === '--foundations';
 if (foundations) ids.shift();
 const registered = foundations
@@ -18,10 +18,8 @@ const registered = foundations
 const known = new Map(registered.map(item => [item.id, item]));
 if (new Set(ids).size !== ids.length || ids.some(id => !known.has(id))) throw new Error('题号未知或重复');
 const cases = ids.length ? ids.map(id => known.get(id)) : registered;
-const batchRoot = resolve('test-results', batch);
-const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}-${randomBytes(3).toString('hex')}`;
-const output = resolve(batchRoot, `browser-${runId}`);
-await mkdir(output, { recursive: false });
+const batchRoot = readBatch(batch);
+const output = createBatchOutput(batchRoot, 'browser');
 const labels = { cfg: 'C · Custom Tools + CFG', legacy: 'A · 现有 Markdown', json: 'B · Structured Outputs' };
 const { createServer } = createRequire(resolve('apps/client/package.json'))('vite');
 const server = await createServer({ root: 'apps/client', envDir: false, cacheDir: 'node_modules/.vite-playwright', server: { host: '127.0.0.1', port: 4173, strictPort: true } });
@@ -43,7 +41,7 @@ try {
     };
     let context, page;
     try {
-      const record = JSON.parse(await readFile(resolve(batchRoot, `${id}.json`), 'utf8'));
+      const record = JSON.parse(await readFile(batchFile(batchRoot, `${id}.json`), 'utf8'));
       if (!record.meta || !Array.isArray(record.events)) throw new Error('记录缺少 meta 或 events 数组');
       if (record.meta.id !== id || record.meta.question !== item.question) throw new Error('记录题号或题干与预登记不一致');
       const protocol = record.meta.protocol;

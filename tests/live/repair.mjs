@@ -1,18 +1,20 @@
 // 固定原始输入，单独测量修复路径。普通测试和网页均不读取此命令的显式授权。
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import assert from 'node:assert/strict';
+import { assertBatchName, batchFile, writeBatch } from './batch-paths.mjs';
 
 const [mode, run, fixture, ...extra] = process.argv.slice(2);
-if (!['--offline', '--live'].includes(mode) || !/^[a-z0-9_-]{1,50}$/i.test(run ?? '') || run.startsWith('--') ||
+if (!['--offline', '--live'].includes(mode) || !run ||
     (fixture !== undefined && fixture !== '--reference') || extra.length) {
   throw Error('用法 node tests/live/repair.mjs --offline|--live <批次名> [--reference]');
 }
 const live = mode === '--live';
 const reference = fixture === '--reference';
+assertBatchName(run);
 const { runnerImport } = createRequire(resolve('apps/client/package.json'))('vite');
 const load = async path => (await runnerImport(resolve(path))).module;
 const { RepairCoordinator } = await load('apps/server/src/model/repair/coordinator.ts');
@@ -26,12 +28,7 @@ if (live && reference && !settings.repair) throw Error('真实引用修复专项
 const config = { ...settings, repair: { model: settings.model, maxTargets: 2, ...settings.repair,
   ...(reference && { maxTargets: 1 }), maxRequests: 1 } };
 if (reference && config.repair.model.includes(settings.apiKey)) throw Error('修复模型配置不合规');
-const dir = resolve('test-results', run);
-if (reference) {
-  mkdirSync(resolve('test-results'), { recursive: true });
-  mkdirSync(dir, { mode: 0o700 });
-} else mkdirSync(dir, { recursive: true });
-const trace = resolve(dir, 'repair.ndjson');
+const trace = batchFile(writeBatch(run, { exclusive: reference }), 'repair.ndjson');
 writeFileSync(trace, '', { flag: 'wx', mode: 0o600 });
 const start = performance.now();
 const record = (kind, data) => appendFileSync(trace,

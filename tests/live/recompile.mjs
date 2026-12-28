@@ -3,14 +3,16 @@ import { createRequire } from 'node:module';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { batchFile, readBatch } from './batch-paths.mjs';
 
 const [batch, ...ids] = process.argv.slice(2);
 const cases = JSON.parse(await readFile(new URL('./cases.json', import.meta.url), 'utf8'));
 cases.push(JSON.parse(await readFile(new URL('./temperature.json', import.meta.url), 'utf8')));
-if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(batch ?? '') || !ids.length ||
+if (!batch || !ids.length ||
     ids.some(id => !cases.some(item => item.id === id))) {
   throw Error('用法：node tests/live/recompile.mjs <批次名> <题号...>');
 }
+const dir = readBatch(batch);
 const { runnerImport } = createRequire(resolve('apps/client/package.json'))('vite');
 const load = async path => (await runnerImport(resolve(path))).module;
 const { SourceCompiler } = await load('packages/compiler/src/index.ts');
@@ -19,8 +21,7 @@ const { RuntimeController } = await load('packages/runtime/src/controller.ts');
 const { createQuickJSEngine } = await load('packages/runtime/src/quickjs.ts');
 
 for (const id of ids) {
-  const base = resolve('test-results', batch, id);
-  const data = await readFile(base + '.ndjson', 'utf8');
+  const data = await readFile(batchFile(dir, `${id}.ndjson`), 'utf8');
   // 突然中断的末行可能只有半个 JSON，前面的完整事件仍然有效。
   const entries = data.split('\n').slice(0, -1).map(line => JSON.parse(line));
   const events = entries.filter(row => row.kind === 'event');
@@ -62,7 +63,7 @@ for (const id of ids) {
     const current = runtime.getSnapshot();
     report.sameProgram = !!original && isDeepStrictEqual({ ...original, version: current.program?.version }, current.program);
     console.log(JSON.stringify(report));
-    await writeFile(base + '.recheck-' + Date.now() + '.json',
+    await writeFile(batchFile(dir, `${id}.recheck-${Date.now()}.json`),
       JSON.stringify({ ...report, tree: current.tree, program: current.program }), { flag: 'wx', mode: 0o600 });
     if (report.fatal || report.rejected.length || (!report.prefixOnly && !report.sameProgram)) process.exitCode = 1;
   } finally { runtime.dispose(); }

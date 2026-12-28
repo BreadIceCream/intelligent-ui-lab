@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { createGunzip } from 'node:zlib';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+import { batchFile, readBatch } from './batch-paths.mjs';
 
 const { runnerImport } = createRequire(resolve('apps/client/package.json'))('vite');
 const load = async path => (await runnerImport(resolve(path), { configFile: false })).module;
@@ -23,8 +24,9 @@ const deliveryTimes = new WeakMap();
 const groups = [];
 if (history) {
   for (const protocol of 'abc') {
+    const batch = readBatch(`dynamic-view-${protocol}10`);
     for (const task of ['DYNORDER', 'DYNFILTER', 'DYNTASK']) {
-      const file = resolve(`test-results/dynamic-view-${protocol}10/${task}.json`);
+      const file = batchFile(batch, `${task}.json`);
       const events = JSON.parse(await readFile(file, 'utf8')).events;
       const firstDelta = events.find(event => event.message.type === 'model.delta').ms;
       groups.push(events.map(({ message, ms }) => {

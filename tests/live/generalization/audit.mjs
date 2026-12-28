@@ -1,10 +1,11 @@
 // 独立离线审计。只读取原始记录，借用 Shared 校验和 QuickJS；不启动服务或模型请求。
-import { createHash, randomUUID } from 'node:crypto';
-import { readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { batchFile, createBatchOutput, readBatch } from '../batch-paths.mjs';
 import { generalizationCases } from './cases.mjs';
 import { changingNumbers, changingReadouts, chartCheck, feedbackCheck, locateControl, numericCheck, textChecks, visibleView } from './audit-checks.mjs';
 import { plans } from './audit-plans.mjs';
@@ -200,22 +201,20 @@ export async function auditRecord(record, testCase, tools) {
 }
 
 async function main([batch, ...ids]) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/u.test(batch ?? '') || new Set(ids).size !== ids.length ||
+  if (!batch || new Set(ids).size !== ids.length ||
       ids.some(id => !generalizationCases.some(item => item.id === id))) {
     throw Error('用法：node tests/live/generalization/audit.mjs <batch> [G01R1 ...]');
   }
-  const directory = resolve(root, 'test-results', batch);
+  const directory = readBatch(batch, root);
   const captures = new Set(await readdir(directory));
   const selected = generalizationCases.filter(item => ids.length ? ids.includes(item.id) : captures.has(`${item.id}.json`));
   if (!selected.length) throw Error('批次目录内没有已登记的采集 JSON');
   const tools = await loadRuntime();
-  const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
-  const output = resolve(directory, `audit-${runId}`);
-  await mkdir(output);
+  const output = createBatchOutput(directory, 'audit');
   const report = Object.create(null);
   for (const testCase of selected) {
     try {
-      const record = JSON.parse(await readFile(resolve(directory, `${testCase.id}.json`), 'utf8'));
+      const record = JSON.parse(await readFile(batchFile(directory, `${testCase.id}.json`), 'utf8'));
       report[testCase.id] = await auditRecord(record, testCase, tools);
     } catch (error) {
       report[testCase.id] = { pass: null, attribution: 'automation', reason: '审计未能执行，需检查采集文件和本地环境',

@@ -2,12 +2,13 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
+import { batchFile, readBatch, writeBatch } from './batch-paths.mjs';
 import { EvaluationFailure, hasEvidence, occupiedSlot, publishEvidence, requireCaptureSuccess, reserveEvidence } from './evidence.mjs';
 import { runQueue, runSlot } from './queue.mjs';
 
@@ -29,7 +30,7 @@ const requestedIds = baseline ? args.filter(arg => arg !== '--baseline' && arg !
 const live = mode === '--live';
 const usage = '用法：node tests/live/run.mjs --offline|--live <批次名> --protocol cfg|legacy|json [--natural] [--browser] <题号...>。'
   + '泛化基线：--protocol cfg --baseline [--resume] [G01R1 ...]。非浏览器模式可加 --workers 3。';
-if ((!live && mode !== '--offline') || !/^[a-z0-9][a-z0-9_-]{0,50}$/i.test(run ?? '') ||
+if ((!live && mode !== '--offline') || !run ||
     !['cfg', 'legacy', 'json'].includes(protocol) ||
     !workers || workers > Math.max(3, availableParallelism()) || (withBrowser && workers !== 1) ||
     (assigned && (!baseline || !resume || workers !== 1 || requestedIds.length !== 1)) ||
@@ -45,8 +46,8 @@ const cases = baseline ? (await import('./generalization/cases.mjs')).generaliza
 ];
 const caseMap = new Map(cases.map(item => [item.id, item]));
 if (requestedIds.some(id => !caseMap.has(id))) throw Error(usage);
-const dir = resolve('test-results', run);
-const manifestFile = resolve(dir, 'manifest.json');
+const dir = resume ? readBatch(run) : writeBatch(run);
+const manifestFile = batchFile(dir, 'manifest.json');
 const head = execFileSync('git', ['rev-parse', ...(baseline ? [] : ['--short']), 'HEAD'], { encoding: 'utf8' }).trim();
 const dirty = execFileSync('git', ['status', '--short'], { encoding: 'utf8' }).trim() !== '';
 // 同一 HEAD 上可能包含多次本地修正，只对实现、锁文件和测试题库计算指纹。
@@ -106,7 +107,6 @@ function planBaseline() {
     casesHash: hash(JSON.stringify(cases)), model: baselineConfig.model, config: baselineConfig };
   if (!resume) {
     const slots = requestedIds.length ? requestedIds : cases.map(item => item.id);
-    mkdirSync(dir, { recursive: true });
     if (readdirSync(dir).length) throw new EvaluationFailure('基线目录已有证据，请使用新的批次名，或显式使用 --resume。');
     writeFileSync(manifestFile, JSON.stringify({ ...conditions, slots, started: new Date().toISOString() }, null, 2) + '\n',
       { flag: 'wx', mode: 0o600 });
@@ -464,7 +464,6 @@ async function runBatch() {
     : { model: null, scenario: 'temperature', timeoutMs: 45_000, repair: null };
   else {
     if (existsSync(manifestFile)) throw new EvaluationFailure('该目录已有泛化基线清单，请使用新的批次名。');
-    mkdirSync(dir, { recursive: true });
     for (const id of requestedIds) {
       if (hasEvidence(resolve(dir, id))) throw occupiedSlot(id);
     }

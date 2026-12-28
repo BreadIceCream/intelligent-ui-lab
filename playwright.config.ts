@@ -8,7 +8,7 @@ const channel = existsSync('C:/Program Files/Google/Chrome/Application/chrome.ex
 
 export default defineConfig({
   testDir: './tests/e2e',
-  outputDir: './test-results/e2e',
+  outputDir: './test-results/browser/current',
   use: {
     baseURL,
     channel,
