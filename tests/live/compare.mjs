@@ -27,14 +27,18 @@ for (const [index, batch] of batches.entries()) {
     const style = meta.style && Object.values(meta.style);
     const complete = meta.end === 'answer.complete';
     const usable = complete && meta.strictCompiled && meta.exact && meta.rejected === 0 && meta.rawMatches;
-    const changed = meta.interaction && Number(meta.interaction.actual) === meta.interaction.target;
+    const reached = meta.interaction && Number(meta.interaction.actual) === meta.interaction.target;
+    const target = reached && typeof browser.businessTarget === 'boolean' ? browser.businessTarget : null;
+    const retention = browser.retention?.state ?? null;
     rows.push({
       protocol, id, terminal: meta.end, envelope: meta.protocolValid, strict: meta.strictCompiled ?? null,
       runtimeRejects: meta.rejected, raw: meta.rawMatches, input: meta.usage?.input_tokens ?? null,
       output: meta.usage?.output_tokens ?? null, interactMs: meta.firstInteractionMs,
-      endMs: meta.elapsed, target: changed ? Boolean(browser.businessTarget) : null,
+      generationMs: browser.generationProbe?.state === 'observed' ? browser.generationProbe.ms : null,
+      endMs: meta.elapsed, target, retention,
       style: style ? style.filter(Boolean).length + '/' + style.length : null,
-      review: !usable ? '未完整通过' : !changed || browser.errors.length ? '检查脚本' : '核对业务与截图',
+      review: retention === 'lost' ? '生成中输入未保留' : !usable ? '未完整通过'
+        : target === null || browser.errors?.length ? '检查脚本' : '核对业务与截图',
     });
   }
 }

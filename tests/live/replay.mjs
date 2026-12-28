@@ -3,6 +3,8 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { batchFile, createBatchOutput, readBatch } from './batch-paths.mjs';
+import { changeAndMeasure, checkOnePreparation, recordPreviewErrors, selectAnalysis, waitForControls } from './replay-controls.mjs';
+import { assessLab } from './lab-evidence.mjs';
 
 const { createServer } = createRequire(resolve('apps/client/package.json'))('vite');
 
@@ -79,7 +81,7 @@ try {
         return route.continue();
       });
       page = await context.newPage();
-      page.on('pageerror', error => { item.errors.push(`pageerror: ${error.message}`); });
+      recordPreviewErrors(page, item.errors);
       await page.goto('http://127.0.0.1:4173/#model');
       await page.getByRole('combobox', { name: '回答来源' }).click();
       await page.getByRole('option', { name: '真实模式', exact: true }).click();
@@ -89,63 +91,57 @@ try {
       await page.getByRole('button', { name: '提交问题', exact: true }).click();
       await page.waitForFunction(() => /^(已完成|部分完成|生成失败|已中断)$/.test(document.querySelector('[data-testid="model-status"]')?.textContent?.trim() ?? ''), null, { timeout: 90000 });
       const preview = page.getByTestId('model-preview');
+      item.observations.pendingAtTerminal = await preview.locator('.iui-control-pending:visible').count();
       await page.getByRole('button', { name: '打开模型响应' }).click();
       const raw = page.getByTestId('model-raw');
-      const actual = await raw.count() ? await raw.textContent() : '';
+      const actual = await raw.count() ? await raw.textContent() : null;
       await page.getByRole('button', { name: '关闭模型响应' }).click();
-      item.checks.rawEqualsDeltas = actual === original;
+      item.checks.rawEqualsDeltas = actual !== null && actual === original;
       item.observations.rawLength = actual?.length ?? 0;
       item.observations.expectedRawLength = original.length;
       item.observations.status = await page.getByTestId('model-status').innerText();
       item.observations.errors = await page.getByTestId('model-error').allTextContents();
       item.observations.diagnostics = await page.getByTestId('model-diagnostic-entry').allTextContents();
       async function capture(step) {
-        const state = {
-          step,
-          text: await preview.innerText(),
-          html: await preview.innerHTML(),
-          controls: await preview.locator('input, textarea, select, button, [role="slider"], [role="checkbox"], [role="combobox"]').evaluateAll(els => els.map(el => ({
+        // 保持同一轮 DOM 观察，避免在多次异步调用之间混入下一帧的输入值。
+        const state = await preview.evaluate((root, step) => ({
+          step, text: root.innerText, html: root.innerHTML,
+          controls: Array.from(root.querySelectorAll('input, textarea, select, button, [role="slider"], [role="checkbox"], [role="combobox"]'), el => ({
             tag: el.tagName, role: el.getAttribute('role'), type: el.getAttribute('type'), label: el.getAttribute('aria-label'),
             text: el.textContent?.trim(), value: 'value' in el ? el.value : null,
             checked: 'checked' in el ? el.checked : el.getAttribute('aria-checked'), disabled: 'disabled' in el ? el.disabled : null,
-          }))),
-          clipboard: await page.evaluate(() => window.__replayClipboard),
-        };
+          })),
+          clipboard: window.__replayClipboard,
+        }), step);
         item.steps.push(state);
         await save(id);
         await page.screenshot({ path: resolve(caseOutput, `${step}.png`), fullPage: true, animations: 'disabled' });
       }
+      // SSE 终态不意味着所有按需加载的控件都已挂载。超时后仍检查能操作的独立内容。
+      try {
+        await waitForControls(preview);
+        item.observations.controlsReady = true;
+      } catch (error) {
+        item.observations.controlsReady = false;
+        item.observations.pendingControls = await preview.locator('.iui-control-pending:visible').allTextContents();
+        item.attempts.push({ action: 'controls-ready', outcome: 'unresolved', detail: String(error) });
+      }
       await capture('initial');
-      // A missing or differently named control is recorded as an unresolved path,
-      // not as a conclusion about whether the generated answer is correct.
-      async function setSlider(label, target, stepName) {
+
+      async function setNumber(label, target, stepName) {
         const attempt = { action: stepName, target, outcome: 'unresolved' };
         item.attempts.push(attempt);
         try {
-          let control = preview.getByRole('slider', { name: label });
-          if (await control.count() !== 1) {
-            const all = preview.getByRole('slider');
-            if (['Q21', 'TABLE'].includes(id) || await all.count() !== 1) throw new Error('无法唯一识别滑块');
-            control = all;
-          }
-          const bounds = await control.evaluate(el => ({ min: Number(el.min || 0), max: Number(el.max || 100), step: Number(el.step || 1) }));
-          const presses = (target - bounds.min) / bounds.step;
-          if (!Number.isInteger(presses) || presses < 0 || (presses > 120 && target !== bounds.max) || target > bounds.max) throw new Error('目标超出可安全操作的范围');
-          await control.focus();
-          if (target === bounds.max) await page.keyboard.press('End');
-          else {
-            await page.keyboard.press('Home');
-            for (let i = 0; i < presses; i++) await page.keyboard.press('ArrowRight');
-          }
-          await page.waitForTimeout(250);
-          attempt.actual = await control.inputValue();
-          attempt.outcome = Number(attempt.actual) === target ? 'reached' : 'not-reached';
+          const result = await changeAndMeasure(preview, label, target);
+          Object.assign(attempt, result);
+          attempt.outcome = result.actual === target ? 'reached' : 'not-reached';
           await capture(stepName);
+          return result;
         } catch (error) {
+          attempt.outcome = 'unresolved';
           attempt.detail = error instanceof Error ? error.message : String(error);
           await capture(`${stepName}-unresolved`).catch(() => {});
-        }
-        await save(id);
+        } finally { await save(id); }
       }
       const targets = {
         TEMP: [[/摄氏|温度/, 30, 'target-celsius-30']],
@@ -155,7 +151,7 @@ try {
         FILTER: [[/门槛|最低|库存/, 8, 'target-threshold-8']],
         Q19: [[/用水|水量|吨/, 10, 'target-water-10'], [/用水|水量|吨/, 11, 'target-water-11']],
       };
-      for (const [label, value, stepName] of targets[id] ?? []) await setSlider(label, value, stepName);
+      for (const [label, value, stepName] of targets[id] ?? []) await setNumber(label, value, stepName);
       if (id === 'TEMP') {
         const initial = item.steps.find(step => step.step === 'initial');
         const at30 = item.steps.find(step => step.step === 'target-celsius-30');
@@ -167,65 +163,26 @@ try {
         const target = item.steps.find(step => step.step === 'target-threshold-8');
         item.checks.threshold8Rows = target ? /梨/.test(target.text) && /桃/.test(target.text) && !/苹果/.test(target.text) && /2\s*种/.test(target.text) : null;
       }
-      async function setStepper(label, target, stepName) {
-        const attempt = { action: stepName, target, outcome: 'unresolved' };
-        item.attempts.push(attempt);
-        try {
-          const group = preview.getByRole('group', { name: label });
-          if (await group.count() !== 1) throw new Error('无法唯一识别步进控件');
-          const output = group.locator('output');
-          const value = Number(await output.innerText());
-          if (!Number.isInteger(value) || Math.abs(target - value) > 100) throw new Error('步进值无法安全操作');
-          const button = group.getByRole('button', { name: target >= value ? /增加/ : /减少/ });
-          for (let i = 0; i < Math.abs(target - value); i++) await button.click();
-          await page.waitForTimeout(250);
-          attempt.actual = await output.innerText();
-          attempt.outcome = Number(attempt.actual) === target ? 'reached' : 'not-reached';
-          await capture(stepName);
-        } catch (error) {
-          attempt.detail = error instanceof Error ? error.message : String(error);
-          await capture(`${stepName}-unresolved`).catch(() => {});
-        }
-        await save(id);
-      }
-      if (id === 'TABLE') await setStepper(/笔记本/, 3, 'target-notebook-3');
+      if (id === 'TABLE') await setNumber(/笔记本/, 3, 'target-notebook-3');
       if (id === 'Q21') {
-        await setStepper(/纸张|张数/, 7, 'target-paper-7');
-        await setSlider(/售价|单价|价格/, 3, 'target-price-3');
-        await setStepper(/纸张|张数/, 5, 'target-paper-5');
-        await setSlider(/售价|单价|价格/, 2, 'target-price-2');
-      }
-      if (id === 'LAB') {
-        if (await preview.getByRole('slider', { name: /任务数/ }).count() === 1) {
-          await setSlider(/任务数/, 110, 'target-tasks-110');
-        } else {
-          const attempt = { action: '任务数加十', outcome: 'unresolved' };
-          item.attempts.push(attempt);
-          try {
-            const plus = preview.getByRole('button', { name: /增加任务数/ });
-            if (await plus.count() !== 1) throw new Error('无法唯一识别任务数增加按钮');
-            for (let i = 0; i < 10; i++) await plus.click();
-            attempt.outcome = 'performed';
-            await capture('target-tasks-plus-10');
-          } catch (error) {
-            attempt.detail = error instanceof Error ? error.message : String(error);
-            await capture('target-tasks-plus-10-unresolved').catch(() => {});
-          }
-          await save(id);
-        }
+        await setNumber(/纸张|张数/, 7, 'target-paper-7');
+        await setNumber(/售价|单价|价格/, 3, 'target-price-3');
+        await setNumber(/纸张|张数/, 5, 'target-paper-5');
+        await setNumber(/售价|单价|价格/, 2, 'target-price-2');
       }
       async function tryAction(name, action) {
         const attempt = { action: name, outcome: 'unresolved' };
         item.attempts.push(attempt);
         try {
-          await action();
+          const observed = await action();
           attempt.outcome = 'performed';
           await capture(name);
+          return observed;
         } catch (error) {
+          attempt.outcome = 'unresolved';
           attempt.detail = error instanceof Error ? error.message : String(error);
           await capture(`${name}-unresolved`).catch(() => {});
-        }
-        await save(id);
+        } finally { await save(id); }
       }
       if (id === 'DYNORDER') {
         const names = () => preview.getByRole('textbox', { name: /品名|商品名称|商品名/ });
@@ -377,26 +334,30 @@ try {
         item.checks.filterReset = reset ? /小王子/.test(reset.text) && /海边的卡夫卡/.test(reset.text) && /月亮与六便士/.test(reset.text) : null;
       }
       if (id === 'LAB') {
-        for (const [name, label] of [['analysis-cost', /费用占比/], ['analysis-flow', /任务流/]]) {
-          await tryAction(name, async () => {
-            const radio = preview.getByRole('radio', { name: label });
-            if (await radio.count() !== 1) throw new Error('无法唯一识别分析视图');
-            await radio.check();
-          });
+        const tasks = await setNumber(/任务数/, 110, 'target-tasks-110');
+        const text = item.steps.find(step => step.step === 'target-tasks-110')?.text;
+        for (const [name, label] of [['analysis-cost', /费用|成本/], ['analysis-flow', /任务流|分流|流程/]]) {
+          item.observations[name] = await tryAction(name, () => selectAnalysis(preview, label));
         }
-        await tryAction('checklist-one', async () => {
-          const box = preview.getByRole('checkbox', { name: /确认评估目标与成功标准|确认实验输入与名称|确认智能体与基准集|运行环境已配置/ });
-          if (await box.count() !== 1) throw new Error('无法唯一识别清单项');
-          await box.check();
-        });
-        item.checks.labChecklistCountUpdated = /1\s*\/\s*4/.test(await preview.innerText());
-        await tryAction('copy-configuration', async () => {
+        const checklist = await tryAction('checklist-one', () => checkOnePreparation(preview));
+        const copied = await tryAction('copy-configuration', async () => {
           const copy = preview.getByRole('button', { name: /复制/ });
           if (await copy.count() !== 1) throw new Error('无法唯一识别复制按钮');
+          const before = await page.evaluate(() => window.__replayClipboard.length);
           await copy.click();
+          // 只核对这次点击产生的内容，之前的成功写入不能代替本次。
+          try {
+            await page.waitForFunction(n => window.__replayClipboard.length > n, before, { timeout: 2000 });
+          } catch (error) {
+            if (error.name !== 'TimeoutError') throw error;
+            return null;
+          }
+          return page.evaluate(() => window.__replayClipboard.at(-1));
         });
-        const labCopied = item.steps.find(step => step.step === 'copy-configuration');
-        item.checks.labCopyIncludesCurrentTaskAndCost = labCopied ? labCopied.clipboard.some(text => /110/.test(text) && /18[.]48/.test(text)) : null;
+        const { checks, display, copy } = assessLab({ tasks, text, checklist, copied });
+        Object.assign(item.checks, checks);
+        item.observations.lab = { tasks, display, checklist, copy };
+        await save(id);
         await tryAction('reset-defaults', async () => {
           const reset = preview.getByRole('button', { name: /恢复默认|重置/ });
           if (await reset.count() !== 1) throw new Error('无法唯一识别重置按钮');
@@ -474,9 +435,10 @@ try {
           });
         }
         async function naturalNumber(label, value, name) {
-          if (await preview.getByRole('slider', { name: label }).count() === 1) return setSlider(label, value, name);
-          if (await preview.getByRole('group', { name: label }).count() === 1) return setStepper(label, value, name);
-          if (id === 'CAFE') {
+          // 商品列表也可以用自定义的加减按钮，只有在没有具名数字控件时才使用行内操作。
+          if (id === 'CAFE' && await preview.getByRole('slider', { name: label })
+            .or(preview.getByRole('group', { name: label }))
+            .or(preview.getByRole('spinbutton', { name: label })).count() === 0) {
             await tryAction(name, async () => {
               const product = String(label).includes('拿铁') ? '拿铁' : String(label).includes('茶') ? '茶' : '';
               if (!product) throw new Error('无法确定饮品');
@@ -493,14 +455,7 @@ try {
             });
             return;
           }
-          await tryAction(name, async () => {
-            const field = preview.getByRole('spinbutton', { name: label });
-            if (await field.count() !== 1) throw new Error('无法唯一识别数字控件');
-            await field.fill(String(value));
-            await field.blur();
-            await page.waitForTimeout(250);
-            if (Number(await field.inputValue()) !== value) throw new Error('数字控件未达到目标值');
-          });
+          return setNumber(label, value, name);
         }
         async function naturalSelect(name, label, option) {
           await tryAction(name, async () => {
@@ -763,7 +718,7 @@ try {
         }
       }
       item.checks.noExternalRequests = item.blocked.length === 0;
-      item.checks.noPageErrors = !item.errors.some(error => error.startsWith('pageerror:'));
+      item.checks.noPageErrors = !item.errors.some(error => /^(?:pageerror|asset):/.test(error));
       await save(id);
     } catch (error) {
       item.errors.push(error instanceof Error ? error.message : String(error));

@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { batchFile, createBatchOutput, readBatch } from '../batch-paths.mjs';
+import { readResults, recordPreviewErrors, waitForControls } from '../replay-controls.mjs';
 import { generalizationCases } from './cases.mjs';
 
 // 仅重放已有的下游消息，任何非本地请求均被拦截。
@@ -93,7 +94,7 @@ try {
         return route.continue();
       });
       page = await context.newPage();
-      page.on('pageerror', error => result.errors.push(`pageerror: ${error.message}`));
+      recordPreviewErrors(page, result.errors);
       page.on('worker', worker => { (result.observations.workers ??= []).push(worker.url()); });
       await page.goto('http://127.0.0.1:4173/#model');
       await page.getByRole('combobox', { name: '回答来源' }).click();
@@ -117,7 +118,7 @@ try {
         await page.getByRole('button', { name: '关闭模型响应' }).click();
       } else result.errors.push('未能打开模型响应以检查原文');
       const snapshot = async stage => {
-        await preview.locator('.iui-control-pending').first().waitFor({ state: 'hidden' });
+        await waitForControls(preview);
         const info = await preview.evaluate(root => {
           const visible = element => {
             const style = getComputedStyle(element);
@@ -145,9 +146,6 @@ try {
       result.observations.componentNames = initial.componentNames;
       result.observations.visibleControlCount = initial.controls.length;
       if (interactive) {
-        const readouts = () => preview.locator('.iui-value, .iui-chart-data, table tbody, output, [role="progressbar"]').evaluateAll(nodes => nodes.filter(node => !node.closest('.iui-slider, .iui-stepper, .iui-range-control, .iui-number-input')).map(node => ({
-          text: node.textContent?.trim() ?? '', value: node.getAttribute('aria-valuenow'),
-        })));
         const candidates = [
           ['slider', 'input[type="range"]'],
           ['number', 'input[type="number"], input[role="spinbutton"]'],
@@ -177,7 +175,7 @@ try {
             result.attempts.push(attempt);
             try {
               const before = await preview.innerText();
-              const beforeReadouts = await readouts();
+              const beforeReadouts = await readResults(preview);
               if (kind === 'slider') {
                 const bounds = await element.evaluate(el => ({ min: Number(el.min || 0), max: Number(el.max || 100), value: Number(el.value) }));
                 if (!Number.isFinite(bounds.value) || bounds.min >= bounds.max) throw new Error('滑块范围无可用改变');
@@ -218,9 +216,8 @@ try {
                 }
                 if (!chosen) { await page.keyboard.press('Escape'); throw new Error('没有其他可见选项'); }
               } else await element.click();
-              await page.waitForTimeout(350);
+              const afterReadouts = await readResults(preview, beforeReadouts);
               const after = await preview.innerText();
-              const afterReadouts = await readouts();
               const afterControl = await element.evaluate(el => ({ value: 'value' in el ? el.value : null, checked: 'checked' in el ? el.checked : null })).catch(() => null);
               attempt.controlAfter = afterControl;
               attempt.visibleTextChanged = before !== after;
@@ -240,7 +237,7 @@ try {
         if (!changedReadout && result.attempts.some(attempt => attempt.visibleTextChanged)) await snapshot('after-actions-unconfirmed');
       } else result.observations.interaction = '题目未登记为交互题，保留初始界面供人工复核';
       result.observations.noExternalRequests = result.blocked.length === 0;
-      result.observations.noPageErrors = !result.errors.some(error => error.startsWith('pageerror:'));
+      result.observations.noPageErrors = !result.errors.some(error => /^(?:pageerror|asset):/.test(error));
     } catch (error) {
       result.errors.push(error instanceof Error ? error.message : String(error));
       if (page) await page.screenshot({ path: resolve(caseRoot, 'error.png'), fullPage: true, animations: 'disabled' }).catch(() => {});
