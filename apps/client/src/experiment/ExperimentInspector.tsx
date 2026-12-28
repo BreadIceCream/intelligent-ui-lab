@@ -1,5 +1,5 @@
 import type { ModelProtocol, RepairStatus, StateValue, UIEvent } from '@iui/protocol';
-import { ChevronDown } from 'lucide-react';
+import { Archive, ChevronDown, FileDown, ShieldAlert } from 'lucide-react';
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { serializeReplay, serializeSummary, summarizeExperiment } from './journal';
 import type { ExperimentPhase, ExperimentRecord, ExperimentStep, OperationResult, RecordedStreamMessage } from './types';
@@ -138,12 +138,12 @@ function Facts({ entries }: { entries: Array<[string, ReactNode]> }) {
   );
 }
 
-function UsageRow({ name, usage, missing }: { name: ReactNode; usage?: TokenUsage | null; missing: string }) {
+function UsageRow({ name, usage, missing, total }: { name: ReactNode; usage?: TokenUsage | null; missing: string; total?: boolean }) {
   return (
-    <tr>
+    <tr data-total={total || undefined}>
       <th scope="row">{name}</th>
-      <td>{usage?.inputTokens === undefined ? missing : numberFormat.format(usage.inputTokens)}</td>
-      <td>{usage?.outputTokens === undefined ? missing : numberFormat.format(usage.outputTokens)}</td>
+      <td data-missing={usage?.inputTokens === undefined || undefined}>{usage?.inputTokens === undefined ? missing : numberFormat.format(usage.inputTokens)}</td>
+      <td data-missing={usage?.outputTokens === undefined || undefined}>{usage?.outputTokens === undefined ? missing : numberFormat.format(usage.outputTokens)}</td>
     </tr>
   );
 }
@@ -158,6 +158,42 @@ function UsageTable({ children, label }: { children: ReactNode; label: string })
 }
 
 type Summary = ReturnType<typeof summarizeExperiment>;
+
+function Timing({ summary, hasSteps }: { summary: Summary; hasSteps: boolean }) {
+  const heading = useId();
+  const { elapsedMs, firstCommitMs, phase, truncated } = summary;
+  const running = phase === 'running';
+  const comparable = phase === 'complete' && !truncated && elapsedMs > 0 &&
+    firstCommitMs !== null && firstCommitMs >= 0 && firstCommitMs <= elapsedMs;
+  const hasElapsed = !running || hasSteps || elapsedMs > 0;
+  return (
+    <section className="experiment-timing" aria-labelledby={heading}>
+      <h4 id={heading}>生成时间</h4>
+      <Facts entries={[
+        ['首个程序提交', firstCommitMs === null ? <span className="experiment-missing">尚未提交</span> : duration(firstCommitMs)],
+        ['生成耗时', hasElapsed ? duration(elapsedMs) : <span className="experiment-missing">待记录</span>],
+      ]} />
+      {comparable ? (
+        <>
+          <div className="experiment-timing-scale" aria-hidden="true">
+            <div className="experiment-timing-track">
+              <span className="experiment-timing-marker" style={{ insetInlineStart: `${firstCommitMs / elapsedMs * 100}%` }} />
+            </div>
+            <div className="experiment-timing-labels"><span>提交问题</span><span>生成完成</span></div>
+          </div>
+          <p className="experiment-muted">蓝点标记首个程序提交。两项时间均从提交问题开始计量。</p>
+        </>
+      ) : (
+        <p className="experiment-muted">
+          {running ? hasSteps ? '正在生成，耗时截至最近一条记录。' : '正在等待首条记录。'
+            : phase !== 'complete' ? '耗时截至生成停止。'
+              : truncated ? '记录不完整，无法比较两个时间点。'
+                : firstCommitMs === null ? '本轮没有程序提交记录。' : '本轮没有可比较的时间区间。'}
+        </p>
+      )}
+    </section>
+  );
+}
 
 function operationCounts({ committed, rejected, ignored }: Summary['inputs']) {
   return `已提交 ${committed} · 已拒绝 ${rejected}${ignored ? ` · 已忽略 ${ignored}` : ''}`;
@@ -195,15 +231,16 @@ function Usage({ summary }: { summary: Summary }) {
   const partial = knownUsage.inputTokens !== undefined || knownUsage.outputTokens !== undefined;
   const showPartial = !summary.totalUsage && partial && !mock;
   return (
-    <section aria-labelledby={heading}>
+    <section className="experiment-usage-section" aria-labelledby={heading}>
       <h4 id={heading}>Token 用量</h4>
+      {!mock && <p className="experiment-muted">主生成和逐批修复分别读取模型返回的用量。</p>}
       <UsageTable label="主生成与合计 token 用量">
         <UsageRow name="主生成" usage={summary.mainUsage} missing={mock ? '不适用' : running ? '待返回' : '未返回'} />
-        <UsageRow name="总量" usage={summary.totalUsage} missing={mock ? '不适用' : '未能确认'} />
+        <UsageRow name="总量" usage={summary.totalUsage} missing={mock ? '不适用' : '未能确认'} total />
         {showPartial && <UsageRow name="已知用量（部分）" usage={knownUsage} missing="未返回" />}
       </UsageTable>
       {batches.length > 0 ? (
-        <Disclosure label={<>逐批修复 <span className="experiment-muted">{batches.length} 批</span></>}>
+        <Disclosure label={<span className="experiment-disclosure-pair">逐批修复 <span className="experiment-muted">{batches.length} 批</span></span>}>
           {() => <RepairBatches batches={batches} />}
         </Disclosure>
       ) : <p className="experiment-muted">{mock ? '模型修复不适用。' : '暂无模型修复批次。'}</p>}
@@ -407,14 +444,21 @@ function Downloads({ record }: { record: ExperimentRecord }) {
   return (
     <div className="experiment-downloads">
       <div className="experiment-download-actions">
-        <button type="button" onClick={() => exportFile('summary')}>导出脱敏摘要</button>
+        <button type="button" className="experiment-export-summary" onClick={() => exportFile('summary')}>
+          <FileDown size={16} aria-hidden="true" />导出脱敏摘要
+        </button>
         <button type="button" ref={opener} disabled={replayUnavailable} aria-expanded={showConfirmation}
-          onClick={() => { setError(undefined); setConfirm(true); }}>导出本地回放</button>
+          onClick={() => { setError(undefined); setConfirm(true); }}>
+          <Archive size={16} aria-hidden="true" />导出本地回放
+        </button>
       </div>
       {record.phase === 'running' && !record.truncated && <p className="experiment-muted">生成结束后可导出本地回放。</p>}
       {showConfirmation && (
         <div className="experiment-confirm" role="group" aria-label="本地回放导出确认" aria-describedby={warning}>
-          <p id={warning}>回放文件可能包含模型原文、程序、状态值和操作输入。请妥善保管，勿公开分享。</p>
+          <p id={warning} className="experiment-confirm-warning">
+            <ShieldAlert size={18} aria-hidden="true" />
+            <span>回放文件可能包含模型原文、程序、状态值和操作输入。请妥善保管，勿公开分享。</span>
+          </p>
           <div className="experiment-download-actions">
             <button type="button" ref={cancel} onClick={closeConfirmation}>取消导出</button>
             <button type="button" className="experiment-confirm-save" onClick={() => exportFile('replay')}>确认导出</button>
@@ -436,21 +480,23 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly }: { record
         <h3 id={heading}>运行记录</h3>
         <span className="experiment-phase" data-phase={record.phase}>{phases[record.phase]}</span>
       </header>
-      <Facts entries={[
-        ['来源', record.mode === 'mock' ? '离线模拟' : '真实模式'],
-        ['输出协议', protocols[record.protocol]],
-        ['消息版本', summary.schemaVersion ?? '尚未收到'],
-        ['程序版本', summary.version > 0 ? `V${summary.version}` : '尚未提交'],
-        ['首个程序提交', summary.firstCommitMs === null ? '尚未提交' : duration(summary.firstCommitMs)],
-        ['生成耗时', duration(summary.elapsedMs)],
-        ['状态版本', summary.stateRevision],
-        ['外观恢复', `${summary.visualRecoveryCount} 项`],
-        ['程序快照', operationCounts(summary.programs)],
-        ['本地操作', operationCounts(summary.inputs)],
-        ['诊断记录', `${diagnosticCount} 条`],
-      ]} />
       {record.truncated && <p className="experiment-alert" role="status">记录达到上限，详情可能不完整，无法导出本地回放。</p>}
+      <Timing summary={summary} hasSteps={record.steps.length > 0} />
       <Usage summary={summary} />
+      <section className="experiment-record-facts">
+        <h4>版本与操作</h4>
+        <Facts entries={[
+          ['来源', record.mode === 'mock' ? '离线模拟' : '真实模式'],
+          ['输出协议', protocols[record.protocol]],
+          ['消息版本', summary.schemaVersion ?? '尚未收到'],
+          ['程序版本', summary.version > 0 ? `V${summary.version}` : '尚未提交'],
+          ['状态版本', summary.stateRevision],
+          ['外观恢复', `${summary.visualRecoveryCount} 项`],
+          ['程序快照', operationCounts(summary.programs)],
+          ['本地操作', operationCounts(summary.inputs)],
+          ['诊断记录', `${diagnosticCount} 条`],
+        ]} />
+      </section>
       <Disclosure label={<span className="experiment-disclosure-pair">运行时序 <span className="experiment-muted">{record.steps.length} 步</span></span>}>
         {() => <Timeline steps={record.steps} />}
       </Disclosure>

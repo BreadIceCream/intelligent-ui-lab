@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { CircleAlert, CircleCheck, Clock3, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
 import { RuntimeTree } from '../runtime/RuntimeTree';
@@ -54,18 +54,30 @@ export function ReplayDialog({ file, close }: { file: File; close: () => void })
       aria-labelledby="replay-title" onCancel={close}>
       <header>
         <h2 id="replay-title">本地回放</h2>
-        <button type="button" aria-label="关闭回放" className="model-close" onClick={close}>
+        <button type="button" aria-label="关闭回放" className="model-close experiment-replay-close" onClick={close}>
           <X size={19} aria-hidden="true" />
         </button>
       </header>
-      {result.phase === 'error' && <p role="alert" data-testid="replay-error">{result.message}</p>}
-      {result.phase === 'loading' && <p role="status">正在离线回放…</p>}
+      {result.phase === 'error' && (
+        <p role="alert" className="experiment-replay-status" data-state="error" data-testid="replay-error">
+          <CircleAlert size={18} aria-hidden="true" /><span>{result.message}</span>
+        </p>
+      )}
+      {result.phase === 'loading' && (
+        <p role="status" className="experiment-replay-status">
+          <Clock3 size={18} aria-hidden="true" /><span>正在离线回放…</span>
+        </p>
+      )}
       {result.phase === 'complete' && (
         <>
-          <p role="status">回放完成 · 已复核 {result.operations} 次操作
-            {result.mismatches ? `，${result.mismatches} 处与记录不一致` : '，未发现操作与状态差异'}</p>
+          <p role="status" className="experiment-replay-status" data-state={result.mismatches ? 'warning' : 'complete'}>
+            {result.mismatches ? <CircleAlert size={18} aria-hidden="true" /> : <CircleCheck size={18} aria-hidden="true" />}
+            <span>回放完成 · 已复核 {result.operations} 次操作
+              {result.mismatches ? `，${result.mismatches} 处与记录不一致` : '，未发现操作与状态差异'}</span>
+          </p>
           <div className="experiment-replay-body">
             <section aria-label="回放结果" data-testid="replay-preview">
+              <h3>回放结果</h3>
               {result.controller.getSnapshot().tree
                 ? <RuntimeTree controller={result.controller} />
                 : <p>此记录没有可显示的程序。</p>}

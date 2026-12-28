@@ -1,6 +1,8 @@
 import { CopyButton } from '@iui/components';
-import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { WrapText } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { AnswerRecovery } from '../stream/use-answer-stream';
+import './model-source.css';
 
 type LineRange = { start: number; end: number };
 export type SourceLocation = { line: number; column?: number };
@@ -34,6 +36,19 @@ export function sourcePosition({ line, column }: SourceLocation) {
   return `第 ${line} 行${column === undefined ? '' : `第 ${column} 列`}`;
 }
 
+function SourceText({ text }: { text: string }) {
+  const code = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const element = code.current;
+    if (!element) return;
+    const node = element.firstChild;
+    // 流式追加保留已有文本节点和选区的偏移。
+    if (node instanceof Text && text.startsWith(node.data)) node.appendData(text.slice(node.length));
+    else element.replaceChildren(element.ownerDocument.createTextNode(text));
+  }, [text]);
+  return <code ref={code} />;
+}
+
 export function ModelSource({ text, visible, running, lines, selected, recovery, version, view, onViewChange, onLocateRepair }: {
   text: string;
   visible: boolean;
@@ -48,14 +63,25 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
 }) {
   const canCompare = !!recovery?.repairs.length;
   const activeView = canCompare ? view : 'raw';
+  const effective = activeView === 'effective';
+  const activeText = effective ? recovery?.effectiveText ?? '' : text;
+  const [wrapped, setWrapped] = useState(true);
   const pre = useRef<HTMLPreElement>(null);
   const target = useRef<HTMLSpanElement>(null);
   const follow = useRef(true);
+  const showedRunning = useRef(false);
   const tabs = useRef<Partial<Record<ModelSourceView, HTMLButtonElement | null>>>({});
   useLayoutEffect(() => {
     const element = pre.current;
-    if (visible && element && activeView === 'raw' && !selected && follow.current) element.scrollTop = element.scrollHeight;
-  }, [text, selected, activeView, visible]);
+    if (!visible || !element || activeView !== 'raw' || selected) return;
+    const followEnd = running || showedRunning.current;
+    showedRunning.current = running;
+    const selection = element.ownerDocument.getSelection();
+    if (!follow.current || (selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(element))) return;
+    const end = Math.max(0, element.scrollHeight - element.clientHeight);
+    // 首次打开终态从开头开始，之后保留当前位置。追随中的最后一批增量仍滚至末尾。
+    element.scrollTop = followEnd ? end : Math.min(element.scrollTop, end);
+  }, [text, selected, activeView, visible, running, wrapped]);
   useLayoutEffect(() => {
     if (!visible || !selected || !target.current) return;
     pre.current?.focus({ preventScroll: true });
@@ -78,23 +104,24 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
   }
 
   const range = selected && lines[selected.line - 1];
-  let source = <>{text}</>;
+  let source = <SourceText text={text} />;
   if (range && selected) {
     const line = text.slice(range.start, range.end);
     // Babel 的列按 UTF-16 计数。标记完整码点，避免把代理对拆开。
-    const offset = selected.column === undefined ? 0 : Math.min(selected.column - 1, line.length);
+    let offset = selected.column === undefined ? 0 : Math.min(selected.column - 1, line.length);
+    if (/[\uDC00-\uDFFF]/u.test(line.charAt(offset)) && /[\uD800-\uDBFF]/u.test(line.charAt(offset - 1))) offset--;
     const columnEnd = offset + ((line.codePointAt(offset) ?? 0) > 0xFFFF ? 2 : 1);
-    source = <>{text.slice(0, range.start)}<span
+    source = <code>{text.slice(0, range.start)}<span
       className="model-raw-highlight" data-line={selected.line} data-column={selected.column}>
       {line.slice(0, offset)}<span className={selected.column !== undefined || !line ? 'model-raw-column' : undefined} ref={target}>
         {line.slice(offset, columnEnd)}
       </span>{line.slice(columnEnd)}
-    </span>{text.slice(range.end)}</>;
+    </span>{text.slice(range.end)}</code>;
   }
 
   return (
     <section className="model-original" aria-labelledby="model-raw-title">
-      <div className="model-pane-heading">
+      <header className="model-source-heading" data-comparing={canCompare}>
         <h3 id="model-raw-title">{canCompare ? '模型响应' : '原始模型响应'}</h3>
         {canCompare && <div className="model-source-tabs" role="tablist" aria-label="模型响应视图" onKeyDown={navigateTabs}>
           {sourceViews.map((name) => (
@@ -106,26 +133,33 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
             </button>
           ))}
         </div>}
-        {activeView === 'raw' && <CopyButton size="sm" variant="ghost" label="复制原文" text={text} disabled={!text} />}
-        {activeView === 'effective' && recovery && <CopyButton size="sm" variant="ghost" label="复制有效源码"
-          text={recovery.effectiveText} disabled={!recovery.effectiveText} />}
-      </div>
-      <div id="model-source-panel-raw" role={canCompare ? 'tabpanel' : undefined}
+        {activeView !== 'repairs' && <div className="model-source-actions">
+          <button type="button" className="model-wrap-lines" aria-label="长行折行" aria-pressed={wrapped}
+            aria-controls={effective ? 'model-effective-source' : text ? 'model-raw' : undefined} disabled={!activeText}
+            onClick={() => setWrapped(value => !value)}>
+            <WrapText aria-hidden="true" />折行
+          </button>
+          <CopyButton key={activeView} size="sm" variant="ghost" label={effective ? '复制有效源码' : '复制原文'}
+            text={activeText} disabled={!activeText} />
+        </div>}
+      </header>
+      <div className="model-source-panel" id="model-source-panel-raw" role={canCompare ? 'tabpanel' : undefined}
         aria-labelledby={canCompare ? 'model-source-tab-raw' : undefined} hidden={activeView !== 'raw'}>
         {text ? (
-          <pre id="model-raw" className="model-raw" ref={pre} data-testid="model-raw" tabIndex={0}
+          <pre id="model-raw" className="model-raw" data-wrap={wrapped} ref={pre} data-testid="model-raw" tabIndex={0}
             aria-label="模型输出原文" aria-description={selected ? sourcePosition(selected) : undefined}
             onScroll={({ currentTarget: el }) => {
-              follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 16;
-            }}><code>{source}</code></pre>
+              if (visible && activeView === 'raw') follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 16;
+            }}>{source}</pre>
         ) : <p className="stream-empty">{running ? '等待模型输出…' : '未收到模型输出文本。'}</p>}
       </div>
       {canCompare && recovery && <>
-        <div id="model-source-panel-effective" role="tabpanel" aria-labelledby="model-source-tab-effective"
+        <div className="model-source-panel" id="model-source-panel-effective" role="tabpanel" aria-labelledby="model-source-tab-effective"
           hidden={activeView !== 'effective'}>
-          <pre className="model-raw" data-testid="model-effective-source" tabIndex={0}><code>{recovery.effectiveText}</code></pre>
+          <pre id="model-effective-source" className="model-raw" data-wrap={wrapped} data-testid="model-effective-source" tabIndex={0}
+            aria-label="应用修复后的有效源码"><code>{recovery.effectiveText}</code></pre>
         </div>
-        <div id="model-source-panel-repairs" role="tabpanel" aria-labelledby="model-source-tab-repairs"
+        <div className="model-source-panel" id="model-source-panel-repairs" role="tabpanel" aria-labelledby="model-source-tab-repairs"
           hidden={activeView !== 'repairs'}>
           <p className="model-repair-summary">V{version} · 已应用 {recovery.repairs.length} 项修复</p>
           <ul className="model-repair-records" data-testid="model-repair-records">
@@ -141,8 +175,8 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
                   </div>
                   <p>{Object.hasOwn(repairReasons, code) ? repairReasons[code] : '调整源码'}</p>
                   <dl className="model-repair-values">
-                    <div><dt>原值</dt><dd><code>{text.slice(start, end) || '（空）'}</code></dd></div>
-                    <div><dt>新值</dt><dd><code>{replacement || '（空）'}</code></dd></div>
+                    <div><dt>修复前</dt><dd><code>{text.slice(start, end) || '（空）'}</code></dd></div>
+                    <div><dt>修复后</dt><dd><code>{replacement || '（空）'}</code></dd></div>
                   </dl>
                 </li>
               );

@@ -1,4 +1,5 @@
 /* 同一块正式提交前后使用相同的基线和间距。 */
+.model-flow { position: relative; }
 .model-flow > .iui-box:empty { display: none; }
 .model-flow > .iui-box:not(:empty) + .model-draft { margin-block-start: var(--iui-space-md); }
 .model-draft { min-inline-size: 0; }
@@ -10,6 +11,18 @@
   font: var(--iui-font-body);
 }
 
+/* 使用阅读列侧面的留白，不推开已到达的正文、控件或诊断。 */
+.model-waiting-tail {
+  position: absolute;
+  inset-block-end: 0.55rem;
+  inset-inline-end: calc(100% + 0.25rem);
+  inline-size: 0.3125rem;
+  block-size: 0.3125rem;
+  border-radius: 50%;
+  background: var(--iui-secondary);
+  pointer-events: none;
+}
+
 @property --iui-ink {
   syntax: '<percentage>';
   inherits: true;
@@ -17,6 +30,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .model-waiting-tail { animation: iui-waiting-tail 1.35s ease-in-out infinite alternate; }
   .model-preview ::highlight(iui-arriving) {
     color: color-mix(in srgb, currentColor var(--iui-ink), transparent);
   }
@@ -30,10 +44,12 @@
     }
   }
 }
+@keyframes iui-waiting-tail { from { opacity: 0.4; } to { opacity: 1; } }
 @keyframes iui-awaiting {
   from { background-position: 120% 0; }
   to { background-position: -20% 0; }
 }
 @media (forced-colors: active) {
   .model-waiting { background: none; color: CanvasText; animation: none; }
+  .model-waiting-tail { forced-color-adjust: none; background: CanvasText; animation: none; }
 }
