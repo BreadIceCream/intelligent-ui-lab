@@ -38,7 +38,7 @@
   padding-block-end: min(5dvh, 4rem);
   overflow-y: auto;
 }
-.model-page[data-idle='true'] .model-answer { display: none; }
+.model-page[data-idle='true'] .model-answer, .model-answer[hidden] { display: none; }
 .model-answer {
   position: relative;
   display: flex;
@@ -112,6 +112,32 @@
 }
 .model-reply { margin-block-start: clamp(1.625rem, 4dvh, 2.5rem); }
 .model-preview { min-inline-size: 0; }
+.model-close.replay-exit {
+  display: inline-flex;
+  gap: .375rem;
+  inline-size: auto;
+  padding-inline: .75rem;
+  border-radius: var(--iui-radius-md);
+  font: var(--model-caption);
+}
+.replay-notice {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin: 0 0 1rem;
+  color: var(--iui-secondary);
+  font: var(--model-caption);
+}
+.replay-notice svg { color: var(--iui-success); flex: none; }
+.replay-notice[data-warning='true'], .replay-notice[data-warning='true'] svg { color: var(--iui-warning); }
+.replay-import-status {
+  inline-size: min(var(--chat-width), 100% - 2 * var(--chat-gutter));
+  margin: .5rem auto;
+  justify-content: space-between;
+  padding-inline-start: .875rem;
+  background: var(--iui-subtle-surface);
+  border-radius: var(--iui-radius-md);
+}
 .model-runtime-notice {
   margin: var(--iui-space-sm) 0 0;
   padding: 0.625rem var(--iui-space-md);
@@ -126,7 +152,7 @@
 }
 
 /* 图标按钮保留完整可点区域，键盘进入时在外轮廓显示焦点。 */
-:where(.model-jump, .model-round, .model-inspect, .model-close, .model-example) {
+:where(.model-jump, .model-round, .model-close, .model-example) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -140,25 +166,15 @@
   font: var(--iui-font-small);
   transition: background-color var(--iui-duration-fast), color var(--iui-duration-fast);
 }
-.model-page :is(.model-jump, .model-round, .model-inspect, .model-close, .model-example):focus-visible {
+.model-page :is(.model-jump, .model-round, .model-close, .model-example):focus-visible {
   outline: var(--iui-focus-outline);
   outline-offset: var(--iui-focus-offset);
 }
-.model-inspect {
-  min-block-size: var(--iui-control-size);
-  flex: none;
-  padding-inline: 0.75rem;
-  border: 1px solid var(--iui-border);
-  border-radius: var(--iui-radius-field);
-  font-weight: 500;
-}
 .model-close { flex: none; inline-size: var(--iui-field-height); block-size: var(--iui-field-height); }
-.model-inspect[aria-expanded='true'] {
-  border-color: transparent;
-  background: var(--iui-accent-soft);
-  color: var(--iui-accent);
-}
 .model-fix-count {
+  position: absolute;
+  inset-block-start: -0.25rem;
+  inset-inline-end: -0.375rem;
   padding-inline: 0.375rem;
   border-radius: 999px;
   background: var(--iui-warning-soft);
@@ -197,25 +213,41 @@
   background: var(--iui-surface);
   container: model-inspector / inline-size;
 }
-aside.model-inspector:not([hidden]), dialog.model-inspector[open] { display: flex; flex-direction: column; }
-dialog.model-inspector {
-  --inspector-pad: 1rem;
+.model-inspector { display: flex; flex-direction: column; }
+/* 原生对话框只约束焦点和点击，面板内容在内部独立运动。 */
+.model-sheet {
+  position: fixed;
   inset: 0 0 0 auto;
-  margin-inline-start: auto;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
   inline-size: min(100%, 30rem);
   block-size: 100dvh;
   max-inline-size: none;
   max-block-size: none;
+  transition: display var(--rail-motion) allow-discrete, overlay var(--rail-motion) allow-discrete;
 }
-dialog.model-inspector::backdrop { background: rgb(0 0 0 / 26%); }
+.model-sheet .model-inspector { --inspector-pad: 1rem; block-size: 100%; }
+.model-sheet::backdrop { background: rgb(0 0 0 / 26%); }
+.model-sheet:not([open]), .model-sheet:not([open])::backdrop { pointer-events: none; }
+.model-sheet:not([open]) .inspector-toggle { visibility: hidden; }
+.model-sheet .inspector-toggle { z-index: 3; }
+.runtime-shell:has(.model-sheet[open]) .model-inspect { visibility: hidden; }
+@starting-style {
+  .model-sheet[open] .model-inspector { clip-path: inset(0 0 0 100%); }
+  .model-sheet[open] .model-inspector > * { transform: translateX(.5rem); opacity: 0; }
+}
 .model-inspector-bar {
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
   flex: none;
-  min-block-size: 4rem;
+  min-block-size: var(--lab-bar-height);
   margin-block-end: var(--iui-space-md);
-  padding-block: 0.75rem;
+  padding-block: .5rem;
+  padding-inline-end: calc(var(--lab-control-size) + .75rem);
   background: var(--iui-surface);
   border-block-end: 1px solid var(--iui-border);
 }
@@ -232,13 +264,12 @@ dialog.model-inspector::backdrop { background: rgb(0 0 0 / 26%); }
   inline-size: 1rem;
   block-size: 1rem;
 }
-:is(.model-close, .model-inspect, .model-jump) > svg { inline-size: 1.125rem; block-size: 1.125rem; }
+:is(.model-close, .model-jump) > svg { inline-size: 1.125rem; block-size: 1.125rem; }
 .model-inspector-bar .stream-version {
   font: var(--model-caption);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.model-inspector-bar .model-close { margin-inline: auto -0.375rem; }
 .model-inspector-switch {
   display: inline-flex;
   min-inline-size: 0;
@@ -344,14 +375,23 @@ dialog.model-inspector::backdrop { background: rgb(0 0 0 / 26%); }
 .model-diagnostic-meta button:focus-visible { outline: var(--iui-focus-outline); }
 
 @media (hover: hover) {
-  .model-inspect:hover, .model-close:enabled:hover, .model-jump:hover,
+  .model-close:enabled:hover, .model-jump:hover,
   .model-inspector-switch button[aria-pressed='false']:hover {
     background: var(--iui-hover);
     color: var(--iui-text);
   }
 }
-.model-page[data-inspecting='true']:has(> aside) {
-  grid-template-columns: minmax(0, 1fr) clamp(25rem, 35vw, 32rem);
+.runtime-shell:has(.model-page) { --model-rail-width: clamp(25rem, 35vw, 32rem); }
+.runtime-shell:has(.model-page[data-inspecting='true'] > aside) .runtime-bar {
+  margin-inline-end: var(--model-rail-width);
+}
+.model-page[data-inspecting='true']:has(> aside) { padding-inline-end: var(--model-rail-width); }
+aside.model-inspector {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: var(--model-rail-width);
+  z-index: 2;
 }
 @container (max-width: 42rem) {
   .model-protocol { display: none; }
@@ -359,10 +399,6 @@ dialog.model-inspector::backdrop { background: rgb(0 0 0 / 26%); }
   .model-messages { padding-block-start: 1rem; }
   .model-chat-bar, .model-answer-heading { gap: 0.5rem; }
   .model-chat-bar { min-block-size: 3.25rem; padding-block: 0.375rem; }
-}
-@container (max-width: 29rem) {
-  .model-inspect { min-inline-size: 2.75rem; padding-inline: 0.5rem; }
-  .model-inspect > span:not(.model-fix-count) { display: none; }
 }
 @container model-inspector (max-width: 20rem) {
   .model-inspector-switch button { padding-inline: 0.5rem; }

@@ -224,7 +224,9 @@ test('取消后仍可操作，重新提交隔离旧流', async ({ page }) => {
 test('窄屏深色来源可辨且无横向溢出', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
+  await page.getByRole('button', { name: '打开组件目录' }).click();
   await page.getByRole('button', { name: '切换深色主题' }).click();
+  await page.getByRole('button', { name: '收起组件目录' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await submit(page);
   await expect(slider(page)).toHaveValue('20');

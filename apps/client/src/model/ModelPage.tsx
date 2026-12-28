@@ -1,9 +1,10 @@
 import type { ModelRequest, RepairStatus } from '@iui/protocol';
-import { Activity, ArrowDown, Braces, PanelRight, X } from 'lucide-react';
+import { Activity, ArrowDown, Braces, PanelRight } from 'lucide-react';
 import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { ExperimentInspector } from '../experiment/ExperimentInspector';
 import { ExperimentJournal } from '../experiment/journal';
-import { ReplayDialog } from '../experiment/ReplayDialog';
+import { ReplayAnswer, useLocalReplay } from '../experiment/LocalReplay';
 import { ModelComposer, modelRequest, type Submission } from './ModelComposer';
 import { StreamPreview } from './StreamPreview';
 import { useReadingPosition } from './use-reading-position';
@@ -57,8 +58,11 @@ function wrapSheetFocus(event: ReactKeyboardEvent<HTMLDialogElement>) {
   }
 }
 
-const LiveInspector = memo(function LiveInspector({ journal }: { journal: ExperimentJournal }) {
-  const record = useSyncExternalStore(journal.subscribe, journal.getSnapshot, journal.getSnapshot);
+const noSubscription = () => () => {};
+
+const LiveInspector = memo(function LiveInspector({ journal, visible }: { journal: ExperimentJournal; visible: boolean }) {
+  // 收起时保留最后一帧供退场动画使用，停止订阅后续增量。
+  const record = useSyncExternalStore(visible ? journal.subscribe : noSubscription, journal.getSnapshot, journal.getSnapshot);
   return <ExperimentInspector record={record} />;
 });
 
@@ -73,12 +77,17 @@ export function ModelPage() {
     unavailableMessage: '服务器暂时无法开始生成。请重试。',
     interruptedMessage: '连接在生成完成前中断。',
   });
-  const { phase, controller, version, recovery, modelRepairs, entries, error } = answer;
+  const { phase, controller, modelRepairs, entries, error } = answer;
+  const replay = useLocalReplay();
+  const { active } = replay;
+  const { rawText, recovery, version } = active ?? answer;
   const running = phase === 'running';
-  const compare = answerSettings?.source === '真实模式';
-  const [inspecting, setInspecting] = useState(false);
-  const [showRun, setShowRun] = useState(false);
-  const [replayFile, setReplayFile] = useState<File | null>(null);
+  const compare = active ? active.record.mode === 'live' : answerSettings?.source === '真实模式';
+  const hasRecord = !!(active || answer.journal);
+  const [inspectorOpen, setInspecting] = useState(false);
+  const inspecting = hasRecord && inspectorOpen;
+  const [runSelected, setShowRun] = useState(false);
+  const showRun = !compare || runSelected;
   const page = useRef<HTMLElement>(null);
   const sheet = useRef<HTMLDialogElement>(null);
   const [narrow, setNarrow] = useState(false);
@@ -87,16 +96,16 @@ export function ModelPage() {
   const closer = useRef<HTMLButtonElement>(null);
   const { thread, showJump, jump } = useReadingPosition(answerSettings);
   const overlay = narrow && inspecting;
-  const idle = !answerSettings;
+  const idle = !answerSettings && !active;
   const lastSnapshot = useMemo(() => entries.filter(({ result }) => result === 'committed' || result === 'rejected').at(-1), [entries]);
   const runtimeError = lastSnapshot?.result === 'rejected' ? '最新版本未通过本地运行校验。' : null;
   const finished = phase === 'complete' || phase === 'partial';
   const displayPhase = finished && runtimeError ? 'failed' : phase;
   const displayError = (finished ? runtimeError : null) ?? error;
   const diagnostics = useMemo(() => entries.flatMap(({ diagnostic }) => diagnostic ? [diagnostic] : []), [entries]);
-  const hasDiagnostics = diagnostics.length > 0;
+  const hasDiagnostics = !active && diagnostics.length > 0;
   const canLocate = hasDiagnostics || selected !== null;
-  const lines = useMemo(() => canLocate ? sourceLineRanges(answer.rawText) : [], [answer.rawText, canLocate]);
+  const lines = useMemo(() => canLocate ? sourceLineRanges(rawText) : [], [rawText, canLocate]);
 
   useLayoutEffect(() => {
     const root = page.current;
@@ -129,14 +138,14 @@ export function ModelPage() {
     // 在同一次关闭提交中恢复焦点，避免下一帧覆盖用户已经选中的控件。
     const previous = focusAtClose.current;
     focusAtClose.current = null;
-    if (!inspecting && previous && !replayFile) {
+    if (!inspecting && previous) {
       const active = document.activeElement;
       if (active === previous || active === document.body || !active) {
         opener.current?.focus({ preventScroll: true });
       }
     }
-    if (!inspecting || replayFile) return;
-    if (!selected) closer.current?.focus({ preventScroll: true });
+    if (!inspecting) return;
+    if (!selected) (overlay ? closer : opener).current?.focus({ preventScroll: true });
     if (overlay) {
       if (selected) sheet.current?.querySelector<HTMLElement>('#model-raw')?.focus({ preventScroll: true });
       return;
@@ -148,7 +157,7 @@ export function ModelPage() {
     }
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
-  }, [inspecting, selected, replayFile, overlay]);
+  }, [inspecting, selected, overlay]);
 
   function locate(position: SourceLocation & { diagnosticIndex?: number }) {
     setInspecting(true);
@@ -159,15 +168,34 @@ export function ModelPage() {
 
   function send(submission: Submission) {
     if (running || !answer.start(modelRequest(submission))) return false;
+    replay.close();
     setAnswerSettings(submission);
-    setInspecting(false);
-    setShowRun(submission.source === '离线模拟');
-    setSourceView('raw');
-    setSelected(null);
+    resetLocation();
     return true;
   }
 
-  const inspector = answer.journal && (
+  function resetLocation() {
+    setSourceView('raw');
+    setSelected(null);
+  }
+
+  const toolbar = hasRecord && document.getElementById('runtime-toolbar-actions');
+  const toggle = hasRecord && (
+    <button type="button" className="toolbar-button inspector-toggle model-inspect" ref={opener}
+      aria-label={inspecting && !narrow ? (compare ? '关闭模型响应' : '关闭运行记录') : (compare ? '打开模型响应' : '打开运行记录')}
+      aria-expanded={inspecting} aria-controls="model-inspector"
+      title={inspecting ? '收起检查器' : compare ? '查看模型响应与运行记录' : '查看运行记录'}
+      onClick={() => {
+        setSelected(null);
+        if (inspecting) closeInspector();
+        else setInspecting(true);
+      }}>
+      <PanelRight size={18} strokeWidth={1.75} aria-hidden="true" />
+      {!!recovery?.repairs.length && <span className="model-fix-count">{recovery.repairs.length}</span>}
+    </button>
+  );
+
+  const inspector = hasRecord && (
     <>
       <div className="model-inspector-bar">
         {compare ? (
@@ -181,13 +209,12 @@ export function ModelPage() {
           </div>
         ) : <strong><Activity size={17} aria-hidden="true" />离线模拟</strong>}
         {version > 0 && <span className="stream-version" title="程序版本">V{version}</span>}
-        <button type="button" className="model-close" ref={closer} onClick={closeInspector}
-          aria-label={compare ? '关闭模型响应' : '关闭运行记录'} title="关闭检查器 (Esc)">
-          <X size={19} aria-hidden="true" />
-        </button>
       </div>
-      {showRun ? (inspecting && <LiveInspector journal={answer.journal} />) : (
-        <ModelSource key={controller?.answerId} text={answer.rawText} visible={inspecting} running={running}
+      {showRun ? (active
+        ? <ExperimentInspector key={active.id} record={active.record} readOnly />
+        : answer.journal && <LiveInspector journal={answer.journal} visible={inspecting} />
+      ) : (
+        <ModelSource key={active ? 'replay-' + active.id : controller?.answerId} text={rawText} visible={inspecting} running={running}
           lines={lines} selected={selected} recovery={recovery} version={version}
           view={sourceView} onViewChange={setSourceView} onLocateRepair={locate} />
       )}
@@ -196,8 +223,9 @@ export function ModelPage() {
 
   return (
     <main ref={page} className="model-page" data-idle={idle} data-inspecting={inspecting}>
+      {toolbar ? createPortal(toggle, toolbar) : toggle}
       <div className="model-chat" inert={overlay}>
-        <section className="model-answer" aria-labelledby="model-answer-heading">
+        <section className="model-answer" hidden={!!active} aria-labelledby="model-answer-heading">
           <header className="model-chat-bar">
             <div className="model-answer-heading">
               <h2 id="model-answer-heading" className="model-sr">回答</h2>
@@ -210,14 +238,6 @@ export function ModelPage() {
               {answerSettings && <span className="model-answer-label model-protocol" data-testid="model-protocol">{answerSettings.protocol}</span>}
             </div>
             <p className="stream-status" data-testid="model-status" data-phase={displayPhase} role="status">{statuses[displayPhase]}</p>
-            {answer.journal && <button type="button" className="model-inspect" ref={opener}
-              aria-label={compare ? '打开模型响应' : '打开运行记录'} aria-expanded={inspecting} aria-controls="model-inspector"
-              title={inspecting ? '收起检查器' : compare ? '查看模型响应与运行记录' : '查看运行记录'}
-              onClick={() => { setSelected(null); setInspecting(!inspecting); }}>
-              <PanelRight size={18} strokeWidth={1.75} aria-hidden="true" />
-              <span>{compare ? '模型响应' : '运行记录'}</span>
-              {!!recovery?.repairs.length && <span className="model-fix-count">{recovery.repairs.length}</span>}
-            </button>}
           </header>
           <div className="model-scroll" ref={thread}>
             <div className="model-messages" role="list" aria-label="本次对话">
@@ -284,13 +304,25 @@ export function ModelPage() {
           </button>}
         </section>
 
-        <ModelComposer submitted={answerSettings?.question} running={running} onSend={send}
-          onCancel={answer.cancel} onImport={setReplayFile} />
+        {active && <ReplayAnswer key={active.id} replay={active} close={() => {
+          replay.close();
+          resetLocation();
+        }} />}
+        {replay.status && (
+          <div className="replay-notice replay-import-status" data-warning={replay.status !== 'loading'}>
+            {replay.status === 'loading' ? <span role="status">正在离线回放…</span> :
+              <span role="alert" data-testid="replay-error">{replay.status.error}</span>}
+            <button type="button" className="model-close replay-exit" onClick={replay.dismiss}>
+              {replay.status === 'loading' ? '取消导入' : '关闭提示'}
+            </button>
+          </div>
+        )}
+        <ModelComposer idle={idle} submitted={active ? undefined : answerSettings?.question} running={running} onSend={send}
+          onCancel={answer.cancel} onImport={file => void replay.load(file, resetLocation)} />
       </div>
 
-      {replayFile && <ReplayDialog file={replayFile} close={() => setReplayFile(null)} />}
       {inspector && (narrow ? (
-        <dialog id="model-inspector" className="model-inspector" ref={sheet} aria-label="回答检查器" aria-modal="true"
+        <dialog id="model-inspector" className="model-sheet" ref={sheet} aria-label="回答检查器" aria-modal="true"
           onKeyDown={wrapSheetFocus}
           onCancel={event => { event.preventDefault(); closeInspector(); }}
           onClick={event => {
@@ -298,10 +330,14 @@ export function ModelPage() {
               closeInspector();
             }
           }}>
-          {inspector}
+          <button type="button" className="toolbar-button inspector-toggle" ref={closer} onClick={closeInspector}
+            aria-label={compare ? '关闭模型响应' : '关闭运行记录'} title="收起检查器 (Esc)" aria-expanded="true">
+            <PanelRight size={18} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <div className="model-inspector" data-open={inspecting}>{inspector}</div>
         </dialog>
       ) : (
-        <aside id="model-inspector" className="model-inspector" hidden={!inspecting} aria-label="回答检查器">
+        <aside id="model-inspector" className="model-inspector" data-open={inspecting} aria-hidden={!inspecting} inert={!inspecting} aria-label="回答检查器">
           {inspector}
         </aside>
       ))}

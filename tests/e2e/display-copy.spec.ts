@@ -7,6 +7,7 @@ async function apply(page: Page, tree: Node) {
   if (await open.isVisible()) await open.click();
   await page.getByRole('textbox', { name: '节点树 JSON' }).fill(JSON.stringify(tree));
   await page.getByRole('button', { name: '应用到预览', exact: true }).click();
+  if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: '收起检查器', exact: true }).click();
 }
 
 for (const width of [1280, 375]) {

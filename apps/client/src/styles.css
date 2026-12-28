@@ -41,7 +41,11 @@ body {
   min-block-size: var(--lab-bar-height);
   background: var(--iui-surface);
 }
+.lab { --inspector-width: min(100%, clamp(20rem, 30vw, 26rem)); }
 .lab-bar { border-block-end: 1px solid var(--iui-border); }
+.lab:has(.workspace[data-inspecting='true']) .lab-bar {
+  margin-inline-end: var(--inspector-width);
+}
 
 .toolbar {
   container: lab-toolbar / inline-size;
@@ -142,9 +146,22 @@ body {
   flex: none;
 }
 
-.inspector-toggle {
-  padding-inline: 0.75rem;
+.toolbar-button.inspector-toggle {
+  position: fixed;
+  inset-inline-end: min(.75rem, 3vw);
+  inset-block-start: calc((var(--lab-bar-height) - var(--lab-control-size)) / 2);
+  width: var(--lab-control-size);
+  height: var(--lab-control-size);
+  border-radius: .7rem;
+  transition: background-color 120ms ease, color 120ms ease;
 }
+
+.lab-bar .toolbar__actions { inline-size: var(--lab-control-size); }
+.inspector-toggle > span:not(.model-fix-count) { display: none; }
+.inspector-toggle svg rect { fill: currentColor; fill-opacity: .04; }
+.inspector-toggle[aria-expanded='true'] svg rect { fill-opacity: .09; }
+.inspector-toggle:active svg { transform: scale(.89); }
+.inspector-toggle svg { transition: transform 140ms ease-out; }
 
 @container lab-toolbar (width < 26rem) {
   .breadcrumb > span,
@@ -153,15 +170,6 @@ body {
   }
 }
 
-@container lab-toolbar (width < 18rem) {
-  .inspector-toggle {
-    padding-inline: 0.25rem;
-  }
-
-  .inspector-toggle span {
-    display: none;
-  }
-}
 
 /* 目录开合时沿用同一按钮，运动中可随时反向。 */
 .toolbar-button.catalog-toggle {
@@ -200,11 +208,20 @@ body {
   overflow: hidden;
   background: var(--iui-subtle-surface);
   border-inline-end: 1px solid color-mix(in srgb, var(--iui-text) 7%, transparent);
-  clip-path: inset(0 0% 0 0);
-  transition: clip-path var(--rail-motion), visibility var(--rail-motion);
+  --rail-closed: inset(0 100% 0 0);
+  --rail-shift: -.5rem;
 }
-.catalog[data-open='false'] {
-  clip-path: inset(0 100% 0 0);
+
+/* 左右栏共用过渡。关闭时立即退出命中测试和焦点顺序，视觉从当前位置收回。 */
+:is(.catalog, .inspector, .model-inspector) {
+  clip-path: inset(0 0% 0 0%);
+  /* 展开当帧必须允许定位源码与读取事件，只在收起时延迟隐藏。 */
+  --rail-transition: clip-path var(--rail-motion);
+  transition: var(--rail-transition);
+}
+:is(.catalog, .inspector, .model-inspector)[data-open='false'] {
+  --rail-transition: clip-path var(--rail-motion), visibility var(--rail-motion);
+  clip-path: var(--rail-closed, inset(0 0 0 100%));
   visibility: hidden;
   pointer-events: none;
 }
@@ -220,11 +237,11 @@ body {
   letter-spacing: -.022em;
   font-weight: 600;
 }
-.catalog > * {
+:is(.catalog, .inspector, .model-inspector) > * {
   transition: opacity 160ms ease, transform var(--rail-motion);
 }
-.catalog[data-open='false'] > * {
-  transform: translateX(-.5rem);
+:is(.catalog, .inspector, .model-inspector)[data-open='false'] > * {
+  transform: translateX(var(--rail-shift, .5rem));
   opacity: 0;
 }
 
@@ -243,7 +260,8 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   :root { --rail-motion: 0s linear; }
-  .catalog-toggle svg, .catalog > *, .catalog__entry { transition: none; }
+  .catalog-toggle svg, .inspector-toggle svg, .catalog__entry,
+  :is(.catalog, .inspector, .model-inspector) > * { transition: none; }
 }
 
 .catalog__search {
@@ -329,10 +347,20 @@ body {
 }
 
 .catalog__footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--iui-space-unit);
   padding: var(--iui-space-sm) 0.75rem max(var(--iui-space-sm), env(safe-area-inset-bottom));
   border-block-start: 1px solid var(--iui-border);
 }
 
+.catalog .catalog__theme {
+  justify-content: center;
+  inline-size: var(--lab-control-size);
+  padding: 0;
+  border-radius: .7rem;
+}
 .catalog__settings {
   min-block-size: var(--lab-control-size);
   font-weight: 500;
@@ -582,9 +610,15 @@ a.catalog__entry {
 
 .inspector {
   min-inline-size: 0;
-  border-block-start: 1px solid var(--iui-border);
   background: var(--iui-surface);
-  scroll-margin-block-start: var(--lab-bar-height);
+}
+.inspector .source-panel > .inspector__heading {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  min-block-size: var(--lab-bar-height);
+  padding-inline-end: calc(var(--lab-control-size) + 1.75rem);
+  background: var(--iui-surface);
 }
 
 .inspector__heading {
@@ -755,22 +789,38 @@ a.catalog__entry {
   overflow-wrap: anywhere;
 }
 
-@media (width >= 70rem) {
-  .workspace[data-inspecting='true'] {
-    grid-template-columns: minmax(0, 1fr) min(42%, clamp(18rem, 27vw, 23rem));
-  }
-
-  .inspector {
-    position: sticky;
-    inset-block-start: var(--lab-bar-height);
-    align-self: start;
-    min-block-size: calc(100svh - var(--lab-bar-height));
-    max-block-size: calc(100svh - var(--lab-bar-height));
-    overflow: auto;
-    border-block-start: 0;
-    border-inline-start: 1px solid var(--iui-border);
-  }
+/* 两个检查器从同一侧展开。开关独立于滚动区，内容保持自然宽度。 */
+.inspector {
+  position: fixed;
+  inset-inline-end: 0;
+  inset-block: 0;
+  z-index: 2;
+  inline-size: var(--inspector-width);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-block-start: 0;
+  border-inline-start: 1px solid var(--iui-border);
 }
+
+@media (width >= 48rem) {
+  .workspace[data-inspecting='true'] { padding-inline-end: var(--inspector-width); }
+}
+@media (width < 48rem) {
+  .lab:has(.workspace[data-inspecting='true']) .lab-bar {
+    margin-inline-end: 0;
+    background: transparent;
+    border-color: transparent;
+    pointer-events: none;
+  }
+  .lab:has(.workspace[data-inspecting='true']) .breadcrumb { visibility: hidden; }
+  .inspector-toggle { pointer-events: auto; }
+  .workspace .inspector { inline-size: 100%; border: 0; }
+  .inspector .source-panel > .inspector__heading { padding-inline-start: calc(var(--lab-control-size) + 1.25rem); }
+  body:has(.workspace[data-inspecting='true']) { overflow: hidden; }
+}
+.lab-bar, .runtime-bar { transition: margin-inline-end var(--rail-motion); }
+.workspace, .model-page { transition: padding-inline-end var(--rail-motion); }
 
 @media (width < 48rem), (pointer: coarse) {
   :root {

@@ -32,7 +32,8 @@ it('可按 runtime 搜索，进入回放后返回仍保留组件草稿和主题'
   fireEvent.click(screen.getByRole('button', { name: '打开组件目录' }));
   const toolbar = within(screen.getByRole('banner'));
   const directory = within(screen.getByLabelText('组件目录'));
-  fireEvent.click(toolbar.getByRole('button', { name: '切换深色主题' }));
+  expect(toolbar.queryByRole('button', { name: '切换深色主题' })).toBeNull();
+  fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '切换深色主题' }));
   fireEvent.click(toolbar.getByRole('button', { name: '打开检查器' }));
   fireEvent.change(screen.getByRole('textbox', { name: '节点树 JSON' }), { target: { value: '{"draft":' } });
   fireEvent.change(screen.getByRole('searchbox', { name: '查找组件' }), { target: { value: 'runtime' } });

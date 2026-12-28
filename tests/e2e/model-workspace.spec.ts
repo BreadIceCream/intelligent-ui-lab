@@ -213,7 +213,10 @@ test('窄屏运行记录限制键盘焦点，关闭时回到入口并保留已�
   await expect(status(page)).toHaveText('已完成', { timeout: 30_000 });
 
   const open = page.getByRole('button', { name: '打开运行记录', exact: true });
+  await page.getByRole('button', { name: '打开组件目录' }).click();
   await expect(page.getByRole('button', { name: '切换深色主题' })).toBeVisible();
+  await page.getByRole('button', { name: '收起组件目录' }).click();
+  await expect(page.locator('.runtime-bar').getByRole('button', { name: '打开运行记录' })).toBeVisible();
   await expect(page.getByRole('button', { name: '打开组件目录' })).toBeVisible();
   await expect(page.getByRole('button', { name: '提交问题', exact: true })).toBeVisible();
   await open.click();

@@ -1020,7 +1020,7 @@ it('retains the previous recovery when a newer snapshot is rejected and clears i
   await status('已取消');
   expect(effective.getAttribute('aria-selected')).toBe('true');
   click('提交问题');
-  click('打开模型响应');
+  expect(screen.getByRole('button', { name: '关闭模型响应' }).getAttribute('aria-expanded')).toBe('true');
   expect(screen.queryByRole('tablist')).toBeNull();
   expect(screen.queryByTestId('model-raw')).toBeNull();
   await act(async () => first.send({ type: 'repair.records', version: 4, repairs: [visualRepair] }, first.snapshot(4)));

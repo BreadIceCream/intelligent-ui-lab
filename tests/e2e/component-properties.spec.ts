@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { closeInspector } from './workspace-layout';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -14,10 +15,6 @@ async function choose(page: Page, name: string) {
 async function inspector(page: Page) {
   const open = page.getByRole('button', { name: '打开检查器', exact: true });
   if (await open.isVisible()) await open.click();
-}
-async function closeInspector(page: Page) {
-  const close = page.getByRole('button', { name: '收起检查器', exact: true });
-  if (await close.isVisible()) await close.click();
 }
 async function source(page: Page): Promise<Node> {
   await inspector(page);
@@ -170,6 +167,7 @@ async function checkDisabled(page: Page, tree: Node) {
   const disabled = structuredClone(tree);
   disabled.props.disabled = true;
   await apply(page, disabled);
+  if (page.viewportSize()!.width < 768) await closeInspector(page);
   await expect(page.getByRole('alert')).toHaveCount(0);
   const controls = preview(page).locator('input,textarea,button');
   expect(await controls.count()).toBeGreaterThan(0);
@@ -293,6 +291,7 @@ test('自定义预设编辑还原、切换与 200% 缩放', async ({ page }) => 
   await expect(preview(page)).toContainText(edited.props.content);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.getByRole('button', { name: '还原样本' }).click();
+  await closeInspector(page);
   await expect(preview(page)).toContainText(original.props.content);
   await expect(preset(page, '自定义')).toHaveAttribute('aria-pressed', 'true');
   await choose(page, 'Disclosure');

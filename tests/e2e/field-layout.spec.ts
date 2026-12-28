@@ -6,6 +6,7 @@ async function mountPreview(page: Page, tree: object) {
   if (await show.isVisible()) await show.click();
   await page.getByRole('textbox', { name: '节点树 JSON' }).fill(JSON.stringify(tree));
   await page.getByRole('button', { name: '应用到预览', exact: true }).click();
+  if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: '收起检查器', exact: true }).click();
   return page.getByTestId('tree-preview');
 }
 

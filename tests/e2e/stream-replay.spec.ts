@@ -178,7 +178,9 @@ test('断流和取消保留可用界面，重开隔离会话', async ({ page }) 
 test('窄屏深色无横向溢出', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await start(page);
+  await page.getByRole('button', { name: '打开组件目录' }).click();
   await page.getByRole('button', { name: '切换深色主题' }).click();
+  await page.getByRole('button', { name: '收起组件目录' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('stream-mobile-dark.png'), fullPage: true });

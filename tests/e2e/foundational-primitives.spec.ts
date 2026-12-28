@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { closeInspector } from './workspace-layout';
 
 const types = ['Stack', 'Spacer', 'ScrollArea', 'AspectRatio', 'NumberInput', 'RangeSlider', 'Combobox', 'MultiSelect', 'Tabs', 'Tooltip', 'Popover', 'Dialog', 'Spinner', 'Skeleton', 'Alert', 'AreaChart', 'ScatterChart'] as const;
 const roots: Record<(typeof types)[number], string> = {
@@ -17,10 +18,6 @@ async function inspect(page: Page) {
   const open = page.getByRole('button', { name: '打开检查器', exact: true });
   if (await open.isVisible()) await open.click();
   return JSON.parse(await page.getByRole('textbox', { name: '节点树 JSON' }).inputValue());
-}
-async function closeInspector(page: Page) {
-  const close = page.getByRole('button', { name: '收起检查器', exact: true });
-  if (await close.isVisible()) await close.click();
 }
 async function latest(page: Page) {
   const open = page.getByRole('button', { name: '打开检查器', exact: true });
@@ -87,6 +84,9 @@ test('数值、双滑块和选项记录派发正确值', async ({ page }) => {
   await choose(page, 'MultiSelect');
   await preview(page).getByRole('combobox', { name: '杯测风味' }).click();
   await page.getByRole('option', { name: '柑橘' }).click();
+  // 多选菜单允许连续选择，退出菜单后才能从顶栏读取事件。
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox', { name: '杯测风味' })).toBeHidden();
   expect(await latest(page)).toMatchObject({ type: 'multiSelect', nodeId: 'multi-select', value: ['citrus'] });
 });
 

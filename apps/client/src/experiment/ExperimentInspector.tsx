@@ -1,5 +1,6 @@
+import { Select } from '@iui/components';
 import type { ModelProtocol, RepairStatus, StateValue, UIEvent } from '@iui/protocol';
-import { Archive, ChevronDown, FileDown, ShieldAlert } from 'lucide-react';
+import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, FileDown, Info, Layers, ListTree, ShieldAlert, Wrench } from 'lucide-react';
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { serializeReplay, serializeSummary, summarizeExperiment } from './journal';
 import type { ExperimentPhase, ExperimentRecord, ExperimentStep, OperationResult, RecordedStreamMessage } from './types';
@@ -85,7 +86,9 @@ const filters = {
 type Filter = keyof typeof filters;
 type TokenUsage = { inputTokens?: number | bigint; outputTokens?: number | bigint };
 
-const pageSize = 20;
+const filterOptions = Object.entries(filters).map(([value, label]) => ({ value, label }));
+const stepsPerPage = 10;
+const repairsPerPage = 20;
 const numberFormat = new Intl.NumberFormat('zh-CN');
 const duration = (value: number) => `${numberFormat.format(Math.round(value))} ms`;
 
@@ -118,14 +121,43 @@ function Disclosure({ label, children }: { label: ReactNode; children: () => Rea
   );
 }
 
-function Pager({ page, count, setPage }: { page: number; count: number; setPage: (page: number) => void }) {
-  const pageCount = Math.ceil(count / pageSize);
+function Pager({ page, count, size, setPage, label }: {
+  page: number; count: number; size: number; setPage: (page: number) => void; label: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const pageCount = Math.ceil(count / size);
   if (pageCount < 2) return null;
+
+  function commit() {
+    if (draft !== null && /^\d+$/.test(draft.trim())) {
+      setPage(Math.max(1, Math.min(pageCount, Number(draft))) - 1);
+    }
+    setDraft(null);
+  }
+
   return (
-    <div className="experiment-pager">
-      <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button>
-      <span aria-live="polite">{page + 1} / {pageCount} 页</span>
-      <button type="button" disabled={page === pageCount - 1} onClick={() => setPage(page + 1)}>下一页</button>
+    <div className="experiment-pager" role="group" aria-label={label + '分页'}>
+      <button type="button" aria-label="上一页" disabled={page === 0} onClick={() => setPage(page - 1)}>
+        <ChevronLeft size={17} aria-hidden="true" />
+      </button>
+      <input type="text" inputMode="numeric" aria-label={label + '页码'} autoComplete="off"
+        value={draft ?? String(page + 1)} onFocus={event => event.currentTarget.select()}
+        onChange={event => setDraft(event.currentTarget.value)} onBlur={commit}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commit();
+          } else if (event.key === 'Escape' && draft !== null) {
+            event.preventDefault();
+            event.stopPropagation();
+            setDraft(null);
+          }
+        }} />
+      <span aria-live="polite">/ {pageCount} 页</span>
+      <button type="button" aria-label="下一页" disabled={page + 1 === pageCount} onClick={() => setPage(page + 1)}>
+        <ChevronRight size={17} aria-hidden="true" />
+      </button>
     </div>
   );
 }
@@ -138,7 +170,9 @@ function Facts({ entries }: { entries: Array<[string, ReactNode]> }) {
   );
 }
 
-function UsageRow({ name, usage, missing, total }: { name: ReactNode; usage?: TokenUsage | null; missing: string; total?: boolean }) {
+const offlineValue = <span className="experiment-offline-value" role="img" aria-label="离线不适用">—</span>;
+
+function UsageRow({ name, usage, missing, total }: { name: ReactNode; usage?: TokenUsage | null; missing: ReactNode; total?: boolean }) {
   return (
     <tr data-total={total || undefined}>
       <th scope="row">{name}</th>
@@ -159,7 +193,16 @@ function UsageTable({ children, label }: { children: ReactNode; label: string })
 
 type Summary = ReturnType<typeof summarizeExperiment>;
 
-function Timing({ summary, hasSteps }: { summary: Summary; hasSteps: boolean }) {
+function timeReading(ms: number) {
+  return <>{numberFormat.format(Math.round(ms))} <small>ms</small></>;
+}
+
+function Timing({ summary, steps }: { summary: Summary; steps: readonly ExperimentStep[] }) {
+  const hasSteps = steps.length > 0;
+  // 这是客户端收到的第一段原文，可能只是协议标记，不能推断上游首 Token 时间。
+  const firstResponse = summary.mode === 'live'
+    ? steps.find(step => step.kind === 'stream' && step.message.type === 'model.delta' && step.message.delta.length > 0)
+    : undefined;
   const heading = useId();
   const { elapsedMs, firstCommitMs, phase, truncated } = summary;
   const running = phase === 'running';
@@ -168,27 +211,35 @@ function Timing({ summary, hasSteps }: { summary: Summary; hasSteps: boolean }) 
   const hasElapsed = !running || hasSteps || elapsedMs > 0;
   return (
     <section className="experiment-timing" aria-labelledby={heading}>
-      <h4 id={heading}>生成时间</h4>
-      <Facts entries={[
-        ['首个程序提交', firstCommitMs === null ? <span className="experiment-missing">尚未提交</span> : duration(firstCommitMs)],
-        ['生成耗时', hasElapsed ? duration(elapsedMs) : <span className="experiment-missing">待记录</span>],
-      ]} />
+      <h4 className="experiment-sr" id={heading}>生成时间</h4>
+      <dl className="experiment-facts">
+        <div>
+          <dt title="从提交问题到客户端收到第一段模型原文">首段响应耗时</dt>
+          <dd>{summary.mode === 'mock' ? offlineValue : firstResponse ? timeReading(firstResponse.atMs) :
+            <span className="experiment-missing">{running ? '等待响应' : '未收到'}</span>}</dd>
+        </div>
+        <div className="experiment-first-commit">
+          <dt title="首次成功应用界面快照，可能仅有文字">首个界面就绪</dt>
+          <dd>{firstCommitMs === null ? <span className="experiment-missing">{running ? '等待界面' : '未就绪'}</span> : timeReading(firstCommitMs)}</dd>
+        </div>
+        <div>
+          <dt>生成耗时</dt>
+          <dd>{hasElapsed ? timeReading(elapsedMs) : <span className="experiment-missing">待记录</span>}</dd>
+        </div>
+      </dl>
       {comparable ? (
-        <>
-          <div className="experiment-timing-scale" aria-hidden="true">
-            <div className="experiment-timing-track">
-              <span className="experiment-timing-marker" style={{ insetInlineStart: `${firstCommitMs / elapsedMs * 100}%` }} />
-            </div>
-            <div className="experiment-timing-labels"><span>提交问题</span><span>生成完成</span></div>
+        <div className="experiment-timing-scale" aria-hidden="true">
+          <div className="experiment-timing-track">
+            <span className="experiment-timing-marker" style={{ insetInlineStart: `${firstCommitMs / elapsedMs * 100}%` }} />
           </div>
-          <p className="experiment-muted">蓝点标记首个程序提交。两项时间均从提交问题开始计量。</p>
-        </>
+          <div className="experiment-timing-labels"><span>提交问题</span><span>生成完成</span></div>
+        </div>
       ) : (
         <p className="experiment-muted">
           {running ? hasSteps ? '正在生成，耗时截至最近一条记录。' : '正在等待首条记录。'
             : phase !== 'complete' ? '耗时截至生成停止。'
               : truncated ? '记录不完整，无法比较两个时间点。'
-                : firstCommitMs === null ? '本轮没有程序提交记录。' : '本轮没有可比较的时间区间。'}
+                : firstCommitMs === null ? '本轮没有可用界面。' : '本轮没有可比较的时间区间。'}
         </p>
       )}
     </section>
@@ -201,11 +252,11 @@ function operationCounts({ committed, rejected, ignored }: Summary['inputs']) {
 
 function RepairBatches({ batches }: { batches: Summary['repairBatches'] }) {
   const [page, setPage] = useState(0);
-  const first = page * pageSize;
+  const first = page * repairsPerPage;
   return (
     <>
       <UsageTable label="逐批修复 token 用量">
-        {batches.slice(first, first + pageSize).map((batch, index) => (
+        {batches.slice(first, first + repairsPerPage).map((batch, index) => (
           <UsageRow key={first + index} name={<>
             第 {first + index + 1} 批
             <small>{repairs[batch.status]} · {batch.count} 个目标</small>
@@ -213,14 +264,14 @@ function RepairBatches({ batches }: { batches: Summary['repairBatches'] }) {
           </>} usage={batch} missing={batch.status === 'pending' ? '待返回' : '未返回'} />
         ))}
       </UsageTable>
-      <Pager page={page} count={batches.length} setPage={setPage} />
+      <Pager label="模型修复" size={repairsPerPage} page={page} count={batches.length} setPage={setPage} />
     </>
   );
 }
 
 function Usage({ summary }: { summary: Summary }) {
   const heading = useId();
-  const mock = summary.mode === 'mock';
+  const offline = summary.mode === 'mock';
   const running = summary.phase === 'running';
   const batches = summary.repairBatches;
   // 各字段独立统计。使用 bigint 保留各批有效计数之和的精度。
@@ -229,21 +280,22 @@ function Usage({ summary }: { summary: Summary }) {
     outputTokens: batch.outputTokens === undefined ? known.outputTokens : BigInt(known.outputTokens ?? 0) + BigInt(batch.outputTokens),
   }), { ...summary.mainUsage });
   const partial = knownUsage.inputTokens !== undefined || knownUsage.outputTokens !== undefined;
-  const showPartial = !summary.totalUsage && partial && !mock;
+  const showPartial = !offline && !summary.totalUsage && partial;
   return (
     <section className="experiment-usage-section" aria-labelledby={heading}>
-      <h4 id={heading}>Token 用量</h4>
-      {!mock && <p className="experiment-muted">主生成和逐批修复分别读取模型返回的用量。</p>}
+      <h4 id={heading}>
+        <Coins size={16} aria-hidden="true" />Token 用量
+        {offline && <span className="experiment-offline-note">离线不计费</span>}
+        <span className="experiment-token-total">{offline ? offlineValue : summary.totalUsage
+          ? numberFormat.format(BigInt(summary.totalUsage.inputTokens) + BigInt(summary.totalUsage.outputTokens))
+          : running ? '待返回' : '总量未确认'}</span>
+      </h4>
       <UsageTable label="主生成与合计 token 用量">
-        <UsageRow name="主生成" usage={summary.mainUsage} missing={mock ? '不适用' : running ? '待返回' : '未返回'} />
-        <UsageRow name="总量" usage={summary.totalUsage} missing={mock ? '不适用' : '未能确认'} total />
+        <UsageRow name="主生成" usage={summary.mainUsage} missing={offline ? offlineValue : running ? '待返回' : '未返回'} />
+        {!offline && (batches.length > 0 || !summary.totalUsage) &&
+          <UsageRow name="总量" usage={summary.totalUsage} missing="未能确认" total />}
         {showPartial && <UsageRow name="已知用量（部分）" usage={knownUsage} missing="未返回" />}
       </UsageTable>
-      {batches.length > 0 ? (
-        <Disclosure label={<span className="experiment-disclosure-pair">逐批修复 <span className="experiment-muted">{batches.length} 批</span></span>}>
-          {() => <RepairBatches batches={batches} />}
-        </Disclosure>
-      ) : <p className="experiment-muted">{mock ? '模型修复不适用。' : '暂无模型修复批次。'}</p>}
     </section>
   );
 }
@@ -280,7 +332,6 @@ function OperationDetail({ result, steps, index }: {
   }, [steps, index, result]);
   const facts: Array<[string, ReactNode]> = [
     ['运行耗时', duration(result.durationMs)],
-    ['状态版本', result.stateRevision],
     ['已提交操作', result.eventCount],
   ];
   if (diagnostic) facts.push(['本地诊断', operationDiagnostics[diagnostic]]);
@@ -346,18 +397,23 @@ function StepRow({ index, steps }: { index: number; steps: readonly ExperimentSt
   if (step.kind === 'input') version = step.version;
   else if (step.message.type === 'program.snapshot') version = step.message.program.version;
   else if (step.message.type === 'repair.records') version = step.message.version;
-  const label = <span className="experiment-step-label">
-    <span>{title}{version !== undefined && <span className="experiment-muted"> V{version}</span>}</span>
+  const kind = step.kind === 'input' ? 'input' : step.message.type;
+  const label = <span className="experiment-step-label" data-kind={kind}>
+    <span className="experiment-step-title">
+      <span>{title}</span>
+      {version !== undefined && <span className="experiment-version">V{version}</span>}
+      {result && <span className="experiment-step-result" data-result={result.status}>
+        {result.status === 'committed' ? <Check size={15} aria-label="已提交" /> : operationStatuses[result.status]}
+      </span>}
+    </span>
     <span className="experiment-step-time">+{duration(step.atMs)}</span>
-    {result && <span className="experiment-step-result" data-result={result.status}>
-      {operationStatuses[result.status]} · 状态版本 {result.stateRevision}
-    </span>}
   </span>;
   if (step.kind === 'stream' && (step.message.type === 'answer.start' || step.message.type === 'answer.paused' ||
     step.message.type === 'answer.complete')) return <div className="experiment-step-static">{label}</div>;
   return (
     <Disclosure label={label}>
       {() => <>
+        {result && <p className="experiment-result-line">{operationStatuses[result.status]} · 状态版本 {result.stateRevision}</p>}
         {step.kind === 'input' ? <Json value={step.event} /> : <MessageDetail message={step.message} />}
         {result && <OperationDetail result={result} steps={steps} index={index} />}
       </>}
@@ -369,7 +425,7 @@ const stepMatches: Record<Exclude<Filter, 'all'>, (step: ExperimentStep) => bool
   snapshots: step => step.kind === 'stream' && step.message.type === 'program.snapshot',
   inputs: step => step.kind === 'input',
   diagnostics: step => step.result?.diagnostic !== undefined ||
-    (step.kind === 'stream' && (step.message.type === 'diagnostic' || step.message.type === 'answer.error')),
+    (step.kind === 'stream' && step.message.type === 'diagnostic'),
   recovery: step => (step.result?.visualRecoveryCount ?? 0) > 0 ||
     (step.kind === 'stream' && (step.message.type === 'repair.records' || step.message.type === 'repair.status')),
   deltas: step => step.kind === 'stream' && step.message.type === 'model.delta',
@@ -378,6 +434,10 @@ const stepMatches: Record<Exclude<Filter, 'all'>, (step: ExperimentStep) => bool
 function Timeline({ steps }: { steps: readonly ExperimentStep[] }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [page, setPage] = useState(0);
+  const list = useRef<HTMLOListElement>(null);
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [filter, page]);
   const filtered = useMemo(() => {
     if (filter === 'all') return null;
     const matches = stepMatches[filter];
@@ -385,29 +445,27 @@ function Timeline({ steps }: { steps: readonly ExperimentStep[] }) {
     steps.forEach((step, index) => { if (matches(step)) indices.push(index); });
     return indices;
   }, [steps, filter]);
-  const first = page * pageSize;
+  const first = page * stepsPerPage;
   const count = filtered?.length ?? steps.length;
   return (
-    <>
-      <label className="experiment-filter">
-        <span>筛选步骤</span>
-        <select value={filter} onChange={event => {
-          setFilter(event.currentTarget.value as Filter);
+    <div className="experiment-history">
+      <div className="experiment-filter">
+        <Select label="筛选步骤" size="sm" value={filter} options={filterOptions} onChange={value => {
+          setFilter(value as Filter);
           setPage(0);
-        }}>
-          {Object.entries(filters).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-        </select>
-      </label>
+        }} />
+        <span className="experiment-muted" aria-live="polite">{numberFormat.format(count)} 步</span>
+      </div>
       {count > 0 ? (
-        <ol className="experiment-timeline" aria-label="运行时序" role="list">
-          {Array.from({ length: Math.min(pageSize, count - first) }, (_, offset) => {
+        <ol ref={list} className="experiment-timeline" aria-label="运行时序" role="list" tabIndex={0}>
+          {Array.from({ length: Math.min(stepsPerPage, count - first) }, (_, offset) => {
             const index = filtered ? filtered[first + offset] : first + offset;
             return <li key={index}><StepRow index={index} steps={steps} /></li>;
           })}
         </ol>
       ) : <p className="experiment-muted">暂无匹配的步骤。</p>}
-      <Pager page={page} count={count} setPage={setPage} />
-    </>
+      <Pager key={filter} label="运行时序" size={stepsPerPage} page={page} count={count} setPage={setPage} />
+    </div>
   );
 }
 
@@ -474,6 +532,8 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly }: { record
   const heading = useId();
   const summary = useMemo(() => summarizeExperiment(record), [record]);
   const diagnosticCount = Object.values(summary.diagnostics).reduce((total, count) => total + count, 0);
+  const batches = summary.repairBatches;
+  const version = summary.version > 0 ? `V${summary.version}` : '未就绪';
   return (
     <section aria-labelledby={heading} className="experiment-inspector">
       <header className="experiment-heading">
@@ -481,25 +541,54 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly }: { record
         <span className="experiment-phase" data-phase={record.phase}>{phases[record.phase]}</span>
       </header>
       {record.truncated && <p className="experiment-alert" role="status">记录达到上限，详情可能不完整，无法导出本地回放。</p>}
-      <Timing summary={summary} hasSteps={record.steps.length > 0} />
-      <Usage summary={summary} />
-      <section className="experiment-record-facts">
-        <h4>版本与操作</h4>
-        <Facts entries={[
-          ['来源', record.mode === 'mock' ? '离线模拟' : '真实模式'],
-          ['输出协议', protocols[record.protocol]],
-          ['消息版本', summary.schemaVersion ?? '尚未收到'],
-          ['程序版本', summary.version > 0 ? `V${summary.version}` : '尚未提交'],
-          ['状态版本', summary.stateRevision],
-          ['外观恢复', `${summary.visualRecoveryCount} 项`],
-          ['程序快照', operationCounts(summary.programs)],
-          ['本地操作', operationCounts(summary.inputs)],
-          ['诊断记录', `${diagnosticCount} 条`],
-        ]} />
-      </section>
-      <Disclosure label={<span className="experiment-disclosure-pair">运行时序 <span className="experiment-muted">{record.steps.length} 步</span></span>}>
-        {() => <Timeline steps={record.steps} />}
-      </Disclosure>
+      <div className="experiment-overview">
+        <div className="experiment-metrics">
+          <Timing summary={summary} steps={record.steps} />
+          <dl className="experiment-counts">
+            <div><dt>运行诊断</dt><dd data-warning={diagnosticCount > 0}>{numberFormat.format(diagnosticCount)}</dd></div>
+            <div><dt>外观恢复</dt><dd>{numberFormat.format(summary.visualRecoveryCount)}</dd></div>
+            <div><dt>模型修复</dt><dd>{batches.length} <small>批</small></dd></div>
+          </dl>
+        </div>
+        <Usage summary={summary} />
+        <div className="experiment-run-facts">
+          <h4><Layers size={16} aria-hidden="true" />版本与操作</h4>
+          <Facts entries={[
+            ['输出协议', protocols[record.protocol]],
+            ['界面版本', version],
+            ['状态版本', summary.stateRevision],
+            ['界面更新', operationCounts(summary.programs)],
+            ['本地操作', operationCounts(summary.inputs)],
+          ]} />
+        </div>
+      </div>
+      <div className="experiment-sections">
+        {batches.length > 0 && (
+          <Disclosure label={<span className="experiment-disclosure-pair">
+            <Wrench aria-hidden="true" />逐批修复<span className="experiment-muted">{batches.length} 批</span>
+          </span>}>
+            {() => <RepairBatches batches={batches} />}
+          </Disclosure>
+        )}
+        <Disclosure label={<span className="experiment-disclosure-pair">
+          <Info aria-hidden="true" />记录信息
+          <span className="experiment-muted">{record.mode === 'mock' ? '离线模拟' : '真实模式'}</span>
+        </span>}>
+          {() => (
+            <div className="experiment-record-facts">
+              <Facts entries={[
+                ['消息格式版本', summary.schemaVersion],
+                ['回放格式', record.format],
+              ]} />
+            </div>
+          )}
+        </Disclosure>
+        <Disclosure label={<span className="experiment-disclosure-pair">
+          <ListTree aria-hidden="true" />运行时序<span className="experiment-muted">{record.steps.length} 步</span>
+        </span>}>
+          {() => <Timeline steps={record.steps} />}
+        </Disclosure>
+      </div>
       {!readOnly && <Downloads record={record} />}
     </section>
   );

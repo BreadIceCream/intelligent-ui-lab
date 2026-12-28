@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { waitForWorkspaceLayout } from './workspace-layout';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -81,6 +82,7 @@ for (const [width, theme, zoom] of [[1280, 'light', false], [375, 'dark', false]
       ] },
     ] };
     await apply(page, nested);
+    if (width === 375) await page.getByRole('button', { name: '收起检查器', exact: true }).click();
     const outer = preview(page).locator('details').first();
     const inner = outer.locator('details');
     const innerIcon = inner.locator(':scope > summary svg');
@@ -242,6 +244,7 @@ for (const width of [375, 1280]) for (const colorScheme of ['light', 'dark'] as 
       { id: 'long-code', type: 'Markdown', props: { content: `## 长代码\n\n\`\`\`text\n${'0123456789'.repeat(30)}\n\`\`\`` } },
     ] };
     await apply(page, longTree);
+    if (width === 375) await page.getByRole('button', { name: '收起检查器', exact: true }).click();
     await expect(preview(page).getByRole('slider')).toBeVisible();
     const code = preview(page).locator('pre');
     await expect(code).toBeVisible();
@@ -365,11 +368,11 @@ for (const width of [320, 375]) test(`文字放大 200% 下窄屏 ${width}px`, a
   expect(await page.locator('.breadcrumb h1').evaluate(el => { const range = document.createRange(); range.selectNodeContents(el); return range.getClientRects().length; })).toBe(1);
   await noPageOverflow(page);
   await apply(page, { id: 'long-heading', type: 'Heading', props: { content: '很长的中文标题用于验证放大文字之后依然可以完整阅读和自然换行' } });
+  await page.getByRole('button', { name: '收起检查器' }).click();
   const heading = preview(page).getByRole('heading', { name: '很长的中文标题用于验证放大文字之后依然可以完整阅读和自然换行' });
   await expect(heading).toBeVisible();
   expect(await heading.evaluate(el => el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight) * 1.5)).toBe(true);
   await noPageOverflow(page);
-  await page.getByRole('button', { name: '收起检查器' }).click();
   await expect(page.getByRole('button', { name: '打开检查器' })).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath(`input-zoom-${width}.png`), fullPage: true });
@@ -625,6 +628,7 @@ test('范围、键盘焦点、拖动与按钮事件', async ({ page }) => {
   await page.keyboard.press('ArrowRight');
   await expect(slider).toHaveValue('21');
   expect(await event(page)).toEqual({ type: 'change', nodeId: 'n2', eventId: 'event_1', value: 21 });
+  await waitForWorkspaceLayout(page);
   const rect = (await slider.boundingBox())!;
   await page.mouse.move(rect.x + rect.width * .21, rect.y + rect.height / 2);
   await page.mouse.down();
@@ -731,6 +735,7 @@ test('主题切换、源码滚动与还原', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 900 });
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/#components');
+  await page.getByRole('button', { name: '打开组件目录' }).click();
   await page.getByRole('button', { name: '切换深色主题' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByRole('button', { name: '切换浅色主题' }).click();
@@ -744,11 +749,17 @@ test('主题切换、源码滚动与还原', async ({ page }) => {
   expect(await editor.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   expect(await editor.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
   await page.getByRole('button', { name: '应用到预览' }).click();
+  await page.getByRole('button', { name: '收起检查器', exact: true }).click();
   await expect(preview(page).getByRole('heading', { name: '编辑验证' })).toBeVisible();
+  await inspector(page);
   await page.getByRole('button', { name: '还原样本' }).click();
+  await page.getByRole('button', { name: '收起检查器', exact: true }).click();
   await expect(preview(page).getByRole('slider', { name: '摄氏温度' })).toHaveValue('20');
+  await inspector(page);
   expect(await editor.evaluate(el => [el.scrollTop, el.scrollLeft])).toEqual([0, 0]);
   await select(page, '食谱配方');
+  await page.getByRole('button', { name: '收起检查器', exact: true }).click();
   await expect(preview(page).getByRole('slider', { name: '份数' })).toHaveValue('3');
+  await inspector(page);
   expect(await editor.evaluate(el => [el.scrollTop, el.scrollLeft])).toEqual([0, 0]);
 });

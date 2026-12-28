@@ -1,5 +1,5 @@
 import labMark from '../lab-mark.svg';
-import type { ProgramSnapshot, UINode } from '@iui/protocol';
+import type { UINode } from '@iui/protocol';
 import {
   AlignLeft,
   Box,
@@ -62,8 +62,9 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { brewExperiment } from '../../../../fixtures/brew-experiment';
+import evaluation from '../../../../fixtures/evaluation.json';
 import { customPrimitive, primitives } from '../../../../fixtures/primitives';
 import recipe from '../../../../fixtures/recipe.json';
 import temperature from '../../../../fixtures/temperature.json';
@@ -80,7 +81,7 @@ export type Sample = {
   intro?: { title: string; description: string };
 } & (
   | { tree: unknown; customTree?: unknown; program?: never }
-  | { program: ProgramSnapshot; tree?: never; customTree?: never }
+  | { program: object; tree?: never; customTree?: never }
 );
 
 export const defaultSample: Sample = {
@@ -89,6 +90,14 @@ export const defaultSample: Sample = {
   category: exampleGroup,
   icon: ChefHat,
   tree: recipe,
+};
+
+export const evaluationSample: Sample = {
+  id: 'evaluation',
+  label: '实验评估',
+  category: exampleGroup,
+  icon: FlaskConical,
+  program: evaluation,
 };
 
 const examples: Sample[] = [
@@ -176,10 +185,11 @@ const groups = [
   })),
 ];
 
-export function SampleDirectory({ sample, route, open, onSelect, onNavigate, onClose, onSettings }: {
+export function SampleDirectory({ sample, route, open, themeToggle, onSelect, onNavigate, onClose, onSettings }: {
   sample: Sample;
   route: string;
   open: boolean;
+  themeToggle: ReactNode;
   onSelect: (sample: Sample) => void;
   onNavigate: (event: MouseEvent<HTMLAnchorElement>) => void;
   onClose: () => void;
@@ -213,7 +223,7 @@ export function SampleDirectory({ sample, route, open, onSelect, onNavigate, onC
   const showRuntime = ['程序回放', 'runtime'].some((name) => name.includes(text));
   const showStream = ['流式回放', 'stream', 'sse'].some((name) => name.includes(text));
   const showModel = ['模型实验', 'model'].some((name) => name.includes(text));
-  const showLab = ['实验评估', 'lab'].some((name) => name.includes(text));
+  const showLab = [evaluationSample.label, 'lab'].some((name) => name.includes(text));
   const matches = groups.map((group) => ({
     ...group,
     samples: group.samples.filter((item) => [item.label, item.intro?.title]
@@ -301,7 +311,7 @@ export function SampleDirectory({ sample, route, open, onSelect, onNavigate, onC
                 <li>
                   <a className="catalog__entry" href="#lab" aria-current={route === '#lab' ? 'page' : undefined} onClick={onNavigate}>
                     <FlaskConical size={16} strokeWidth={1.75} aria-hidden="true" />
-                    实验评估
+                    {evaluationSample.label}
                   </a>
                 </li>
               )}
@@ -317,6 +327,7 @@ export function SampleDirectory({ sample, route, open, onSelect, onNavigate, onC
           <Settings size={16} strokeWidth={1.75} aria-hidden="true" />
           设置
         </button>
+        {themeToggle}
       </div>
     </aside>
   );

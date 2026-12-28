@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { closeInspector } from './workspace-layout';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -14,10 +15,6 @@ async function choose(page: Page, name: string) {
 async function inspector(page: Page) {
   const open = page.getByRole('button', { name: '打开检查器', exact: true });
   if (await open.isVisible()) await open.click();
-}
-async function closeInspector(page: Page) {
-  const close = page.getByRole('button', { name: '收起检查器', exact: true });
-  if (await close.isVisible()) await close.click();
 }
 async function source(page: Page): Promise<Node> {
   await inspector(page);
@@ -227,11 +224,13 @@ test('新增语义属性改变信息层级并保留控件行为', async ({ page 
   await page.keyboard.press('ArrowRight');
   await expect(slider).toHaveAttribute('aria-valuetext', '¥21 元');
   expect(await event(page)).toEqual({ type: 'change', nodeId: 'slider', eventId: 'set_budget', value: 21 });
+  await closeInspector(page);
   const check = preview(page).getByRole('checkbox', { name: '检查清单' });
   await expect(check).toHaveAccessibleDescription('补充说明');
   await check.check();
   await expect(check).toBeChecked();
   expect(await event(page)).toEqual({ type: 'check', nodeId: 'check', eventId: 'check_item', value: true });
+  await closeInspector(page);
   const label = preview(page).getByText('检查清单', { exact: true });
   await expect.poll(() => label.evaluate(el => getComputedStyle(el).textDecorationLine)).toContain('line-through');
   const cells = preview(page).getByRole('row', { name: /咖啡.*42/ }).getByRole('cell');

@@ -108,6 +108,7 @@ const ComposerSettings = memo(function ComposerSettings({
 });
 
 type ComposerProps = {
+  idle: boolean;
   submitted?: string;
   running: boolean;
   onSend: (value: Submission) => boolean;
@@ -115,7 +116,7 @@ type ComposerProps = {
   onImport: (file: File) => void;
 };
 
-export function ModelComposer({ submitted, running, onSend, onCancel, onImport }: ComposerProps) {
+export function ModelComposer({ idle, submitted, running, onSend, onCancel, onImport }: ComposerProps) {
   const { settings, openSettings, refreshSettings } = useSettings();
   const [source, setSource] = useState<QuestionMode>('离线模拟');
   const [protocol, setProtocol] = useState<Protocol>('C · Custom Tools + CFG');
@@ -126,7 +127,6 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
   const [formError, setFormError] = useState<string | null>(null);
   const questionField = useRef<HTMLTextAreaElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
-  const idle = submitted === undefined;
   const mode = sources[source];
   const mock = mode === 'mock';
   const activeCase = mock ? undefined : selectedCase;

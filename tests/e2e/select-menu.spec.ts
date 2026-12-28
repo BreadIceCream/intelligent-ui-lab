@@ -134,6 +134,7 @@ test('长列表在底部避让并滚动到最后一项', async ({ page }, testIn
   await page.getByRole('option', { name: '选项 30' }).click();
   await expect(box).toContainText('选项 30');
   expect(await latest(page)).toEqual({ type: 'select', nodeId: 'long-select', eventId: 'event_long', value: '选项 30' });
+  await page.getByRole('button', { name: '收起检查器' }).click();
   await box.click();
   await page.screenshot({ path: testInfo.outputPath('select-long-list.png'), animations: 'disabled' });
 });

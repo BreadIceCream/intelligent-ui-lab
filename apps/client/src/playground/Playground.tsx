@@ -16,12 +16,13 @@ import {
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { RuntimeTree } from '../runtime/RuntimeTree';
 import { useSettings } from '../settings/context';
-import { defaultSample, SampleDirectory, type Sample } from './SampleDirectory';
+import { defaultSample, evaluationSample, SampleDirectory, type Sample } from './SampleDirectory';
 import { JsonText, SourceEditor } from './SourceEditor';
 import { useProgramPreview } from './useProgramPreview';
 import './preview-examples.css';
 
 const defaultSource = JSON.stringify(defaultSample.tree, null, 2);
+const evaluationSource = JSON.stringify(evaluationSample.program, null, 2);
 const ReplayPage = lazy(async () => ({ default: (await import('../runtime/ReplayPage')).ReplayPage }));
 const StreamReplayPage = lazy(async () => ({ default: (await import('../stream/StreamReplayPage')).StreamReplayPage }));
 const ModelPage = lazy(async () => ({ default: (await import('../model/ModelPage')).ModelPage }));
@@ -29,13 +30,13 @@ const labPages = {
   '#runtime': ReplayPage,
   '#stream': StreamReplayPage,
   '#model': ModelPage,
-  '#lab': lazy(async () => ({ default: (await import('../runtime/VisualLabPage')).VisualLabPage })),
 };
-type Route = keyof typeof labPages | '#components';
+type Route = keyof typeof labPages | '#components' | '#lab';
 const drawerQuery = '(width < 48rem)';
 
 function readRoute(hash = window.location.hash): Route {
   if (!hash) return '#model';
+  if (hash === '#lab') return '#lab';
   return Object.hasOwn(labPages, hash) ? hash as keyof typeof labPages : '#components';
 }
 type Theme = 'light' | 'dark';
@@ -174,15 +175,94 @@ function useThemeToggle() {
 
   return (
     <button
-      className="toolbar-button"
+      className="catalog__entry catalog__theme"
       type="button"
       aria-label={title}
       title={title}
       onClick={() => setTheme(isDark ? 'light' : 'dark')}
     >
-      <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+      <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
     </button>
   );
+}
+
+function useSampleWorkspace(initialSample: Sample, initialSource: string, active = false) {
+  const [selection, setSelection] = useState<Selection>({ sample: initialSample, preset: 'default' });
+  const [pending, setPending] = useState<PendingSelection | null>(null);
+  const [{ draft, revision }, setEditor] = useState({ draft: initialSource, revision: 0 });
+  const [session, setSession] = useState(() => initialSample.program ? emptySession : readSource(initialSource));
+  const started = useRef(false);
+  const programPreview = useProgramPreview();
+  const { sample } = selection;
+  const hasDraft = draft !== (session.appliedSource ?? initialSource);
+
+  function applySource(source: string, isProgram = sample.program !== undefined) {
+    setPending(null);
+    if (!isProgram) {
+      programPreview.clear();
+      setSession((current) => readSource(source, current));
+      return;
+    }
+
+    const parsed = parseSource(source);
+    const checked = parsed.ok ? validateProgram(parsed.data) : parsed;
+    if (!checked.ok) {
+      programPreview.cancel();
+      setSession((current) => ({ ...current, error: { diagnostic: checked.error, source } }));
+      return;
+    }
+    void programPreview.run(checked.program, (result) => {
+      setSession((current) => result.ok
+        ? { ...emptySession, appliedSource: source, previewRevision: current.previewRevision + 1 }
+        : { ...current, error: { diagnostic: result.diagnostic, source } });
+    });
+  }
+
+  useEffect(() => {
+    if (!active || !initialSample.program || started.current) return;
+    let cancelled = false;
+    // 等待首次挂载稳定后再启动 Worker，以免 StrictMode 重放时重复初始化。
+    queueMicrotask(() => {
+      if (cancelled) return;
+      started.current = true;
+      applySource(initialSource, true);
+    });
+    return () => { cancelled = true; };
+  }, [active, initialSample, initialSource]);
+
+  function loadPreset(next: Selection) {
+    const content = next.sample.program ?? (next.preset === 'custom' ? next.sample.customTree ?? next.sample.tree : next.sample.tree);
+    const source = JSON.stringify(content, null, 2);
+    setSelection(next);
+    setEditor((current) => ({ draft: source, revision: current.revision + 1 }));
+    if (next.sample.program) {
+      programPreview.clear();
+      setSession((current) => ({ ...emptySession, appliedSource: source, previewRevision: current.previewRevision + 1 }));
+    }
+    applySource(source, next.sample.program !== undefined);
+  }
+
+  function requestPreset(next: Selection, action: PendingSelection['action'] = 'switch') {
+    if (hasDraft) {
+      setPending({ selection: next, action });
+      return;
+    }
+    loadPreset(next);
+  }
+
+  function receiveEvent(event: UIEvent) {
+    setSession((current) => ({
+      ...current,
+      tree: current.tree && event.type !== 'click' ? updateControl(current.tree, event) : current.tree,
+      latestEvent: event,
+      eventCount: current.eventCount + 1,
+    }));
+  }
+
+  return {
+    selection, pending, setPending, draft, revision, setEditor, session, programPreview,
+    hasDraft, applySource, loadPreset, requestPreset, receiveEvent,
+  };
 }
 
 export function Playground({ initialSource = defaultSource }: { initialSource?: string }) {
@@ -192,6 +272,7 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   const [narrow, setNarrow] = useState(() => window.matchMedia?.(drawerQuery).matches ?? false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [desktopCatalog, setDesktopCatalog] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
   const catalogOpen = narrow ? drawerOpen : desktopCatalog;
   useEffect(() => {
     function navigate() {
@@ -216,22 +297,20 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     return () => query?.removeEventListener('change', update);
   }, []);
 
-  const [selection, setSelection] = useState<Selection>({ sample: defaultSample, preset: 'default' });
-  const [pending, setPending] = useState<PendingSelection | null>(null);
-  const [{ draft, revision }, setEditor] = useState({ draft: initialSource, revision: 0 });
-  const [session, setSession] = useState(() => readSource(initialSource));
-  const programPreview = useProgramPreview();
-  const [inspecting, setInspecting] = useState(false);
+  const visualLab = route === '#lab';
+  const components = useSampleWorkspace(defaultSample, initialSource);
+  const evaluation = useSampleWorkspace(evaluationSample, evaluationSource, visualLab);
+  const { selection, pending, setPending, draft, revision, setEditor, session, programPreview,
+    hasDraft, applySource, loadPreset, requestPreset, receiveEvent } = visualLab ? evaluation : components;
   const catalogToggle = useRef<HTMLButtonElement>(null);
+  const inspectorToggle = useRef<HTMLButtonElement>(null);
   const focusAfterNavigation = useRef(false);
-  const inspector = useRef<HTMLElement>(null);
   const discardNotice = useRef<HTMLDivElement>(null);
 
   const { sample, preset } = selection;
-  const { tree, previewRevision, appliedSource, error } = session;
+  const { tree, previewRevision, error } = session;
   const latestEvent = programPreview.snapshot?.lastEvent ?? session.latestEvent;
   const eventCount = programPreview.snapshot?.eventCount ?? session.eventCount;
-  const hasDraft = draft !== (appliedSource ?? initialSource);
   const sourceLabel = sample.program ? '程序快照 JSON' : '节点树 JSON';
 
   useLayoutEffect(() => {
@@ -241,38 +320,10 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   }, [route]);
 
   useEffect(() => {
-    if (inspecting && window.matchMedia?.('(width < 70rem)').matches) {
-      inspector.current?.scrollIntoView({ block: 'start' });
-    }
-  }, [inspecting]);
-
-  useEffect(() => {
     if (!pending) return;
     discardNotice.current?.scrollIntoView?.({ block: 'nearest' });
     discardNotice.current?.focus({ preventScroll: true });
   }, [pending]);
-
-  function applySource(source: string, isProgram = sample.program !== undefined) {
-    setPending(null);
-    if (!isProgram) {
-      programPreview.clear();
-      setSession((current) => readSource(source, current));
-      return;
-    }
-
-    const parsed = parseSource(source);
-    const checked = parsed.ok ? validateProgram(parsed.data) : parsed;
-    if (!checked.ok) {
-      programPreview.cancel();
-      setSession((current) => ({ ...current, error: { diagnostic: checked.error, source } }));
-      return;
-    }
-    void programPreview.run(checked.program, (result) => {
-      setSession((current) => result.ok
-        ? { ...emptySession, appliedSource: source, previewRevision: current.previewRevision + 1 }
-        : { ...current, error: { diagnostic: result.diagnostic, source } });
-    });
-  }
 
   function setCatalogOpen(open: boolean) {
     if (narrow) setDrawerOpen(open);
@@ -284,26 +335,6 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     catalogToggle.current?.focus({ preventScroll: true });
   }
 
-  function loadPreset(next: Selection) {
-    const content = next.sample.program ?? (next.preset === 'custom' ? next.sample.customTree ?? next.sample.tree : next.sample.tree);
-    const source = JSON.stringify(content, null, 2);
-    setSelection(next);
-    setEditor((current) => ({ draft: source, revision: current.revision + 1 }));
-    if (next.sample.program) {
-      programPreview.clear();
-      setSession((current) => ({ ...emptySession, appliedSource: source, previewRevision: current.previewRevision + 1 }));
-    }
-    applySource(source, next.sample.program !== undefined);
-  }
-
-  function requestPreset(next: Selection, action: PendingSelection['action'] = 'switch') {
-    if (hasDraft) {
-      setPending({ selection: next, action });
-      return;
-    }
-    loadPreset(next);
-  }
-
   function selectFromDirectory(next: Sample) {
     if (narrow) closeCatalog();
     if (route === '#components') {
@@ -313,7 +344,7 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
       window.location.hash = '#components';
       setRoute('#components');
     }
-    requestPreset({ sample: next, preset: 'default' });
+    components.requestPreset({ sample: next, preset: 'default' });
   }
 
   function followDirectoryLink(event: MouseEvent<HTMLAnchorElement>) {
@@ -321,15 +352,6 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     const next = readRoute(event.currentTarget.hash);
     if (next !== route) focusAfterNavigation.current = true;
     if (narrow) closeCatalog();
-  }
-
-  function receiveEvent(event: UIEvent) {
-    setSession((current) => ({
-      ...current,
-      tree: current.tree && event.type !== 'click' ? updateControl(current.tree, event) : current.tree,
-      latestEvent: event,
-      eventCount: current.eventCount + 1,
-    }));
   }
 
   const label = catalogOpen ? '收起组件目录' : '打开组件目录';
@@ -341,21 +363,45 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     </button>
   );
   const directory = (
-    <SampleDirectory sample={sample} route={route} open={catalogOpen}
+    <SampleDirectory sample={sample} route={route} open={catalogOpen} themeToggle={themeToggle}
       onSelect={selectFromDirectory} onNavigate={followDirectoryLink} onClose={closeCatalog} onSettings={openSettings} />
   );
   const drawer = narrow && catalogOpen;
   function dismissDrawer(event: KeyboardEvent<HTMLElement>) {
-    if (drawer && event.key === 'Escape' && !event.defaultPrevented) {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (drawer) {
       event.preventDefault();
       closeCatalog();
+    } else if (!LabPage && inspecting) {
+      event.preventDefault();
+      setInspecting(false);
+      inspectorToggle.current?.focus({ preventScroll: true });
     }
   }
   const scrim = drawer && (
     <div className="catalog-scrim" aria-hidden="true" onClick={closeCatalog} />
   );
-  const LabPage = route === '#components' ? undefined : labPages[route];
+  const LabPage = route === '#components' || route === '#lab' ? undefined : labPages[route];
   const pendingAction = pending?.action === 'restore' ? '还原' : '切换';
+  const inspectorCoversPreview = narrow && inspecting;
+  const notice = pending && (
+    <div
+      className="preset-notice"
+      role="group"
+      aria-label={`确认${pendingAction}样本`}
+      aria-describedby="preset-notice-text"
+      tabIndex={-1}
+      ref={discardNotice}
+    >
+      <p id="preset-notice-text">有未应用的 JSON 修改，{pendingAction}样本会丢弃草稿。</p>
+      <div className="preset-notice__actions">
+        <button className="restore-button" type="button" onClick={() => setPending(null)}>取消</button>
+        <button className="apply-button" type="button" onClick={() => loadPreset(pending.selection)}>
+          放弃草稿并{pendingAction}
+        </button>
+      </div>
+    </div>
+  );
   const diagnostic = error && (
     <div className="diagnostic" role="alert">
       <TriangleAlert size={18} strokeWidth={1.75} aria-hidden="true" />
@@ -375,7 +421,7 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
       {directory}
       {scrim}
       <header className={LabPage ? 'runtime-bar' : 'lab-bar'} inert={drawer}>
-        {LabPage ? themeToggle : (
+        {LabPage ? <div className="toolbar__actions"><div id="runtime-toolbar-actions" /></div> : (
           <div className="toolbar">
             <div className="breadcrumb">
               <span>{sample.category}</span>
@@ -383,8 +429,8 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
               <h1>{sample.label}</h1>
             </div>
             <div className="toolbar__actions">
-              {themeToggle}
               <button
+                ref={inspectorToggle}
                 className="toolbar-button inspector-toggle"
                 type="button"
                 aria-label={inspecting ? '收起检查器' : '打开检查器'}
@@ -407,8 +453,8 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
           </Suspense>
         </div>
       ) : (
-        <main className="workspace" data-inspecting={inspecting} inert={drawer}>
-          <section className="preview" aria-label="预览">
+        <main className={visualLab ? 'workspace visual-lab' : 'workspace'} data-inspecting={inspecting} inert={drawer}>
+          <section className="preview" aria-label="预览" inert={inspectorCoversPreview}>
             {!inspecting && diagnostic}
             {sample.intro && (
               <header className="preview__intro">
@@ -434,32 +480,15 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
                 </div>
               </header>
             )}
-            {pending && (
-              <div
-                className="preset-notice"
-                role="group"
-                aria-label={`确认${pendingAction}样本`}
-                aria-describedby="preset-notice-text"
-                tabIndex={-1}
-                ref={discardNotice}
-              >
-                <p id="preset-notice-text">有未应用的 JSON 修改，{pendingAction}样本会丢弃草稿。</p>
-                <div className="preset-notice__actions">
-                  <button className="restore-button" type="button" onClick={() => setPending(null)}>取消</button>
-                  <button className="apply-button" type="button" onClick={() => loadPreset(pending.selection)}>
-                    放弃草稿并{pendingAction}
-                  </button>
-                </div>
-              </div>
-            )}
+            {!inspectorCoversPreview && notice}
             {tree && (
               <div className="preview__document" data-testid="tree-preview">
-                <StaticPreview key={previewRevision} tree={tree} onEvent={receiveEvent} showSampleContext={tree.type === sample.id} />
+                <StaticPreview key={`${sample.id}:${previewRevision}`} tree={tree} onEvent={receiveEvent} showSampleContext={tree.type === sample.id} />
               </div>
             )}
             {programPreview.controller && (
               <div className="preview__document" data-testid="tree-preview">
-                <RuntimeTree key={previewRevision} controller={programPreview.controller} />
+                <RuntimeTree key={`${sample.id}:${previewRevision}`} controller={programPreview.controller} />
               </div>
             )}
             {programPreview.snapshot?.diagnostic && <p role="alert">{programPreview.snapshot.diagnostic.message}</p>}
@@ -470,18 +499,19 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
             </div>
           </section>
 
-          <aside className="inspector" id="inspector" aria-label="检查器" ref={inspector} hidden={!inspecting}>
+          <aside className="inspector" id="inspector" aria-label="检查器" data-open={inspecting} aria-hidden={!inspecting} inert={!inspecting}>
             <section className="source-panel" aria-labelledby="source-heading">
               <div className="inspector__heading">
                 <h2 id="source-heading"><CodeXml size={16} strokeWidth={1.75} aria-hidden="true" />{sourceLabel}</h2>
                 {hasDraft && <span className="source-status">未应用</span>}
               </div>
               <SourceEditor
-                key={revision}
+                key={`${sample.id}:${revision}`}
                 value={draft}
                 label={sourceLabel}
                 onChange={(source) => setEditor((current) => ({ ...current, draft: source }))}
               />
+              {inspectorCoversPreview && notice}
               {inspecting && diagnostic}
               <div className="source-panel__actions">
                 <button className="restore-button" type="button" onClick={() => requestPreset(selection, 'restore')}>
