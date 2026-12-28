@@ -83,6 +83,7 @@ export function ModelPage() {
   const sheet = useRef<HTMLDialogElement>(null);
   const [narrow, setNarrow] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const focusAtClose = useRef<Element | null>(null);
   const closer = useRef<HTMLButtonElement>(null);
   const { thread, showJump, jump } = useReadingPosition(answerSettings);
   const overlay = narrow && inspecting;
@@ -112,10 +113,8 @@ export function ModelPage() {
   }, []);
 
   function closeInspector() {
+    focusAtClose.current = document.activeElement;
     setInspecting(false);
-    const focus = () => opener.current?.focus({ preventScroll: true });
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus);
-    else setTimeout(focus, 0);
   }
 
   // 窄屏由原生模态框约束焦点，顶部导航也在模态范围之外。
@@ -127,6 +126,15 @@ export function ModelPage() {
   }, [overlay]);
 
   useLayoutEffect(() => {
+    // 在同一次关闭提交中恢复焦点，避免下一帧覆盖用户已经选中的控件。
+    const previous = focusAtClose.current;
+    focusAtClose.current = null;
+    if (!inspecting && previous && !replayFile) {
+      const active = document.activeElement;
+      if (active === previous || active === document.body || !active) {
+        opener.current?.focus({ preventScroll: true });
+      }
+    }
     if (!inspecting || replayFile) return;
     if (!selected) closer.current?.focus({ preventScroll: true });
     if (overlay) {
