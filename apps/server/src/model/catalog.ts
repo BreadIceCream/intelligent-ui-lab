@@ -3,11 +3,13 @@ import { componentMetadata, componentTypes, type ComponentDefinition, type Compo
 type Parameter = { name: string; label: string; detail: string };
 const componentSpecificFields = new Set(['tone', 'variant', 'weight', 'value', 'onChange', 'title']);
 
+const changeHandler = (prop: string) => `与 ${prop} 对应的 setter`;
+
 function describeParameter(
   component: UINode['type'], name: string, field: ComponentField, control: ComponentDefinition['control'],
 ): Parameter {
   if (name === control?.event) {
-    return { name, label: name, detail: control.event === 'onChange' ? `与 ${control.prop} 对应的 setter` : 'setter 回调' };
+    return { name, label: name, detail: control.event === 'onChange' ? changeHandler(control.prop) : 'setter 回调' };
   }
   const usesExplicitValue = component === 'Value' && name === 'value';
   const optional = !field.required && !usesExplicitValue;
@@ -47,10 +49,13 @@ export function compactCatalog(): string[] {
     }
   }
 
-  // 长枚举/重复日期规则只写一次。类型名不充当属性名，其他字段不能借用它们。
+  // 词典只复用类型。每个 onChange 仍在行内标明对应的受控属性。
   const icons = componentMetadata.Icon.fields.name.description;
   const date = describeParameter('DatePicker', 'value', componentMetadata.DatePicker.fields.value, undefined).detail;
   const types = new Map([[icons, '图标名'], [date, '日期']]);
+  for (const { control } of Object.values(componentMetadata)) {
+    if (control?.event === 'onChange') types.set(changeHandler(control.prop), `${control.prop} setter`);
+  }
   const short = (detail: string) => types.get(detail) ?? detail;
   const lookup = new Map<string, string>();
   const definitions = new Map<string, string[]>();

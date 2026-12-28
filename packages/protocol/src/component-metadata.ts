@@ -145,7 +145,7 @@ const contracts: Contracts = {
     fields: { asset: fixed(required(imageAssets, imageAssets[0])), alt: content, aspectRatio: preset(visualChoice(imageAspectRatios), '16:9'), fit: preset(visualChoice(imageFits), 'cover'), width: visualChoice(imageWidths), radius, loading: optional(imageLoadings) },
     use: '本地图片，默认全宽，alt 写图片说明。',
   },
-  Icon: { fields: { name: required(iconNames, iconNames[0]), label, size, color: visualChoice(textColors), tile: visualBoolean }, use: '单色图标，label 提供可访问名称。' },
+  Icon: { fields: { name: required(iconNames, iconNames[0]), label, size, color: visualChoice(textColors), tile: visualBoolean }, use: '单色图标，label 为可访问名称。tile 省略 color 时随主题，浅色下蓝底白图。指定 color 则前景着色、底色变淡，primary 为正文色。' },
   Avatar: { fields: { name: label, size, shape: visualChoice(avatarShapes) }, use: '姓名头像，默认圆形。' },
   Badge: { fields: { content, tone: preset(visualChoice(badgeTones), 'neutral'), variant: visualChoice(badgeVariants), size, dot: visualBoolean }, use: '浅底状态徽标，可加圆点。' },
   CodeBlock: { fields: { code: fixed(content), language: fixed(optional('text')), wrap: visualBoolean, size }, use: '字面代码，长行默认横滚。' },

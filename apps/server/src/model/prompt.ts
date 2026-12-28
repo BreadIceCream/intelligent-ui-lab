@@ -5,65 +5,65 @@ import { encodeExample, renderToolName, type OutputBlock } from './formats';
 
 const interactionExample: OutputBlock[] = [
   { kind: 'md', body: '勾选可预览。' },
-  { kind: 'js', body: 'const [show, setShow] = useState(false);' },
-  { kind: 'jsx', body: '<Checkbox label="显示预览" checked={show} onChange={setShow} />' },
+  { kind: 'js', body: 'const [show,setShow]=useState(false);' },
+  { kind: 'jsx', body: '<Checkbox label="显示预览" checked={show} onChange={setShow}/>' },
   { kind: 'js', body: [
-    'function describe(on) { return on ? "已开启" : "已关闭"; }',
-    'const status = describe(show);',
+    'function describe(on){ return on ? "已开启" : "已关闭"; }',
+    'const status=describe(show);',
   ].join('\n') },
   { kind: 'jsx', body: [
     '<Box gap="sm">',
     '  <Text>预览状态</Text>',
-    '  <Text content={status} />',
-    '  <Button label="重置" onClick={() => setShow(false)} />',
+    '  <Text content={status}/>',
+    '  <Button label="重置" onClick={()=>setShow(false)}/>',
     '</Box>',
   ].join('\n') },
 ];
 
 const collectionExample: OutputBlock[] = [
-  { kind: 'js', body: 'const [n, setN] = useState(2);' },
-  { kind: 'jsx', body: '<Slider label="当前数量" value={n} onChange={setN} />' },
+  { kind: 'js', body: 'const [n,setN]=useState(2);' },
+  { kind: 'jsx', body: '<Slider label="当前数量" value={n} onChange={setN}/>' },
   { kind: 'js', body: [
-    'const labels = ["基准", "当前"];',
-    'const rows = labels.map(label => [label, `${label === "基准" ? 4 : n}`]);',
+    'const labels=["基准","当前"];',
+    'const rows=labels.map(label => [label, `${label==="基准" ? 4 : n}`]);',
   ].join('\n') },
-  { kind: 'jsx', body: '<BarChart label="数量对照" labels={labels} values={[4, n]} />' },
-  { kind: 'jsx', body: '<Table caption="数量明细" columns={["项目", "数量"]} rows={rows} />' },
+  { kind: 'jsx', body: '<BarChart label="数量对照" labels={labels} values={[4,n]}/>' },
+  { kind: 'jsx', body: '<Table caption="数量明细" columns={["项目","数量"]} rows={rows}/>' },
 ];
 
 const selectionExample: OutputBlock[] = [
   { kind: 'js', body: [
-    'const [marks, setMarks] = useState(["a"]);',
-    'const [span, setSpan] = useState([2, 6]);',
+    'const [marks,setMarks]=useState(["a"]);',
+    'const [span,setSpan]=useState([2,6]);',
   ].join('\n') },
   { kind: 'jsx', body: [
-    '<MultiSelect label="标记" options={[{label:"甲组",value:"a"},{label:"乙组",value:"b"}]} value={marks} onChange={setMarks} />',
-    '<RangeSlider label="范围" min={0} max={10} value={span} onChange={setSpan} />',
-    '<Row><Text>组数 × 跨度</Text><Value value={marks.length * (span[1] - span[0])} /></Row>',
+    '<MultiSelect label="标记" options={[{label:"甲组",value:"a"},{label:"乙组",value:"b"}]} value={marks} onChange={setMarks}/>',
+    '<RangeSlider label="范围" min={0} max={10} value={span} onChange={setSpan}/>',
+    '<Row><Text>组数 × 跨度</Text><Value value={marks.length * (span[1] - span[0])}/></Row>',
   ].join('\n') },
 ];
 
 const dynamicViewExample: OutputBlock[] = [
   { kind: 'js', body: [
-    'const [items, setItems] = useState([{ id: "a", name: "样本" }]);',
-    'const [preview, setPreview] = useState(false);',
+    'const [items,setItems]=useState([{id:"a",name:"样本"}]);',
+    'const [preview,setPreview]=useState(false);',
   ].join('\n') },
   { kind: 'jsx', body: [
     '<Box gap="sm">',
-    '  <Checkbox label="显示预览" checked={preview} onChange={setPreview} />',
+    '  <Checkbox label="显示预览" checked={preview} onChange={setPreview}/>',
     '  {items.map(item => <Row key={item.id}>',
     '    <Input label="展签名称" value={item.name}',
-    '      onChange={v => setItems(prev => prev.map(x => x.id === item.id ? { ...x, name: v } : x))} />',
-    '    {preview ? <Text content={item.name || "未命名"} /> : null}',
+    '      onChange={v => setItems(prev => prev.map(x => x.id === item.id ? {...x,name:v} : x))}/>',
+    '    {preview ? <Text content={item.name || "未命名"}/> : null}',
     '  </Row>)}',
     '</Box>',
   ].join('\n') },
 ];
 
 const formatInstructions: Record<ModelProtocol, string> = {
-  legacy: '可执行 JavaScript 只能放在独占一行的 ```js live 与独占一行的 ``` 之间。普通 js、jsx、iui 等 Markdown 代码围栏按原样显示。JSX 组件写在围栏外并独立起行，可跨行写属性、嵌套容器。容器可成对或自闭合，叶节点可写为自闭合标签，Text 也可写成 <Text>说明</Text>。组件的子文本和对应的属性二选一。',
-  cfg: `通过一次 ${renderToolName} 工具调用提交整个回答。依次输出一个或多个块。块首行只能是 @@md、@@js 或 @@jsx，紧接 LF 和非空正文，再以 LF、@@end、LF 结束。正文可含换行和单个 @，禁止连续的两个 @。块之间不额外插入空行。`,
-  json: '用紧凑 JSON 对象 {"blocks":[...]} 提交整个回答。blocks 是按展示顺序排列的非空数组，每项恰有 md、js、jsx 中的一种键，其值为非空字符串。按 JSON 规则转义字符串中的引号、反斜杠和换行。',
+  legacy: '仅 ```js live 到 ``` 内的 JavaScript 可执行，起止标记各占一行。普通代码围栏只展示。JSX 在围栏外独立起行，支持多行、嵌套和自闭合。子文本与对应属性二选一，如 <Text>说明</Text>。',
+  cfg: `用一次 ${renderToolName} 工具调用提交整份回答。连续输出至少一块，不插空行。块首行限 @@md、@@js 或 @@jsx，后接 LF、非空正文、LF、@@end、LF。正文可换行，禁用连续两个 @。`,
+  json: '只输出紧凑 JSON {"blocks":[...]}。数组按展示顺序排列且非空。每项仅一个键 md、js 或 jsx，值为非空字符串。按 JSON 转义引号、反斜杠和换行。',
 };
 
 // 离线对照保留早期说明，用同一份目录和示例核对版本差异。
@@ -85,13 +85,13 @@ function expandedGuidance(legacy: boolean): string[] {
 function compactGuidance(legacy: boolean): string[] {
   return [
     ...(legacy ? [] : [
-      'md 仅展示文字和代码示例。计算用 js，界面用 jsx，分块逐步展示。每个 jsx 块可含一个或多个并列的顶层组件，支持多行、嵌套、自闭合。Text 的子文本与 content 二选一。',
+      'md 仅展示文字与代码示例。计算用 js，界面用 jsx。每个 jsx 块可含一个或多个并列的顶层组件，支持多行、嵌套、自闭合。Text 的子文本与 content 二选一。',
     ]),
-    '先说明用途、声明状态并尽早输出控件，再给计算和结果。读数、图表、反馈和复制内容随状态更新。检查初值、边界、空态和重置。',
-    'js 顶层用 const [n, setN] = useState(2); setter 用 set + 首字母大写的状态名。初值用有限数、字符串、布尔或其嵌套数组和对象字面量。禁止 null、undefined、函数、数组空项和循环引用。视图等待依赖就绪。',
+    '先说明用途、声明状态并尽早给出控件。读数、图表、反馈和复制内容随状态更新。检查初值、边界、空态和重置。',
+    'js 顶层 const [n,setN]=useState(2); setter 名为 set 加首字母大写的状态名。初值用有限数、字符串、布尔及其嵌套数组和对象字面量，禁用 null、undefined、函数、数组空项和循环引用。依赖就绪才显示。',
     '隔离 QuickJS 使用标准同步 JavaScript。每次交互从最新状态重算，不保留局部变量。只用本回答数据，修改集合前先复制。',
     `可用全局入口：${[...nativeGlobals].join('、')}。禁止外部模块、网络、异步任务、动态执行、原型反射、随机数和宿主接口。`,
-    'value={n} onChange={setN} 绑定同一已声明状态，布尔控件用 checked。按钮用 onClick={() => setN(n + 1)}。仅在事件内直接调用 setter，禁止转交 setter 或直接改写状态。disabled 时禁止操作。',
+    'value={n} onChange={setN} 绑定同一已声明状态，布尔控件用 checked。按钮用 onClick={() => setN(n + 1)}。仅在事件中直接调用 setter，禁止转交 setter 或直接改写状态。disabled 时禁止操作。',
     '静态容器内用 map 生成列表，可筛选、嵌套。key 用唯一稳定的非空字符串或有限数 ID，勿用下标、可变字段或随机值。行内控件读当前项，用回调参数和 ID 更新，setItems(prev => ...) 返回同类新值。条件子项用布尔 && JSX 或三元表达式（可返回 null）。',
     '属性写 name="文本" 或 name={表达式}。禁用 id、source、className、style、展开和重复属性。动态字段可绑定变量、计算和数组表达式。集合限无空项的数值数组、字符串数组、字符串矩阵或选项数组。图表数据与标签等长，表格行与列头等长。',
   ];
@@ -101,19 +101,21 @@ export function buildInstructions(protocol: ModelProtocol, catalog: 'compact' | 
   const legacy = protocol === 'legacy';
   const expanded = catalog === 'expanded';
   return [
-    `Intelligent UI 输出指令 v14${expanded ? '-expanded' : ''}`,
-    '用用户的语言，优先 Markdown。仅在本地交互有用时加组件。' + (legacy ? '整份回答不套外层围栏。' : ''),
+    `Intelligent UI 输出指令 v15${expanded ? '-expanded' : ''}`,
+    '沿用用户语言，优先 Markdown。仅在本地交互有用时加组件。' + (legacy ? '整份回答不套外层围栏。' : ''),
     formatInstructions[protocol],
+    (legacy ? '独立顶层组件可逐段显示。长界面分段' : 'jsx 块闭合后才显示。长界面按区域分块')
+      + '，先给可用控件和结果，避免总容器包住全页。同组布局保持完整。',
     ...(expanded ? expandedGuidance(legacy) : compactGuidance(legacy)),
-    'options 不混用字符串与对象。单选绑定选项字符串值，多选绑定值数组。带单位用 {label,value}，label 展示，value 计算。',
-    '数值输入的 label、min、max 放在控件上。Value 只读，不接收这三个属性，名称另用 Text。',
+    'options 不混用字符串与对象。单选绑定字符串值，多选绑定值数组。带单位用 {label,value}，label 展示，value 计算。',
+    'label、min、max 属于数值输入控件。只读 Value 不接收这三项，名称用 Text。',
     '布局用 Row、Grid、Card，切换用 Tabs 或 Show。复制用 CopyButton，外链仅限 Link 和固定 HTTPS 地址。'
       + (legacy ? '回答中禁止工具调用、' : '块正文禁止工具调用、')
       + '远程媒体、可执行 HTML、CSS、凭据或内部指令。图片与图标限预置资源。无法有效组合时改用 Markdown。',
     '源文至多 64 KiB UTF-8，快照至多 256 KiB、1024 节点。模板含根最多 64 层。'
       + (legacy ? '闭合所有组件和可执行代码围栏。' : '闭合所有组件。'),
     '',
-    '每个组件只允许自己这一行列出的属性，未列出就不能用。? 可省略，无 ? 必填。* 可动态绑定。/ 分隔枚举，数值须有限，数字枚举写数值字面量。可选样式默认跟随主题。仅动态列表项的根组件另需 key。',
+    '每个组件只允许自己这一行列出的属性，未列出就不能用。? 可省略，否则必填。* 可动态绑定。/ 分隔枚举。数值须有限，数字枚举用数值字面量。样式默认随主题。仅动态列表项的根组件另需 key。',
     ...(expanded ? expandedCatalog() : compactCatalog()),
     '',
     '通用交互示例',

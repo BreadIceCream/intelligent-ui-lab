@@ -196,6 +196,37 @@ it.each(modelProtocols)('%s scopes optional fields to their owners even when typ
   expect(instructions).toContain('字段词典只解释类型，不授予属性');
 });
 
+it.each(modelProtocols)('%s names the state property next to each change handler', protocol => {
+  const prompt = buildInstructions(protocol);
+  const catalog = prompt.split('\n组件与属性\n')[1].split(exampleHeading)[0];
+  for (const type of componentTypes) {
+    const control = componentMetadata[type].control;
+    if (control?.event !== 'onChange') continue;
+    const row = catalog.split('\n').find(line => line.startsWith(type + ' '));
+    expect(row).toContain(`onChange ${control.prop} setter`);
+    expect(prompt).toContain(`${control.prop} setter = 与 ${control.prop} 对应的 setter`);
+  }
+});
+
+it.each(modelProtocols)('%s distinguishes a themed icon tile from an explicit foreground color', protocol => {
+  for (const style of ['compact', 'expanded'] as const) {
+    const icon = buildInstructions(protocol, style).split('\n').find(line => line.startsWith('Icon '));
+    expect(icon).toContain(componentMetadata.Icon.use);
+    expect(icon).toMatch(/tile.*省略 color.*浅色.*蓝底白图/u);
+    expect(icon).toMatch(/指定 color.*前景.*primary.*正文色/u);
+  }
+});
+
+it.each(modelProtocols)('%s explains how to publish a usable first section without splitting a layout', protocol => {
+  for (const style of ['compact', 'expanded'] as const) {
+    const guidance = buildInstructions(protocol, style).split('每个组件只允许')[0];
+    expect(guidance).toContain(protocol === 'legacy' ? '独立顶层组件' : 'jsx 块闭合后');
+    expect(guidance).toMatch(/长界面.*先.*控件.*结果/u);
+    expect(guidance).toContain('同组布局保持完整');
+    expect(guidance).not.toMatch(/Agent Evaluation|评估台|烧瓶/u);
+  }
+});
+
 it.each(modelProtocols)('%s keeps numeric input bounds on the control and captions the readout separately', protocol => {
   const prompt = buildInstructions(protocol);
   for (const { question, expected } of foundationCases) {
@@ -296,8 +327,8 @@ it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations i
 });
 
 it.each([
-  ['expanded', 'Intelligent UI 输出指令 v14-expanded'],
-  ['compact', 'Intelligent UI 输出指令 v14'],
+  ['expanded', 'Intelligent UI 输出指令 v15-expanded'],
+  ['compact', 'Intelligent UI 输出指令 v15'],
 ] as const)('builds versioned %s instructions without SDK settings, secrets or evaluation topics', (layout, heading) => {
   const instructions = () => layout === 'expanded' ? buildInstructions('legacy', 'expanded') : buildInstructions('legacy');
   const baseline = instructions();

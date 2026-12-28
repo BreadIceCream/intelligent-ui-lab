@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { compileSource } from '../packages/compiler/src';
+import { compileSource, SourceCompiler } from '../packages/compiler/src';
 import { modelProtocols, type ModelProtocol, type UINode } from '../packages/protocol/src';
 import { RuntimeController } from '../packages/runtime/src';
 import { expect, it } from 'vitest';
 import { buildInstructions } from '../apps/server/src/model/prompt';
 import { createQuickJSEngine } from '../packages/runtime/src/quickjs';
+import { splitSource } from './source';
 
 async function exercise(protocol: ModelProtocol, example: string, check: (controller: RuntimeController) => Promise<void>) {
   const id = 'prompt-execution';
@@ -81,4 +82,45 @@ it.each(modelProtocols)('%s 真实传入指令的四个示例在 QuickJS 上可�
     expect(result()).toBe(16);
     expect(controller.getSnapshot().eventCount).toBe(2);
   });
+});
+
+it.each(modelProtocols)('%s 集合派生示例可先操作滑块，后续分析沿用用户输入', async protocol => {
+  const [, example] = /\n\n集合派生示例\n([\s\S]+?)\n\n动态视图示例\n/u.exec(buildInstructions(protocol)) ?? [];
+  if (!example) throw new Error('未找到实际指令中的集合派生示例');
+
+  const answerId = 'prompt-progressive-collection';
+  const compiler = new SourceCompiler(answerId, { protocol, recover: true });
+  const controller = new RuntimeController(answerId, await createQuickJSEngine());
+  try {
+    for (const chunk of splitSource(example, 'character')) {
+      const { snapshot, diagnostic, diagnostics } = compiler.append(chunk);
+      expect(diagnostic).toBeUndefined();
+      expect(diagnostics).toBeUndefined();
+      if (!snapshot) continue;
+      expect(await controller.apply(snapshot)).toEqual({ status: 'committed' });
+      if (snapshot.root.children?.length) break;
+    }
+
+    const paused = controller.getSnapshot();
+    const remaining = example.slice(compiler.source.length);
+    expect(remaining.length).toBeGreaterThan(0);
+    expect(paused.tree?.children?.map(node => node.type)).toEqual(['Slider']);
+    expect(paused.state).toEqual({ n: 2 });
+    const slider = locate(controller, 'Slider');
+    expect(await controller.dispatch({ type: 'change', nodeId: slider.id, eventId: slider.props.onChange, value: 7 }, paused.version))
+      .toEqual({ status: 'committed' });
+    const edited = locate(controller, 'Slider');
+    expect(edited).toMatchObject({ id: slider.id, props: { value: 7, onChange: slider.props.onChange } });
+
+    const { snapshot: next, diagnostic, diagnostics } = compiler.append(remaining);
+    expect(diagnostic).toBeUndefined();
+    expect(diagnostics).toBeUndefined();
+    expect(next).toBeDefined();
+    expect(compiler.finish()).toEqual({});
+    expect(await controller.apply(next)).toEqual({ status: 'committed' });
+    expect(controller.getSnapshot()).toMatchObject({ state: { n: 7 }, eventCount: 1 });
+    expect(locate(controller, 'Slider')).toBe(edited);
+    expect(locate(controller, 'BarChart').props).toMatchObject({ labels: ['基准', '当前'], values: [4, 7] });
+    expect(locate(controller, 'Table').props).toMatchObject({ columns: ['项目', '数量'], rows: [['基准', '4'], ['当前', '7']] });
+  } finally { controller.dispose(); }
 });
