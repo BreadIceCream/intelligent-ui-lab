@@ -1,15 +1,21 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { EvaluationFailure } from './evidence.mjs';
 
 // SDK 采集器按请求观察进程内的 fetch 和用量回调，不同题目必须隔离进程。
 const entry = fileURLToPath(new URL('./run.mjs', import.meta.url));
-export function runSlot(args, id) {
+export function runSlot(args, id, startChild = spawn) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [entry, ...args, id], { stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
-    child.once('error', reject);
-    child.once('exit', code => {
-      if (code === 0) resolve();
-      else reject(new Error(`${id} 采集未完成，检查该槽位的本地记录。`));
+    const child = startChild(process.execPath, [entry, ...args, id], { stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
+    let spawnFailed = false;
+    child.once('error', () => { spawnFailed = true; });
+    child.once('close', (code, signal) => {
+      if (spawnFailed) reject(new EvaluationFailure(`${id} 无法启动采集进程。`));
+      else if (code === 0) resolve();
+      else {
+        const status = signal ? `信号 ${signal}` : `退出码 ${code}`;
+        reject(new EvaluationFailure(`${id} 采集未完成（${status}），检查该槽位的本地记录。`));
+      }
     });
   });
 }

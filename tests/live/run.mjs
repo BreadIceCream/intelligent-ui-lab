@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
+import { EvaluationFailure, hasEvidence, occupiedSlot, publishEvidence, requireCaptureSuccess, reserveEvidence } from './evidence.mjs';
 import { runQueue, runSlot } from './queue.mjs';
 
 const [mode, run, ...args] = process.argv.slice(2);
@@ -15,6 +16,9 @@ const protocol = args[0] === '--protocol' ? args.splice(0, 2)[1] : undefined;
 const workersIndex = args.indexOf('--workers');
 const workerArg = workersIndex < 0 ? '1' : args.splice(workersIndex, 2)[1];
 const workers = /^[1-9]\d*$/u.test(workerArg ?? '') ? Number(workerArg) : 0;
+const assignedIndex = args.indexOf('--assigned-slot');
+const assigned = assignedIndex >= 0;
+if (assigned) args.splice(assignedIndex, 1);
 const baseline = args.includes('--baseline');
 const resume = args.includes('--resume');
 const natural = !baseline && args[0] === '--natural';
@@ -28,6 +32,7 @@ const usage = '用法：node tests/live/run.mjs --offline|--live <批次名> --p
 if ((!live && mode !== '--offline') || !/^[a-z0-9][a-z0-9_-]{0,50}$/i.test(run ?? '') ||
     !['cfg', 'legacy', 'json'].includes(protocol) ||
     !workers || workers > Math.max(3, availableParallelism()) || (withBrowser && workers !== 1) ||
+    (assigned && (!baseline || !resume || workers !== 1 || requestedIds.length !== 1)) ||
     (baseline ? protocol !== 'cfg' || args.length - requestedIds.length !== (resume ? 2 : 1) : resume || !requestedIds.length) ||
     new Set(requestedIds).size !== requestedIds.length ||
     (withBrowser && requestedIds.some(id => !['TEMP', 'FILTER', 'LAB'].includes(id)))) {
@@ -42,11 +47,6 @@ const caseMap = new Map(cases.map(item => [item.id, item]));
 if (requestedIds.some(id => !caseMap.has(id))) throw Error(usage);
 const dir = resolve('test-results', run);
 const manifestFile = resolve(dir, 'manifest.json');
-if (!baseline && existsSync(manifestFile)) throw Error('该目录已有泛化基线清单，请使用新的批次名。');
-if (!baseline) mkdirSync(dir, { recursive: true });
-for (const id of baseline ? [] : requestedIds) {
-  if (existsSync(resolve(dir, id + '.ndjson'))) throw Error(id + ' 已有记录；请使用新的批次名。');
-}
 const head = execFileSync('git', ['rev-parse', ...(baseline ? [] : ['--short']), 'HEAD'], { encoding: 'utf8' }).trim();
 const dirty = execFileSync('git', ['status', '--short'], { encoding: 'utf8' }).trim() !== '';
 // 同一 HEAD 上可能包含多次本地修正，只对实现、锁文件和测试题库计算指纹。
@@ -88,7 +88,7 @@ function safeBaselineConfig(settings) {
   const safeModel = model => typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(model) &&
     !model.startsWith('sk-') && !model.includes(settings.apiKey);
   if (!settings.enabled || !settings.apiKey || !safeModel(settings.model) || !settings.repair || !safeModel(settings.repair.model)) {
-    throw Error('真实泛化基线要求启用真实模式和模型修复，并配置有效模型。');
+    throw new EvaluationFailure('真实泛化基线要求启用真实模式和模型修复，并配置有效模型。');
   }
   const { repair } = settings;
   return { model: settings.model, timeoutMs: settings.timeoutMs ?? defaultLiveTimeoutMs,
@@ -98,8 +98,7 @@ function safeBaselineConfig(settings) {
       maxTargets: repair.maxTargets, maxRequests: repair.maxRequests ?? 1 } };
 }
 
-const baselineConfig = baseline ? live ? safeBaselineConfig(await readModelConfig())
-  : { model: null, scenario: 'temperature', timeoutMs: 45_000, repair: null } : undefined;
+let baselineConfig;
 
 function planBaseline() {
   const conditions = { schemaVersion: 1, kind: 'generalization-baseline', mode, head, fingerprint, protocol,
@@ -108,7 +107,7 @@ function planBaseline() {
   if (!resume) {
     const slots = requestedIds.length ? requestedIds : cases.map(item => item.id);
     mkdirSync(dir, { recursive: true });
-    if (readdirSync(dir).length) throw Error('基线目录已有证据，请使用新的批次名，或显式使用 --resume。');
+    if (readdirSync(dir).length) throw new EvaluationFailure('基线目录已有证据，请使用新的批次名，或显式使用 --resume。');
     writeFileSync(manifestFile, JSON.stringify({ ...conditions, slots, started: new Date().toISOString() }, null, 2) + '\n',
       { flag: 'wx', mode: 0o600 });
     return slots;
@@ -116,31 +115,33 @@ function planBaseline() {
 
   let manifest;
   try { manifest = JSON.parse(readFileSync(manifestFile, 'utf8')); }
-  catch { throw Error('基线目录缺少可用的 manifest.json。'); }
-  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw Error('基线批次清单无效。');
+  catch { throw new EvaluationFailure('基线目录缺少可用的 manifest.json。'); }
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new EvaluationFailure('基线批次清单无效。');
   const { slots, started, ...savedConditions } = manifest;
-  if (!isDeepStrictEqual(conditions, savedConditions)) throw Error('基线指纹或采集配置已变化，请使用新的批次名。');
+  if (!isDeepStrictEqual(conditions, savedConditions)) throw new EvaluationFailure('基线指纹或采集配置已变化，请使用新的批次名。');
   if (typeof started !== 'string' || !Number.isFinite(Date.parse(started)) || !Array.isArray(slots) || !slots.length ||
-      slots.some(id => !caseMap.has(id)) || new Set(slots).size !== slots.length) throw Error('基线批次清单无效。');
-  if (requestedIds.some(id => !slots.includes(id))) throw Error('只能恢复原清单中的槽位。');
+      slots.some(id => !caseMap.has(id)) || new Set(slots).size !== slots.length) throw new EvaluationFailure('基线批次清单无效。');
+  if (requestedIds.some(id => !slots.includes(id))) throw new EvaluationFailure('只能恢复原清单中的槽位。');
   const selected = requestedIds.length ? requestedIds : slots;
-  return selected.filter(id => !existsSync(resolve(dir, id + '.ndjson')) && !existsSync(resolve(dir, id + '.json')));
+  const pending = selected.filter(id => !hasEvidence(resolve(dir, id)));
+  if (assigned && !pending.length) throw occupiedSlot(selected[0]);
+  return pending;
 }
 
-const ids = baseline ? planBaseline() : requestedIds;
-if (workers > 1) {
-  const flags = baseline ? ['--baseline', '--resume'] : natural ? ['--natural'] : [];
-  const options = [mode, run, '--protocol', protocol, ...flags];
-  await runQueue(ids, workers, id => runSlot(options, id));
-  process.exit(0);
-}
-const createEarlyProbe = baseline && ids.length ? (await import('./generalization/early.mjs')).createEarlyProbe : undefined;
-const browser = withBrowser ? await (await import('./protocol-browser.mjs')).createProtocolBrowser(dir) : null;
+let createEarlyProbe;
+let browser;
 let collectUsage;
 const middleware = createReplayMiddleware({ onUsage(id, usage) { collectUsage?.(id, usage); } });
 const server = createServer((req, res) => middleware(req, res, () => res.end()));
 const local = globalThis.fetch;
 const denyUpstream = async () => { throw Error('unexpected upstream'); };
+const transportCodes = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE',
+  'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET', 'AbortError', 'TimeoutError', 'TypeError', 'SyntaxError']);
+function transportCode(error) {
+  const code = error?.cause?.code ?? error?.code ?? error?.name;
+  return transportCodes.has(code) ? code : 'unknown';
+}
 
 async function capture({ id, question, expected, index, round, interactive, holdout }, url) {
   const file = resolve(dir, id);
@@ -156,21 +157,38 @@ async function capture({ id, question, expected, index, round, interactive, hold
   if (live) {
     const settings = await readModelConfig();
     if (baseline && !isDeepStrictEqual(baselineConfig, safeBaselineConfig(settings))) {
-      throw Error('基线采集中模型配置变化，停止后续请求。');
+      throw new EvaluationFailure(`${id} 基线采集中模型配置变化，停止后续请求。`);
     }
-    if (natural && !settings.repair) throw Error('自然修复评测要求启用真实模型及修复。');
-    if (!repairMode && settings.repair) throw Error('首次生成对照要求关闭 IUI_ENABLE_MODEL_REPAIR。自然修复专项请显式使用 --natural。');
+    if (natural && !settings.repair) throw new EvaluationFailure('自然修复评测要求启用真实模型及修复。');
+    if (!repairMode && settings.repair) throw new EvaluationFailure('首次生成对照要求关闭 IUI_ENABLE_MODEL_REPAIR。自然修复专项请显式使用 --natural。');
     if (repairMode) meta.repair.config = baseline ? baselineConfig.repair : settings.repair;
     meta.timeoutMs = settings.timeoutMs ?? defaultLiveTimeoutMs;
   }
+  // 在提交前独占槽位。即使进程在 HTTP 响应前退出，也不会重发。
+  reserveEvidence(file, id);
+  let failure;
+  try {
+    await collect({ id, question, interactive, url, answerId, meta, events, file });
+  } catch (error) {
+    failure = error instanceof EvaluationFailure ? error
+      : new EvaluationFailure(`${id} 本机采集或复核失败，请检查本地证据。`);
+  }
+  try { publishEvidence(file, meta, events); }
+  catch {
+    const message = `${id} 无法发布采集结果，请检查本地逐条日志。`;
+    throw new EvaluationFailure(failure ? `${failure.message} ${message}` : message);
+  }
+  if (failure) throw failure;
+  printCapture(meta);
+  requireCaptureSuccess(meta);
+}
+
+async function collect({ id, question, interactive, url, answerId, meta, events, file }) {
   let submitted = false;
   let start = performance.now();
   const now = () => Math.round(performance.now() - start);
   const record = (kind, data) => appendFileSync(file + '.ndjson',
     JSON.stringify({ ms: now(), kind, data }) + '\n', { mode: 0o600 });
-  if (baseline && existsSync(file + '.json')) throw Error('该槽位已有采集记录。');
-  // 在提交前独占槽位，即使进程在 HTTP 回应前退出也不重发。
-  writeFileSync(file + '.ndjson', '', { flag: 'wx', mode: 0o600 });
   let probe;
   let probeFailed = false;
   if (baseline) {
@@ -225,7 +243,8 @@ async function capture({ id, question, expected, index, round, interactive, hold
         }
         return response;
       } catch (error) {
-        record('repair-transport', { code: error.cause?.code ?? error.name });
+        attempt.network = transportCode(error);
+        record('repair-transport', { code: attempt.network });
         throw error;
       }
     }
@@ -256,7 +275,7 @@ async function capture({ id, question, expected, index, round, interactive, hold
       }
       return response;
     } catch (error) {
-      meta.network = error.cause?.code ?? error.name;
+      meta.network = transportCode(error);
       record('transport', { code: meta.network });
       throw error;
     }
@@ -342,9 +361,13 @@ async function capture({ id, question, expected, index, round, interactive, hold
       record('browser', { firstInteractionMs: meta.firstInteractionMs, rawMatches: meta.rawMatches,
         status: result.status, errors: result.errors?.length });
     }
-  } catch (error) {
-    record('capture-failed', { name: error.name, frames: events.length, chars: raw.length, pendingVersion: meta.versions });
-    throw error;
+  } catch {
+    meta.elapsed = now();
+    meta.chars = raw.length;
+    const stage = meta.end ? 'browser' : 'local-stream';
+    record('capture-failed', { stage, frames: events.length, chars: raw.length, pendingVersion: meta.versions });
+    const message = stage === 'browser' ? '浏览器采集失败' : '本机回答流采集失败';
+    throw new EvaluationFailure(`${id} ${message}，请检查本地逐条日志。`);
   } finally {
     globalThis.fetch = baseline ? denyUpstream : local;
     collectUsage = undefined;
@@ -354,7 +377,6 @@ async function capture({ id, question, expected, index, round, interactive, hold
       if (probeFailed || !meta.early) meta.early = { success: false, reason: 'probe-error' };
       record('early', meta.early);
     }
-    writeFileSync(file + '.json', JSON.stringify({ meta, events }), { mode: 0o600, flag: baseline ? 'wx' : 'w' });
   }
 
   // 保留历次快照复核。基线只对完整原文做一次严格编译。
@@ -419,42 +441,70 @@ async function capture({ id, question, expected, index, round, interactive, hold
     }
     meta.rejected = rejected.length;
     record('audit', { diagnostics, rejected, meta, finalTree: last.tree });
-    writeFileSync(file + '.json', JSON.stringify({ meta, events }), { mode: 0o600 });
-    if (baseline) console.log(JSON.stringify({ id, protocol, http: meta.http, usage: meta.usage,
-      calls: meta.calls, repairCalls: meta.repair.calls, end: meta.end, strict: meta.strictCompiled,
-      early: meta.early.success, versions: meta.versions, rejected: meta.rejected, elapsed: meta.elapsed }));
-    else console.log(JSON.stringify({ id, http: meta.http, error: meta.error, network: meta.network,
-      protocol, usage: meta.usage, protocolValid: meta.protocolValid, rawMatches: meta.rawMatches, firstInteractionMs: meta.firstInteractionMs,
-      strict: meta.strictCompiled, repairCalls: meta.repair?.calls, changes: meta.committedRepairs?.map(r => r.code),
-      style: meta.style, businessTarget: meta.businessTarget, interaction: meta.interaction,
-      end: meta.end, versions: meta.versions, rejected: meta.rejected, exact: meta.exact, elapsed: meta.elapsed,
-      diagnostics: meta.diagnostics.map(d => [d.stage, d.line, d.column, d.message]), types: meta.types }));
-    if (live && meta.http !== 200) throw Error('未取得正常上游响应，停止后续请求');
-    if (meta.repair?.requests.some(r => r.http !== 200)) throw Error('修复请求异常，停止后续请求');
-    if (baseline && live && (!['answer.complete', 'answer.error', 'partial'].includes(meta.end) ||
-        ['模型流意外断开。', '模型请求失败。'].includes(meta.error))) throw Error('上游流中断，停止后续请求');
   } finally {
     runtime.dispose();
   }
 }
 
-if (baseline) globalThis.fetch = denyUpstream;
-if (ids.length) {
+function printCapture(meta) {
+  const { id } = meta;
+  if (baseline) console.log(JSON.stringify({ id, protocol, http: meta.http, usage: meta.usage,
+    calls: meta.calls, repairCalls: meta.repair.calls, end: meta.end, strict: meta.strictCompiled,
+    early: meta.early.success, versions: meta.versions, rejected: meta.rejected, elapsed: meta.elapsed }));
+  else console.log(JSON.stringify({ id, http: meta.http, error: meta.error, network: meta.network,
+    protocol, usage: meta.usage, protocolValid: meta.protocolValid, rawMatches: meta.rawMatches, firstInteractionMs: meta.firstInteractionMs,
+    strict: meta.strictCompiled, repairCalls: meta.repair?.calls, changes: meta.committedRepairs?.map(r => r.code),
+    style: meta.style, businessTarget: meta.businessTarget, interaction: meta.interaction,
+    end: meta.end, versions: meta.versions, rejected: meta.rejected, exact: meta.exact, elapsed: meta.elapsed,
+    diagnostics: meta.diagnostics.map(d => [d.stage, d.line, d.column, d.message]), types: meta.types }));
+}
+
+async function runBatch() {
+  if (baseline) baselineConfig = live ? safeBaselineConfig(await readModelConfig())
+    : { model: null, scenario: 'temperature', timeoutMs: 45_000, repair: null };
+  else {
+    if (existsSync(manifestFile)) throw new EvaluationFailure('该目录已有泛化基线清单，请使用新的批次名。');
+    mkdirSync(dir, { recursive: true });
+    for (const id of requestedIds) {
+      if (hasEvidence(resolve(dir, id))) throw occupiedSlot(id);
+    }
+  }
+  const ids = baseline ? planBaseline() : requestedIds;
+  if (!ids.length) {
+    console.log('基线清单没有待采集槽位。');
+    return;
+  }
+  if (workers > 1) {
+    const flags = baseline ? ['--baseline', '--resume', '--assigned-slot'] : natural ? ['--natural'] : [];
+    const options = [mode, run, '--protocol', protocol, ...flags];
+    await runQueue(ids, workers, id => runSlot(options, id));
+    return;
+  }
+  if (baseline) {
+    globalThis.fetch = denyUpstream;
+    createEarlyProbe = (await import('./generalization/early.mjs')).createEarlyProbe;
+  }
   try {
+    if (withBrowser) browser = await (await import('./protocol-browser.mjs')).createProtocolBrowser(dir);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     for (const id of ids) {
       await capture(caseMap.get(id), 'http://127.0.0.1:' + server.address().port + '/api/answer');
     }
-  } catch (error) {
-    if (!baseline) throw error;
-    console.error('泛化基线已停止，请检查批次证据。');
-    process.exitCode = 1;
   } finally {
-    server.close();
-    server.closeAllConnections();
-    await browser?.close();
+    try {
+      if (server.listening) await new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+        server.closeAllConnections();
+      });
+    } finally {
+      await browser?.close();
+    }
   }
-} else if (baseline) {
-  console.log('基线清单没有待采集槽位。');
+}
+
+try { await runBatch(); }
+catch (error) {
+  console.error(error instanceof EvaluationFailure ? error.message : '评测采集失败，请检查批次证据。');
+  process.exitCode = 1;
 }
