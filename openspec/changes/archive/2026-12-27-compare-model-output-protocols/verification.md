@@ -2,7 +2,7 @@
 
 ## 方法
 
-每题每组只发起一次真实请求。以 C、A、B 为顺序，在同一工作区使用相同模型、组件目录、用户问题和 Babel 编译器。协议决定外层指令、示例形式及 SDK 请求格式。原始记录分别位于本机忽略目录 `test-results/abc-c`、`abc-a`、`abc-b`，不提交原始用户输出和浏览器 trace。未使用自动修复或回退。运行方式见[专项采集与复核](../../../../tests/live/README.md)。
+每题每组只发起一次真实请求。以 C、A、B 为顺序，在同一工作区使用相同模型、组件目录、用户问题和 Babel 编译器。协议决定外层指令、示例形式及 SDK 请求格式。未使用自动修复或回退。运行方式见[专项采集与复核](../../../../tests/live/README.md)。
 
 ## 离线回归
 
@@ -50,4 +50,4 @@ B 的预算进度和环图图例暴露了浮点长尾。统一数值展示后，
 
 首次业务通过 C 2/3、A 3/3、B 2/3。三组均有能力生成实验台，A 在这一轮成功，不能用三道题推断 A 的总体可靠性更高。C 按要求设为默认，保留另外两组主动切换，不按失败自动选择。验证了文法对块边界的作用，未证明其能保证组件属性或业务正确。
 
-`pnpm typecheck`、`pnpm build`、`pnpm test --maxWorkers=2`、`pnpm test:e2e --workers=2`、`openspec validate --all --strict`。逐题可在本机执行 `node tests/live/compare.mjs abc-c abc-a abc-b`，只读日志，不提交新请求。重编后 C、B 两份 LAB 预期与首次快照不同，其余 7 份一致。
+`pnpm typecheck`、`pnpm build`、`pnpm test --maxWorkers=2`、`pnpm test:e2e --workers=2`、`openspec validate --all --strict`。按 C、A、B 顺序传入各自采集的批次，执行 `node tests/live/compare.mjs <C批次> <A批次> <B批次>`，只读日志，不提交新请求。重编后 C、B 两份 LAB 预期与首次快照不同，其余 7 份一致。

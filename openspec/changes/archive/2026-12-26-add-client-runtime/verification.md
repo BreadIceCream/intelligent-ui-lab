@@ -32,7 +32,7 @@ B1–B5 通过。实际锁定 `quickjs-emscripten-core` 与 `@jitl/quickjs-singl
 
 C1–C5 通过。运行 `pnpm exec vitest run packages/runtime --maxWorkers=3`（84 项）、`pnpm exec vitest run apps/client --maxWorkers=3`（58 项）、`pnpm typecheck`、`pnpm build`。真实引擎触发非法派生结果时，输入 40 被拒绝，仍保留 30/86；下一次 35 正常得到 95。控制器和视图测试分别覆盖非法载荷、步长、禁用、旧事件、快速输入及失败后回显。
 
-Chrome `tests/e2e/runtime-replay.spec.ts` 专项 5/5。初测 C4 同时匹配预览和 JSON，改为仅定位可见预览并复测。V4 第一个读数为 86°F，没有中途回跳，最终可改到 32°F 和 212°F。指针按住跨版从 30 拖到 75 后显示 167°F，原控件实例未更换。中文选区在前插说明后保留。留存 `temperature-v4-86.png`、`temperature-drag-v4.png`、`coffee-five-events.png`、`coffee-selection-preserved.png`。
+Chrome `tests/e2e/runtime-replay.spec.ts` 专项 5/5。初测 C4 同时匹配预览和 JSON，改为仅定位可见预览并复测。V4 第一个读数为 86°F，没有中途回跳，最终可改到 32°F 和 212°F。指针按住跨版从 30 拖到 75 后显示 167°F，原控件实例未更换。中文选区在前插说明后保留。
 
 ## 2.4 综合验收
 
@@ -46,10 +46,8 @@ D4–D5 通过。2026-12-26 在 Windows、Node.js 24.19.0、pnpm 11.22.0、Chrom
 | --- | --- |
 | `pnpm typecheck`、`pnpm build` | 类型检查和生产构建通过。回放页与执行引擎独立分包 |
 | `pnpm test --maxWorkers=4` | 25 文件、665 项全部通过，包含手动跳版回归 |
-| `pnpm test:e2e --workers=3` | 69/69 通过，覆盖 Phase 1 的 30 对预设及食谱、温度和出行预算。浏览器输出目录共 180 张 PNG |
-| 生产包独立 Vite preview | 临时地址 127.0.0.1:4174 返回 200，Chrome 观察到打包后的 `worker-entry-BKF11EaR.js`，30°C → 86°F，回放结束后 100°C → 212°F。未观察到源码、业务接口及外部请求。临时服务已停止 |
+| `pnpm test:e2e --workers=3` | 69/69 通过，覆盖 Phase 1 的 30 对预设及食谱、温度和出行预算。 |
+| 生产包独立 Vite preview | 临时地址 127.0.0.1:4174 返回 200，Chrome 观察到打包后的 Worker 入口，30°C → 86°F，回放结束后 100°C → 212°F。未观察到源码、业务接口及外部请求。临时服务已停止 |
 | `openspec validate add-client-runtime --type change --strict`、`openspec validate --all --strict`、`openspec doctor --json` | 当前变更、两份主规格及项目健康检查均通过 |
-
-截图位于 `test-results/e2e/`，按文件名查找 `dual-1280-light.png`、`dual-375-dark.png`、`recovery-95.png`。生产预览截图为 `test-results/production-runtime-212.png`。测试输出为本机证据，复跑会刷新，未纳入 Git。
 
 本轮核对了 7 项需求、20 个规格场景和 21 个检查项。使用完整固定快照和桌面 Chrome 模拟窄屏。未测试其他浏览器、真机、真实源流切分、Server、模型、异步资源、生产级安全隔离或 L3 性能指标。

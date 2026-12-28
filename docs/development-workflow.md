@@ -48,7 +48,7 @@ openspec instructions proposal --change $change
 | `design.md` | 本次影响 Server、Shared、Client 中的哪些模块？输入如何到达输出？谁拥有状态？失败时保留什么？有哪些兼容性和权限影响？ |
 | `tasks.md` | 先写哪个测试，随后改哪些模块，如何验证并记录结果？ |
 | `acceptance-checklist.md` | 用什么输入、交互和反例逐项验收？ |
-| `verification.md` | 实际跑了什么、结果如何、证据在哪里、还有哪些未验证？ |
+| `verification.md` | 如何复核、实测结果与预期有何差异、哪些项目仍未验证？ |
 
 提案变化时，使用 `$openspec-update-change` 同步相关产物。确认实施范围后，使用 `$openspec-apply-change` 或按 CLI 指引执行。
 
@@ -88,8 +88,8 @@ pnpm test:e2e --workers=2 --output="test-results/browser/$change-$run"
 
 ### 留存和排查
 
-- 新批次使用 `test-results/runs/<批次名>/`。检查日志、页面证据、性能测量、分析和演示分别保存在 `checks/`、`browser/`、`performance/`、`investigations/` 和 `demos/`。这些都是结果目录下的本机文件，详见[批次与证据](../tests/live/README.md#批次与证据)。
-- 已整理的工作区可从本地 `test-results/README.md` 开始，用 `catalog.csv` 查询旧路径。按批次保留原始增量、用量、首轮失败与离线复验。不要跨依赖链接递归清理，不要删除仍供离线复核使用的缓存。
+- 采集工具按批次保存问答与诊断，浏览器回归使用单独的输出目录。命名规则和覆盖行为见[批次与证据](../tests/live/README.md#批次与证据)。
+- 复核时保留首轮失败、原始增量、用量与复测结果。共享报告写明版本、题号、复现条件、预期与实测差异。需要复现输入时，提供能触发相同行为的合成样例。原始日志、截图和 Trace 留在本机。
 - 同一原文先检查上游终态，再检查分块、编译、程序提交和浏览器。输入框可能立即回显，判断业务结果要等待独立读数。若操作未真正执行，标为未验证并保留现场。按[故障归因](model-evaluation.md#故障归因与恢复案例)区分上游、模型、项目、工具和题意的问题。
 
 ## 4. 复核、归档与提交

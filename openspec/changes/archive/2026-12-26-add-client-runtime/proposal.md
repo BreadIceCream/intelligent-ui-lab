@@ -24,4 +24,4 @@ Phase 1 能渲染完整的 UI 树，但预览器应用一棵新树时会重新�
 ## Impact
 
 - Shared 在 `packages/protocol` 增加程序契约。Client 新增 `packages/runtime`，在 `apps/client` 集成回放，复用 `packages/renderer-react`。新增 QuickJS 的浏览器 WASM 依赖，按需加载。工作区清单、固定样本、测试与说明同步更新。Server 留待后续阶段。
-- 对应[开发路线第二阶段](../../../../docs/development-workflow.md#1-开发路线)与[验收标准](../../../../docs/acceptance-criteria.md)的 F06–F09、F12、S01–S06。附带验证 S08 的本地版本顺序和 F11 的客户端恢复部分。F05 的真实生成时间、服务端日志、性能目标和 L3 端到端结论仍待后续验收。
+- 对应客户端运行时阶段，覆盖[验收标准](../../../../docs/acceptance-criteria.md)的 F06–F09、F12、S01–S06。附带验证 S08 的本地版本顺序和 F11 的客户端恢复部分。F05 的真实生成时间、服务端日志、性能目标和 L3 端到端结论仍待后续验收。

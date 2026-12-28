@@ -8,7 +8,7 @@
 
 ## 计量
 
-`node tests/live/measure-instructions.mjs --tokens`，本机 tiktoken 0.11.0、o200k_base，完整 instructions，不含问题、SDK 工具定义或响应。三份展开版的 SHA-256 从首次到最终计量保持一致。首次仅抽取重复定义，CFG 为 4,445；第二轮压缩后为 3,556；最终将 value 和 onChange 也保留在组件本行以消除语义歧义。结果见本机 test-results/p4-metrics-final。
+`node tests/live/measure-instructions.mjs --tokens`，本机 tiktoken 0.11.0、o200k_base，完整 instructions，不含问题、SDK 工具定义或响应。三份展开版的 SHA-256 从首次到最终计量保持一致。首次仅抽取重复定义，CFG 为 4,445；第二轮压缩后为 3,556；最终将 value 和 onChange 也保留在组件本行以消除语义歧义。
 
 | 协议 | 展开 Token | 紧凑 Token | 减少 | 展开 / 紧凑 UTF-8 字节 |
 | --- | ---: | ---: | ---: | ---: |
@@ -20,4 +20,4 @@
 
 ## 离线验收
 
-pnpm typecheck、pnpm build、pnpm test --maxWorkers=2 --testTimeout=20000 通过，84 文件 1724 项通过，可选 Worker 微基准在第三阶段单独执行。27 项代表性 Playwright 通过，覆盖三协议、宽窄布局、模拟隔离、录制回放、组件属性、动态视图和恢复。189 个本地链接有效。证据为 test-results/p4-gate-1 与 compact-instructions-browser-1。
+pnpm typecheck、pnpm build、pnpm test --maxWorkers=2 --testTimeout=20000 通过，84 文件 1724 项通过，可选 Worker 微基准在第三阶段单独执行。27 项代表性 Playwright 通过，覆盖三协议、宽窄布局、模拟隔离、录制回放、组件属性、动态视图和恢复。189 个本地链接有效。

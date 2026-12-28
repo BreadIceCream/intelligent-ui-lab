@@ -2,19 +2,19 @@
 
 ## Context
 
-现有 30 种节点由 Shared 描述，Server 生成目录并编译，Client 以注册表渲染。图 1–12 为用户提供的视觉样例，不足以推断 OpenAI 内部 API 或绝对像素值。采用 [Intelligent UI 原文](https://openai.com/index/how-we-built-intelligent-ui/) 的细粒度组合原则，借鉴 [Apps SDK 视觉指南](https://developers.openai.com/apps-sdk/concepts/ui-guidelines/) 的系统字体、间距、图标和明暗主题建议。
+现有 30 种节点由 Shared 描述，Server 生成目录并编译，Client 以注册表渲染。按可观察的布局与交互划分基础能力，不推断 OpenAI 内部 API 或精确尺寸。采用 [Intelligent UI 原文](https://openai.com/index/how-we-built-intelligent-ui/) 的细粒度组合原则，借鉴 [Apps SDK 视觉指南](https://developers.openai.com/apps-sdk/concepts/ui-guidelines/) 的系统字体、间距、图标和明暗主题建议。
 
 ## Goals / Non-Goals
 
-默认只填内容和行为就能阅读和操作。可调层级、信息密度、状态、数据编码与布局。固定交互反馈、焦点、裁切保护和安全约束。禁止任意 CSS、脚本、外部图块、外部图片和多轮对话。截图中的跳转到最新回答、导出菜单及 Python 执行属于宿主能力，不模拟空按钮。
+默认只填内容和行为就能阅读和操作。可调层级、信息密度、状态、数据编码与布局。固定交互反馈、焦点、裁切保护和安全约束。禁止任意 CSS、脚本、外部图块、外部图片和多轮对话。跳转到最新回答、导出菜单及 Python 执行属于宿主能力，不模拟空按钮。
 
 ## Decisions
 
 ### 组合与默认值
 
-图 1 的图标与指标使用 Row、Card、Grid、Value、Badge、Progress。图 2/3/6/7/8/9 的配置、预算与清单复用单选、复选、滑块和文本控件，图 7 与能力表共享细分隔和列对齐。图 3–5 的页签由 SegmentedControl 与 Show 组合，图 10 横向内容使用 Carousel 包裹现有图文，图 11 扩展 LineChart，图 12 的可编辑代码由等宽 Textarea 与 CopyButton 组合，排版由 Formula、List 与 Link 提供。将图 4、5 和能力总结中的地理点建模为数据图形，避免模型直接提交 SVG。保留通用静态数组与标量绑定，避免另造语言。
+指标区由 Row、Card、Grid、Value、Badge、Progress 组合。配置与清单复用单选、复选、滑块和文本控件，表格使用细分隔线和列对齐。分析视图由 SegmentedControl 与 Show 切换。Carousel 承载横向图文，LineChart 支持双线对比。等宽 Textarea 与 CopyButton 共享代码内容，Formula、List 与 Link 负责排版。环图、分支图与地理点使用结构化数据，避免模型直接提交 SVG。保留通用静态数组与标量绑定，避免另造语言。
 
-滑块使用原生 range 输入，键盘焦点提示移到读数。其他控件统一按交互来源应用主题焦点令牌。点击和触摸不绘制外圈，输入文字保持该状态，Tab 导航恢复可见焦点。此规则覆盖 portal 弹层和实验室工具栏，保留选中标记。图 9 普通备注框的圆角按 1.5 倍显示比例估算为 0.625rem，保留行数语义和内容滚动。
+滑块使用原生 range 输入，键盘焦点提示移到读数。其他控件统一按交互来源应用主题焦点令牌。点击和触摸不绘制外圈，输入文字保持该状态，Tab 导航恢复可见焦点。此规则覆盖 portal 弹层和实验室工具栏，保留选中标记。普通备注框采用 0.625rem 圆角，保留行数语义和内容滚动。
 
 ### Shared 契约
 
@@ -32,7 +32,7 @@ Server 从同一字段定义生成模型说明。日期选择由 Client 日历�
 
 ### 真实模式提示词
 
-仅在模型实验的真实模式使用一份前端常量作为占位与填入内容。结合图 1–9 提供初始计算条件，与离线组合和服务端模型指令相互独立。空草稿、非生成中、无修饰键且不在输入法组词时响应 Tab，点击填入与键盘复用同一逻辑。保留手动编辑和显式提交。原始问题上限以及服务端协议不变。
+仅在模型实验的真实模式使用一份前端常量作为占位与填入内容。按任务数、并发数和预算提供初始计算条件，与离线组合和服务端模型指令相互独立。空草稿、非生成中、无修饰键且不在输入法组词时响应 Tab，点击填入与键盘复用同一逻辑。保留手动编辑和显式提交。原始问题上限以及服务端协议不变。
 
 ## Risks / Trade-offs
 

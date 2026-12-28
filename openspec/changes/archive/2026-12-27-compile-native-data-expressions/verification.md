@@ -2,13 +2,13 @@
 
 ## 离线证据
 
-首轮 natural-cfg-01 三份失败记录全部保留。运行 node tests/live/check-computation.mjs，原样前缀严格编译与恢复编译一致，未重写模型代码。追加测试读取控件后，LAB 勾选统计 0→1、进度 0→25%，OPS 改变天数后补货 30→52，PLAN 工期 6→9。此处验证收到的前缀，未补写为原始回答。
+对首轮 CFG 的三份失败响应保留原始前缀。逐份复核，原样前缀严格编译与恢复编译一致，未重写模型代码。追加测试读取控件后，LAB 勾选统计 0→1、进度 0→25%，OPS 改变天数后补货 30→52，PLAN 工期 6→9。此处验证收到的前缀，未补写为原始回答。
 
-pnpm typecheck、pnpm build、pnpm test --maxWorkers=3 通过，62 个文件 1464 项。开发期间有一次引擎清单测试失败，修正测试中的字面量转义后，单测和全量重跑均通过。QuickJS 实际原型函数分类检查、三协议组合变换、非法接收者与回调、预算、跨声明隔离、独立状态通过。模型流、修复等相关 Playwright 48/48 通过，见 test-results/native-preflight。
+pnpm typecheck、pnpm build、pnpm test --maxWorkers=3 通过，62 个文件 1464 项。开发期间有一次引擎清单测试失败，修正测试中的字面量转义后，单测和全量重跑均通过。QuickJS 实际原型函数分类检查、三协议组合变换、非法接收者与回调、预算、跨声明隔离、独立状态通过。模型流、修复等相关 Playwright 48/48 通过。
 
 ## 同题真实复验
 
-执行 node tests/live/run.mjs --live native-cfg-02 --protocol cfg --natural OPS PLAN LAB，三题均收到 API 完整终态。没有触发额外模型修复。结果与浏览器证据保留于 test-results/native-cfg-02。复验是新生成样本，指令已升级为 v6，不能仅凭这三次归因于编译器。首轮前缀重放单独验证编译器。
+执行 node tests/live/run.mjs --live <批次> --protocol cfg --natural OPS PLAN LAB，三题均收到 API 完整终态。没有触发额外模型修复。复验是新生成样本，指令已升级为 v6，不能仅凭这三次归因于编译器。首轮前缀重放单独验证编译器。
 
 | 题 | 时间 | 输入/输出 token | 结果 |
 | --- | ---: | ---: | --- |

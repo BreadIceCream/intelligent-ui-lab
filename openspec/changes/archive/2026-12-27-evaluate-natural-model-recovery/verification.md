@@ -5,11 +5,11 @@
 默认 C 协议，gpt-6-luna，启用模型修复。主生成每题一次，实际环境每条回答允许额外三次，每批最多三项。次数配置接受正整数，留空为一次。两份环境文件的注释已核对，真实凭据未入库。主生成和修复提示独立，本次没有注入损坏内容。
 
 - 原基线 pnpm typecheck、pnpm build、1372 项自动测试及 47 项浏览器检查通过。多批改动后复跑类型与构建，配置和集成 41 项、客户端 35 项和浏览器 5 项通过。并行修改中有一次旧费用提示断言失败，更新后通过。模拟覆盖三批预算、第四批显式启用、目标去重、跨批坐标、拒绝和中断。
-- 固定故障回放 natural-repair-control-02 验证 30→86 和 35→95。离线采集 natural-control-03 通过。上述不计入真实结果。
+- 固定故障回放验证 30→86 和 35→95。离线采集通过。上述不计入真实结果。
 
 ## 真实首轮
 
-运行 node tests/live/run.mjs --live natural-cfg-01 --protocol cfg --natural TEMP FILTER LAB QUOTE OPS POWER CAFE PLAN。逐题回放本机 SSE 并保留浏览器截图和 trace，不重复付费。证据在 test-results/natural-cfg-01，含每题 NDJSON、JSON 及 browser-replay。8 个上游 HTTP 200，5 题严格编译且快照可执行，3 题只收到出错前缀，终态 token 用量缺失。无本地属性修复，无模型修复请求，无法估计真实修复成功率。
+运行 node tests/live/run.mjs --live <批次> --protocol cfg --natural TEMP FILTER LAB QUOTE OPS POWER CAFE PLAN。逐题回放本机 SSE 并保留浏览器截图和 trace，不重复付费。8 个上游 HTTP 200，5 题严格编译且快照可执行，3 题只收到出错前缀，终态 token 用量缺失。无本地属性修复，无模型修复请求，无法估计真实修复成功率。
 
 | 题目 | 耗时（秒） | 首轮证据与结论 |
 | --- | ---: | --- |

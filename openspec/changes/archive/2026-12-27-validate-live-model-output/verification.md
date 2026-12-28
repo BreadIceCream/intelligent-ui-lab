@@ -5,9 +5,9 @@
 ## 顺序和配置
 
 - 本地日期 2026-12-27，Windows、Node.js v24.19.0、Git `95cba71`、39 类组件、指令 v3、官方 Node SDK 7.82.1、`gpt-6-luna`。项目真实模式已启用，未指定输出上限、采样参数和随机种子。服务端总时限 45 秒，流式输出，关闭响应存储和自动重试。未取得完整用量数据，不估算费用。
-- 先执行 `pnpm typecheck`、`pnpm build`、`pnpm test --maxWorkers=3`，43 文件共 1,040 项通过。随后 `pnpm test:e2e --workers=3 --output=test-results/live-v3/offline-browser` 110/110 通过，含 39 种组件双预览、真实模式本地替身、实验台、交互、取消、失败恢复及手机布局。额外使用内置 invalid 场景确认 0 次外部调用，保留两个版本，服务端第 9 行编译失败，离线复现为未知组件。
+- 先执行 `pnpm typecheck`、`pnpm build`、`pnpm test --maxWorkers=3`，43 文件共 1,040 项通过。随后 `pnpm test:e2e --workers=3` 110/110 通过，含 39 种组件双预览、真实模式本地替身、实验台、交互、取消、失败恢复及手机布局。额外使用内置 invalid 场景确认 0 次外部调用，保留两个版本，服务端第 9 行编译失败，离线复现为未知组件。
 - 通过上述关卡后才发起真实调用。沙箱内 Q28 首次连接因 DNS 解析失败，未到达上游。恢复网络访问后每题向模型提交一次。用户另报告过两轮 LAB 编译失败，缺少对应原文及错误位置，不推定根因相同。
-- 题目及预期见[清单](acceptance-checklist.md)，逐题核算见[评测报告](../../../../docs/model-evaluation.md#真实模型专项复测)。按预登记条件逐项判定，不以完成状态替代功能正确性。
+- 题目及预期见[清单](acceptance-checklist.md)，逐题结果见下方流式证据，跨版本对照见[早期编译与恢复实验](../../../../docs/model-evaluation.md#早期编译与恢复实验)。按预登记条件逐项判定，不以完成状态替代功能正确性。
 
 ## 流式证据
 
@@ -31,6 +31,6 @@ Q21 直接在 Chrome 使用真实模式提交一次。正在生成时把纸张�
 
 在仓库根运行 `node openspec/changes/archive/2026-12-27-validate-live-model-output/reproduce-lab.mjs`。最小输入只有常量声明和一个已闭合的图表标签。增量与终态编译均在第 4 行失败。仅在对照组把数组第二项改为数值 77 就能编译。固定数字会失去联动，未用它替换实际输出。
 
-## 本机证据
+## 复核边界
 
-运行产物保存在已忽略的 `test-results/live-v3/`。离线回归见 `offline-browser/`，真实 Q21 见 `q21-browser/during-generation.png` 与 `terminal.png`。五份实测流的回放读数见 `offline-replay/report.json`。重点截图为 `LAB-initial.png`、`LAB-110.png`、`LAB-budget-min.png`、`DATE-selected.png`、`GEO-last.png` 和 `DATA-figures.png`。仓库中的复现脚本只包含必要的合成片段。
+仓库中的复现脚本只包含合成片段，用于验证编译、运行和交互行为。五份实测流的离线回放只验证已收到的内容，不能推算模型重新生成时的成功率。

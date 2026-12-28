@@ -1,6 +1,6 @@
 # Phase 1 验收记录
 
-本次验证对应 [ui-tree-rendering](specs/ui-tree-rendering/spec.md) 的 11 项需求、28 个场景。输入包括 30 份单项预览、三份组合示例和测试构造的边界样本。测试环境为 Windows、Node.js 24.19.0、pnpm 11.22.0 和桌面 Chrome。验证对象为当前工作区内的 `add-ui-tree-renderer`，尚无 Git 提交。
+本次验证对应 [ui-tree-rendering](specs/ui-tree-rendering/spec.md) 的 11 项需求、28 个场景。输入包括 30 份单项预览、三份组合示例和测试构造的边界样本。测试环境为 Windows、Node.js 24.19.0、pnpm 11.22.0 和桌面 Chrome。验证对象为`add-ui-tree-renderer` 的首次实现。
 
 ## 执行记录
 
@@ -10,7 +10,7 @@
 | `pnpm dev` | 在本地开发地址打开组件预览，未配置业务服务或模型密钥 |
 | `pnpm typecheck`、`pnpm build` | 类型检查和 Vite 生产构建通过 |
 | `pnpm test` | 11 个测试文件共 338 项通过，覆盖协议、组件、样本、渲染器和预览页 |
-| `pnpm test:e2e` | Chrome 端到端测试 45 项通过，覆盖单项预览、字号层级、组合计算、布局、事件、错误恢复与资源隔离。48 张 PNG 截图位于根目录 `test-results/e2e/` 下，复跑会刷新 |
+| `pnpm test:e2e` | Chrome 端到端测试 45 项通过，覆盖单项预览、字号层级、组合计算、布局、事件、错误恢复与资源隔离。 |
 
 ## 逐场景核对
 
@@ -57,13 +57,13 @@
 
 旧版只验证了折叠区能通过键盘开合。新增的前 12 个字号用例在旧样式上全部失败。独立折叠面板的介绍、摘要和正文依次为 20、14、16px。出行预算也有相同倒置。展开外层还会错误旋转未展开的内层箭头。修复后，折叠标题为 20px，内层为 18px，正文仍为 16px。每个箭头只跟随所属面板。
 
-运行 `pnpm test:e2e --grep 字号层级` 可复查这组用例。最终全量测试包含 13 个字号用例，通过 `getComputedStyle` 逐级比较单项、卡片、食谱、预算、表格、两类图表及 Markdown 的字号。折叠面板覆盖 1280px 浅色、375px 深色和 375px 浅色 200% 根字号。嵌套样本要求外层标题、内层标题、Markdown 一级标题、二级标题、正文依次变小。折叠截图可在测试输出中按文件名 `disclosure-expanded.png`、`nested-inner-collapsed.png` 和 `nested-disclosure-expanded.png` 查找。
+运行 `pnpm test:e2e --grep 字号层级` 可复查这组用例。最终全量测试包含 13 个字号用例，通过 `getComputedStyle` 逐级比较单项、卡片、食谱、预算、表格、两类图表及 Markdown 的字号。折叠面板覆盖 1280px 浅色、375px 深色和 375px 浅色 200% 根字号。嵌套样本要求外层标题、内层标题、Markdown 一级标题、二级标题、正文依次变小。
 
 ### 交互与布局
 
 首轮 Chrome 回归中，Switch 的透明输入层未覆盖完整标签，点击命中测试失败。修复 Switch 和 SegmentedControl 的输入层覆盖范围后，定向复测和全量回归均通过。
 
-可在 `test-results/e2e/` 中按文件名查找 `select-active-vs-selected.png` 对比键盘高亮与已选项，查看 `select-open-375-dark.png` 核对窄屏深色菜单，查看 `trip-three-travelers.png` 核对三人出行明细和 504 元总额。
+复查时用方向键移动菜单高亮，确认已选项仍有独立标记。切至 375px 深色主题，检查展开菜单的可读性。将出行人数设为 3，核对费用明细和总额 504 元。
 
 在 320 和 375 像素视口将根字号设为 200% 时，目录底部的输入框入口一度无法滚入视口。修复后目录高度受可用视口限制，聚焦当前项时只滚动目录。按顺序从食谱切换到最后一项 Select、再切换到 Input 的定向复测均通过。
 

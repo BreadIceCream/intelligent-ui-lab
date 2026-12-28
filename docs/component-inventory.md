@@ -101,24 +101,24 @@
 | [Disdjj 对 Intelligent UI 的分析](https://github.com/Disdjj/intelligent-ui-demo/blob/main/ANALYSIS.md) | 区分可复用的布局、内容、数据节点与依赖宿主服务的业务组件 | 社区观察受样本与客户端版本限制。本文不把其推测的数量或实现协议当作官方规范 |
 | [Thesys 的 Open Intelligent UI](https://github.com/thesysdev/open-intelligent-ui) | 借鉴其按布局、输入、媒体和数据组织能力的思路。把表格与图表用于不同问题，让组合样本共享基础组件 | 这是独立的开源实现。项目沿用自己的 UI 树与校验流程 |
 
-### 12 张界面参考的拆解
+### 常见界面的组件组合
 
-编号对应设计阶段本地保存的 `attachments/openai-iui-N.png`，原图未随仓库分发。观察限于画面中的视觉与交互线索，无法确认 ChatGPT 内部组件结构、字体文件或精确像素值。表中组件名称与属性属于本项目。
+按交互目标选择组件。先确定用户能看见和操作的内容，再选择承载数据的组件，最后按需调整语义属性。下表使用本项目的组件契约。可在[实验评估示例](../fixtures/evaluation.md)中查看指标、预算、清单与分析视图如何共享状态。
 
-| 图 | 可观察的细节 | 可用组合 | 关键语义属性 |
+| 场景 | 可观察的细节 | 可用组合 | 关键语义属性 |
 | --- | --- | --- | --- |
-| 1 | 彩色方形图标、状态点、细边指标、突出的数字 | `Row` + `Icon` + `Heading` + `Badge`，`Grid` 内放 `Card` + `Value` + `Progress` | `tile`、`dot`、`emphasis`、`prefix`、`unit`、`tone`、`showLabel` |
-| 2 | 胶囊输入框、并排选择器、分段选项、滑杆右侧读数 | `Input` + `Grid` + `Select` + `SegmentedControl` + `Slider` | `size`、`step`、`prefix`、`unit`、`showBounds` |
-| 3 | 圆形勾选、次级说明、淡绿反馈、分色进度条 | `Checkbox` + `Divider`，`Box` 内放 `Icon` 与 `Text`，多个 `Progress` 共用刻度 | `description`、`surface`、`tone`、`size` |
-| 4 | 环心总计与旁置图例，零值仍有名称 | `DonutChart` 计算合计，外层用 `Show` 切换 | `labels`、`values`、`unit`、`size` |
-| 5 | 分层节点、箭头分支并汇合 | `Diagram` 以节点和边描述流程 | `levels`、`edges`、`tone` |
-| 6 | 浮层与触发器等宽，左侧对勾，选中项浅底 | `Select` 管理展开、键盘和选中状态 | `options`、`value`、`size` |
-| 7 | 无外框表格、数字列右对齐、清单勾选后划线 | `Table` + `Row` + `Badge` + `Progress` + `Checkbox` | `columnAligns`、`emphasisColumn`、`density`、`strikeThrough` |
-| 8 | 日历图标、月份导航、圆形选中态、复制操作 | `DatePicker` + `Textarea` + `Row` + `Button` + `CopyButton` | `min`、`max`、`size`、`label`、`variant`、`disabled` |
-| 9 | 多行输入、浅灰提示、约 10px 圆角 | `Textarea` | `placeholder`、`rows`、`monospace` |
-| 10 | 4:3 图片、标题和副标题构成横滑图集 | `Carousel` 包裹 `Box`，内部使用 `Image` + `Text` | `columns`、`gap`、`aspectRatio`、`fit`、`radius` |
-| 11 | 对齐的双折线与网格，同一横坐标下比较读数 | `LineChart` 增加比较数据 | `seriesName`、`compareName`、`compareValues`、`unit`、`showGrid` |
-| 12 | 代码、居中分式、实体名称 | `CodeBlock` 展示，`Textarea` 与 `CopyButton` 绑定同一状态，`Formula` 排版，`List` 内放 `Link` | `language`、`wrap`、`monospace`、`inline`、`href` |
+| 指标概览 | 彩色方形图标、状态点、细边指标、突出的数字 | `Row` + `Icon` + `Heading` + `Badge`，`Grid` 内放 `Card` + `Value` + `Progress` | `tile`、`dot`、`emphasis`、`prefix`、`unit`、`tone`、`showLabel` |
+| 参数配置 | 胶囊输入框、并排选择器、分段选项、滑杆右侧读数 | `Input` + `Grid` + `Select` + `SegmentedControl` + `Slider` | `size`、`step`、`prefix`、`unit`、`showBounds` |
+| 任务进度 | 圆形勾选、次级说明、淡绿反馈、分色进度条 | `Checkbox` + `Divider`，`Box` 内放 `Icon` 与 `Text`，多个 `Progress` 共用刻度 | `description`、`surface`、`tone`、`size` |
+| 费用构成 | 环心总计与旁置图例，零值仍有名称 | `DonutChart` 计算合计，外层用 `Show` 切换 | `labels`、`values`、`unit`、`size` |
+| 分支流程 | 分层节点、箭头分支并汇合 | `Diagram` 以节点和边描述流程 | `levels`、`edges`、`tone` |
+| 选项菜单 | 浮层与触发器等宽，左侧对勾，选中项浅底 | `Select` 管理展开、键盘和选中状态 | `options`、`value`、`size` |
+| 数据对照 | 无外框表格、数字列右对齐、清单勾选后划线 | `Table` + `Row` + `Badge` + `Progress` + `Checkbox` | `columnAligns`、`emphasisColumn`、`density`、`strikeThrough` |
+| 日期与操作 | 日历图标、月份导航、圆形选中态、复制操作 | `DatePicker` + `Textarea` + `Row` + `Button` + `CopyButton` | `min`、`max`、`size`、`label`、`variant`、`disabled` |
+| 多行备注 | 多行输入、浅灰提示、约 10px 圆角 | `Textarea` | `placeholder`、`rows`、`monospace` |
+| 图片浏览 | 4:3 图片、标题和副标题构成横滑图集 | `Carousel` 包裹 `Box`，内部使用 `Image` + `Text` | `columns`、`gap`、`aspectRatio`、`fit`、`radius` |
+| 趋势对比 | 对齐的双折线与网格，同一横坐标下比较读数 | `LineChart` 增加比较数据 | `seriesName`、`compareName`、`compareValues`、`unit`、`showGrid` |
+| 技术说明 | 代码、居中分式、实体名称 | `CodeBlock` 展示，`Textarea` 与 `CopyButton` 绑定同一状态，`Formula` 排版，`List` 内放 `Link` | `language`、`wrap`、`monospace`、`inline`、`href` |
 
 ## 如何复验
 

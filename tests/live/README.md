@@ -17,19 +17,17 @@ node tests/live/run.mjs --offline baseline-smoke --protocol cfg --baseline G01R1
 
 ## 批次与证据
 
-批次名用单段名称，以英文字母或数字开头，之后可用英文字母、数字、连字符或下划线，最长 81 个字符。保留名包含 `runs`、`browser`、`checks`、`demos`、`investigations`、`performance`、`maintenance`、`tiktoken-cache` 和 `stream-ab-1`。
+批次名用单段名称，以英文字母或数字开头，之后可用英文字母、数字、连字符或下划线，最长 81 个字符。工具会拒绝与内置目录冲突的名称，完整规则见[批次路径校验](batch-paths.mjs)。
 
 | 位置 | 用途 |
 | --- | --- |
 | `test-results/runs/<批次>/` | 新采集与派生复核。整批保留清单、同题的 JSON 与 NDJSON、报告、截图和轨迹 |
 | `test-results/browser/current/` | Playwright 默认临时结果。留证时用 `--output=test-results/browser/<唯一名称>` |
-| `test-results/checks/`、`performance/`、`investigations/`、`demos/` | 分别保存本机检查、性能对照、排错与演示。独立运行的日志使用新目录 |
-
 读取工具也能定位旧布局 `test-results/<批次>/`，复核产物写进原批次的独立路径。迁移时整批移动，保留文件之间的对应关系。新旧位置同时有同名批次或出现大小写冲突时工具拒绝操作。使用普通目录和文件。新采集与单独补测使用未用过的名称，普通专项与自然错误专项在提交前拒绝已有 JSON 或 NDJSON 的题。
 
 NDJSON 逐条保留请求选项、版本与指纹、HTTP 结果、下游事件和用量。JSON 保存元数据及回放所需事件。断流后保留两者，优先查看最后一条完整事件。连接重置、超时和上游错误可使采集非零退出，并发队列停止领取新题并等待已开始的题保存证据。进程正常结束只表示采集结束。模型拒答、协议错误和编译异常还须核对终态与诊断。Token 取 API 回执，缺少用量留空。
 
-原文、截图、剪贴板和 trace 仅保存在本机忽略目录。分享前先脱敏，只分享需要的摘要。采集不记录认证头，浏览器轨迹不保存上游 HTTP 数据包。
+原文、截图、剪贴板和 Trace 只在本机保留。共享报告用题号、协议和指令版本标识样本，列出关键操作、实测值及判定。复现步骤使用公开题库或合成输入。采集不记录认证头，浏览器轨迹不保存上游 HTTP 数据包。
 
 ## 真实生成基线
 
@@ -94,7 +92,7 @@ node tests/live/rebuild-view.mjs sample-live rebuilt-view LAB
 node tests/live/replay.mjs rebuilt-view LAB
 ```
 
-先看 HTTP、终态和预算，再比原文、严格编译、逐块编译、运行拒绝及浏览器结果。区分上游中断、模型偏差、解析或运行缺陷及定位失误。[故障归因与恢复案例](../../docs/model-evaluation.md#故障归因与恢复案例)提供判读示例。仅在本机有脚本指定的历史 CFG 前缀时运行 `node tests/live/check-computation.mjs`。没有该记录时按上面的流程重编译自己留存的样本。额外读数探针属于本机复核。
+先看 HTTP、终态和预算，再比原文、严格编译、逐块编译、运行拒绝及浏览器结果。区分上游中断、模型偏差、解析或运行缺陷及定位失误。[故障归因与恢复案例](../../docs/model-evaluation.md#故障归因与恢复案例)提供判读示例。复核自己的采集结果时，将上例的批次名和题号换成实际输入，使用不同的输出批次保留首次结果。
 
 LAB 回放先等待延迟控件就绪，通过角色定位任务数、分析视图与四项准备清单。核对任务数 110、费用 18.48 美元、82.5 分钟，以及选一项后的 1/4 和 25%。`checks` 中 `true` 表示有通过证据，`false` 表示有不符证据，`null` 表示前提或读数不足。`attempts`、`observations.lab` 和 `steps` 保留定位、受控读数及本次复制证据。`labClipboardWritten` 核对是否有这一次写入，`labCopyIncludesCurrentTaskAndCost` 与 `labCopiedNumbersMatch` 分别核对复制字段的精确值和有限浮点表示误差。另查原始剪贴板文案、精度及分析图表含义。业务读数缺少前提时标为未核实，复验结果独立留存。
 
@@ -111,6 +109,6 @@ try { pnpm test packages/runtime/src/worker-boundary.test.ts --silent=false } fi
 node tests/live/measure-instructions.mjs
 ```
 
-- 流脚本比较本机 SSE 实体字节、首份快照交付和日志写入时间。已有[脚本](benchmark-stream.mjs)所需历史样本时，`--history` 复用九份记录，`--paced` 配合 `--history` 从首个增量起还原间隔，省略上游首字等待。历史缓存属于本机产物，缺失时直接运行默认合成样本。只测日志可加 `--journal-only`。
+- 流脚本比较本机 SSE 实体字节、首份快照交付和日志写入时间。[基准脚本](benchmark-stream.mjs)默认使用合成输入，便于在全新检出中重复测量。只测日志可加 `--journal-only`。
 - 动态视图基准测量固定 QuickJS 更新。Worker 用例对比单次与重复宿主复核，不含 VM 与绘制。浏览器用例记录输入到数值更新和第二个动画帧的分位数，后者近似一次绘制机会。
 - 指令测量比较展开与紧凑版本的 UTF-8 字节、UTF-16 长度和摘要。已有 Python、tiktoken 和 `o200k_base` 分词表时可加 `--tokens`，首次加载分词表可能访问网络。测量只包含 `instructions`，真实消耗以 API 回执为准。
