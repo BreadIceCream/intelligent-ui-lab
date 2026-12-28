@@ -61,6 +61,7 @@ function Chart({
   label, labels, values, unit, tone, showGrid, kind, seriesName, compareName, compareValues,
 }: LineChartProps & { kind: 'bar' | 'line' | 'area' }) {
   const titleId = useId();
+  const areaFillId = `${titleId}-fill`;
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const [tabIndex, setTabIndex] = useState(0);
@@ -134,9 +135,20 @@ function Chart({
         <>
           <div className="iui-line-plot" onPointerLeave={() => setHoveredIndex(null)}>
             {comparison && <div className="iui-line-axis" aria-hidden="true">
-              {ticks.map(t => <span key={t}>{formatValue(high - t * (high - low))}{unit}</span>)}
+              {ticks.map(tick => {
+                const tickLabel = `${formatValue(high - tick * (high - low))}${unit ?? ''}`;
+                return <span key={tick} title={tickLabel}>{tickLabel}</span>;
+              })}
             </div>}
             <svg className="iui-chart-plot" viewBox={`0 0 400 ${plot.bottom + 9}`} aria-hidden="true" focusable="false">
+              {kind === 'area' && labels.length > 1 && (
+                <defs>
+                  <linearGradient id={areaFillId} x1="0%" x2="0%" y1="0%" y2="100%">
+                    <stop offset="0%" stopColor="var(--iui-chart-ink)" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="var(--iui-chart-ink)" stopOpacity="0.04" />
+                  </linearGradient>
+                </defs>
+              )}
               {showGrid !== false && <PlotGrid plot={plot} ticks={ticks} />}
               <line className="iui-chart-baseline" x1={plot.left} x2={plot.right} y1={plot.bottom} y2={plot.bottom} />
               {activePoint && (
@@ -148,11 +160,18 @@ function Chart({
                 return (
                   <g key={key} data-series={key}>
                     {kind === 'area' && coordinates.length > 1 && (
-                      <polygon className="iui-chart-area" points={`${pointX(0)},${plot.bottom} ${path} ${pointX(points.length - 1)},${plot.bottom}`} />
+                      <polygon className="iui-chart-area" fill={`url(#${areaFillId})`} points={`${pointX(0)},${plot.bottom} ${path} ${pointX(points.length - 1)},${plot.bottom}`} />
                     )}
                     {hasTrend && <polyline className="iui-chart-line" points={path} />}
                     {coordinates.map(({ x, y }, index) => hasTrend || y >= plot.bottom
-                      ? <circle className="iui-chart-point" key={index} cx={x} cy={y} r={activeIndex === index ? 4.5 : 3.5} />
+                      ? <circle
+                          className="iui-chart-point"
+                          key={index}
+                          data-active={activeIndex === index || undefined}
+                          cx={x}
+                          cy={y}
+                          r={activeIndex === index ? 4.5 : 3.5}
+                        />
                       : <rect className="iui-chart-bar" key={index} x={x - barWidth / 2} y={y} width={barWidth} height={plot.bottom - y} rx={3} />)}
                   </g>
                 );
@@ -192,7 +211,7 @@ function Chart({
                   <div className="iui-line-reading" key={key} data-series={key}>
                     <span className="iui-chart-swatch" aria-hidden="true" />
                     <span>{name}</span>
-                    <b>{formatValue(points[activeIndex])}{unit && ` ${unit}`}</b>
+                    <b>{formatValue(points[activeIndex])}{unit && <small> {unit}</small>}</b>
                   </div>
                 ))}
               </div>
@@ -200,7 +219,7 @@ function Chart({
           </div>
           {comparison && (
             <div className="iui-line-labels" aria-hidden="true">
-              {labels.map((pointLabel, index) => <span key={index}>{pointLabel}</span>)}
+              {labels.map((pointLabel, index) => <span key={index} title={pointLabel}>{pointLabel}</span>)}
             </div>
           )}
           {(comparison || seriesName) && (
@@ -375,11 +394,11 @@ export function GeoMap({ label, labels, latitudes, longitudes, tone }: GeoMapPro
       {labels.length === 0 ? <p className="iui-chart-empty">暂无地点</p> : (
         <>
           {land === null ? <p className="iui-chart-empty">底图加载失败，地点坐标见下方列表。</p> :
-          <svg className="iui-chart-plot iui-geo-map" viewBox="-7 -7 374 194" aria-hidden="true" focusable="false">
+          <svg className="iui-chart-plot iui-geo-map" viewBox="-14 -14 388 208" aria-hidden="true" focusable="false">
             {land && <path className="iui-geo-land" d={land} />}
             {labels.map((_, index) => (
               <g className="iui-geo-pin" key={index} transform={`translate(${longitudes[index] + 180} ${90 - latitudes[index]})`}>
-                <circle r={index < 9 ? 4.5 : 5.5} />
+                <circle r={index < 9 ? '0.78em' : '0.94em'} />
                 <text textAnchor="middle" dominantBaseline="central">{index + 1}</text>
               </g>
             ))}

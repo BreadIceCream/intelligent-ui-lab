@@ -1,16 +1,12 @@
-.iui-date-picker > label {
-  color: var(--iui-secondary);
-}
-
 .iui-date-picker-trigger {
   display: flex;
   align-items: center;
-  gap: 0.625rem;
+  gap: var(--iui-space-sm);
   box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 0;
-  min-block-size: max(2.5rem, var(--iui-control-size));
-  padding: 0.375rem var(--iui-control-inline-padding, 0.875rem);
+  min-block-size: var(--iui-field-control-height);
+  padding: var(--iui-space-unit) var(--iui-control-inline-padding, 0.75rem);
   border: 1px solid var(--iui-field-border);
   border-radius: 100vmax;
   background: var(--iui-surface);
@@ -22,10 +18,7 @@
   text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
-}
-
-.iui-date-picker[data-size] .iui-date-picker-trigger {
-  min-block-size: var(--iui-control-size);
+  transition: border-color var(--iui-duration-fast) ease;
 }
 
 .iui-date-picker-trigger > svg,
@@ -38,10 +31,19 @@
 .iui-date-picker-chevron {
   margin-inline-start: auto;
   color: var(--iui-secondary);
+  transition: transform var(--iui-duration-fast) ease;
+}
+
+.iui-date-picker-trigger[aria-expanded='true'] .iui-date-picker-chevron {
+  transform: rotate(180deg);
 }
 
 .iui-date-picker-trigger:disabled {
   cursor: not-allowed;
+}
+
+.iui-date-picker-trigger:is([aria-expanded='true'], :enabled:active) {
+  border-color: var(--iui-field-border-hover);
 }
 
 .iui-date-picker-trigger:focus-visible,
@@ -60,10 +62,9 @@
   overscroll-behavior: contain;
   border: 1px solid var(--iui-border);
   border-radius: var(--iui-radius-lg);
-  background: light-dark(#fff, #262626);
+  background: var(--iui-popover);
   color: var(--iui-text);
-  box-shadow: 0 0.75rem 1.5rem -0.5rem light-dark(rgb(0 0 0 / 19%), rgb(0 0 0 / 45%)),
-    0 0.125rem 0.375rem light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 25%));
+  box-shadow: var(--iui-popover-shadow);
   font: var(--iui-font-small);
 }
 
@@ -173,11 +174,6 @@
 }
 
 @media (pointer: coarse), (max-width: 40rem) {
-  .iui-date-picker-trigger {
-    font-size: max(1rem, var(--iui-control-font-size, 1rem));
-    line-height: max(1.5rem, var(--iui-control-line-height, 1.5rem));
-  }
-
   .iui-date-picker-calendar {
     inline-size: 20.75rem;
   }

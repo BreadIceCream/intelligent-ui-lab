@@ -91,14 +91,14 @@ export function Carousel({ label, columns = 3, gap, children }: Props<'Carousel'
       style={{ '--iui-columns': columns } as CSSProperties}>
       <div className="iui-carousel-header">
         <strong>{label}</strong>
-        {!(edges.first && edges.last) && <>
+        {!(edges.first && edges.last) && <div className="iui-carousel-controls">
           <button type="button" disabled={edges.first} aria-label="上一项" aria-controls={id} onClick={() => step(-1)}>
             <ChevronLeft size={18} aria-hidden="true" />
           </button>
           <button type="button" disabled={edges.last} aria-label="下一项" aria-controls={id} onClick={() => step(1)}>
             <ChevronRight size={18} aria-hidden="true" />
           </button>
-        </>}
+        </div>}
       </div>
       <div className="iui-carousel-track" ref={ref} id={id} role="list" aria-label={label} tabIndex={edges.first && edges.last ? -1 : 0}>
         {Children.map(children, child => <div role="listitem">{child}</div>)}

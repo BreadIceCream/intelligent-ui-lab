@@ -2,24 +2,24 @@
   color-scheme: light dark;
   --iui-bg: light-dark(#fff, #0d0d0d);
   --iui-surface: var(--iui-bg);
-  --iui-subtle-surface: light-dark(#f9f9f9, #131313);
+  --iui-subtle-surface: light-dark(#f7f7f8, #19191b);
   --iui-text: light-dark(#0d0d0d, #fff);
   --iui-secondary: light-dark(#5d5d5d, #afafaf);
-  --iui-accent: light-dark(#0169cc, #0285ff);
+  --iui-accent: light-dark(#0169cc, #409cff);
   --iui-on-accent: light-dark(#fff, #0d0d0d);
   --iui-link: light-dark(#0169cc, #339cff);
   --iui-action: light-dark(#181818, #f3f3f3);
   --iui-on-action: light-dark(#fff, #0d0d0d);
   --iui-action-hover: light-dark(#303030, #ededed);
   --iui-action-active: light-dark(#414141, #dcdcdc);
-  --iui-hover: light-dark(rgb(13 13 13 / 8%), rgb(255 255 255 / 12%));
-  --iui-active: light-dark(rgb(13 13 13 / 12%), rgb(255 255 255 / 16%));
-  --iui-selected: light-dark(rgb(13 13 13 / 6%), rgb(255 255 255 / 10%));
-  --iui-border: light-dark(rgb(13 13 13 / 9%), rgb(255 255 255 / 12%));
-  --iui-field-border: light-dark(rgb(13 13 13 / 16%), rgb(255 255 255 / 25%));
-  --iui-field-border-hover: light-dark(rgb(13 13 13 / 25%), rgb(255 255 255 / 30%));
+  --iui-hover: light-dark(rgb(13 13 13 / 5%), rgb(255 255 255 / 9%));
+  --iui-active: light-dark(rgb(13 13 13 / 11%), rgb(255 255 255 / 17%));
+  --iui-selected: light-dark(rgb(13 13 13 / 7%), rgb(255 255 255 / 13%));
+  --iui-border: light-dark(rgb(13 13 13 / 10%), rgb(255 255 255 / 14%));
+  --iui-field-border: light-dark(rgb(13 13 13 / 19%), rgb(255 255 255 / 27%));
+  --iui-field-border-hover: light-dark(rgb(13 13 13 / 34%), rgb(255 255 255 / 42%));
   --iui-indicator-border: light-dark(#838383, #858585);
-  --iui-danger: light-dark(#ba2623, #fa423e);
+  --iui-danger: light-dark(#ba2623, #ff7773);
   --iui-success: light-dark(#006b34, #9ae4bc);
   --iui-success-soft: light-dark(#e9f7ee, #183326);
   --iui-warning: light-dark(#704706, #fbd38a);
@@ -31,7 +31,7 @@
   --iui-track-fill: light-dark(#767676, #8f8f8f);
   --iui-track-fill-hover: light-dark(#5d5d5d, #9f9f9f);
   --iui-track-fill-active: light-dark(#4f4f4f, #afafaf);
-  --iui-quiet-track: light-dark(#f1f1f1, #292929);
+  --iui-quiet-track: light-dark(#f0f0f2, #303033);
   --iui-progress-neutral: light-dark(#77869a, #9aa8bd);
   --iui-progress-success: light-dark(#13833e, #5ac589);
   --iui-progress-warning: light-dark(#a46a16, #f4bb60);
@@ -39,12 +39,13 @@
   --iui-code-surface: light-dark(#f1f1f1, #1e1e1e);
   --iui-icon-tile: light-dark(#3e62d9, #a7b9ff);
   --iui-on-icon-tile: light-dark(#fff, #132458);
-  --iui-popover: light-dark(#fff, #252525);
-  --iui-popover-shadow: 0 0.5rem 1.5rem -0.375rem light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 45%)),
-    0 0.125rem 0.375rem light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 20%));
+  --iui-popover: light-dark(#fff, #242426);
+  --iui-popover-shadow: 0 0.75rem 2rem -0.5rem light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 45%)),
+    0 0.125rem 0.375rem light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 20%));
   --iui-accent-soft: color-mix(in srgb, var(--iui-accent) 10%, var(--iui-surface));
   --iui-focus-outline: 0.125rem solid var(--iui-accent);
-  --iui-focus-offset: 0.25rem;
+  --iui-focus-offset: 0.1875rem;
+  --iui-duration-fast: 140ms;
   --iui-disabled-opacity: 0.55;
   --iui-space-unit: 0.25rem;
   --iui-space-sm: 0.5rem;
@@ -55,16 +56,19 @@
   --iui-radius-md: 0.75rem;
   --iui-radius-lg: 1rem;
   --iui-control-size: 2.25rem;
-  --iui-font-sans: ui-sans-serif, -apple-system, system-ui, 'Segoe UI', 'Noto Sans', Helvetica,
-    Arial, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', sans-serif;
+  --iui-field-height: max(2.5rem, var(--iui-control-size));
+  /* Windows 上先匹配中文界面字体，避免通用字体回退到宋体。 */
+  --iui-font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, 'Noto Sans CJK SC', 'Noto Sans',
+    'Apple Color Emoji', 'Segoe UI Emoji', sans-serif;
   --iui-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas,
     'Liberation Mono', 'DejaVu Sans Mono', 'Courier New', monospace;
   --iui-font-body: 400 1rem / 1.5rem var(--iui-font-sans);
   --iui-font-small: 400 0.875rem / 1.25rem var(--iui-font-sans);
   --iui-font-caption: 400 0.75rem / 1.125rem var(--iui-font-sans);
-  --iui-font-heading-xl: 600 2rem / 2.375rem var(--iui-font-sans);
-  --iui-font-heading-lg: 600 1.5rem / 1.75rem var(--iui-font-sans);
-  --iui-font-heading-md: 600 1.25rem / 1.625rem var(--iui-font-sans);
+  --iui-font-heading-xl: 600 2rem / 2.5rem var(--iui-font-sans);
+  --iui-font-heading-lg: 600 1.5rem / 1.875rem var(--iui-font-sans);
+  --iui-font-heading-md: 600 1.25rem / 1.75rem var(--iui-font-sans);
   --iui-font-heading-sm: 600 1.125rem / 1.625rem var(--iui-font-sans);
   --iui-font-heading-xs: 600 1rem / 1.5rem var(--iui-font-sans);
   background-color: var(--iui-bg);
@@ -88,6 +92,10 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --iui-duration-fast: 0s; }
 }
 
 @media (pointer: coarse), (max-width: 40rem) {

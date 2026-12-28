@@ -2,28 +2,39 @@
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.325em;
+  gap: 0 var(--iui-space-unit);
   max-inline-size: 100%;
   inline-size: fit-content;
+  min-block-size: var(--iui-field-height);
+  padding-block: var(--iui-space-unit);
+  border-radius: var(--iui-radius-sm);
   color: var(--iui-text);
   font: var(--iui-font-body);
   text-decoration: none;
   overflow-wrap: anywhere;
   box-sizing: border-box;
+  transition: color var(--iui-duration-fast, 140ms) ease, background-color var(--iui-duration-fast, 140ms) ease;
 }
-.iui-link span { text-decoration: underline dotted var(--iui-secondary); text-underline-offset: 0.22em; }
+.iui-link :is(span, bdi) { min-inline-size: 0; }
+.iui-link span { text-decoration: underline dotted var(--iui-secondary); text-underline-offset: 0.24em; }
 .iui-link bdi { font-size: 0.875em; color: var(--iui-secondary); }
-.iui-link[data-variant="outline"] { border: 1px solid var(--iui-field-border); padding: 0.45em 0.8em; border-radius: 1.5em; }
+.iui-link svg { flex: none; }
+.iui-link[data-variant="outline"] { border: 1px solid var(--iui-field-border); padding-inline: 0.75rem; border-radius: var(--iui-radius-field); }
 .iui-link[data-variant="outline"] span { text-decoration: none; }
-.iui-link:hover { color: var(--iui-link); }
 .iui-link[data-size="sm"], .iui-formula[data-size="sm"] { font: var(--iui-font-small); }
 .iui-link[data-size="lg"], .iui-formula[data-size="lg"] { font-size: 1.125rem; }
 .iui-formula { display: block; min-inline-size: 0; max-inline-size: 100%; overflow: auto; color: var(--iui-text); }
 .iui-formula[data-inline="true"] { display: inline-block; vertical-align: middle; }
-.iui-copy { display: inline-flex; flex-wrap: wrap; gap: var(--iui-space-sm); align-items: center; }
-.iui-copy [role="status"] { color: var(--iui-success); font: var(--iui-font-small); }
-.iui-copy [data-error="true"] { color: var(--iui-danger); }
-.iui-copy [role="status"]:empty { position: absolute; }
+.iui-copy { position: relative; display: inline-flex; flex-wrap: wrap; gap: var(--iui-space-sm); align-items: center; min-inline-size: 0; }
+.iui-copy [role="status"] {
+  color: var(--iui-success);
+  background: var(--iui-success-soft);
+  border-radius: var(--iui-radius-sm);
+  padding: var(--iui-space-unit) var(--iui-space-sm);
+  font: var(--iui-font-small);
+}
+.iui-copy [data-error="true"] { color: var(--iui-danger); background: var(--iui-danger-soft); }
+.iui-copy [role="status"]:empty { position: absolute; padding: 0; }
 
 .iui-carousel {
   --slide-gap: var(--iui-space-sm);
@@ -34,22 +45,23 @@
 .iui-carousel[data-gap="none"] { --slide-gap: 0rem; }
 .iui-carousel[data-gap="md"] { --slide-gap: var(--iui-space-md); }
 .iui-carousel[data-gap="lg"] { --slide-gap: var(--iui-space-lg); }
-.iui-carousel-header { display: flex; gap: var(--iui-space-sm); align-items: center; margin-block-end: var(--iui-space-md); }
-.iui-carousel-header strong { font: var(--iui-font-heading-md); margin-inline-end: auto; }
+.iui-carousel-header { display: flex; flex-wrap: wrap; gap: var(--iui-space-sm); align-items: center; margin-block-end: 0.75rem; }
+.iui-carousel-header strong { flex: 1 1 7rem; min-inline-size: 0; font: var(--iui-font-section-heading, var(--iui-font-heading-md)); }
+.iui-carousel-controls { display: flex; flex-wrap: wrap; gap: var(--iui-space-unit); margin-inline-start: auto; }
 .iui-carousel-header button {
   border-radius: 50%;
   border: 1px solid var(--iui-field-border);
   background: var(--iui-surface);
   color: var(--iui-text);
-  width: var(--iui-control-size);
-  height: var(--iui-control-size);
+  inline-size: var(--iui-field-height);
+  block-size: var(--iui-field-height);
   flex: none;
   cursor: pointer;
   display: grid;
   place-items: center;
+  transition: background-color var(--iui-duration-fast, 140ms) ease, border-color var(--iui-duration-fast, 140ms) ease;
 }
 .iui-carousel-header button:disabled { opacity: var(--iui-disabled-opacity); cursor: default; }
-.iui-carousel-header button:enabled:hover { background: var(--iui-hover); }
 .iui-link:focus-visible, .iui-carousel :focus-visible { outline: var(--iui-focus-outline); outline-offset: 2px; }
 .iui-carousel-track {
   display: grid;
@@ -63,6 +75,12 @@
   padding-block: 0.25rem;
 }
 .iui-carousel-track > * { scroll-snap-align: start; min-width: 0; }
+
+@media (hover: hover) {
+  .iui-link:hover { color: var(--iui-link); }
+  .iui-link[data-variant="outline"]:hover { background: var(--iui-hover); }
+  .iui-carousel-header button:enabled:hover { background: var(--iui-hover); border-color: var(--iui-field-border-hover); }
+}
 @media (prefers-reduced-motion: no-preference) {
   .iui-carousel-track { scroll-behavior: smooth; }
 }

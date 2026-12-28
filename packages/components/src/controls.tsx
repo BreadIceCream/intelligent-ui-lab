@@ -26,7 +26,7 @@ export function Slider({ label, min, max, value, size, tone, step, prefix, unit,
   // 有小数时允许任意步长，避免原生滑块舍入已校验的值。
   const inputStep = effectiveSliderStep(min, max, value, step) ?? 'any';
   const displayValue = `${prefix ?? ''}${formatNumber(value)}${unit ? ` ${unit}` : ''}`;
-  const style = { '--iui-slider-progress': `${progress * 100}%` } as CSSProperties;
+  const style = { '--iui-slider-ratio': progress } as CSSProperties;
 
   return (
     <div className="iui-slider" data-size={size} data-tone={tone} data-disabled={disabled}>
@@ -78,7 +78,7 @@ export function Button({ label, size, variant, icon, fullWidth, disabled, onClic
       disabled={disabled}
       onClick={() => onClick()}
     >
-      {icon ? <><IconGlyph name={icon} /><span>{label}</span></> : label}
+      {icon && <IconGlyph name={icon} />}{label}
     </button>
   );
 }

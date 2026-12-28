@@ -52,7 +52,7 @@ export function Popover({ label, title, placement = 'bottom', children }: Contai
                 <X size="1em" aria-hidden="true" />
               </PopoverPrimitive.Close>
             </div>
-            {children}
+            <div className="iui-popover-content">{children}</div>
           </PopoverPrimitive.Popup>
         </PopoverPrimitive.Positioner>
       </PopoverPrimitive.Portal>

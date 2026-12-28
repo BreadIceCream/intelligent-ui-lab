@@ -6,8 +6,8 @@
   box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 0;
-  min-block-size: var(--iui-control-size);
-  padding: var(--iui-space-unit) 1rem;
+  min-block-size: var(--iui-field-control-height);
+  padding: var(--iui-space-unit) var(--iui-control-inline-padding, 0.75rem);
   border: 1px solid var(--iui-field-border);
   border-radius: 9999px;
   background: var(--iui-surface);
@@ -16,6 +16,7 @@
   text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
+  transition: border-color var(--iui-duration-fast) ease;
 }
 
 .iui-select-trigger[aria-expanded='true'],
@@ -42,6 +43,7 @@
 
 .iui-select-chevron {
   color: var(--iui-secondary);
+  transition: transform var(--iui-duration-fast) ease;
 }
 
 .iui-select-trigger[aria-expanded='true'] .iui-select-chevron {
@@ -74,6 +76,7 @@
   align-items: center;
   gap: var(--iui-space-unit);
   box-sizing: border-box;
+  min-block-size: 2rem;
   padding: var(--iui-space-unit) 0.625rem;
   border-radius: 0.625rem;
   overflow-wrap: anywhere;
@@ -108,12 +111,6 @@
 @media (pointer: coarse), (max-width: 40rem) {
   .iui-select-option {
     min-block-size: 2.75rem;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .iui-select-chevron {
-    transition: transform 120ms ease;
   }
 }
 

@@ -2,7 +2,7 @@
   --iui-chart-ink: var(--iui-accent);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--iui-space-sm);
+  gap: var(--iui-space-md);
   min-inline-size: 0;
   margin: 0;
   overflow-wrap: anywhere;
@@ -12,7 +12,7 @@
   --iui-chart-ink: var(--iui-track-fill);
 }
 
-.iui-chart figcaption {
+.iui-chart > figcaption {
   color: var(--iui-text);
   font: var(--iui-font-section-heading, var(--iui-font-heading-sm));
 }
@@ -28,7 +28,7 @@
 }
 
 .iui-chart-baseline {
-  stroke: var(--iui-track-fill);
+  stroke: var(--iui-field-border);
 }
 
 .iui-chart-bar {
@@ -40,23 +40,32 @@
   stroke: var(--iui-chart-ink);
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 2;
-}
-
-.iui-chart-area {
-  fill: var(--iui-chart-ink);
-  fill-opacity: 0.18;
+  stroke-width: 2.25px;
 }
 
 .iui-chart-point {
   fill: var(--iui-surface);
   stroke: var(--iui-chart-ink);
-  stroke-width: 2;
+  stroke-width: 1.5px;
+}
+
+.iui-chart-point[data-active],
+.iui-chart[data-compare='true'] .iui-chart-point,
+.iui-chart .iui-scatter-point {
+  fill: var(--iui-chart-ink);
+  stroke: var(--iui-surface);
+}
+
+.iui-chart-gridline,
+.iui-chart-baseline,
+.iui-chart-line,
+.iui-chart-point {
+  vector-effect: non-scaling-stroke;
 }
 
 .iui-chart-data {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
   gap: var(--iui-space-sm) var(--iui-space-md);
   margin: 0;
 }
@@ -67,7 +76,11 @@
   border-block-start: 1px solid var(--iui-border);
 }
 
-.iui-chart-data dt,
+.iui-chart-data dt {
+  color: var(--iui-secondary);
+  font: var(--iui-font-small);
+}
+
 .iui-chart-data dd span {
   color: var(--iui-secondary);
   font: var(--iui-font-caption);
@@ -80,10 +93,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+.iui-chart-data dt + dd {
+  margin-block-start: var(--iui-space-unit);
+}
+
+.iui-chart[data-kind='scatter'] .iui-chart-data dd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(60%);
+  align-items: baseline;
+  gap: var(--iui-space-sm);
+  text-align: end;
+}
+
+.iui-chart[data-kind='scatter'] .iui-chart-data dd > span {
+  text-align: start;
+}
+
 .iui-scatter-plot {
   display: grid;
   grid-template-columns: fit-content(26%) minmax(0, 1fr);
-  gap: var(--iui-space-unit);
+  gap: var(--iui-space-unit) var(--iui-space-sm);
   direction: ltr;
   color: var(--iui-secondary);
   font: var(--iui-font-caption);
@@ -96,6 +125,7 @@
 
 .iui-scatter-y-title,
 .iui-scatter-x-title {
+  color: var(--iui-text);
   font-weight: 600;
 }
 
@@ -132,13 +162,6 @@
   text-align: center;
 }
 
-.iui-chart .iui-scatter-point {
-  fill: var(--iui-chart-ink);
-  stroke: var(--iui-surface);
-  stroke-width: 1.5;
-  vector-effect: non-scaling-stroke;
-}
-
 @media (forced-colors: active) {
   .iui-chart {
     --iui-chart-ink: LinkText;
@@ -152,8 +175,20 @@
     fill: Canvas;
   }
 
+  .iui-chart-gridline,
+  .iui-chart-baseline {
+    stroke: GrayText;
+  }
+
+  .iui-chart-point[data-active],
+  .iui-chart[data-compare='true'] .iui-chart-point,
   .iui-chart .iui-scatter-point {
-    fill: CanvasText;
+    fill: var(--iui-chart-ink);
     stroke: Canvas;
+  }
+
+  .iui-chart-area {
+    fill: var(--iui-chart-ink);
+    fill-opacity: 0.14;
   }
 }

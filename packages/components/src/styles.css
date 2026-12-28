@@ -27,6 +27,9 @@
 }
 .iui-box[data-surface='default'] { background: var(--iui-surface); }
 .iui-box[data-surface='subtle'] { background: var(--iui-subtle-surface); }
+.iui-box:where([data-border='true'], [data-surface='subtle']):where(:not(.iui-card, [data-radius])) {
+  border-radius: var(--iui-radius-md);
+}
 .iui-box[data-surface='success'] {
   --iui-surface-text: var(--iui-success);
   background: var(--iui-success-soft);
@@ -95,6 +98,10 @@
 .iui-grid[data-columns='1'] { --iui-grid-columns: 1; }
 .iui-grid[data-columns='3'] { --iui-grid-columns: 3; --iui-grid-min: 8rem; }
 .iui-grid[data-columns='4'] { --iui-grid-columns: 4; --iui-grid-min: 8rem; }
+/* 紧凑的状态组仍可并排，带正文或输入框的卡片需要更宽的列。 */
+.iui-grid:is([data-columns='3'], [data-columns='4']):has(> :is(.iui-card, .iui-field, .iui-advanced-control)) {
+  --iui-grid-min: 11rem;
+}
 .iui-grid[data-gap='none'] { --iui-grid-column-gap: 0px; }
 .iui-grid[data-gap='lg'] { --iui-grid-column-gap: var(--iui-space-lg); }
 
@@ -143,6 +150,8 @@
   margin: 0;
   color: var(--iui-surface-text, var(--iui-text));
   font: var(--iui-font-section-heading, var(--iui-font-heading-lg));
+  letter-spacing: -0.015em;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 
@@ -151,7 +160,10 @@
   font: var(--iui-font-section-heading, var(--iui-font-heading-sm));
 }
 
-.iui-heading[data-level='1'] { font: var(--iui-font-section-heading, var(--iui-font-heading-xl)); }
+.iui-heading[data-level='1'] {
+  font: var(--iui-font-section-heading, var(--iui-font-heading-xl));
+  letter-spacing: -0.025em;
+}
 .iui-heading[data-level='2'] { font: var(--iui-font-section-heading, var(--iui-font-heading-lg)); }
 .iui-heading[data-level='3'] { font: var(--iui-font-section-heading, var(--iui-font-heading-sm)); }
 /* 折叠内容中的显式标题也要低于面板标题，并高于正文。 */
@@ -173,10 +185,12 @@
 .iui-divider[data-weight='thick'] { border-block-start-width: 0.125rem; }
 
 .iui-value {
+  min-inline-size: 0;
   color: var(--iui-surface-text, var(--iui-text));
   font: var(--iui-font-body);
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
+  text-wrap: pretty;
   overflow-wrap: anywhere;
 }
 
@@ -185,6 +199,9 @@
   font-family: var(--iui-font-sans);
   font-size: 0.75em;
   font-weight: 500;
+  letter-spacing: normal;
+  word-break: keep-all;
+  vertical-align: baseline;
 }
 
 :is(.iui-value, .iui-text)[data-size='sm'] { font-size: 0.875rem; line-height: 1.25rem; }
@@ -194,11 +211,15 @@
 }
 .iui-value[data-emphasis='true'] {
   font-size: 2rem;
-  line-height: 1.15;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
 }
 .iui-value[data-emphasis='true'][data-size='sm'] { font-size: 1.5rem; }
 .iui-value[data-emphasis='true'][data-size='lg'] { font-size: 2.25rem; }
-.iui-value[data-emphasis='true'] .iui-value-unit { font-size: 0.875rem; }
+.iui-value[data-emphasis='true'] .iui-value-unit {
+  padding-inline-start: 0.125rem;
+  font-size: 0.9375rem;
+}
 .iui-value[data-tone='neutral'] { color: var(--iui-text); }
 .iui-value[data-tone='accent'] { color: var(--iui-accent); }
 .iui-value[data-tone='success'] { color: var(--iui-success); }
@@ -212,6 +233,7 @@
   min-inline-size: 0;
   color: var(--iui-text);
   font: var(--iui-font-body);
+  line-height: 1.625;
   overflow-wrap: anywhere;
 }
 
@@ -223,15 +245,21 @@
   margin-block-start: var(--iui-space-md);
 }
 
+.iui-markdown[data-density='compact'] { line-height: 1.5; }
 .iui-markdown[data-density='compact'] > * + * { margin-block-start: var(--iui-space-sm); }
 .iui-markdown[data-density='compact'] li + li { margin-block-start: 0; }
 .iui-markdown[data-density='compact'] pre { padding: var(--iui-space-sm); }
 
 .iui-markdown :is(h1, h2, h3, h4, h5, h6) {
   --iui-markdown-heading-increment: calc(var(--iui-markdown-heading-step) * var(--iui-markdown-heading-scale));
+  letter-spacing: -0.015em;
   font: 600 calc(1rem + var(--iui-markdown-heading-increment))
-    / calc(1.5rem + var(--iui-markdown-heading-increment) / 2) var(--iui-font-sans);
+    / calc(1.5rem + var(--iui-markdown-heading-increment) * 0.75) var(--iui-font-sans);
 }
+
+.iui-markdown > :where(h1, h2, h3, h4, h5, h6) + :where(p, ul, ol) { margin-block-start: 0.75rem; }
+.iui-markdown > * + :where(h1, h2, h3) { margin-block-start: var(--iui-space-lg); }
+.iui-markdown strong { font-weight: 600; }
 
 .iui-markdown h1 {
   --iui-markdown-heading-scale: 1;
@@ -258,8 +286,12 @@
 }
 
 .iui-markdown :where(ul, ol) {
-  padding-inline-start: 1.5em;
+  padding-inline-start: 1.4em;
 }
+
+.iui-markdown li { padding-inline-start: 0.2em; }
+.iui-markdown li::marker { color: var(--iui-secondary); font-variant-numeric: tabular-nums; }
+.iui-markdown li :where(ul, ol) { margin-block: var(--iui-space-unit); }
 
 .iui-markdown li + li {
   margin-block-start: var(--iui-space-unit);
@@ -291,7 +323,9 @@
   overflow-x: auto;
   border: 1px solid var(--iui-border);
   border-radius: var(--iui-radius-md);
-  background-color: var(--iui-code-surface);
+  background-color: var(--iui-subtle-surface);
+  font: 400 0.875rem / 1.375rem var(--iui-font-mono);
+  tab-size: 2;
   overflow-wrap: normal;
   white-space: pre;
 }
@@ -299,6 +333,7 @@
 .iui-markdown pre code {
   padding: 0;
   background: transparent;
+  font: inherit;
 }
 
 :is(.iui-slider, .iui-progress) {
@@ -338,6 +373,11 @@
 
 .iui-slider input[type='range'] {
   --iui-slider-direction: to right;
+  --iui-slider-thumb-border: var(--iui-indicator-border);
+  /* 滑块中心的行程比轨道短一个手柄宽度。填色终点要随手柄尺寸变化。 */
+  --iui-slider-progress: calc(
+    (100% - var(--iui-slider-thumb-size)) * var(--iui-slider-ratio) + var(--iui-slider-thumb-size) / 2
+  );
   --iui-slider-track-fill: linear-gradient(
     var(--iui-slider-direction),
     var(--iui-slider-fill-color, var(--iui-quiet-track)) 0 var(--iui-slider-progress),
@@ -378,7 +418,7 @@
   block-size: var(--iui-slider-thumb-size);
   margin-block-start: calc((var(--iui-slider-track-size) - var(--iui-slider-thumb-size)) / 2);
   appearance: none;
-  border: 1px solid var(--iui-indicator-border);
+  border: 1px solid var(--iui-slider-thumb-border);
   border-radius: 50%;
   background: light-dark(#fff, #e6e6e6);
   box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
@@ -388,7 +428,7 @@
   box-sizing: border-box;
   inline-size: var(--iui-slider-thumb-size);
   block-size: var(--iui-slider-thumb-size);
-  border: 1px solid var(--iui-indicator-border);
+  border: 1px solid var(--iui-slider-thumb-border);
   border-radius: 50%;
   background: light-dark(#fff, #e6e6e6);
   box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
@@ -441,6 +481,7 @@
 
 .iui-button {
   justify-self: start;
+  box-sizing: border-box;
   max-inline-size: 100%;
   min-block-size: var(--iui-control-size);
   padding: var(--iui-space-unit) 1rem;
@@ -452,6 +493,7 @@
   font-weight: 500;
   overflow-wrap: anywhere;
   cursor: pointer;
+  transition: background-color var(--iui-duration-fast) ease, border-color var(--iui-duration-fast) ease;
 }
 
 .iui-button:enabled:active {
@@ -459,8 +501,11 @@
 }
 
 .iui-field {
+  --iui-field-control-height: var(--iui-field-height);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  /* 同一网格行内的多行字段可以更高，单行字段仍按自身内容排布。 */
+  align-content: start;
   gap: var(--iui-space-sm);
   min-inline-size: 0;
   color: var(--iui-text);
@@ -477,17 +522,14 @@
   box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 0;
-  min-block-size: var(--iui-control-size);
-  padding: var(--iui-space-unit) 1rem;
+  min-block-size: var(--iui-field-control-height);
+  padding: var(--iui-space-unit) var(--iui-control-inline-padding, 0.75rem);
   border: 1px solid var(--iui-field-border);
   border-radius: 9999px;
   background: var(--iui-surface);
   color: var(--iui-text);
   font: var(--iui-font-small);
-}
-
-.iui-field:not([data-size]) :is(input, .iui-select-trigger) {
-  min-block-size: max(var(--iui-control-size), 2.5rem);
+  transition: border-color var(--iui-duration-fast) ease;
 }
 
 .iui-field input::placeholder {
@@ -499,10 +541,10 @@
   align-items: flex-start;
   justify-self: start;
   box-sizing: border-box;
-  gap: 0.625rem;
+  gap: var(--iui-space-sm);
   min-inline-size: 0;
   min-block-size: var(--iui-control-size);
-  padding-block: var(--iui-space-unit);
+  padding-block: max(var(--iui-space-unit), calc((var(--iui-control-size) - var(--iui-control-line-height, 1.25rem)) / 2));
   font: var(--iui-font-small);
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -513,6 +555,7 @@
   display: grid;
   place-items: center;
   flex: none;
+  margin-block-start: max(0px, calc((var(--iui-control-line-height, 1.25rem) - var(--iui-checkbox-size, 1.25rem)) / 2));
 }
 
 .iui-checkbox input {
@@ -526,6 +569,7 @@
   background: var(--iui-surface);
   accent-color: var(--iui-action);
   cursor: inherit;
+  transition: background-color var(--iui-duration-fast) ease, border-color var(--iui-duration-fast) ease;
 }
 
 .iui-checkbox input:checked {
@@ -606,6 +650,12 @@
 
   .iui-checkbox:hover input:enabled:not(:checked) {
     border-color: var(--iui-secondary);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .iui-button:enabled:active {
+    translate: 0 1px;
   }
 }
 

@@ -273,7 +273,7 @@ export function Table({ caption, columns, rows, density, striped, align, columnA
                 <th key={index} scope="col" aria-sort={direction} data-align={columnAligns?.[index] ?? align} data-emphasis={index === emphasisColumn}>
                   {sortable ? (
                     <button className="iui-table-sort" type="button" onClick={() => sortBy(index)}>
-                      {column}<Glyph aria-hidden="true" focusable="false" />
+                      <span>{column}</span><Glyph aria-hidden="true" focusable="false" />
                     </button>
                   ) : column}
                 </th>

@@ -35,16 +35,19 @@
 }
 
 :is(.iui-button, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size],
-.iui-field[data-size] :is(label, input, .iui-textarea, .iui-select-trigger),
+.iui-field[data-size] :is(input, .iui-textarea, .iui-select-trigger),
 .iui-slider[data-size] .iui-slider-header {
   font-size: var(--iui-control-font-size);
   line-height: var(--iui-control-line-height);
 }
 
 .iui-button[data-size],
-.iui-field[data-size] :is(input, .iui-textarea, .iui-select-trigger),
 .iui-choice[data-segmented='true'][data-size] label span {
   padding-inline: var(--iui-control-inline-padding);
+}
+
+.iui-field[data-size] {
+  --iui-field-control-height: var(--iui-control-size);
 }
 
 .iui-choice[data-segmented='false'][data-size] input,
@@ -58,21 +61,12 @@
 .iui-checkbox[data-size='sm'] { --iui-checkbox-size: 1rem; }
 .iui-checkbox[data-size='lg'] { --iui-checkbox-size: 1.5rem; }
 
-.iui-button[data-icon] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--iui-space-sm);
-}
-
+/* 与纯文字按钮共用文字基线。图标作为行内装饰，不参与 flex 首项基线计算。 */
 .iui-button[data-icon] svg {
-  flex: none;
   inline-size: var(--iui-control-glyph-size, 1rem);
   block-size: var(--iui-control-glyph-size, 1rem);
-}
-
-.iui-button[data-icon] span {
-  min-inline-size: 0;
+  margin-inline-end: var(--iui-space-sm);
+  vertical-align: middle;
 }
 
 .iui-button[data-full-width='true'] {
@@ -99,6 +93,10 @@
   .iui-button:is([data-variant='secondary'], [data-variant='ghost']):enabled:hover:not(:active) {
     background-color: var(--iui-hover);
   }
+
+  .iui-button[data-variant='secondary']:enabled:hover {
+    border-color: var(--iui-field-border-hover);
+  }
 }
 
 .iui-slider[data-size] input[type='range'] {
@@ -114,15 +112,6 @@
   --iui-switch-knob-size: calc(var(--iui-control-glyph-size) - 0.0625rem);
   inline-size: calc(2 * var(--iui-control-glyph-size));
   block-size: calc(var(--iui-control-glyph-size) + 0.1875rem);
-}
-
-.iui-switch[data-size] .iui-switch-track::after {
-  inline-size: var(--iui-switch-knob-size);
-  block-size: var(--iui-switch-knob-size);
-}
-
-.iui-switch[data-size] input:checked + .iui-switch-track::after {
-  inset-inline-start: calc(100% - var(--iui-switch-knob-size) - 0.125rem);
 }
 
 .iui-field[data-size] .iui-textarea,
@@ -161,8 +150,8 @@
     --iui-control-size: var(--iui-touch-control-size);
   }
 
-  :is(.iui-button, .iui-checkbox, .iui-switch)[data-size],
-  .iui-choice[data-size] .iui-choice-options label {
+  :is(.iui-button, .iui-checkbox, .iui-switch),
+  .iui-choice .iui-choice-options label {
     min-inline-size: min(100%, 2.75rem);
   }
 

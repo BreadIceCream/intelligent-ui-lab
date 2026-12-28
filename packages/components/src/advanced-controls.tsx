@@ -90,7 +90,8 @@ export function RangeSlider({ label, value, size, disabled, onChange, min, max, 
       <div className="iui-range-heading">
         <span id={id} className="iui-advanced-label">{label}</span>
         <output aria-live="off" className="iui-range-display">
-          {prefix}{formatNumber(low)}–{prefix}{formatNumber(high)}{unit ? ` ${unit}` : ''}
+          <span>{prefix}{formatNumber(low)}–{prefix}{formatNumber(high)}</span>
+          {unit && <span className="iui-range-unit">{` ${unit}`}</span>}
         </output>
       </div>
       {sliderSupported ? (
