@@ -2,6 +2,7 @@ import type { UINode } from '@iui/protocol';
 import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Children, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from './controls';
+import { useBusinessCopy } from './copy-scope';
 import './primitives.css';
 
 export { Formula } from './Formula';
@@ -24,6 +25,7 @@ export function Link({ href, label, size, variant }: Props<'Link'>) {
 }
 
 export function CopyButton({ text, label = '复制', variant = 'secondary', icon = 'copy', size, disabled }: Props<'CopyButton'>) {
+  const businessText = useBusinessCopy();
   const [feedback, setFeedback] = useState<'已复制' | '复制失败'>();
   const pending = useRef(0);
   useEffect(() => {
@@ -39,7 +41,7 @@ export function CopyButton({ text, label = '复制', variant = 'secondary', icon
   async function copy() {
     const request = ++pending.current;
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(businessText(text));
       if (request === pending.current) setFeedback('已复制');
     } catch {
       if (request === pending.current) setFeedback('复制失败');

@@ -7,6 +7,7 @@ import { Check, ChevronDown, Minus, Plus, Search, X } from 'lucide-react';
 import { useId, useMemo, type ReactElement } from 'react';
 import { useLayerContainer } from './layer-container';
 import { formatNumber } from './format-number';
+import { useCopyEntryRef } from './copy-scope';
 import './advanced-controls.css';
 
 type NodeProps<Type extends UINode['type']> = Extract<UINode, { type: Type }>['props'];
@@ -38,6 +39,7 @@ function isAllowedNumber(value: number, min: number, max: number, step?: number)
 
 export function NumberInput({ label, value, size, disabled, onChange, min, max, step, unit, prefix }: NumberInputProps) {
   const id = useId();
+  const copyRef = useCopyEntryRef<HTMLInputElement>(value);
   const largeStep = step === undefined || !Number.isFinite(step * 10) ? step : step * 10;
   return (
     <NumberField.Root id={id} className="iui-advanced-control iui-number-input" data-size={size}
@@ -53,7 +55,7 @@ export function NumberInput({ label, value, size, disabled, onChange, min, max, 
         </NumberField.Decrement>
         <div className="iui-number-entry">
           {prefix && <span aria-hidden="true">{prefix}</span>}
-          <NumberField.Input className="iui-number-entry-field" role="spinbutton" aria-roledescription="数值输入"
+          <NumberField.Input ref={copyRef} className="iui-number-entry-field" role="spinbutton" aria-roledescription="数值输入"
             aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
             aria-valuetext={unit || prefix ? numericLabel(value, prefix, unit) : undefined} />
           {unit && <span aria-hidden="true">{unit}</span>}
@@ -75,6 +77,8 @@ export function RangeSlider({ label, value, size, disabled, onChange, min, max, 
   tone, showBounds = true }: RangeSliderProps) {
   const id = useId();
   const [low, high] = value;
+  const readings = useMemo(() => [{ value: low, unit, prefix }, { value: high, unit, prefix }], [low, high, unit, prefix]);
+  const copyRef = useCopyEntryRef<HTMLOutputElement>(readings);
   const bounds = [min, max, low, high];
   const precision = Math.max(0, ...bounds.map(decimalPlaces));
   const inputStep = effectiveSliderStep(min, max, value, step);
@@ -89,7 +93,7 @@ export function RangeSlider({ label, value, size, disabled, onChange, min, max, 
       data-size={size} data-tone={tone} data-disabled={disabled}>
       <div className="iui-range-heading">
         <span id={id} className="iui-advanced-label">{label}</span>
-        <output aria-live="off" className="iui-range-display">
+        <output ref={copyRef} aria-live="off" className="iui-range-display">
           <span>{prefix}{formatNumber(low)}–{prefix}{formatNumber(high)}</span>
           {unit && <span className="iui-range-unit">{` ${unit}`}</span>}
         </output>

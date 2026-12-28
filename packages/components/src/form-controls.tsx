@@ -1,5 +1,6 @@
 import { choiceOptions, type ChoiceOption, type UINode } from '@iui/protocol';
 import { formatNumber } from './format-number';
+import { useCopyEntryRef, useCopyNumberRef } from './copy-scope';
 import { Minus, Plus } from 'lucide-react';
 import { useId } from 'react';
 import './form-controls.css';
@@ -32,11 +33,13 @@ type TextareaProps = ControlProps<string> & Pick<Extract<UINode, { type: 'Textar
 
 export function Textarea({ label, value, size, rows, placeholder, disabled, onChange, monospace }: TextareaProps) {
   const id = useId();
+  const copyRef = useCopyEntryRef<HTMLTextAreaElement>(value);
 
   return (
     <div className="iui-field" data-size={size} data-disabled={disabled}>
       <label htmlFor={id}>{label}</label>
       <textarea
+        ref={copyRef}
         className="iui-textarea"
         id={id}
         rows={rows ?? 3}
@@ -107,6 +110,7 @@ type StepperProps = ControlProps<number> & { value: number; min: number; max: nu
 
 export function Stepper({ label, value, min, max, size, disabled, onChange }: StepperProps) {
   const labelId = useId();
+  const copyRef = useCopyNumberRef<HTMLOutputElement>(value);
   const atMinimum = value <= min;
   const atMaximum = value >= max;
 
@@ -117,7 +121,7 @@ export function Stepper({ label, value, min, max, size, disabled, onChange }: St
         <button type="button" aria-label={`减少${label}`} disabled={disabled || atMinimum} onClick={() => onChange(value - 1)}>
           <Minus aria-hidden="true" focusable="false" />
         </button>
-        <output aria-labelledby={labelId}>{formatNumber(value)}</output>
+        <output ref={copyRef} aria-labelledby={labelId}>{formatNumber(value)}</output>
         <button type="button" aria-label={`增加${label}`} disabled={disabled || atMaximum} onClick={() => onChange(value + 1)}>
           <Plus aria-hidden="true" focusable="false" />
         </button>

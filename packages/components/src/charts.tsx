@@ -1,6 +1,7 @@
 import type { UINode } from '@iui/protocol';
+import { useCopyEntryRef, useCopyNumberRef } from './copy-scope';
 import { formatNumber } from './format-number';
-import { useEffect, useId, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import './charts.css';
 import './visual-charts.css';
 
@@ -28,8 +29,16 @@ type GeoMapProps = Omit<Extract<UINode, { type: 'GeoMap' }>['props'], 'labels' |
   longitudes: readonly number[];
 };
 
+function isReadableDecimal(value: number) {
+  return Math.abs(value) < 1e21;
+}
+
 function formatValue(value: number): string {
-  return Math.abs(value) >= 1e21 ? value.toString() : formatNumber(value);
+  return isReadableDecimal(value) ? formatNumber(value) : value.toString();
+}
+
+function chartReadings(values: readonly number[], unit?: string) {
+  return values.filter(isReadableDecimal).map(value => ({ value, unit }));
 }
 
 type PlotBounds = { top: number; bottom: number; left: number; right: number };
@@ -67,6 +76,10 @@ function Chart({
   const [tabIndex, setTabIndex] = useState(0);
   const hasTrend = kind !== 'bar';
   const comparison = kind === 'line' && compareName !== undefined && compareValues !== undefined;
+  const readings = useMemo(() => [
+    ...chartReadings(values, unit), ...chartReadings(comparison ? compareValues : [], unit),
+  ], [values, comparison, compareValues, unit]);
+  const dataCopyRef = useCopyEntryRef<HTMLDListElement>(readings);
   const series = [{ name: seriesName ?? '主序列', values, key: 'primary' }];
   if (comparison) series.push({ name: compareName, values: compareValues, key: 'comparison' });
   const plot = { top: 9, bottom: comparison ? 189 : 119, left: 10, right: 390 };
@@ -90,6 +103,10 @@ function Chart({
   const pointY = (value: number) => plot.bottom - scale(value) * plotHeight;
   const activeIndex = hoveredIndex ?? focusedIndex ?? -1;
   const activePoint = activeIndex >= 0 && activeIndex < labels.length;
+  const activeReadings = useMemo(() => activePoint
+    ? chartReadings(comparison ? [values[activeIndex], compareValues[activeIndex]] : [values[activeIndex]], unit)
+    : [], [activePoint, activeIndex, values, comparison, compareValues, unit]);
+  const activeCopyRef = useCopyEntryRef<HTMLDivElement>(activeReadings);
   const pointValues = (index: number) => series.map(({ name, values: points }) =>
     `${name} ${formatValue(points[index])}${unit ? ` ${unit}` : ''}`).join('，');
 
@@ -113,7 +130,7 @@ function Chart({
   }
 
   const data = (
-    <dl className="iui-chart-data">
+    <dl ref={dataCopyRef} className="iui-chart-data">
       {labels.map((pointLabel, index) => (
         <div key={index}>
           <dt>{pointLabel}</dt>
@@ -202,6 +219,7 @@ function Chart({
             )}
             {activePoint && (
               <div
+                ref={activeCopyRef}
                 className="iui-line-readout"
                 data-side={pointX(activeIndex) <= 200 ? 'right' : 'left'}
                 style={{ '--iui-line-point-x': `${pointX(activeIndex) / 4}%` } as CSSProperties}
@@ -265,6 +283,8 @@ const scatterTicks = [0, 0.25, 0.5, 0.75, 1];
 
 export function ScatterChart({ label, labels, xValues, yValues, xLabel = 'X', yLabel = 'Y', tone, showGrid }: ScatterChartProps) {
   const titleId = useId();
+  const readings = useMemo(() => [...chartReadings(xValues), ...chartReadings(yValues)], [xValues, yValues]);
+  const copyRef = useCopyEntryRef<HTMLDListElement>(readings);
   const xAxis = scatterAxis(xValues);
   const yAxis = scatterAxis(yValues);
   const { left, right, top, bottom } = scatterPlot;
@@ -300,7 +320,7 @@ export function ScatterChart({ label, labels, xValues, yValues, xLabel = 'X', yL
             </div>
             <span className="iui-scatter-x-title">{xLabel}</span>
           </div>
-          <dl className="iui-chart-data">
+          <dl ref={copyRef} className="iui-chart-data">
             {labels.map((pointLabel, index) => (
               <div key={index}>
                 <dt>{pointLabel}</dt>
@@ -318,21 +338,27 @@ export function ScatterChart({ label, labels, xValues, yValues, xLabel = 'X', yL
 export function DonutChart({ label, labels, values, unit, size }: DonutChartProps) {
   const titleId = useId();
   const maximum = values.reduce((highest, value) => Math.max(value, highest), 0);
-  const relativeValues = values.map((value) => maximum === 0 ? 0 : value / maximum);
+  const relativeValues = useMemo(() => values.map((value) => maximum === 0 ? 0 : value / maximum), [values, maximum]);
   const relativeTotal = relativeValues.reduce((sum, value) => sum + value, 0);
   const total = values.reduce((sum, value) => sum + value, 0);
+  const totalCopyRef = useCopyNumberRef<HTMLDivElement>(total, undefined, unit);
+  const segments = useMemo(() => {
+    let offset = 0;
+    return relativeValues.map((value) => {
+      const fraction = relativeTotal === 0 ? 0 : value / relativeTotal;
+      const segment = { fraction, offset };
+      offset += fraction;
+      return segment;
+    });
+  }, [relativeValues, relativeTotal]);
+  const readings = useMemo(() => [
+    ...chartReadings(values, unit), ...segments.map(({ fraction }) => ({ value: fraction * 100, unit: '%' })),
+  ], [values, unit, segments]);
+  const legendCopyRef = useCopyEntryRef<HTMLDListElement>(readings);
   // Keep shares and the total readable even when adding finite values overflows.
   const totalText = !Number.isFinite(total)
     ? `${formatNumber(maximum / 1e308 * relativeTotal)} × 10³⁰⁸`
     : formatValue(total);
-  let offset = 0;
-  const segments = relativeValues.map((value) => {
-    const fraction = relativeTotal === 0 ? 0 : value / relativeTotal;
-    const segment = { fraction, offset };
-    offset += fraction;
-    return segment;
-  });
-
   return (
     <figure className="iui-chart iui-donut" aria-labelledby={titleId} data-size={size}>
       <figcaption id={titleId}>{label}</figcaption>
@@ -354,12 +380,12 @@ export function DonutChart({ label, labels, values, unit, size }: DonutChartProp
                 />
               ))}
             </svg>
-            <div className="iui-donut-summary">
+            <div ref={isReadableDecimal(total) ? totalCopyRef : undefined} className="iui-donut-summary">
               <strong>{totalText}{unit && <small> {unit}</small>}</strong>
               <span>合计</span>
             </div>
           </div>
-          <dl className="iui-donut-legend">
+          <dl ref={legendCopyRef} className="iui-donut-legend">
             {labels.map((name, index) => (
               <div key={index}>
                 <dt><span className="iui-chart-swatch" data-color={index % 6} aria-hidden="true" />{name}</dt>
@@ -378,6 +404,8 @@ export function DonutChart({ label, labels, values, unit, size }: DonutChartProp
 
 export function GeoMap({ label, labels, latitudes, longitudes, tone }: GeoMapProps) {
   const titleId = useId();
+  const readings = useMemo(() => [...chartReadings(latitudes, '°'), ...chartReadings(longitudes, '°')], [latitudes, longitudes]);
+  const copyRef = useCopyEntryRef<HTMLOListElement>(readings);
   const [land, setLand] = useState<string | null>();
   useEffect(() => {
     let active = true;
@@ -403,7 +431,7 @@ export function GeoMap({ label, labels, latitudes, longitudes, tone }: GeoMapPro
               </g>
             ))}
           </svg>}
-          <ol className="iui-geo-data">
+          <ol ref={copyRef} className="iui-geo-data">
             {labels.map((name, index) => (
               <li key={index}>
                 <span>{name}</span>
