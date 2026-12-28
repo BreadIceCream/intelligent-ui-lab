@@ -2,6 +2,45 @@ import { describe, expect, it } from 'vitest';
 import { BlockSourceParser, parseSource, SourceProtocolError, validateBlockProtocol } from './index';
 
 describe('显式内容块', () => {
+  it('逐字读取 CFG 正文，暂扣单 @、代理对和可能成为结束标记的尾部', () => {
+    const source = '@@md\n字🎨\n@example\n@@end\n@@js\nconst hidden = 1;\n@@end\n@@jsx\n<Divider />\n@@end\n@@md\n下段';
+    const parser = new BlockSourceParser('cfg');
+    const prefixes = ['字', '字', '字🎨', '字🎨', '字🎨', '字🎨\n@e'];
+    const start = source.indexOf('字');
+    const close = source.indexOf('\n@@end');
+    for (let end = 0; end <= source.length; end++) {
+      parser.read(source.slice(0, end), false);
+      const text = parser.markdownDelta()?.delta;
+      if (end > start && end <= start + prefixes.length) expect(text).toBe(prefixes[end - start - 1]);
+      else if (end > close && end < close + '\n@@end\n'.length) expect(text).toBe('字🎨\n@example');
+      else if (end >= close + '\n@@end\n'.length && end <= source.indexOf('下')) expect(text).toBeUndefined();
+    }
+    expect(parser.markdownDelta({ block: 2, length: 1 })).toEqual({ block: 2, offset: 1, delta: '段' });
+    const complete = source + '\n@@end\n';
+    expect(parser.read(complete, true)).toEqual(new BlockSourceParser('cfg').read(complete, true));
+    expect(parser.markdownDelta()).toBeUndefined();
+  });
+
+  it('逐字读取 JSON 正文，等待完整转义、代理对和对象的闭合', () => {
+    const source = String.raw`{"blocks":[{"md":"字\uD83C\uDFA8\n\"尾" },{"js":"const hidden = 1;"},{"jsx":"<Divider />"},{"md":"下段"}]}`;
+    const parser = new BlockSourceParser('json');
+    const start = source.indexOf('字');
+    const endOfObject = source.indexOf('}');
+    const next = source.indexOf('下');
+    for (let end = 0; end <= source.length; end++) {
+      parser.read(source.slice(0, end), false);
+      const text = parser.markdownDelta()?.delta;
+      if (end <= start || (end > endOfObject && end <= next)) expect(text).toBeUndefined();
+      if (end > start && end <= start + 12) expect(text).toBe('字');
+      if (end === start + 13 || end === start + 14) expect(text).toBe('字🎨');
+      if (end === start + 15 || end === start + 16) expect(text).toBe('字🎨\n');
+      if (end === endOfObject) expect(text).toBe('字🎨\n"尾');
+      if (end === next + 2) expect(parser.markdownDelta({ block: 1, length: 2 })).toEqual({ block: 2, offset: 0, delta: '下段' });
+    }
+    expect(parser.read(source, true)).toEqual(new BlockSourceParser('json').read(source, true));
+    expect(parser.markdownDelta()).toBeUndefined();
+  });
+
   it('在结束标记全部收到后提交 CFG 块，保留正文中的单 @、围栏和换行', () => {
     const content = '\n```js live\nconst example = 1;\n```\n<Text />\n例子 name@example.org\n@';
     const markdown = `@@md\n${content}\n@@end\n`;

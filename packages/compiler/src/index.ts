@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { JSXElement, JSXExpressionContainer } from '@babel/types';
-import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type SourceItem } from '@iui/parser';
+import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type MarkdownCursor, type SourceItem } from '@iui/parser';
 import { applyRepairRecords, modelProtocols, type ModelProtocol, type ProgramSnapshot, type RepairRecord } from '@iui/protocol';
 import { repairAttributes } from './attributes-recovery';
 import { isolateDependencies, type DependencyIssue } from './dependencies';
@@ -134,6 +134,10 @@ export class SourceCompiler {
     return this.#source;
   }
 
+  markdownDelta(cursor?: MarkdownCursor) {
+    return this.#blockParser?.markdownDelta(cursor);
+  }
+
   repairTargets(final: boolean): RepairTarget[] {
     if (!this.options.recover || !this.hasUnresolvedErrors || !this.#repairItems.length) return [];
     return findRepairTargets(this.#repairItems, this.#issues, this.#labelFaults.values(), this.#source, this.#protocol, final);
@@ -198,7 +202,10 @@ export class SourceCompiler {
         }
       }
       if (this.#skipped.size) items = omitElements(items, this.#skipped);
-      if (!final && items.length === 0 && this.#version === 0) return result;
+      if (!final && items.length === 0 && this.#version === 0) {
+        this.#lastCompiledBlockCount = blockCount;
+        return result;
+      }
 
       let program: ProgramSnapshot;
       const waiting = !final && this.options.recover ? new Set<JSXElement | JSXExpressionContainer>() : undefined;

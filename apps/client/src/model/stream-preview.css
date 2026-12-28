@@ -1,0 +1,39 @@
+/* 同一块正式提交前后使用相同的基线和间距。 */
+.model-flow > .iui-box:empty { display: none; }
+.model-flow > .iui-box:not(:empty) + .model-draft { margin-block-start: var(--iui-space-md); }
+.model-draft { min-inline-size: 0; }
+
+.model-waiting {
+  margin: 0;
+  inline-size: fit-content;
+  color: var(--iui-secondary);
+  font: var(--iui-font-body);
+}
+
+@property --iui-ink {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .model-preview ::highlight(iui-arriving) {
+    color: color-mix(in srgb, currentColor var(--iui-ink), transparent);
+  }
+  @supports (background-clip: text) {
+    .model-waiting {
+      background: linear-gradient(105deg, var(--iui-secondary) 34%, var(--iui-text) 50%, var(--iui-secondary) 66%);
+      background-size: 250% 100%;
+      background-clip: text;
+      color: transparent;
+      animation: iui-awaiting 1.7s ease-in-out infinite;
+    }
+  }
+}
+@keyframes iui-awaiting {
+  from { background-position: 120% 0; }
+  to { background-position: -20% 0; }
+}
+@media (forced-colors: active) {
+  .model-waiting { background: none; color: CanvasText; animation: none; }
+}

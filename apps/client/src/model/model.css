@@ -77,7 +77,6 @@
 }
 .model-reply { margin-block-start: 2rem; }
 .model-preview { min-inline-size: 0; }
-.model-preview > .iui-box { min-inline-size: 0; }
 .model-runtime-notice {
   margin: var(--iui-space-sm) 0 0;
   padding: var(--iui-space-sm) var(--iui-space-md);
@@ -116,9 +115,13 @@
   color: var(--iui-warning);
   font: var(--iui-font-caption);
 }
+.model-answer:has(> .model-jump) {
+  /* 阅读旧内容时把返回按钮放在正文和输入区之间，给最后一行控件留出完整的点按区域。 */
+  padding-block-end: 2.875rem;
+}
 .model-jump {
   position: absolute;
-  inset-block-end: 0.75rem;
+  inset-block-end: 0.25rem;
   inset-inline-start: 50%;
   transform: translateX(-50%);
   inline-size: 2.25rem;

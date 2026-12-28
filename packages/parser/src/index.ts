@@ -1,10 +1,10 @@
 import { parse, parseExpression, type ParseError, type ParserOptions } from '@babel/parser';
 import { VISITOR_KEYS, type JSXElement, type JSXFragment, type Node, type Statement } from '@babel/types';
 import { componentMetadata, type UINode } from '@iui/protocol';
-import { BlockDecoder, type BlockProtocol, type SourceBlock } from './blocks';
+import { BlockDecoder, type BlockProtocol, type MarkdownCursor, type SourceBlock } from './blocks';
 import { SourceError } from './source-error';
 
-export { validateBlockProtocol } from './blocks';
+export { validateBlockProtocol, type MarkdownCursor } from './blocks';
 export { SourceError, SourceProtocolError } from './source-error';
 
 // 区间使用原文 UTF-16 偏移，左闭右开。正文已解码，行列从 1 开始。
@@ -192,6 +192,10 @@ export class BlockSourceParser {
 
   constructor(protocol: BlockProtocol, private readonly recover = false) {
     this.#decoder = new BlockDecoder(protocol);
+  }
+
+  markdownDelta(cursor?: MarkdownCursor) {
+    if (!this.#syntaxError) return this.#decoder.markdownDelta(cursor);
   }
 
   read(source: string, final: boolean): SourceItem[] {

@@ -1,4 +1,4 @@
-import { applyRepairRecords, maxModelSourceBytes, Utf8ByteCounter, type RepairRecord, type RepairStatus, type StreamMessage } from '@iui/protocol';
+import { applyRepairRecords, maxModelSourceBytes, Utf8ByteCounter, utf8ByteLength, type RepairRecord, type RepairStatus, type StreamMessage } from '@iui/protocol';
 import type { RuntimeResult } from '@iui/runtime';
 import type { ExperimentJournal } from '../experiment/journal';
 import { useEffect, useRef, useState } from 'react';
@@ -13,7 +13,7 @@ type AnswerDiagnostic = Pick<StreamDiagnostic, 'stage' | 'line' | 'column' | 'me
 type RequestOptions<Request> = Request extends { answerId: string } ? Omit<Request, 'answerId'> : never;
 
 interface MessageEntry {
-  type: StreamMessage['type'];
+  type: Exclude<StreamMessage['type'], 'markdown.delta'>;
   version?: number;
   result?: RuntimeResult['status'];
   detail?: string;
@@ -34,10 +34,16 @@ interface ModelRepairProgress {
   candidateVersion?: number;
 }
 
+interface MarkdownPreview {
+  text: string;
+  version: number;
+}
+
 interface AnswerView {
   journal?: ExperimentJournal;
   phase: AnswerPhase;
   rawText: string;
+  markdownPreview: MarkdownPreview | null;
   version: number;
   recovery: AnswerRecovery | null;
   modelRepairs: readonly ModelRepairProgress[];
@@ -54,6 +60,8 @@ interface Session {
   modelRepairs: readonly ModelRepairProgress[];
   rawText: string;
   publishedText: string;
+  markdownText: string;
+  publishedMarkdown: MarkdownPreview | null;
   cancelSourceUpdate?: () => void;
 }
 
@@ -67,7 +75,7 @@ interface StreamOptions<Request> {
 }
 
 const emptyView: AnswerView = {
-  phase: 'idle', controller: null, rawText: '', version: 0, recovery: null, modelRepairs: [], entries: [], error: null,
+  phase: 'idle', controller: null, rawText: '', markdownPreview: null, version: 0, recovery: null, modelRepairs: [], entries: [], error: null,
 };
 
 function sameRepair(a: RepairRecord, b: RepairRecord) {
@@ -105,7 +113,13 @@ function cancelSourceUpdate(session: Session) {
 function takeSource(session: Session) {
   cancelSourceUpdate(session);
   session.publishedText = session.rawText;
-  return session.rawText;
+  const { markdownText } = session;
+  const { version } = session.controller.getSnapshot();
+  if (!markdownText) session.publishedMarkdown = null;
+  else if (session.publishedMarkdown?.text !== markdownText || session.publishedMarkdown.version !== version) {
+    session.publishedMarkdown = { text: markdownText, version };
+  }
+  return { rawText: session.rawText, markdownPreview: session.publishedMarkdown };
 }
 
 export function useAnswerStream<Request extends { answerId: string }>({
@@ -119,6 +133,8 @@ export function useAnswerStream<Request extends { answerId: string }>({
     active.current = null;
     if (session) {
       cancelSourceUpdate(session);
+      session.markdownText = '';
+      session.publishedMarkdown = null;
       session.transport.abort();
       session.controller.dispose();
     }
@@ -129,12 +145,12 @@ export function useAnswerStream<Request extends { answerId: string }>({
   function update(session: Session, entry?: MessageEntry, error: string | null = null,
     committed?: Pick<AnswerView, 'version' | 'recovery'>) {
     const { phase, controller, modelRepairs } = session;
-    const rawText = takeSource(session);
+    const source = takeSource(session);
     setView((current) => current.controller === controller ? {
       ...current,
       ...committed,
       phase,
-      rawText,
+      ...source,
       modelRepairs,
       entries: entry ? [...current.entries, entry] : current.entries,
       error,
@@ -146,9 +162,9 @@ export function useAnswerStream<Request extends { answerId: string }>({
   }
 
   function publishSource(session: Session) {
-    if (session.rawText === session.publishedText) return;
-    const rawText = takeSource(session);
-    setView(current => current.controller === session.controller ? { ...current, rawText } : current);
+    if (session.rawText === session.publishedText && session.markdownText === (session.publishedMarkdown?.text ?? '')) return;
+    const source = takeSource(session);
+    setView(current => current.controller === session.controller ? { ...current, ...source } : current);
   }
 
   function queueSourceUpdate(session: Session) {
@@ -169,6 +185,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
       }];
     }
     session.phase = phase;
+    session.markdownText = '';
     session.journal?.finish(phase);
     session.transport.abort();
     update(session, entry, error);
@@ -177,8 +194,12 @@ export function useAnswerStream<Request extends { answerId: string }>({
   async function consume(session: Session, request: RequestOptions<Request>) {
     const { controller, transport: { signal } } = session;
     const { answerId } = controller;
-    const live = 'mode' in request && request.mode === 'live';
+    const mode = 'mode' in request && request.mode;
+    const live = mode === 'live';
+    const allowsMarkdown = !resumeUrl && (live || mode === 'mock') &&
+      'protocol' in request && (request.protocol === 'cfg' || request.protocol === 'json');
     const sourceBytes = new Utf8ByteCounter();
+    let markdownBytes = 0;
     let started = false;
     let phaseOnError: 'interrupted' | 'failed' = 'interrupted';
     let pending: { version: number; recovery: AnswerRecovery; modelRecords: readonly RepairRecord[] } | undefined;
@@ -215,6 +236,18 @@ export function useAnswerStream<Request extends { answerId: string }>({
             session.rawText += delta;
             queueSourceUpdate(session);
             break;
+          }
+          case 'markdown.delta': {
+            if (!allowsMarkdown) throw new StreamReadError('当前来源不接受临时正文。');
+            const { offset, delta } = message;
+            if (offset !== session.markdownText.length) throw new StreamReadError('临时正文偏移不连续。');
+            markdownBytes += utf8ByteLength(delta);
+            if (markdownBytes > maxModelSourceBytes) throw new StreamReadError('临时正文超过大小限制。');
+            session.markdownText += delta;
+            // 首段立即可读，同一开放块的后续帧与原文共用一次绘制更新。
+            if (offset === 0) publishSource(session);
+            else queueSourceUpdate(session);
+            continue;
           }
           case 'repair.records': {
             if (!live) throw new StreamReadError('当前来源不接受模型修复记录。');
@@ -260,6 +293,8 @@ export function useAnswerStream<Request extends { answerId: string }>({
             const startedAt = performance.now();
             const result = await controller.apply(message.program, signal);
             if (!listening(session)) return;
+            // 普通快照结束当前正文块。异步模型修复候选可能在块还开放时完成。
+            if (!candidate && result.status !== 'ignored') session.markdownText = '';
             session.journal?.stream(message, { result, snapshot: controller.getSnapshot(), durationMs: performance.now() - startedAt });
             if (candidate && pending) {
               acceptedRecords = pending.modelRecords;
@@ -332,6 +367,8 @@ export function useAnswerStream<Request extends { answerId: string }>({
       modelRepairs: [],
       rawText: '',
       publishedText: '',
+      markdownText: '',
+      publishedMarkdown: null,
     };
     active.current = session;
     setView({ ...emptyView, journal, phase: session.phase, controller: session.controller });

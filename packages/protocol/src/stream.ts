@@ -3,7 +3,7 @@ import { validateProgram } from './validate-program';
 
 export const replayScenarios = ['temperature', 'input', 'repair', 'interrupt'] as const;
 export const replayModes = ['unit', 'character', 'random', 'byte'] as const;
-export const modelScenarios = ['temperature', 'cart', 'prose', 'refusal', 'interrupt', 'invalid'] as const;
+export const modelScenarios = ['temperature', 'agent', 'cart', 'prose', 'refusal', 'interrupt', 'invalid'] as const;
 export const maxModelSourceBytes = 64 * 1024;
 const sourceEncoder = new TextEncoder();
 const byteScratch = new Uint8Array(1024);
@@ -61,6 +61,8 @@ export type AnswerUsage = { inputTokens: number; outputTokens: number };
 export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'answer.start' }
   | { type: 'model.delta'; delta: string }
+  /** 正文块内的 UTF-16 偏移。临时显示，不创建程序版本或写入用户状态。 */
+  | { type: 'markdown.delta'; offset: number; delta: string }
   | { type: 'repair.records'; version: number; repairs: RepairRecord[] }
   | { type: 'repair.status'; status: RepairStatus; count: number; elapsedMs: number; inputTokens?: number; outputTokens?: number }
   | { type: 'program.snapshot'; program: ProgramSnapshot }
@@ -197,6 +199,14 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
       return fields('delta') && typeof delta === 'string' && delta.length > 0 &&
         delta.length <= maxModelSourceBytes && utf8ByteLength(delta) <= maxModelSourceBytes
         ? { ...base, type, delta } : null;
+    }
+    case 'markdown.delta': {
+      const { offset, delta } = input;
+      // Unicode 模式只匹配未配对的代理码元。上游拆开的码点由解码器拼好再发。
+      return fields('offset', 'delta') && nonnegativeInteger(offset) && typeof delta === 'string' &&
+        delta.length > 0 && offset + delta.length <= maxModelSourceBytes &&
+        !/[\uD800-\uDFFF]/u.test(delta) && offset + utf8ByteLength(delta) <= maxModelSourceBytes
+        ? { ...base, type, offset, delta } : null;
     }
     case 'program.snapshot': {
       if (!fields('program')) return null;

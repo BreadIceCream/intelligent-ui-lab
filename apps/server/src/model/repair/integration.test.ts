@@ -50,6 +50,54 @@ beforeEach(() => {
   vi.mocked(readModelConfig).mockResolvedValue(settings);
 });
 
+it('continues the same Markdown offset through an asynchronous repair candidate', async () => {
+  const out = channel();
+  const repair = latch();
+  const resume = latch();
+  const finish = latch();
+  const first = '@@md\n开始\n@@end\n' + prefix + broken + view + '@@md\n已经';
+  const last = '\n@@end\n';
+  const previews = () => out.log.filter(event => event.type === 'markdown.delta');
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => {
+    await repair.promise;
+    return { repairs: [{ id: target.id, replacement: fixed }] };
+  });
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield first;
+    await resume.promise;
+    yield '继续';
+    await finish.promise;
+    yield last;
+  });
+
+  const run = runAnswer(live, out);
+  try {
+    await vi.waitFor(() => expect(previews()).toMatchObject([{ offset: 0, delta: '已经' }]));
+    repair.release();
+    await vi.waitFor(() => {
+      const candidate = out.log.findIndex(event => event.type === 'repair.status' && event.status === 'candidate');
+      expect(candidate).toBeGreaterThan(0);
+      expect(out.log.slice(candidate, candidate + 3)).toMatchObject([
+        { type: 'repair.status', status: 'candidate' }, { type: 'repair.records' }, { type: 'program.snapshot' },
+      ]);
+    });
+    resume.release();
+    await vi.waitFor(() => expect(previews()).toMatchObject([{ offset: 0, delta: '已经' }, { offset: 2, delta: '继续' }]));
+    finish.release();
+    await run;
+    const programs = out.log.filter(event => event.type === 'program.snapshot');
+    expect(programs).toHaveLength(3);
+    expect(programs.at(-1)?.program.root.children?.at(-1)).toMatchObject({ type: 'Markdown', props: { content: '已经继续' } });
+    expect(out.log.filter(event => event.type === 'model.delta').map(({ delta }) => delta).join('')).toBe(first + '继续' + last);
+    expect(out.log.at(-1)).toMatchObject({ type: 'answer.complete' });
+  } finally {
+    repair.release();
+    resume.release();
+    finish.release();
+    await run;
+  }
+});
+
 it.each(['early', 'late'] as const)('runs one concurrent repair with %s result and preserves the latest input', async order => {
   const out = channel();
   const gate = latch();

@@ -5,6 +5,7 @@ export type BlockProtocol = Exclude<ModelProtocol, 'legacy'>;
 type BlockKind = 'md' | 'js' | 'jsx';
 type BlockBody = { content: string; start: number; end: number; offsets?: number[] };
 export type SourceBlock = BlockBody & { kind: BlockKind };
+export type MarkdownCursor = { block: number; length: number };
 
 type Wait = { type: 'wait'; message?: string };
 type Reader<T> = Generator<Wait, T, void>;
@@ -18,6 +19,7 @@ const jsonRoot = 'JSON 输出必须是只含 blocks 数组的对象';
 const jsonBlock = 'JSON 内容块必须只含一个 md、js 或 jsx 字符串字段';
 const jsonString = 'JSON 字符串没有正确闭合或含无效转义';
 const emptyBody = '内容块正文不能为空';
+const loneSurrogate = /[\uD800-\uDFFF]/u;
 
 // 调用方传入逐步增长的原文前缀，读到末尾时暂停，新片段到达后从同一字符继续。
 export class BlockDecoder {
@@ -26,6 +28,8 @@ export class BlockDecoder {
   readonly #lineStarts = [0];
   readonly #reader: BlockReader;
   #error?: SourceProtocolError;
+  #markdownBlock = 0;
+  #markdown?: (offset: number) => string;
 
   constructor(protocol: BlockProtocol) {
     this.#reader = protocol === 'cfg' ? this.#readCfg() : this.#readJson();
@@ -40,6 +44,17 @@ export class BlockDecoder {
       else first = middle;
     }
     return { index, line: first + 1, column: index - this.#lineStarts[first] };
+  }
+
+  markdownDelta(cursor?: MarkdownCursor) {
+    if (!this.#markdown) return;
+    const block = this.#markdownBlock;
+    const offset = cursor?.block === block ? cursor.length : 0;
+    const text = this.#markdown(offset);
+    // Unicode 模式只匹配没有配对的码元。保留连续前缀，等齐后才能继续。
+    const split = text.search(loneSurrogate);
+    const delta = split < 0 ? text : text.slice(0, split);
+    if (delta) return { block, offset, delta };
   }
 
   read(source: string, final: boolean, emit: (block: SourceBlock) => void): void {
@@ -57,7 +72,10 @@ export class BlockDecoder {
       const step = this.#reader.next().value;
       if (step.type === 'block') emit(step.block);
       else {
-        if (final && step.message) throw this.#formatError(step.message, this.#offset);
+        if (final && step.message) {
+          this.#markdown = undefined;
+          throw this.#formatError(step.message, this.#offset);
+        }
         return;
       }
     }
@@ -69,6 +87,7 @@ export class BlockDecoder {
   }
 
   #fail(message: string, offset = this.#offset): never {
+    this.#markdown = undefined;
     this.#error = this.#formatError(message, offset);
     throw this.#error;
   }
@@ -100,14 +119,24 @@ export class BlockDecoder {
       }
       const kind = tag.slice(0, -1) as BlockKind;
       const start = this.#offset;
+      let bodyEnd = start;
+      if (kind === 'md') {
+        this.#markdownBlock++;
+        this.#markdown = offset => this.#source.slice(start + offset, bodyEnd);
+      }
       for (;;) {
         const character = yield* this.#peek(cfgClosing);
         const at = this.#offset++;
-        if (character !== '@' || (yield* this.#peek(cfgClosing)) !== '@') continue;
+        if (character !== '@' || (yield* this.#peek(cfgClosing)) !== '@') {
+          // 最后一个换行可能属于块标记。单 @ 也要等下一个字符确认。
+          bodyEnd = character === '\n' ? at : this.#offset;
+          continue;
+        }
         if (this.#source[at - 1] !== '\n') this.#fail(cfgClosing, at);
         const end = at - 1;
         if (end <= start) this.#fail(emptyBody, start);
         yield* this.#expect('@end\n', cfgClosing);
+        this.#markdown = undefined;
         seenBlock = true;
         yield { type: 'block', block: { kind, content: this.#source.slice(start, end), start, end } };
         break;
@@ -132,11 +161,15 @@ export class BlockDecoder {
     this.#offset++;
   }
 
-  *#readJsonString(message: string): Reader<BlockBody> {
+  *#readJsonString(message: string, markdown = false): Reader<BlockBody> {
     yield* this.#expectJson('"', message);
     const start = this.#offset;
     const parts: string[] = [];
     const offsets: number[] = [];
+    if (markdown) {
+      this.#markdownBlock++;
+      this.#markdown = offset => parts.slice(offset).join('');
+    }
     for (;;) {
       const character = yield* this.#peek(jsonString);
       const at = this.#offset++;
@@ -180,9 +213,10 @@ export class BlockDecoder {
       const kind = key.content;
       if (kind !== 'md' && kind !== 'js' && kind !== 'jsx') this.#fail(jsonBlock, key.start);
       yield* this.#expectJson(':', jsonBlock);
-      const body = yield* this.#readJsonString(jsonBlock);
+      const body = yield* this.#readJsonString(jsonBlock, kind === 'md');
       if (!body.content) this.#fail(emptyBody, body.start);
       yield* this.#expectJson('}', jsonBlock);
+      this.#markdown = undefined;
       yield { type: 'block', block: { ...body, kind } };
       if ((yield* this.#jsonToken(jsonRoot)) === ']') {
         this.#offset++;

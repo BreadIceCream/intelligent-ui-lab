@@ -1,18 +1,17 @@
 // @vitest-environment jsdom
 
-import type { StreamMessage } from '@iui/protocol';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ExperimentInspector } from './ExperimentInspector';
-import { experimentFormat, type ExperimentRecord, type ExperimentStep, type OperationResult } from './types';
+import { experimentFormat, type ExperimentRecord, type ExperimentStep, type OperationResult, type RecordedStreamMessage } from './types';
 
 const base = { schemaVersion: 1, answerId: 'inspector-test' } as const;
 const raw = '<span id="private-generated">私有模型原文</span>';
 const input = '私有用户输入';
 const privateDiagnostic = 'internal stack trace';
 
-function stream(atMs: number, message: Omit<StreamMessage, keyof typeof base> & Record<string, unknown>, result?: OperationResult): ExperimentStep {
-  return { kind: 'stream', atMs, message: { ...base, ...message } as StreamMessage, result };
+function stream(atMs: number, message: Omit<RecordedStreamMessage, keyof typeof base> & Record<string, unknown>, result?: OperationResult): ExperimentStep {
+  return { kind: 'stream', atMs, message: { ...base, ...message } as RecordedStreamMessage, result };
 }
 
 const commit = {

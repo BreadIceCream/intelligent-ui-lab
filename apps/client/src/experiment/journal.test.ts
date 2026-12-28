@@ -28,6 +28,20 @@ function committed(overrides: Partial<RuntimeSnapshot> = {}, durationMs = 3) {
   return { result: { status: 'committed' } as const, snapshot: snapshot(overrides), durationMs };
 }
 
+it('忽略临时正文而不更改记录、统计或回放文件', () => {
+  const journal = new ExperimentJournal({ ...meta, protocol: 'cfg' });
+  journal.stream(start);
+  const before = journal.getSnapshot();
+  journal.stream({ ...envelope, type: 'markdown.delta', offset: 0, delta: '临时正文' }, committed());
+  expect(journal.getSnapshot()).toBe(before);
+  journal.stream(complete);
+  journal.finish('complete');
+  const record = journal.getSnapshot();
+  expect(record.steps).toHaveLength(2);
+  expect(summarizeExperiment(record).programs).toEqual({ committed: 0, rejected: 0, ignored: 0 });
+  expect(serializeReplay(record)).not.toContain('临时正文');
+});
+
 it('记录初始化和跨版本差分、拒绝与终态后操作，导出时区分私有和脱敏信息', () => {
   const now = vi.spyOn(performance, 'now').mockReturnValue(100);
   try {

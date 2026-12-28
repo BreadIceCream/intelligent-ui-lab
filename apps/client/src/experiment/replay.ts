@@ -1,13 +1,13 @@
 import {
   applyRepairRecords, componentMetadata, isAnswerId, isReservedStateName, isStateValue, maxModelSourceBytes, Utf8ByteCounter,
   modelProtocols, parseStreamMessage, sameStateKind,
-  type ProgramSnapshot, type RepairRecord, type StateValue, type StreamMessage, type UIEvent, type UINode,
+  type ProgramSnapshot, type RepairRecord, type StateValue, type UIEvent, type UINode,
 } from '@iui/protocol';
 import { readControlEvent, type RuntimeController, type RuntimeSnapshot, type VisualRecovery } from '@iui/runtime';
 import { stateDifference } from './journal';
 import {
   experimentFormat, maxExperimentBytes, maxExperimentOperations, maxExperimentSteps,
-  type ExperimentMeta, type ExperimentRecord, type ExperimentStep, type OperationResult,
+  type ExperimentMeta, type ExperimentRecord, type ExperimentStep, type OperationResult, type RecordedStreamMessage,
 } from './types';
 
 const encoder = new TextEncoder();
@@ -121,7 +121,7 @@ function sameRepair(a: RepairRecord, b: RepairRecord): boolean {
 
 class StreamOrder {
   started = false;
-  terminal: Extract<StreamMessage, { type: 'answer.complete' | 'answer.error' }> | undefined;
+  terminal: Extract<RecordedStreamMessage, { type: 'answer.complete' | 'answer.error' }> | undefined;
   private rawText = '';
   private readonly rawBytes = new Utf8ByteCounter();
   private pending?: { version: number; modelRecords: RepairRecord[] };
@@ -130,7 +130,7 @@ class StreamOrder {
 
   constructor(private readonly mode: ExperimentMeta['mode']) {}
 
-  add(message: StreamMessage, version: number): void {
+  add(message: RecordedStreamMessage, version: number): void {
     if (this.terminal || (message.type === 'answer.start' ? this.started : !this.started) ||
         (this.pending && (message.type !== 'program.snapshot' || message.program.version !== this.pending.version)) ||
         (this.batch?.candidate && !this.pending && message.type !== 'repair.records')) {
@@ -280,6 +280,7 @@ function readStep(input: unknown, answerId: string): ExperimentStep {
   if (kind === 'stream') {
     const message = parseStreamMessage(input.message, answerId);
     if (!message) reject('记录中包含无效的流消息或程序快照。');
+    if (message.type === 'markdown.delta') reject('实验记录不能包含临时正文。');
     const fields = ['kind', 'atMs', 'message'];
     if (message.type === 'program.snapshot' && exact(input, [...fields, 'result'])) {
       return { kind, atMs, message, result: readResult(input.result) };

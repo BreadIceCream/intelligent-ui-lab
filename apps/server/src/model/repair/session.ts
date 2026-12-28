@@ -24,6 +24,10 @@ export class RepairSession {
   get length() { return this.#raw.length; }
   get incomplete() { return this.#compiler.hasUnresolvedErrors; }
 
+  markdownDelta(cursor?: Parameters<SourceCompiler['markdownDelta']>[0]) {
+    return this.#compiler.markdownDelta(cursor);
+  }
+
   targets(limit: number) {
     if (!this.incomplete || !Number.isSafeInteger(limit) || limit <= 0) return [];
     const selected: RepairTarget[] = [];

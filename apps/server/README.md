@@ -16,7 +16,7 @@
 | A | legacy | Markdown、js live 围栏和独立 JSX |
 | B | json | 仅含 blocks 的对象，数组元素为仅含 md、js 或 jsx 的字符串对象 |
 
-C、B 每个 JSX 块可含一个或多个并列的顶层元素。两组在每个完整块到达后交给解析器，普通示例始终只展示。外层错误用 `protocol` 阶段报告。模型页保留对应的真实输入原文，包含 JSON 转义或工具输入标记。
+C、B 每个 JSX 块可含一个或多个并列的顶层元素。两组对未闭合的 Markdown 只发送已确认的正文片段，JS 和 JSX 在闭块后才可编译，普通代码示例仅供阅读。外层错误用 `protocol` 阶段报告。模型页保留对应的真实输入原文，包含 JSON 转义或工具输入标记。
 
 三组都支持数组和记录状态，以及静态容器内由列表或条件生成的子节点。列表根组件的 `key` 跟随记录，行内事件按键匹配当前记录。服务端编译视图和事件写权限，客户端的隔离引擎求值，验证后提交状态及视图。示例及语法说明见[模型指令](src/model/prompt.md)。
 
@@ -44,6 +44,8 @@ C、B 每个 JSX 块可含一个或多个并列的顶层元素。两组在每个
 `scenario` 可选 `temperature`、`input`、`repair`、`interrupt`。`mode` 可选 `unit`（按阶段）、`character`（单字符）、`random`（固定种子的随机块）、`byte`（逐 UTF-8 字节解码）。模式决定同一段源文如何输入编译器。服务端发布每个阶段最后的快照，使暂停点与发送的版本在四种模式下一致。`byte` 模式还会拆分 SSE 帧，含非 ASCII 字符时在一个 UTF-8 字符内部拆分。
 
 SSE 消息使用 `data: <JSON>\n\n` 分帧，JSON 携带 `schemaVersion`、`answerId`、`type`。消息类型为 `answer.start`、`program.snapshot`、`answer.paused`、`diagnostic`、`answer.complete` 和 `answer.error`。暂停时客户端可继续操作已收到的控件。生成完成后由 `answer.complete` 标记，`interrupt` 则在半个源文声明处关闭流并保留最后一个有效快照。
+
+C、B 的 `markdown.delta` 只带当前回答的正文增量 `delta` 和块内偏移 `offset`。偏移以已发送的 UTF-16 码元计，新块从 0 开始，客户端还会核对累计 UTF-8 预算。真实和模拟回答都可产生这类消息。检查器只把真实 `model.delta` 当作原文，临时文字不写入导出的回放。
 
 当 `Accept-Encoding` 明确接受 `gzip` 时，服务端对 SSE 流启用流式 gzip，并返回 `Vary: Accept-Encoding`。`byte` 回放使用普通传输，仍在 UTF-8 字符内部断开帧。每次生成的第一条 `model.delta`、程序、修复、诊断和终态立即刷新。其余连续增量在 8 毫秒或约 8 KiB 内合批写出，各条 SSE 消息及原始顺序保持独立。慢客户端触发背压，断开连接会清除待写增量并释放压缩流。
 

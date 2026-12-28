@@ -6,7 +6,8 @@ import { ExperimentInspector } from '../experiment/ExperimentInspector';
 import { ExperimentJournal } from '../experiment/journal';
 import { ReplayDialog } from '../experiment/ReplayDialog';
 import labCases from '../../../../fixtures/model-lab-cases.json';
-import { RuntimeTree } from '../runtime/RuntimeTree';
+import { StreamPreview } from './StreamPreview';
+import { useReadingPosition } from './use-reading-position';
 import { useAnswerStream, type AnswerPhase } from '../stream/use-answer-stream';
 import { ModelRuntimeFeedback } from './ModelRuntimeFeedback';
 import { ModelSource, sourceLineRanges, sourcePosition, type ModelSourceView, type SourceLocation } from './ModelSource';
@@ -17,6 +18,7 @@ const sources = { 离线模拟: 'mock', 真实模式: 'live' } satisfies Record<
 const sourceOptions = Object.keys(sources);
 const scenarios = {
   温度换算: 'temperature',
+  智能体工作流: 'agent',
   野餐采购: 'cart',
   纯文字: 'prose',
   拒答: 'refusal',
@@ -65,39 +67,6 @@ const customQuestion = '自定义问题';
 const caseOptions = [customQuestion, ...labCases.map(item => item.title)];
 const evaluationPrompt = labCases.find(item => item.id === 'LAB')!.question;
 
-function useReadingPosition(answer: object | null, version: number) {
-  const thread = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
-  const [showJump, setShowJump] = useState(false);
-
-  function jump() {
-    const el = thread.current;
-    if (el) el.scrollTop = el.scrollHeight;
-    following.current = true;
-    setShowJump(false);
-  }
-
-  useLayoutEffect(() => {
-    if (answer) jump();
-  }, [answer]);
-
-  useLayoutEffect(() => {
-    const el = thread.current;
-    if (!el || !answer) return;
-    if (following.current && !el.contains(document.activeElement)) jump();
-    else setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight > 64);
-  }, [answer, version]);
-
-  function track() {
-    const el = thread.current!;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    following.current = distance < 32;
-    setShowJump(distance > 64);
-  }
-
-  return { thread, showJump, jump, track };
-}
-
 const LiveInspector = memo(function LiveInspector({ journal }: { journal: ExperimentJournal }) {
   const record = useSyncExternalStore(journal.subscribe, journal.getSnapshot, journal.getSnapshot);
   return <ExperimentInspector record={record} />;
@@ -137,7 +106,7 @@ export function ModelPage() {
   const [narrow, setNarrow] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const closer = useRef<HTMLButtonElement>(null);
-  const { thread, showJump, jump, track } = useReadingPosition(answerSettings, version);
+  const { thread, showJump, jump } = useReadingPosition(answerSettings);
   const activeCase = mock ? undefined : selectedCase;
   const draftKey = activeCase?.id ?? mode;
   const question = drafts[draftKey] ?? activeCase?.question ?? '';
@@ -242,7 +211,7 @@ export function ModelPage() {
               {!!recovery?.repairs.length && <span className="model-fix-count">{recovery.repairs.length}</span>}
             </button>}
           </header>
-          <div className="model-scroll" ref={thread} onScroll={track}>
+          <div className="model-scroll" ref={thread}>
             <div className="model-messages" role="list" aria-label="本次对话">
               {answerSettings && (
                 <div role="listitem" className="model-user" aria-label="用户消息">
@@ -251,10 +220,8 @@ export function ModelPage() {
               )}
               <div role="listitem" className="model-reply" aria-label="模型回答">
                 <div className="model-preview" data-testid="model-preview">
-                  {controller && <RuntimeTree key={controller.answerId} controller={controller} />}
-                  {!idle && version === 0 && !displayError && (
-                    <p className="stream-empty">{running ? '正在生成…' : '尚未收到可显示的内容。'}</p>
-                  )}
+                  {controller && <StreamPreview key={controller.answerId} controller={controller}
+                    running={running} preview={answer.markdownPreview} error={displayError} />}
                 </div>
                 {controller && <ModelRuntimeFeedback controller={controller} />}
                 {modelRepairs.length > 0 && (

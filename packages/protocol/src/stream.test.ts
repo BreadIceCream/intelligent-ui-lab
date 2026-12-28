@@ -54,6 +54,18 @@ it('requires an explicit model source and rejects credentials and routing overri
 const base = { schemaVersion: 1, answerId: 'temperature' };
 const parse = (value: unknown) => parseStreamMessage(value, base.answerId);
 
+it('只接受有界的正文增量，按 UTF-16 偏移拼接，不能带入程序、原文标志或半个字符', () => {
+  const item = { ...base, type: 'markdown.delta', offset: 2, delta: '新段落 🙌' };
+  expect(parse(item)).toEqual(item);
+  expect(parse({ ...item, offset: 0, delta: ' ' })).toMatchObject({ delta: ' ' });
+  for (const extra of [
+    { answerId: 'other' }, { offset: -1 }, { offset: 0.5 }, { offset: '2' }, { offset: 65536 },
+    { delta: '' }, { delta: '文'.repeat(22000) }, { delta: '\ud83d' }, { delta: '\ude00' },
+    { program: {} }, { kind: 'js' }, { raw: 'payload' },
+  ]) expect(parse({ ...item, ...extra })).toBeNull();
+  expect(modelScenarios).toContain('agent');
+});
+
 it('checks ordered repair spans, limits, exact fields and non-accessor arrays', () => {
   const edit: RepairRecord = {
     method: 'local', start: 2, end: 4, line: 1, column: 3, code: '类型转换', replacement: 'lg',

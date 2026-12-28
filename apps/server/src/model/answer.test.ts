@@ -1,4 +1,5 @@
 import { maxModelSourceBytes, type StreamMessage } from '@iui/protocol';
+import { SourceCompiler } from '@iui/compiler';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { defaultLiveTimeoutMs, runAnswer, shouldCompile } from './answer';
 import { RuntimeController } from '../../../../packages/runtime/src/controller';
@@ -119,6 +120,144 @@ it.each(['cfg', 'json'] as const)('diagnoses a truncated %s envelope without los
     { type: 'answer.error', message: '模型输出不符合所选协议。' },
   ]);
   expect(JSON.stringify(output.log.slice(-2))).not.toContain('secretCode');
+});
+
+it.each(['cfg', 'json'] as const)('flushes batched %s Markdown while upstream pauses and switches blocks after a snapshot', async protocol => {
+  vi.useFakeTimers();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1);
+  try {
+    const prefix = protocol === 'cfg' ? '@@md\n半' : '{"blocks":[{"md":"半';
+    const next = protocol === 'cfg' ? '\n@@end\n@@md\n下一' : '"},{"md":"下一';
+    const last = protocol === 'cfg' ? '段\n@@end\n@@jsx\n<Divider />\n@@end\n' : '段"},{"jsx":"<Divider />"}]}';
+    const output = channel();
+    const preview = () => output.log.filter(message => message.type === 'markdown.delta');
+    let atPause: ReturnType<typeof preview> = [];
+    vi.mocked(streamModel).mockImplementationOnce(async function* () {
+      yield prefix;
+      yield '句';
+      expect(preview()).toMatchObject([{ offset: 0, delta: '半' }]);
+      await vi.advanceTimersByTimeAsync(60);
+      atPause = preview();
+      yield next;
+      yield last;
+    });
+    await runAnswer({ ...live, protocol }, output);
+    expect(atPause).toMatchObject([{ offset: 0, delta: '半' }, { offset: 1, delta: '句' }]);
+    expect(preview()).toMatchObject([{ offset: 0, delta: '半' }, { offset: 1, delta: '句' }, { offset: 0, delta: '下一' }]);
+    const snapshots = output.log.filter(message => message.type === 'program.snapshot');
+    expect(snapshots.map(({ program }) => program.root.children)).toMatchObject([
+      [{ type: 'Markdown', props: { content: '半句' } }],
+      [{ type: 'Markdown', props: { content: '半句' } }, { type: 'Markdown', props: { content: '下一段' } }, { type: 'Divider' }],
+    ]);
+    expect(output.log.indexOf(snapshots[0])).toBeLessThan(output.log.indexOf(preview()[2]));
+    expect(output.log.filter(message => message.type === 'model.delta').map(({ delta }) => delta).join(''))
+      .toBe(prefix + '句' + next + last);
+    expect(output.log.at(-1)).toMatchObject({ type: 'answer.complete' });
+  } finally {
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ['cfg', '@@md\n \t\n@@end\n'],
+  ['json', '{"blocks":[{"md":" \\t"}]}'],
+] as const)('rejects a %s envelope containing only blank Markdown', async (protocol, source) => {
+  vi.mocked(streamModel).mockImplementationOnce(async function* () { yield source; });
+  const output = channel();
+  await runAnswer({ ...request, protocol }, output);
+  expect(output.log.filter(message => message.type === 'markdown.delta')).toEqual([]);
+  expect(output.log.at(-1)).toMatchObject({ type: 'answer.error', message: '模型未返回可显示的内容。' });
+});
+
+it('still completes when a valid dialog has no child nodes', async () => {
+  const source = '@@md\n \n@@end\n@@jsx\n<Dialog label="打开说明" title="说明" />\n@@end\n';
+  vi.mocked(streamModel).mockImplementationOnce(async function* () { yield source; });
+  const output = channel();
+  await runAnswer({ ...request, protocol: 'cfg' }, output);
+  expect(output.log.some(message => message.type === 'program.snapshot')).toBe(true);
+  expect(output.log.at(-1)).toMatchObject({ type: 'answer.complete' });
+});
+
+it.each(['cancel', 'interrupt', 'truncated'] as const)('drops buffered Markdown on %s', async mode => {
+  vi.useFakeTimers();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1);
+  const output = channel();
+  try {
+    vi.mocked(streamModel).mockImplementationOnce(async function* () {
+      yield '@@md\n完整\n@@end\n@@md\n游离';
+      yield '仍在缓冲';
+      if (mode === 'cancel') output.connection.abort();
+      if (mode === 'interrupt') throw new ModelError('interrupted');
+    });
+    await runAnswer({ ...live, protocol: 'cfg' }, output);
+    const count = output.log.length;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(output.log).toHaveLength(count);
+    expect(output.log.filter(message => message.type === 'markdown.delta')).toMatchObject([{ offset: 0, delta: '游离' }]);
+    expect(output.log.filter(message => message.type === 'program.snapshot')).toHaveLength(1);
+    if (mode !== 'cancel') expect(output.log.at(-1)).toMatchObject({ type: 'answer.error' });
+  } finally {
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('terminates a paused stream when the scheduled compile finds an invalid JSON escape', async () => {
+  vi.useFakeTimers();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1);
+  const output = channel();
+  try {
+    let abortedWhilePaused = false;
+    vi.mocked(streamModel).mockImplementationOnce(async function* (_, signal) {
+      yield '{"blocks":[{"md":"有效前缀';
+      yield '\\q';
+      await vi.advanceTimersByTimeAsync(60);
+      abortedWhilePaused = signal.aborted;
+    });
+    await runAnswer({ ...live, protocol: 'json' }, output);
+    expect(abortedWhilePaused).toBe(true);
+    expect(output.log.filter(message => message.type === 'markdown.delta')).toMatchObject([{ offset: 0, delta: '有效前缀' }]);
+    expect(output.log.some(message => message.type === 'program.snapshot')).toBe(false);
+    expect(output.log.slice(-2)).toMatchObject([
+      { type: 'diagnostic', stage: 'protocol' }, { type: 'answer.error', message: '模型输出不符合所选协议。' },
+    ]);
+  } finally {
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('batches rapid offline Markdown without publishing program versions for its prefixes', async () => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1);
+  const compile = vi.spyOn(SourceCompiler.prototype, 'replace');
+  const output = channel();
+  const text = '字'.repeat(2000);
+  try {
+    vi.mocked(streamModel).mockImplementationOnce(async function* () {
+      yield '@@md\n首';
+      yield* text;
+      yield '\n@@end\n';
+    });
+    await runAnswer({ ...request, protocol: 'cfg' }, output);
+    const previews = output.log.filter(message => message.type === 'markdown.delta');
+    let position = 0;
+    for (const { offset, delta } of previews) {
+      expect(offset).toBe(position);
+      position += delta.length;
+    }
+    expect(('首' + text).startsWith(previews.map(({ delta }) => delta).join(''))).toBe(true);
+    expect(previews.length).toBeGreaterThan(1);
+    expect(compile.mock.calls.length).toBeLessThan(20);
+    expect(output.log.filter(message => message.type === 'model.delta')).toEqual([]);
+    expect(output.log.filter(message => message.type === 'program.snapshot')).toMatchObject([
+      { program: { version: 1, root: { children: [{ type: 'Markdown', props: { content: '首' + text } }] } } },
+    ]);
+    expect(output.log.at(-1)).toMatchObject({ type: 'answer.complete' });
+  } finally {
+    compile.mockRestore();
+    clock.mockRestore();
+  }
 });
 
 it('points to the outer example fence once when references fail without running the example', async () => {

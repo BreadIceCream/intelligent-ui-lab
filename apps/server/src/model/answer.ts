@@ -79,10 +79,11 @@ function safeDiagnosticMessage({ stage, message }: CompileDiagnostic): string {
 }
 
 export const defaultLiveTimeoutMs = 120_000;
+const compileIntervalMs = 50;
 
 // 细碎增量逐条转发。遇到潜在的 JSX / 围栏边界立即编译，其余片段按时间和长度合并。
 export function shouldCompile(delta: string, pendingLength: number, elapsedMs: number): boolean {
-  return /[>\r\n]/u.test(delta) || pendingLength >= 128 || elapsedMs >= 50;
+  return /[>\r\n]/u.test(delta) || pendingLength >= 128 || elapsedMs >= compileIntervalMs;
 }
 
 export async function runAnswer(
@@ -94,10 +95,15 @@ export async function runAnswer(
   const { answerId } = request;
   const envelope = { schemaVersion: 1, answerId } as const;
   const { protocol } = request;
+  const previewsMarkdown = protocol !== 'legacy';
   let coordinator: RepairCoordinator | undefined;
   const stop = new AbortController();
   const signal = AbortSignal.any([channel.signal, stop.signal]);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let compileTimer: ReturnType<typeof setTimeout> | undefined;
+  let backgroundFailure: { error: unknown } | undefined;
+  let previewOpen = previewsMarkdown;
+  let markdownCursor: Parameters<RepairCoordinator['session']['markdownDelta']>[0];
   let latest: ProgramSnapshot | undefined;
   let usage: AnswerUsage | undefined;
   const terminalEnvelope = () => ({ ...envelope, ...(usage && { usage }) });
@@ -115,7 +121,7 @@ export async function runAnswer(
     });
   }
 
-  async function publish(result: CompileResult) {
+  async function publish(result: CompileResult, repairCandidate = false) {
     for (const diagnostic of result.diagnostics ?? []) {
       await sendDiagnostic(diagnostic, true);
     }
@@ -131,7 +137,13 @@ export async function runAnswer(
       }
       await channel.send({ ...envelope, type: 'program.snapshot', program });
       latest = program;
+      if (!repairCandidate) markdownCursor = undefined;
     }
+  }
+
+  function clearCompileTimer() {
+    clearTimeout(compileTimer);
+    compileTimer = undefined;
   }
 
   try {
@@ -144,36 +156,76 @@ export async function runAnswer(
     let source = '';
     const bytes = new Utf8ByteCounter();
     let lastCompile = -Infinity;
+
+    async function compilePrefix() {
+      clearCompileTimer();
+      lastCompile = performance.now();
+      await work.compile(source);
+      if (!previewOpen || signal.aborted) return;
+      const next = work.session.markdownDelta(markdownCursor);
+      if (!next || (next.offset === 0 && !next.delta.trim())) return;
+      const { block, offset, delta } = next;
+      await channel.send({ ...envelope, type: 'markdown.delta', offset, delta });
+      markdownCursor = { block, length: offset + delta.length };
+    }
+
+    function scheduleCompile(elapsed: number) {
+      if (compileTimer !== undefined) return;
+      const scheduled = setTimeout(() => {
+        void work.enqueue(async () => {
+          if (compileTimer === scheduled) await compilePrefix();
+        }).catch(error => {
+          if (signal.aborted || !previewOpen) return;
+          backgroundFailure = { error };
+          stop.abort(error);
+        });
+      }, Math.max(0, compileIntervalMs - elapsed));
+      compileTimer = scheduled;
+    }
+
     for await (const delta of streamModel(request, signal, settings, request.mode === 'live' ? recordUsage : undefined)) {
       await work.enqueue(async () => {
         source += delta;
-        if (request.mode === 'live' && delta && bytes.append(delta) <= maxModelSourceBytes) {
-          await channel.send({ ...envelope, type: 'model.delta', delta });
-          signal.throwIfAborted();
+        if ((request.mode === 'live' || previewsMarkdown) && delta && bytes.append(delta) <= maxModelSourceBytes) {
+          if (request.mode === 'live') {
+            await channel.send({ ...envelope, type: 'model.delta', delta });
+            signal.throwIfAborted();
+          }
           const boundary = protocol === 'json' && delta.includes('}');
-          if (!boundary && !shouldCompile(delta, source.length - work.session.length, performance.now() - lastCompile)) return;
+          const elapsed = performance.now() - lastCompile;
+          if (!boundary && !shouldCompile(delta, source.length - work.session.length, elapsed)) {
+            // 显式协议的安全正文在上游暂停时也要有界刷新。
+            if (previewsMarkdown) scheduleCompile(elapsed);
+            return;
+          }
         }
-        lastCompile = performance.now();
-        await work.compile(source);
+        await compilePrefix();
       });
     }
+    previewOpen = false;
+    clearCompileTimer();
     signal.throwIfAborted();
     if (!source.trim()) throw new OutputError('模型未返回可显示的内容。');
     await work.enqueue(() => work.compile(source, true));
     await work.drain();
     const hadRecoverableError = work.session.incomplete;
     signal.throwIfAborted();
-    if (!latest?.root.children?.length || (hadRecoverableError && !isRenderable(latest.root))) {
+    if (!latest?.root.children?.length ||
+        latest.root.children.every(node => node.type === 'Markdown' && !node.props.content.trim()) ||
+        (hadRecoverableError && !isRenderable(latest.root))) {
       throw new OutputError('模型未返回可显示的内容。');
     }
     await channel.send(hadRecoverableError
       ? { ...terminalEnvelope(), type: 'answer.error', message: '部分组件无法显示。', partial: true }
       : { ...terminalEnvelope(), type: 'answer.complete' });
   } catch (error) {
+    previewOpen = false;
+    clearCompileTimer();
     await coordinator?.close();
     if (!channel.signal.aborted) {
-      const message = stop.signal.aborted ? '模型请求超时。'
-        : error instanceof ModelError || error instanceof OutputError ? error.message : '模型生成失败。';
+      const failure = backgroundFailure ? backgroundFailure.error : error;
+      const message = stop.signal.aborted && !backgroundFailure ? '模型请求超时。'
+        : failure instanceof ModelError || failure instanceof OutputError ? failure.message : '模型生成失败。';
       await channel.send({ ...terminalEnvelope(), type: 'answer.error', message });
     }
   } finally {

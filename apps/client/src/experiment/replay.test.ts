@@ -1,11 +1,11 @@
-import { type ProgramSnapshot, type StreamMessage, type UIEvent } from '@iui/protocol';
+import { type ProgramSnapshot, type UIEvent } from '@iui/protocol';
 import { RuntimeController } from '@iui/runtime';
 import { expect, it, vi } from 'vitest';
 import { compileSource } from '../../../../packages/compiler/src/index';
 import { createQuickJSEngine } from '../../../../packages/runtime/src/quickjs';
 import { ExperimentJournal, serializeReplay } from './journal';
 import { parseExperiment, replayExperiment } from './replay';
-import { experimentFormat, maxExperimentBytes, maxExperimentSteps, type ExperimentStep, type OperationResult } from './types';
+import { experimentFormat, maxExperimentBytes, maxExperimentSteps, type ExperimentStep, type OperationResult, type RecordedStreamMessage } from './types';
 
 const answerId = 'test-replay';
 const envelope = { schemaVersion: 1, answerId } as const;
@@ -38,7 +38,7 @@ async function interact(journal: ExperimentJournal, runtime: RuntimeController, 
   return result;
 }
 
-function stream(message: StreamMessage): ExperimentStep {
+function stream(message: RecordedStreamMessage): ExperimentStep {
   return { kind: 'stream', atMs: 0, message };
 }
 
@@ -169,6 +169,16 @@ function completeRecord(steps: readonly ExperimentStep[] = []) {
     steps: [stream({ ...envelope, type: 'answer.start' }), ...steps, stream({ ...envelope, type: 'answer.complete' })],
   };
 }
+
+it('明确拒绝夹带临时正文的实验记录', () => {
+  const good = completeRecord();
+  const frame = { ...envelope, type: 'markdown.delta', offset: 0, delta: '临时正文' };
+  const file = {
+    ...good, protocol: 'cfg',
+    steps: [good.steps[0], { kind: 'stream', atMs: 0, message: frame }, good.steps[1]],
+  };
+  expect(() => parseExperiment(JSON.stringify(file))).toThrow(/临时正文/);
+});
 
 function initialStep(): Extract<ExperimentStep, { kind: 'stream' }> & { result: OperationResult } {
   const program = compileSource(sliderSource, answerId, 'legacy');

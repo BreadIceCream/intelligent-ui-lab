@@ -1,8 +1,8 @@
-import type { ModelProtocol, RepairStatus, StateValue, StreamMessage, UIEvent } from '@iui/protocol';
+import type { ModelProtocol, RepairStatus, StateValue, UIEvent } from '@iui/protocol';
 import { ChevronDown } from 'lucide-react';
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { serializeReplay, serializeSummary, summarizeExperiment } from './journal';
-import type { ExperimentPhase, ExperimentRecord, ExperimentStep, OperationResult } from './types';
+import type { ExperimentPhase, ExperimentRecord, ExperimentStep, OperationResult, RecordedStreamMessage } from './types';
 import './inspector.css';
 
 const protocols: Record<ModelProtocol, string> = {
@@ -62,7 +62,7 @@ const interactions: Record<UIEvent['type'], string> = {
   click: '点击控件',
 };
 
-const messageTitles: Record<StreamMessage['type'], string> = {
+const messageTitles: Record<RecordedStreamMessage['type'], string> = {
   'answer.start': '开始生成',
   'model.delta': '原始增量',
   'repair.records': '修复记录',
@@ -272,7 +272,7 @@ function OperationDetail({ result, steps, index }: {
   );
 }
 
-function MessageDetail({ message }: { message: StreamMessage }) {
+function MessageDetail({ message }: { message: RecordedStreamMessage }) {
   switch (message.type) {
     case 'model.delta':
       return <pre className="experiment-code" tabIndex={0}>{message.delta}</pre>;

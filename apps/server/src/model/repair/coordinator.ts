@@ -23,7 +23,7 @@ export class RepairCoordinator {
     private readonly signal: AbortSignal,
     private readonly send: (message: Progress) => Promise<void>,
     private readonly latest: () => ProgramSnapshot | undefined,
-    private readonly publish: (result: CompileResult) => Promise<void>,
+    private readonly publish: (result: CompileResult, repairCandidate?: boolean) => Promise<void>,
   ) {
     this.session = new RepairSession(request);
   }
@@ -83,7 +83,7 @@ export class RepairCoordinator {
         const candidate = this.session.accept(targets, response.repairs, this.latest());
         if (!candidate) return status('rejected', count, response.usage);
         await status('candidate', candidate.count, response.usage);
-        await this.publish(candidate.result);
+        await this.publish(candidate.result, true);
       });
     };
     this.#job = run().then(() => this.enqueue(async () => {

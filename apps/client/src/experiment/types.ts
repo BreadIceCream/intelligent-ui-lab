@@ -26,8 +26,10 @@ export type OperationResult = {
   visualRecoveries: readonly VisualRecovery[];
 };
 
+export type RecordedStreamMessage = Exclude<StreamMessage, { type: 'markdown.delta' }>;
+
 export type ExperimentStep =
-  | { kind: 'stream'; atMs: number; message: StreamMessage; result?: OperationResult }
+  | { kind: 'stream'; atMs: number; message: RecordedStreamMessage; result?: OperationResult }
   | { kind: 'input'; atMs: number; version: number; event: UIEvent; result: OperationResult };
 
 export type ExperimentRecord = ExperimentMeta & {

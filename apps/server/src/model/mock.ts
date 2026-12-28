@@ -4,8 +4,10 @@ import type OpenAI from 'openai';
 import type { ClientOptions } from 'openai';
 import { cartSource, proseSource, splitSource, temperatureParts } from '../../../../fixtures/source';
 import { encodeCfgBlock, encodeExample, encodeJsonBlock, renderToolName, type OutputBlock } from './formats';
+import { agentSections } from './mock-agent';
 
 type Scenario = Extract<ModelRequest, { mode: 'mock' }>['scenario'];
+type ExistingScenario = Exclude<Scenario, 'agent'>;
 type Fetch = NonNullable<ClientOptions['fetch']>;
 type Event = OmitSequence<OpenAI.Responses.ResponseStreamEvent>;
 type OmitSequence<T> = T extends OpenAI.Responses.ResponseStreamEvent ? Omit<T, 'sequence_number'> : never;
@@ -26,7 +28,7 @@ function response(status: 'in_progress' | 'completed', output: OpenAI.Responses.
   };
 }
 
-function legacyScenarioParts(scenario: Scenario): readonly string[] {
+function legacyScenarioParts(scenario: ExistingScenario): readonly string[] {
   switch (scenario) {
     case 'temperature': return temperatureParts;
     case 'cart': return [cartSource.slice(0, cartSource.indexOf('<Card>')), cartSource.slice(cartSource.indexOf('<Card>'))];
@@ -44,7 +46,7 @@ const [temperatureIntro, temperatureState, temperatureControl, temperatureLogic,
   temperatureParts.join('').split(liveFence);
 const [cartIntro, cartLogic, cartView] = cartSource.split(liveFence);
 
-function explicitScenarioParts(scenario: Scenario, protocol: Exclude<ModelProtocol, 'legacy'>): readonly string[] {
+function explicitScenarioParts(scenario: ExistingScenario, protocol: Exclude<ModelProtocol, 'legacy'>): readonly string[] {
   if (scenario === 'refusal') return legacyScenarioParts(scenario);
   if (scenario === 'prose') return [...splitSource(encodeExample(protocol, [{ kind: 'md', body: proseSource }]), 'random')];
   if (scenario === 'cart') return [...splitSource(encodeExample(protocol, [
@@ -68,9 +70,29 @@ function explicitScenarioParts(scenario: Scenario, protocol: Exclude<ModelProtoc
   return [...initial, ...invalid, logic, result + (json ? ']}' : '')];
 }
 
+async function* agentDeltas(protocol: ModelProtocol, signal: AbortSignal, interactionMs: number): AsyncGenerator<string> {
+  for (const [index, section] of agentSections.entries()) {
+    const last = index === agentSections.length - 1;
+    const encoded = protocol === 'json'
+      ? (index ? ',' : '{"blocks":[') + encodeJsonBlock(section) + (last ? ']}' : '')
+      : encodeExample(protocol, [section]) + (protocol === 'legacy' && !last ? '\n\n' : '');
+    const size = Math.ceil(encoded.length / section.chunks);
+    for (let start = 0; start < encoded.length; start += size) {
+      if (interactionMs > 0) await delay(60, undefined, { signal });
+      yield encoded.slice(start, start + size);
+    }
+    // 给用户留出一段可操作时间，再继续发送卡片与说明。
+    if (section.interactionPoint && interactionMs > 0) await delay(Math.min(interactionMs, 2300), undefined, { signal });
+  }
+}
+
 async function* scenarioDeltas(
   scenario: Scenario, protocol: ModelProtocol, signal: AbortSignal, interactionMs: number,
 ): AsyncGenerator<string> {
+  if (scenario === 'agent') {
+    yield* agentDeltas(protocol, signal, interactionMs);
+    return;
+  }
   const parts = protocol === 'legacy' ? legacyScenarioParts(scenario) : explicitScenarioParts(scenario, protocol);
   for (const [index, delta] of parts.entries()) {
     if (index === 2 && scenario !== 'prose') await delay(interactionMs, undefined, { signal });

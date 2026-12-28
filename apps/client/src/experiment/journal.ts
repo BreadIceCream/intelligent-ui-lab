@@ -106,7 +106,8 @@ export class ExperimentJournal {
   };
 
   stream(message: StreamMessage, operation?: Operation): void {
-    if (this.phase !== 'running' || message.answerId !== this.meta.answerId) return;
+    // 临时展示不会占用时间线、记录容量或操作计数。
+    if (message.type === 'markdown.delta' || this.phase !== 'running' || message.answerId !== this.meta.answerId) return;
     const atMs = this.time();
     if (message.type === 'program.snapshot' && !operation) {
       this.truncated = true;

@@ -33,7 +33,7 @@ const statusLabels: Record<AnswerPhase, string> = {
   failed: '回放失败',
 };
 
-const messageLabels: Record<StreamMessage['type'], string> = {
+const messageLabels: Record<Exclude<StreamMessage['type'], 'markdown.delta'>, string> = {
   'model.delta': '模型原文',
   'repair.records': '修复记录',
   'repair.status': '修复状态',
