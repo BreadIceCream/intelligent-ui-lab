@@ -38,6 +38,16 @@ function readStates(input: unknown, site: Site): Record<string, StateValue> {
   return states;
 }
 
+/** 尚不能发布完整程序时，也按程序校验器的同一组规则核对状态、结构和总预算。 */
+export function normalizeProgramStates(input: unknown): ProgramSnapshot['states'] | undefined {
+  try {
+    return readStates(input, { path: '$.states' });
+  } catch (error) {
+    if (error instanceof ValidationError) return;
+    throw error;
+  }
+}
+
 function readOutputs(input: unknown, site: Site): Set<string> {
   const outputs = new Set<string>();
   for (const [index, item] of readArray(input, site).entries()) {

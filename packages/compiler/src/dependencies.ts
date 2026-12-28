@@ -1,7 +1,7 @@
 import traverse, { type NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import type { SourceItem } from '@iui/parser';
-import type { ModelProtocol } from '@iui/protocol';
+import { normalizeProgramStates, type ModelProtocol, type ProgramSnapshot } from '@iui/protocol';
 import { CompileError, CompileLimitError } from './diagnostic';
 import { ScriptScope } from './expression';
 import { deniedNativeReferences, nativeGlobals } from './native-policy';
@@ -179,6 +179,9 @@ function blockedUnits(ordered: readonly Unit[]): Set<Unit> {
   return blocked;
 }
 
+// 审计已经通过，但无法证明裁掉部分语句后其余声明的计算结果仍然成立。
+class IsolationConflict extends CompileError {}
+
 function requireIndependentEffects(blocked: ReadonlySet<Unit>, auditMissing: ReadonlySet<t.Identifier>): void {
   const dropped = new Set([...blocked].map(unit => unit.path!.node));
   const checked = new Set<t.Node>();
@@ -189,7 +192,7 @@ function requireIndependentEffects(blocked: ReadonlySet<Unit>, auditMissing: Rea
 
   function fail(node: t.Node): never {
     const start = node.loc?.start;
-    throw new CompileError('compile', start?.line ?? 1, '无法安全隔离可能改写其他计算的代码', start && start.column + 1);
+    throw new IsolationConflict('compile', start?.line ?? 1, '无法安全隔离可能改写其他计算的代码', start && start.column + 1);
   }
 
   function hasMissingArgument(args: readonly t.Node[]): boolean {
@@ -263,6 +266,7 @@ function requireIndependentEffects(blocked: ReadonlySet<Unit>, auditMissing: Rea
 
 export function isolateDependencies(items: SourceItem[], source: string, protocol: ModelProtocol): {
   items: SourceItem[]; issues: DependencyIssue[]; discardedChecks: number;
+  conflict?: { error: CompileError; states: ProgramSnapshot['states'] };
 } {
   const issues: DependencyIssue[] = [];
   const available = new Map<string, Unit>();
@@ -289,7 +293,6 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
   for (const item of scripts.keys()) audit.add(item.body);
 
   const blocked = blockedUnits(ordered);
-  requireIndependentEffects(blocked, auditMissing);
   const byStatement = new Map<t.Statement, DependencyIssue>();
   for (const unit of ordered) {
     if (!blocked.has(unit)) continue;
@@ -321,6 +324,18 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
     byStatement.set(unit.statement, issue);
   }
 
+  issues.push(...byStatement.values());
+  issues.sort((left, right) => left.start - right.start);
+  try {
+    requireIndependentEffects(blocked, auditMissing);
+  } catch (error) {
+    if (!(error instanceof IsolationConflict)) throw error;
+    // 不把可能依赖副作用的语句交给编译器。定位与修复仍使用本次审计的原文。
+    const states = normalizeProgramStates(Object.fromEntries(audit.states));
+    if (!states) throw new CompileLimitError('compile', error.line, '状态初值超出数据上限', error.column);
+    return { items: [], issues, discardedChecks: audit.visitedNodes, conflict: { error, states } };
+  }
+
   const retained = new ScriptScope();
   const clean = items.map(item => {
     if (item.kind !== 'script') return item;
@@ -330,7 +345,5 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
     retained.add(script.body);
     return script;
   });
-  issues.push(...byStatement.values());
-  issues.sort((left, right) => left.start - right.start);
   return { items: clean, issues, discardedChecks: audit.visitedNodes - retained.visitedNodes };
 }

@@ -196,7 +196,7 @@ function checkSyntax(path: NodePath<t.Node>, context: NativeContext): void {
   }
 }
 
-// 只推迟视图中的普通自由引用。控件标签、局部回调绑定和对象键不构成待解析的声明。
+// 普通自由引用可等待后置声明。控件标签、局部回调绑定和对象键不构成待解析的声明。
 type PendingView = t.JSXElement | t.JSXExpressionContainer;
 export function pendingViews(root: t.JSXElement, declared: (name: string) => boolean, pending: Set<PendingView>) {
   try {
@@ -217,6 +217,18 @@ export function pendingViews(root: t.JSXElement, declared: (name: string) => boo
           }
         }
         if (owner) pending.add(owner);
+      },
+      JSXElement: {
+        exit({ node }) {
+          const { name, selfClosing } = node.openingElement;
+          if (!t.isJSXIdentifier(name) || !Object.hasOwn(componentMetadata, name.name) ||
+              !componentMetadata[name.name as UINode['type']].requiresCompleteChildren) return;
+          // 旧协议的临时闭合没有结束标签。整组校验所需的直接子项也必须先就绪。
+          if ((!selfClosing && !node.closingElement) || node.children.some(child =>
+            (t.isJSXElement(child) || t.isJSXExpressionContainer(child)) && pending.has(child))) {
+            pending.add(node);
+          }
+        },
       },
     });
   } catch (error) {

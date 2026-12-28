@@ -4,7 +4,7 @@ import type { ModelUsage } from '../provider';
 
 export type RepairInput = {
   id: string;
-  kind: 'expression' | 'label';
+  kind: 'expression' | 'label' | 'reference';
   source: string;
   available: string[];
   required: string[];
@@ -45,6 +45,7 @@ const instructions = [
   '不得增加声明、赋值、事件、异步代码或外部访问。label 只返回简短的单行纯文字，不提供 HTML、Markdown、引号或代码。',
   '只返回约定的 JSON。',
 ].join('\n');
+const referenceInstruction = 'reference 只从该目标的 available 中选择一个完全相同的状态名，无法安全判断时返回 null。不要重写键、字段或其他代码。';
 
 function hasCredential(text: string, apiKey: string): boolean {
   return text.includes(apiKey) || credential.test(text);
@@ -66,21 +67,37 @@ function requestInput(config: RepairConfig, apiKey: string, question: string, ta
   }
 
   const seen = new Set<string>();
-  const selected = [];
+  const selected: RepairInput[] = [];
   for (const { id, kind, source, available, required, problem } of targets) {
-    if (typeof id !== 'string' || !targetID.test(id) || seen.has(id) || (kind !== 'expression' && kind !== 'label')
+    if (typeof id !== 'string' || !targetID.test(id) || seen.has(id)
+      || (kind !== 'expression' && kind !== 'label' && kind !== 'reference')
       || typeof source !== 'string' || source.length > maxSourceLength || typeof problem !== 'string' || problem.length > 200
       || !namesWithinLimit(available, 32) || !namesWithinLimit(required, 16)
+      || (kind === 'reference' && (!source.trim() || available.length === 0 || new Set(available).size !== available.length || required.length !== 0))
       || [id, source, problem, ...available, ...required].some(value => hasCredential(value, apiKey))) {
       throw new RepairProviderError('invalidInput');
     }
     seen.add(id);
-    selected.push({ id, kind, source, available, required, problem });
+    selected.push({ id, kind, source, available: [...available], required: [...required], problem });
   }
   return { question, targets: selected };
 }
 
+function repairItem(ids: string[], replacement: Record<string, unknown>) {
+  return {
+    type: 'object', additionalProperties: false, required: ['id', 'replacement'],
+    properties: { id: { type: 'string', enum: ids }, replacement },
+  };
+}
+
 function format(targets: readonly RepairInput[]): OpenAI.Responses.ResponseTextConfig {
+  const unconstrainedIds = targets.filter(target => target.kind !== 'reference').map(target => target.id);
+  const items = targets.filter(target => target.kind === 'reference').map(target => repairItem([target.id], {
+    type: ['string', 'null'], enum: [...target.available, null],
+  }));
+  if (unconstrainedIds.length) items.push(repairItem(unconstrainedIds, {
+    type: ['string', 'null'], minLength: 1, maxLength: maxReplacementLength.expression,
+  }));
   return {
     format: {
       type: 'json_schema', name: 'ui_repairs', strict: true,
@@ -89,13 +106,7 @@ function format(targets: readonly RepairInput[]): OpenAI.Responses.ResponseTextC
         properties: {
           repairs: {
             type: 'array', minItems: targets.length, maxItems: targets.length,
-            items: {
-              type: 'object', additionalProperties: false, required: ['id', 'replacement'],
-              properties: {
-                id: { type: 'string', enum: targets.map(target => target.id) },
-                replacement: { type: ['string', 'null'], minLength: 1, maxLength: maxReplacementLength.expression },
-              },
-            },
+            items: items.length === 1 ? items[0] : { anyOf: items },
           },
         },
       },
@@ -103,16 +114,17 @@ function format(targets: readonly RepairInput[]): OpenAI.Responses.ResponseTextC
   };
 }
 
-function validReplacement(value: string, kind: RepairInput['kind'], apiKey: string): boolean {
-  if (!value.trim() || value.length > maxReplacementLength[kind] || hasCredential(value, apiKey)
-      || value.trimStart().startsWith('```')) return false;
+function validReplacement(value: string, { kind, available }: RepairInput, apiKey: string): boolean {
+  if (hasCredential(value, apiKey)) return false;
+  if (kind === 'reference') return available.includes(value);
+  if (!value.trim() || value.length > maxReplacementLength[kind] || value.trimStart().startsWith('```')) return false;
   return kind === 'expression'
     || !/[\u0000-\u001f\u007f\u2028\u2029]|<\/?[\p{L}!][^<>]*>|\]\(/u.test(value);
 }
 
 // 按固定的浅层结构读取，保留重复 JSON 字段等 JSON.parse 会丢弃的信息。
 function readRepairs(text: string, targets: readonly RepairInput[], apiKey: string): Repair[] {
-  const expected = new Map(targets.map(({ id, kind }) => [id, kind]));
+  const expected = new Map(targets.map(target => [target.id, target]));
   const repairs: Repair[] = [];
   const whitespace = /[ \t\r\n]*/y;
   const quoted = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*"/uy;
@@ -166,8 +178,8 @@ function readRepairs(text: string, targets: readonly RepairInput[], apiKey: stri
     }
     token('}');
     if (id === undefined || replacement === undefined) invalid();
-    const kind = expected.get(id);
-    if (!kind || (replacement !== null && !validReplacement(replacement, kind, apiKey))) invalid();
+    const target = expected.get(id);
+    if (!target || (replacement !== null && !validReplacement(replacement, target, apiKey))) invalid();
     expected.delete(id);
     repairs.push({ id, replacement });
   }
@@ -201,8 +213,10 @@ export async function requestRepair(
         ...init, redirect: 'error', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       }),
     });
+    const repairInstructions = context.targets.some(target => target.kind === 'reference')
+      ? `${instructions}\n${referenceInstruction}` : instructions;
     const response = await client.responses.create({
-      model: config.model, input: JSON.stringify(context), instructions, text: format(context.targets),
+      model: config.model, input: JSON.stringify(context), instructions: repairInstructions, text: format(context.targets),
       store: false, stream: false,
       ...(config.maxOutputTokens !== undefined ? { max_output_tokens: config.maxOutputTokens } : {}),
     }, { signal });

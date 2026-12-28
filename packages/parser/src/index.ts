@@ -1,7 +1,8 @@
 import { parse, parseExpression, type ParseError, type ParserOptions } from '@babel/parser';
 import { VISITOR_KEYS, type JSXElement, type JSXFragment, type Node, type Statement } from '@babel/types';
-import { componentMetadata, type UINode } from '@iui/protocol';
+import { componentMetadata, type RepairRecord, type UINode } from '@iui/protocol';
 import { BlockDecoder, type BlockProtocol, type MarkdownCursor, type SourceBlock } from './blocks';
+import { repairTemplateDelimiter } from './script-recovery';
 import { SourceError } from './source-error';
 
 export { validateBlockProtocol, type MarkdownCursor } from './blocks';
@@ -21,7 +22,7 @@ export type SourceFault = {
 
 export type SourceItem = { line: number } & (
   | { kind: 'markdown'; content: string; maskedLiveFence?: number }
-  | { kind: 'script'; body: Statement[]; fault?: SourceFault }
+  | { kind: 'script'; body: Statement[]; fault?: SourceFault; repair?: RepairRecord }
   | { kind: 'jsx'; node: JSXElement }
 );
 
@@ -57,9 +58,13 @@ function syntaxError(error: unknown, line: number): never {
   throw error;
 }
 
-function parseScript(source: string, start: number, end: number, line: number): Statement[] {
-  try {
-    const { program } = parse(source.slice(start, end), {
+type Position = ReturnType<BlockDecoder['position']>;
+type ParsedScript = { body: Statement[]; repairPosition?: Position };
+
+function parseScript(source: string, start: number, end: number, line: number, recover: boolean): ParsedScript {
+  const content = source.slice(start, end);
+  function parseStrict(text: string): Statement[] {
+    const { program } = parse(text, {
       sourceType: 'module', attachComment: false, startLine: line, startIndex: start, startColumn: 0,
     });
     const preamble = program.interpreter ?? program.directives[0];
@@ -68,9 +73,21 @@ function parseScript(source: string, start: number, end: number, line: number): 
         undefined, preamble.start ?? undefined);
     }
     return program.body;
+  }
+  try {
+    return { body: parseStrict(content) };
   } catch (error) {
+    const repaired = recover ? repairTemplateDelimiter(content, start, error, parseStrict) : undefined;
+    if (repaired) return repaired;
     return syntaxError(error, line);
   }
+}
+
+function templateRepair(position: Position, end: number): RepairRecord {
+  return {
+    method: 'local', code: 'syntax.template-delimiter', replacement: '`',
+    start: position.index, end, line: position.line, column: position.column + 1,
+  };
 }
 
 function parseJsx(text: string, start: number, line: number, column: number): JSXElement {
@@ -86,8 +103,6 @@ function parseJsx(text: string, start: number, line: number, column: number): JS
     return syntaxError(error, line);
   }
 }
-
-type Position = ReturnType<BlockDecoder['position']>;
 
 function mapLocations(roots: Node[], position: (offset: number) => Position): void {
   const pending = roots.map(node => ({ node, depth: 0 }));
@@ -166,9 +181,10 @@ function parseBlock(block: SourceBlock, decoder: BlockDecoder, recover: boolean)
   if (kind === 'md') return [{ kind: 'markdown', line, content }];
   try {
     if (kind === 'js') {
-      const body = parseScript(content, 0, content.length, 1);
+      const { body, repairPosition } = parseScript(content, 0, content.length, 1, recover);
       mapLocations(body, position);
-      return [{ kind: 'script', line, body }];
+      const repair = repairPosition && templateRepair(position(repairPosition.index), position(repairPosition.index + 1).index);
+      return [{ kind: 'script', line, body, ...(repair && { repair }) }];
     }
     return parseJsxBlock(content, position).map(node => ({ kind: 'jsx', line: node.loc!.start.line, node }));
   } catch (error) {
@@ -368,7 +384,9 @@ export function parseSource(source: string, final: boolean, recover = false): So
         const { line: openerLine, start: bodyStart } = live;
         const bodyLine = openerLine + 1;
         try {
-          items.push({ kind: 'script', line: openerLine, body: parseScript(source, bodyStart, start, bodyLine) });
+          const { body, repairPosition } = parseScript(source, bodyStart, start, bodyLine, recover);
+          const repair = repairPosition && templateRepair(repairPosition, repairPosition.index + 1);
+          items.push({ kind: 'script', line: openerLine, body, ...(repair && { repair }) });
         } catch (error) {
           if (!recover || !(error instanceof SourceSyntaxError)) throw error;
           items.push({

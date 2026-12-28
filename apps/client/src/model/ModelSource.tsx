@@ -16,6 +16,8 @@ const repairReasons: Readonly<Record<string, string>> = {
   'visual.omit': '省略无效的可选外观属性',
   'visual.duplicate': '移除重复的外观属性',
   'visual.unrecognized': '省略已登记的展示字段',
+  'syntax.template-delimiter': '更正模板字符串的结束引号',
+  'model.reference': '用已声明的状态补全字段值',
   'model.replace': '应用模型修复',
 };
 

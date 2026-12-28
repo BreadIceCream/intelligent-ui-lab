@@ -35,7 +35,9 @@ type Contracts = {
   [C in Component]: {
     fields: { [P in keyof Props<C>]-?: FieldSpec<Props<C>[P]> };
     use: string;
-  } & (NodeOf<C> extends { children: UINode[] } ? { container: true } : { container?: never });
+  } & (NodeOf<C> extends { children: UINode[] }
+    ? { container: true; requiresCompleteChildren?: true }
+    : { container?: never; requiresCompleteChildren?: never });
 };
 
 function required<const Kind, const Value>(domain: Kind, sample: Value, rule?: string) {
@@ -249,7 +251,7 @@ const contracts: Contracts = {
     use: '多选或清空，返回字符串数组。',
   },
   Tabs: {
-    container: true, fields: { ...choiceControl, variant: preset(visualChoice(tabVariants), 'line') },
+    container: true, requiresCompleteChildren: true, fields: { ...choiceControl, variant: preset(visualChoice(tabVariants), 'line') },
     use: '受控页签。每个选项按序对应一个直接子节点。动态列表放在面板内。',
   },
   Tooltip: { fields: { label, content, placement: preset(visualChoice(placements), 'top') }, use: '悬停或聚焦时显示提示。' },
@@ -289,6 +291,7 @@ export interface ComponentField {
 export interface ComponentDefinition {
   readonly use: string;
   readonly container: boolean;
+  readonly requiresCompleteChildren?: true;
   readonly fields: Readonly<Record<string, ComponentField>>;
   readonly control?: { event: 'onClick' } | { event: 'onChange'; prop: 'value' | 'checked'; kind: ControlKind };
 }
@@ -316,7 +319,7 @@ function describeField(spec: Spec): ComponentField {
 }
 
 function describeComponent(type: Component): ComponentDefinition {
-  const { fields: specs, container, use } = contracts[type];
+  const { fields: specs, container, requiresCompleteChildren, use } = contracts[type];
   const fields = Object.fromEntries(Object.entries(specs).map(([key, spec]) => [key, describeField(spec)]));
   const prop = fields.checked ? 'checked' : 'value';
   let control: ComponentDefinition['control'];
@@ -329,6 +332,7 @@ function describeComponent(type: Component): ComponentDefinition {
     control = { event: 'onChange', prop, kind };
   }
   return Object.freeze({ use, container: !!container, fields: Object.freeze(fields),
+    ...(requiresCompleteChildren && { requiresCompleteChildren }),
     control: control && Object.freeze(control) });
 }
 

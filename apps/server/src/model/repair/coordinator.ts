@@ -82,8 +82,11 @@ export class RepairCoordinator {
       await this.enqueue(async () => {
         const candidate = this.session.accept(targets, response.repairs, this.latest());
         if (!candidate) return status('rejected', count, response.usage);
+        // 暂停发布期间到达的 JSX 可能有独立诊断。候选、记录、快照必须连续送达。
+        const { diagnostics, ...program } = candidate.result;
+        if (diagnostics?.length) await this.publish({ diagnostics });
         await status('candidate', candidate.count, response.usage);
-        await this.publish(candidate.result, true);
+        await this.publish(program, true);
       });
     };
     this.#job = run().then(() => this.enqueue(async () => {

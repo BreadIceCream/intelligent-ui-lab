@@ -56,7 +56,9 @@ export type CompileResult = {
   repairs?: RepairRecord[];
   snapshot?: ProgramSnapshot;
   diagnostic?: CompileDiagnostic;
-  /** 仅返回本次新增且已隔离的局部错误。 */
+  /** 本次程序仍须拒绝。只有经审计的缺名裁剪冲突允许流会话保留原文、等待修复。 */
+  suspended?: true;
+  /** 只返回本次新增的局部诊断。 */
   diagnostics?: CompileDiagnostic[];
 };
 
@@ -110,8 +112,14 @@ export class SourceCompiler {
   readonly #skipped = new Set<number>();
   #lastFenceHint?: number;
   #issues: DependencyIssue[] = [];
+  #suspendedStates?: ProgramSnapshot['states'];
   #repairItems: SourceItem[] = [];
   readonly #labelFaults = new Map<number, JSXElement>();
+
+  /** 挂起期间原文中已经过权限审计的声明初值。无需从客户端回传交互状态。 */
+  get suspendedStates(): Readonly<ProgramSnapshot['states']> | undefined {
+    return this.#suspendedStates;
+  }
 
   get issues(): readonly DependencyIssue[] {
     return this.#issues;
@@ -159,6 +167,7 @@ export class SourceCompiler {
       if (!fullText.startsWith(this.#source)) {
         this.#skipped.clear();
         this.#issues = [];
+        this.#suspendedStates = undefined;
         this.#repairItems = [];
         this.#labelFaults.clear();
         this.#lastFenceHint = undefined;
@@ -180,9 +189,18 @@ export class SourceCompiler {
       let reservedChecks = 0;
       if (this.options.recover) {
         const repaired = repairAttributes(items, fullText, protocol);
+        // 脚本与组件修复共用原文坐标及同一预算，不能按修复阶段的顺序拼接。
+        for (const item of repaired.items) {
+          if (item.kind === 'script' && item.repair) repaired.repairs.push(item.repair);
+        }
+        if (repaired.repairs.length) {
+          repaired.repairs.sort((a, b) => a.start - b.start);
+          try { applyRepairRecords(fullText, repaired.repairs); }
+          catch { throw new CompileLimitError('compile', 1, '修复记录或有效源码超过限制'); }
+        }
         const isolated = isolateDependencies(repaired.items, fullText, protocol);
         items = isolated.items;
-        this.#repairItems = items;
+        this.#repairItems = isolated.conflict ? repaired.items : items;
         reservedChecks = isolated.discardedChecks;
         const seen = new Set(this.#issues.map(issue => issue.key));
         this.#issues = isolated.issues;
@@ -192,14 +210,20 @@ export class SourceCompiler {
           const syntax = issue.kind === 'syntax';
           (result.diagnostics ??= []).push({
             stage: syntax ? 'parse' : 'compile', line: issue.line, column: issue.column,
-            message: syntax ? '完整代码块语法无效，已隔离' : '计算引用了未声明的值，已隔离',
+            message: syntax ? '完整代码块语法无效，已隔离'
+              : isolated.conflict ? '计算引用了未声明的值，已暂停发布相关内容' : '计算引用了未声明的值，已隔离',
           });
         }
-        if (repaired.repairs.length) {
-          try { applyRepairRecords(fullText, repaired.repairs); }
-          catch { throw new CompileLimitError('compile', 1, '修复记录或有效源码超过限制'); }
-          result.repairs = repaired.repairs;
+        if (isolated.conflict) {
+          const diagnostic = describe(isolated.conflict.error);
+          if (!this.#suspendedStates) (result.diagnostics ??= []).push(diagnostic);
+          this.#suspendedStates = isolated.conflict.states;
+          this.#lastCompiledBlockCount = blockCount;
+          this.#lastLegacyItems = legacyItems;
+          return { ...result, diagnostic, suspended: true };
         }
+        this.#suspendedStates = undefined;
+        if (repaired.repairs.length) result.repairs = repaired.repairs;
       }
       if (this.#skipped.size) items = omitElements(items, this.#skipped);
       if (!final && items.length === 0 && this.#version === 0) {

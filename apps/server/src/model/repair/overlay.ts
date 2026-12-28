@@ -131,13 +131,21 @@ function retainsTargets(before: ProgramSnapshot, after: ProgramSnapshot, existin
   });
 }
 
-export function preservesProgram(before: ProgramSnapshot | undefined, after: ProgramSnapshot): boolean {
+export function preservesProgram(
+  before: ProgramSnapshot | undefined, after: ProgramSnapshot, suspendedStates?: Readonly<ProgramSnapshot['states']>,
+): boolean {
   const validated = validateProgram(after);
   if (!validated.ok) return false;
-  if (!before) return true;
   const candidate = validated.program;
+  // 挂起时最后发布的版本可能早于主流新声明。只接受审计过的完整状态集合，并保留全部旧初值。
+  if (suspendedStates && !isDeepStrictEqual(candidate.states, suspendedStates)) return false;
+  if (!before) return true;
+  const sameInitials = suspendedStates
+    ? Object.keys(before.states).every(key => Object.hasOwn(candidate.states, key) &&
+        isDeepStrictEqual(candidate.states[key], before.states[key]))
+    : isDeepStrictEqual(candidate.states, before.states);
   if (candidate.answerId !== before.answerId || candidate.root.id !== before.root.id ||
-      !isDeepStrictEqual(candidate.states, before.states) || !retainsTree(before.root, indexNodes(candidate.root))) return false;
+      !sameInitials || !retainsTree(before.root, indexNodes(candidate.root))) return false;
   const existing = indexNodes(before.root);
   const bindings = new Map(candidate.bindings.filter(binding => existing.has(binding.nodeId)).map(binding => [binding.nodeId, binding]));
   if (bindings.size !== before.bindings.length || !retainsTargets(before, candidate, existing)) return false;

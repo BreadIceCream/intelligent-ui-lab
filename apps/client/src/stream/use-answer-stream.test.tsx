@@ -219,3 +219,38 @@ it('取消和卸载释放排队帧，过期回调不能发布到下一次会话'
   expect(cancelFrame).toHaveBeenCalledWith(2);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it.each(['complete', 'cancelled', 'partial', 'rejected'] as const)(
+  '只在确认最后版本成功结束时把未另发快照的原文尾部纳入有效源码（%s）', async ending => {
+    const streams = transport();
+    const { result } = renderModelStream();
+    act(() => { result.current.start({ ...request, protocol: 'json' }); });
+    const [stream] = streams;
+    const raw = JSON.stringify({ blocks: [{ md: '原稿 👋' }] });
+    const start = raw.indexOf('原稿');
+    const repairs = [{ method: 'local', code: 'visual.alias', start, end: start + 2,
+      replacement: '已确认', line: 1, column: start + 1 }];
+    const effective = raw.replace('原稿', '已确认');
+    await act(async () => stream.send(
+      begin, source(raw.slice(0, -2)), { type: 'repair.records', version: 2, repairs }, stream.snapshot(2),
+    ));
+    const runtime = result.current.controller!;
+    expect(await runtime.setState('s1', 30)).toMatchObject({ status: 'committed' });
+    await act(async () => stream.send(source(']'), source('}')));
+    expect(result.current.recovery?.effectiveText).toBe(effective.slice(0, -2));
+    if (ending === 'cancelled') act(() => result.current.cancel());
+    else if (ending === 'partial') await act(async () =>
+      stream.send({ type: 'answer.error', message: '剩余内容未通过验证。', partial: true }));
+    else if (ending === 'rejected') {
+      const rejected = stream.snapshot(3);
+      vi.spyOn(runtime, 'apply').mockResolvedValueOnce({
+        status: 'rejected', diagnostic: { phase: 'program', answerId: runtime.answerId, version: 3, path: '$', message: '程序不合法' },
+      });
+      await act(async () => stream.send({ type: 'repair.records', version: 3, repairs }, rejected, complete));
+    } else await act(async () => stream.send(complete));
+
+    expect(result.current.rawText).toBe(raw);
+    expect(result.current.recovery).toEqual({ effectiveText: ending === 'complete' ? effective : effective.slice(0, -2), repairs });
+    expect(runtime.getSnapshot()).toMatchObject({ state: { s1: 30 }, version: 2 });
+  },
+);

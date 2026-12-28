@@ -52,6 +52,8 @@ interface AnswerView {
   error: string | null;
 }
 
+type CommittedSource = Pick<AnswerView, 'version' | 'recovery'>;
+
 interface Session {
   journal?: ExperimentJournal;
   controller: RuntimeController;
@@ -77,6 +79,14 @@ interface StreamOptions<Request> {
 const emptyView: AnswerView = {
   phase: 'idle', controller: null, rawText: '', markdownPreview: null, version: 0, recovery: null, modelRepairs: [], entries: [], error: null,
 };
+
+function recoverSource(rawText: string, repairs: readonly RepairRecord[]): AnswerRecovery {
+  try {
+    return { effectiveText: applyRepairRecords(rawText, repairs), repairs };
+  } catch {
+    throw new StreamReadError('修复记录中的原文区间无效。');
+  }
+}
 
 function sameRepair(a: RepairRecord, b: RepairRecord) {
   return a.start === b.start && a.end === b.end && a.replacement === b.replacement &&
@@ -143,7 +153,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
   useEffect(() => release, []);
 
   function update(session: Session, entry?: MessageEntry, error: string | null = null,
-    committed?: Pick<AnswerView, 'version' | 'recovery'>) {
+    committed?: CommittedSource) {
     const { phase, controller, modelRepairs } = session;
     const source = takeSource(session);
     setView((current) => current.controller === controller ? {
@@ -175,7 +185,8 @@ export function useAnswerStream<Request extends { answerId: string }>({
     session.cancelSourceUpdate = cancel;
   }
 
-  function finish(session: Session, phase: Exclude<AnswerPhase, 'idle' | 'paused' | 'running'>, entry?: MessageEntry, error?: string) {
+  function finish(session: Session, phase: Exclude<AnswerPhase, 'idle' | 'paused' | 'running'>,
+    entry?: MessageEntry, error?: string, committed?: CommittedSource) {
     if (!listening(session)) return;
     const modelRepair = session.modelRepairs.at(-1);
     if (modelRepair?.status === 'pending' || modelRepair?.status === 'candidate') {
@@ -188,7 +199,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
     session.markdownText = '';
     session.journal?.finish(phase);
     session.transport.abort();
-    update(session, entry, error);
+    update(session, entry, error, committed);
   }
 
   async function consume(session: Session, request: RequestOptions<Request>) {
@@ -203,6 +214,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
     let started = false;
     let phaseOnError: 'interrupted' | 'failed' = 'interrupted';
     let pending: { version: number; recovery: AnswerRecovery; modelRecords: readonly RepairRecord[] } | undefined;
+    let lastRepair: { version: number; length: number; repairs: readonly RepairRecord[] } | undefined;
     let acceptedRecords: readonly RepairRecord[] = [];
 
     try {
@@ -261,12 +273,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
                 !acceptedRecords.every((record) => modelRecords.some((next) => sameRepair(record, next)))) {
               throw new StreamReadError('模型修复候选与程序快照不匹配。');
             }
-            try {
-              const effectiveText = applyRepairRecords(session.rawText, repairs);
-              pending = { version, recovery: { effectiveText, repairs }, modelRecords };
-            } catch {
-              throw new StreamReadError('修复记录中的原文区间无效。');
-            }
+            pending = { version, recovery: recoverSource(session.rawText, repairs), modelRecords };
             publishSource(session);
             break;
           }
@@ -312,6 +319,9 @@ export function useAnswerStream<Request extends { answerId: string }>({
               ? `${result.diagnostic.phase} ${result.diagnostic.path} ${result.diagnostic.message}`
               : undefined;
             const committed = result.status === 'committed' ? { version, recovery: pending?.recovery ?? null } : undefined;
+            lastRepair = committed?.recovery
+              ? { version, length: session.rawText.length, repairs: committed.recovery.repairs }
+              : undefined;
             pending = undefined;
             update(session, { type: message.type, version, result: result.status, detail }, null, committed);
             break;
@@ -326,10 +336,17 @@ export function useAnswerStream<Request extends { answerId: string }>({
             session.phase = 'paused';
             update(session, { type: message.type });
             break;
-          case 'answer.complete':
+          case 'answer.complete': {
+            // 原文可能在最后一份程序提交后才闭合。只在成功终态对齐已生效的修复，不接纳被拒绝的后缀。
+            let committed: CommittedSource | undefined;
+            if (lastRepair && lastRepair.length < session.rawText.length) {
+              const { version, repairs } = lastRepair;
+              committed = { version, recovery: recoverSource(session.rawText, repairs) };
+            }
             session.journal?.stream(message);
-            finish(session, 'complete', { type: message.type });
+            finish(session, 'complete', { type: message.type }, undefined, committed);
             return;
+          }
           case 'answer.error': {
             session.journal?.stream(message);
             const tree = controller.getSnapshot().tree;

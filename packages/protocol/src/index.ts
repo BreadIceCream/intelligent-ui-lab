@@ -14,7 +14,7 @@ export type {
 } from './types';
 export { isReservedStateName, isStateValue, maxStateBytes, maxStateDepth, maxStateEntries, reservedStateNames, sameStateKind } from './state-data';
 export { validateTree } from './validate-tree';
-export { validateProgram } from './validate-program';
+export { normalizeProgramStates, validateProgram } from './validate-program';
 export { isAnswerId, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
 export type { ReplayRequest, StreamMessage } from './stream';
 export { alignments, avatarShapes, badgeVariants, buttonVariants, densities, disclosureVariants, dividerVariants, dividerWeights, gridColumns, headingLevels, imageWidths, justifications, linkVariants, listMarkers, orientations, progressTones, radii, sizes, spacing, surfaces, textColors, tones, valueTones, weights } from './types';

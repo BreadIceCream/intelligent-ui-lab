@@ -71,3 +71,26 @@ it('折行不改动源码，定位 UTF-16 低代理码元时标记完整字符',
   expect(raw.querySelector('.model-raw-column')?.textContent).toBe('😀');
   expect(document.activeElement).toBe(raw);
 });
+
+it('按原文区间呈现语法修正与状态名补全，定位保持原始坐标', () => {
+  const before = '备注\n分钟"';
+  const locate = vi.fn();
+  render(source(before, {
+    version: 4, view: 'repairs', onLocateRepair: locate,
+    recovery: {
+      effectiveText: '备注: notes\n分钟`',
+      repairs: [
+        { method: 'model', code: 'model.reference', start: 0, end: 2, replacement: '备注: notes', line: 1, column: 1 },
+        { method: 'local', code: 'syntax.template-delimiter', start: 5, end: 6, replacement: '`', line: 2, column: 3 },
+      ],
+    },
+  }));
+  expect(screen.getByText('用已声明的状态补全字段值')).toBeTruthy();
+  expect(screen.getByText('更正模板字符串的结束引号')).toBeTruthy();
+  expect(screen.getByText('备注: notes')).toBeTruthy();
+  expect(screen.getByTestId('model-raw').textContent).toBe(before);
+  expect(screen.getByTestId('model-effective-source').textContent).toBe('备注: notes\n分钟`');
+  const links = screen.getAllByRole('button', { name: /定位到/u });
+  fireEvent.click(links[1]);
+  expect(locate).toHaveBeenCalledWith({ line: 2, column: 3 });
+});
