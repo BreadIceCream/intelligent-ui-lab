@@ -4,21 +4,6 @@
   block-size: 100dvh;
   grid-template-rows: auto minmax(0, 1fr);
 }
-.runtime-shell:has(.model-page) .runtime-bar {
-  padding-inline: clamp(0.625rem, 2vw, 1.75rem);
-  border-block-end-color: var(--iui-border);
-}
-.runtime-shell:has(.model-page) .runtime-brand {
-  font-size: 0.9375rem;
-  gap: 0.625rem;
-}
-.runtime-shell:has(.model-page) .toolbar-button {
-  min-block-size: var(--iui-field-height);
-  border-radius: 0.75rem;
-  color: var(--iui-secondary);
-  transition: background-color var(--iui-duration-fast), color var(--iui-duration-fast);
-}
-
 .model-page {
   --chat-width: 48rem;
   --chat-gutter: clamp(0.75rem, 3vw, 2rem);
@@ -106,6 +91,7 @@
   color: var(--iui-text);
 }
 .model-answer-label + .model-answer-label { padding-inline-start: 0.625rem; border-inline-start: 1px solid var(--iui-border); }
+.model-answer-model { max-inline-size: 12rem; color: var(--iui-text); font-weight: 500; }
 .model-chat-bar .stream-status {
   font: inherit;
   white-space: nowrap;

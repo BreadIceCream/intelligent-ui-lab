@@ -265,7 +265,6 @@ it('routes local SDK output through the compiler and refuses client routing over
     outbound.push(target.origin);
     throw new Error('network blocked');
   });
-  vi.stubEnv('IUI_ENABLE_LIVE', '0');
   vi.stubEnv('OPENAI_API_KEY', 'test-key-must-stay-on-server');
   const mock = { answerId: 'local', mode: 'mock', protocol: 'cfg', question: 'private-question', scenario: 'prose' };
   const send = (data: unknown) => post(origin, '/api/answer', data);

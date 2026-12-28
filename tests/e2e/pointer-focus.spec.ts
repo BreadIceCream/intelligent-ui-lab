@@ -77,7 +77,9 @@ test('日历、输入和编辑控件鼠标聚焦不出现外框', async ({ page 
   await page.screenshot({ path: testInfo.outputPath('calendar-pointer.png') });
   await noPointerRing(date);
   await noPointerRing(selectedDay);
-  await page.goto('/');
+  await page.goto('/#components');
+  const directory = page.getByRole('button', { name: '打开组件目录', exact: true });
+  if (await directory.isVisible()) await directory.click();
   const search = page.getByRole('searchbox', { name: '查找组件' });
   await search.click();
   await noPointerRing(search);

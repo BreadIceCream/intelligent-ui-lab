@@ -1,12 +1,14 @@
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
-// Resolve from this server module, even when Vite starts inside apps/client.
-const projectFile = new URL('../../../../.env', import.meta.url);
+import { isApiKey, type SettingsUpdate } from '@iui/protocol';
+import { createSettingsStore, type SettingsStoreOptions } from './settings-store';
 
 export const maxRepairTargets = 3;
-
-const maxTimerMs = 2_147_483_647;
 
 export type RepairConfig = {
   model: string;
@@ -20,46 +22,89 @@ export type ModelConfig =
   | { enabled: false; reason?: 'invalidLimit' | 'invalidTimeout' }
   | { enabled: true; model: string; apiKey: string; maxOutputTokens?: number; timeoutMs?: number; repair?: RepairConfig };
 
-function optionalPositiveInteger(raw: string | undefined, max = Number.MAX_SAFE_INTEGER) {
+function legacyInteger(raw: string | undefined) {
   const value = raw?.trim();
   if (!value) return undefined;
   const number = Number(value);
-  return /^\d+$/u.test(value) && Number.isSafeInteger(number) && number > 0 && number <= max ? number : null;
+  if (!/^\d+$/u.test(value) || !Number.isSafeInteger(number) || number < 1) throw new Error('旧设置中的数值无效。');
+  return number;
 }
 
-function readRepairConfig(values: NodeJS.Dict<string>, mainModel: string): RepairConfig | undefined {
-  if (values.IUI_ENABLE_MODEL_REPAIR !== '1') return;
-  const model = values.IUI_REPAIR_MODEL?.trim() || mainModel;
-  const timeoutMs = optionalPositiveInteger(values.IUI_REPAIR_TIMEOUT_MS, maxTimerMs);
-  const maxOutputTokens = optionalPositiveInteger(values.IUI_REPAIR_MAX_OUTPUT_TOKENS);
-  const maxTargets = optionalPositiveInteger(values.IUI_REPAIR_MAX_TARGETS, maxRepairTargets);
-  const maxRequests = optionalPositiveInteger(values.IUI_REPAIR_MAX_REQUESTS);
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(model) || timeoutMs === null
-      || maxOutputTokens === null || maxTargets === null || maxRequests === null) return;
-  return { model, timeoutMs, maxOutputTokens, maxTargets: maxTargets ?? maxRepairTargets, maxRequests: maxRequests ?? 1 };
+function importLegacy(source: string): SettingsUpdate {
+  const values = parseEnv(source);
+  const model = values.OPENAI_MODEL?.trim();
+  return {
+    models: model ? [model] : [],
+    apiKey: values.OPENAI_API_KEY?.trim() || undefined,
+    maxOutputTokens: legacyInteger(values.OPENAI_MAX_OUTPUT_TOKENS),
+    timeoutMs: legacyInteger(values.OPENAI_TIMEOUT_MS),
+    repairEnabled: values.IUI_ENABLE_MODEL_REPAIR === '1',
+    repairModel: values.IUI_REPAIR_MODEL?.trim() || undefined,
+    repairMaxRequests: legacyInteger(values.IUI_REPAIR_MAX_REQUESTS),
+    repairMaxTargets: legacyInteger(values.IUI_REPAIR_MAX_TARGETS),
+    repairTimeoutMs: legacyInteger(values.IUI_REPAIR_TIMEOUT_MS),
+    repairMaxOutputTokens: legacyInteger(values.IUI_REPAIR_MAX_OUTPUT_TOKENS),
+  };
 }
 
-export async function readModelConfig(file: URL = projectFile): Promise<ModelConfig> {
-  try {
-    const values = parseEnv(await readFile(file, 'utf8'));
-    if (values.IUI_ENABLE_LIVE !== '1') return { enabled: false };
-    const maxOutputTokens = optionalPositiveInteger(values.OPENAI_MAX_OUTPUT_TOKENS);
-    if (maxOutputTokens === null) return { enabled: false, reason: 'invalidLimit' };
-    // Larger delays overflow Node's signed 32-bit timers.
-    const timeoutMs = optionalPositiveInteger(values.OPENAI_TIMEOUT_MS, maxTimerMs);
-    if (timeoutMs === null) return { enabled: false, reason: 'invalidTimeout' };
-    const model = values.OPENAI_MODEL?.trim() ?? '';
-    const repair = readRepairConfig(values, model);
-    return {
-      enabled: true,
-      apiKey: values.OPENAI_API_KEY?.trim() ?? '',
-      model,
-      maxOutputTokens,
-      timeoutMs,
-      ...(repair && { repair }),
-    };
-  } catch {
-    // Missing or unreadable local settings must never enable a paid request.
-    return { enabled: false };
-  }
+export function createModelConfigStore(options: SettingsStoreOptions) {
+  const store = createSettingsStore(options);
+  return {
+    readSettings: store.readSettings,
+    saveSettings: store.saveSettings,
+    importSettings: () => store.importSettings(importLegacy),
+    async readStoredApiKey() {
+      try {
+        const key = await store.readSecret(await store.read());
+        return isApiKey(key) ? key : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    async readModelConfig(model?: string): Promise<ModelConfig> {
+      try {
+        const saved = await store.read();
+        if (!saved) return { enabled: false };
+        const { settings } = saved;
+        const selected = model ?? settings.models[0];
+        if (!selected || !settings.models.includes(selected)) return { enabled: false };
+        const apiKey = await store.readSecret(saved);
+        if (!isApiKey(apiKey)) return { enabled: false };
+        return {
+          enabled: true,
+          apiKey,
+          model: selected,
+          maxOutputTokens: settings.maxOutputTokens,
+          timeoutMs: settings.timeoutMs,
+          ...(settings.repairEnabled && {
+            repair: {
+              model: settings.repairModel ?? selected,
+              timeoutMs: settings.repairTimeoutMs,
+              maxOutputTokens: settings.repairMaxOutputTokens,
+              maxTargets: settings.repairMaxTargets ?? maxRepairTargets,
+              maxRequests: settings.repairMaxRequests ?? 1,
+            },
+          }),
+        };
+      } catch {
+        return { enabled: false };
+      }
+    },
+  };
 }
+
+function localUserSettingsRoot() {
+  if (process.platform === 'win32') return process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support');
+  return join(homedir(), '.config');
+}
+
+// Anchor the migration to this workspace even when Vite starts inside apps/client.
+const projectRoot = realpathSync(fileURLToPath(new URL('../../../../', import.meta.url)));
+const projectIdentity = process.platform === 'win32' ? projectRoot.toLowerCase() : projectRoot;
+const projectId = createHash('sha256').update(projectIdentity).digest('hex').slice(0, 24);
+export const { readModelConfig, readStoredApiKey, readSettings, saveSettings, importSettings } = createModelConfigStore({
+  projectRoot,
+  directory: join(localUserSettingsRoot(), 'intelligence-ui-lab', projectId),
+  legacyFile: join(projectRoot, '.env'),
+});

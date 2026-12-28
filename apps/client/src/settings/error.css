@@ -1,0 +1,18 @@
+.lab-settings-error {
+  position: fixed;
+  inset: auto 1rem 1rem;
+  z-index: 200;
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  width: fit-content;
+  max-width: calc(100% - 2rem);
+  margin: auto;
+  background: var(--iui-text);
+  color: var(--iui-surface, Canvas);
+  border-radius: 1rem;
+  padding: .75rem 1.125rem;
+  font: var(--iui-font-small);
+}
+.lab-settings-error button { color: inherit; background: transparent; border: 0; cursor: pointer; }

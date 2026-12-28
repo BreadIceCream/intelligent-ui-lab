@@ -149,7 +149,7 @@ export async function runAnswer(
 
   try {
     await channel.send({ ...envelope, type: 'answer.start' });
-    const settings = request.mode === 'live' ? await readModelConfig() : undefined;
+    const settings = request.mode === 'live' ? await readModelConfig(request.model) : undefined;
     const deadline = settings?.enabled ? settings.timeoutMs ?? timeoutMs : timeoutMs;
     timer = setTimeout(() => stop.abort(), deadline);
     const work = new RepairCoordinator(request, settings, signal, m => channel.send(m), () => latest, publish);

@@ -1,0 +1,142 @@
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { isAbsolute, join, relative, sep } from 'node:path';
+
+import { defaultModelSettings, isApiKey, parseSettingsUpdate, type ModelSettings, type PublicSettings, type SettingsUpdate } from '@iui/protocol';
+import { localProtection, type SecretProtection } from './dpapi';
+
+type StoredSettings = { version: 1; settings: ModelSettings; secret?: string };
+
+export type SettingsStoreOptions = {
+  directory: string;
+  legacyFile: string;
+  protect?: SecretProtection;
+  projectRoot?: string;
+};
+
+const fileName = 'model-settings.json';
+const maxSettingsBytes = 64 * 1024;
+const posix = process.platform !== 'win32';
+
+async function statIfPresent(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
+function publicSettings(saved: StoredSettings | undefined, canImport: boolean): PublicSettings {
+  return { ...(saved?.settings ?? defaultModelSettings()), hasApiKey: Boolean(saved?.secret), canImport };
+}
+
+function readStoredSettings(raw: string): StoredSettings {
+  const data = JSON.parse(raw) as Partial<StoredSettings> | null;
+  if (data?.version !== 1 || (data.secret !== undefined && (typeof data.secret !== 'string' || !data.secret))) {
+    throw new Error('模型设置格式无效。');
+  }
+  const settings = parseSettingsUpdate(data.settings);
+  if (!settings || settings.apiKey !== undefined) throw new Error('模型设置格式无效。');
+  return { version: 1, settings, secret: data.secret };
+}
+
+export function createSettingsStore({ directory, legacyFile, protect = localProtection, projectRoot }: SettingsStoreOptions) {
+  const file = join(directory, fileName);
+  let pending: Promise<unknown> = Promise.resolve();
+
+  // Import and non-key updates both depend on the current file, so serialize them within the server.
+  function update<T>(operation: () => Promise<T>): Promise<T> {
+    const result = pending.then(operation);
+    pending = result.catch(() => undefined);
+    return result;
+  }
+
+  function assertOutsideProject(location: string) {
+    if (!projectRoot) return;
+    const path = relative(projectRoot, location);
+    if (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path)) throw new Error('模型设置目录必须位于项目之外。');
+  }
+
+  async function inspectDirectory() {
+    const entry = await statIfPresent(directory);
+    if (!entry) return false;
+    if (!entry.isDirectory() || (posix && (entry.mode & 0o077) !== 0)) throw new Error('模型设置目录必须由当前用户私有。');
+    if (projectRoot) assertOutsideProject(await realpath(directory));
+    return true;
+  }
+
+  async function read() {
+    if (!await inspectDirectory()) return;
+    const entry = await statIfPresent(file);
+    if (!entry) return;
+    if (!entry.isFile() || entry.size > maxSettingsBytes || (posix && (entry.mode & 0o077) !== 0)) {
+      throw new Error('无法读取模型设置文件。');
+    }
+    return readStoredSettings(await readFile(file, 'utf8'));
+  }
+
+  async function write(data: StoredSettings) {
+    const content = JSON.stringify(data);
+    if (Buffer.byteLength(content) > maxSettingsBytes) throw new Error('模型设置文件超出限制。');
+    assertOutsideProject(directory);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await inspectDirectory();
+    const temporary = join(directory, `.${fileName}.${randomUUID()}.tmp`);
+    const handle = await open(temporary, 'wx', 0o600);
+    try {
+      try {
+        await handle.writeFile(content, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(temporary, file);
+    } finally {
+      await unlink(temporary).catch(() => undefined);
+    }
+  }
+
+  function readSecret(saved: StoredSettings | undefined) {
+    return saved?.secret ? protect.unseal(saved.secret) : Promise.resolve(undefined);
+  }
+
+  async function persist(value: SettingsUpdate, prior?: StoredSettings) {
+    const validated = parseSettingsUpdate(value);
+    if (!validated) throw new Error('模型设置格式无效。');
+    const { apiKey, ...settings } = validated;
+    if (apiKey === undefined && prior?.secret) {
+      const key = await readSecret(prior);
+      if (!isApiKey(key) || settings.models.includes(key) || settings.repairModel === key) {
+        throw new Error('无法保留当前凭据，请检查模型名称或提供新的 API 密钥。');
+      }
+    }
+    const secret = apiKey === undefined ? prior?.secret : apiKey === null ? undefined : await protect.seal(apiKey);
+    if (apiKey && !secret) throw new Error('无法保存本机凭据。');
+    const saved = { version: 1 as const, settings, secret };
+    await write(saved);
+    return publicSettings(saved, false);
+  }
+
+  async function legacyAvailable() {
+    try {
+      const entry = await statIfPresent(legacyFile);
+      return !!entry?.isFile() && entry.size <= maxSettingsBytes;
+    } catch {
+      return false;
+    }
+  }
+
+  return {
+    read,
+    async readSettings() {
+      const saved = await read();
+      return publicSettings(saved, !saved && await legacyAvailable());
+    },
+    saveSettings: (value: SettingsUpdate) => update(async () => persist(value, await read())),
+    importSettings: (convert: (source: string) => SettingsUpdate) => update(async () => {
+      if (await read() || !await legacyAvailable()) throw new Error('当前无可导入的旧设置。');
+      return persist(convert(await readFile(legacyFile, 'utf8')));
+    }),
+    readSecret,
+  };
+}

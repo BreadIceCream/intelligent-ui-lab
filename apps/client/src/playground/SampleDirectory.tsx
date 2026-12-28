@@ -1,3 +1,4 @@
+import labMark from '../lab-mark.svg';
 import type { ProgramSnapshot, UINode } from '@iui/protocol';
 import {
   AlignLeft,
@@ -42,6 +43,7 @@ import {
   Scan,
   Search,
   SeparatorHorizontal,
+  Settings,
   Shapes,
   Sigma,
   SlidersHorizontal,
@@ -60,7 +62,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { brewExperiment } from '../../../../fixtures/brew-experiment';
 import { customPrimitive, primitives } from '../../../../fixtures/primitives';
 import recipe from '../../../../fixtures/recipe.json';
@@ -174,21 +176,27 @@ const groups = [
   })),
 ];
 
-export function SampleDirectory({ sample, open, onSelect, onClose }: {
+export function SampleDirectory({ sample, route, open, onSelect, onNavigate, onClose, onSettings }: {
   sample: Sample;
+  route: string;
   open: boolean;
   onSelect: (sample: Sample) => void;
+  onNavigate: (event: MouseEvent<HTMLAnchorElement>) => void;
   onClose: () => void;
+  onSettings: () => void;
 }) {
   const [query, setQuery] = useState('');
   const search = useRef<HTMLInputElement>(null);
   const directory = useRef<HTMLElement>(null);
+  const wasOpen = useRef(open);
 
   useEffect(() => {
+    const opened = open && !wasOpen.current;
+    wasOpen.current = open;
     const navigation = directory.current;
-    if (!open || !navigation) return;
+    if (!opened || !navigation) return;
 
-    const selected = navigation.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    const selected = navigation.querySelector<HTMLElement>('[aria-current="page"], button[aria-pressed="true"]');
     if (!selected) {
       search.current?.focus({ preventScroll: true });
       return;
@@ -218,9 +226,16 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
   }
 
   return (
-    <aside className="catalog" id="component-directory" data-open={open} onKeyDown={(event) => {
-      if (open && event.key === 'Escape') onClose();
+    <aside className="catalog" id="component-directory" data-open={open} inert={!open} aria-hidden={!open} onKeyDown={(event) => {
+      if (open && event.key === 'Escape' && !event.defaultPrevented) {
+        event.preventDefault();
+        onClose();
+      }
     }}>
+      <div className="catalog__brand">
+        <img src={labMark} width={26} height={26} alt="" />
+        <span>Intelligence UI Lab</span>
+      </div>
       <div className="catalog__search">
         <Search size={16} strokeWidth={1.75} aria-hidden="true" />
         <input
@@ -239,22 +254,24 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
         )}
       </div>
       <nav className="catalog__navigation" aria-label="组件目录" ref={directory}>
+        {showModel && (
+          <section className="catalog__model" aria-label="模型实验入口">
+            <a className="catalog__entry" href="#model" aria-current={route === '#model' ? 'page' : undefined} onClick={onNavigate}>
+              <BrainCircuit size={16} strokeWidth={1.75} aria-hidden="true" />
+              模型实验
+            </a>
+          </section>
+        )}
         {showRuntime && (
-          <a className="catalog__entry catalog__runtime" href="#runtime" onClick={onClose}>
+          <a className="catalog__entry catalog__runtime" href="#runtime" aria-current={route === '#runtime' ? 'page' : undefined} onClick={onNavigate}>
             <PlayCircle size={16} strokeWidth={1.75} aria-hidden="true" />
             程序回放
           </a>
         )}
         {showStream && (
-          <a className="catalog__entry catalog__runtime" href="#stream" onClick={onClose}>
+          <a className="catalog__entry catalog__runtime" href="#stream" aria-current={route === '#stream' ? 'page' : undefined} onClick={onNavigate}>
             <Radio size={16} strokeWidth={1.75} aria-hidden="true" />
             流式回放
-          </a>
-        )}
-        {showModel && (
-          <a className="catalog__entry catalog__runtime" href="#model" onClick={onClose}>
-            <BrainCircuit size={16} strokeWidth={1.75} aria-hidden="true" />
-            模型实验
           </a>
         )}
         {!showRuntime && !showStream && !showModel && matches.length === 0 && (
@@ -271,7 +288,7 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
                     <button
                       className="catalog__entry"
                       type="button"
-                      aria-pressed={sample.id === item.id}
+                      aria-pressed={route === '#components' && sample.id === item.id}
                       onClick={() => onSelect(item)}
                     >
                       <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -282,7 +299,7 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
               })}
               {showLab && group.label === exampleGroup && (
                 <li>
-                  <a className="catalog__entry" href="#lab" onClick={onClose}>
+                  <a className="catalog__entry" href="#lab" aria-current={route === '#lab' ? 'page' : undefined} onClick={onNavigate}>
                     <FlaskConical size={16} strokeWidth={1.75} aria-hidden="true" />
                     实验评估
                   </a>
@@ -292,6 +309,15 @@ export function SampleDirectory({ sample, open, onSelect, onClose }: {
           </section>
         ))}
       </nav>
+      <div className="catalog__footer">
+        <button className="catalog__entry catalog__settings" type="button" aria-haspopup="dialog" onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onSettings();
+        }}>
+          <Settings size={16} strokeWidth={1.75} aria-hidden="true" />
+          设置
+        </button>
+      </div>
     </aside>
   );
 }

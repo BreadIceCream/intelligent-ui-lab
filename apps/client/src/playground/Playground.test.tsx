@@ -2,13 +2,19 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { componentTypes } from '@iui/protocol';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { customPrimitiveProps } from '../../../../fixtures/primitives';
 import { Playground } from './Playground';
 
-afterEach(cleanup);
+beforeEach(() => { window.history.replaceState(null, '', '/#components'); });
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
 
 function selectSample(name: string) {
+  const open = screen.queryByRole('button', { name: '打开组件目录' });
+  if (open) fireEvent.click(open);
   const directory = within(screen.getByRole('navigation', { name: '组件目录' }));
   // 在不断扩展的目录中先定位名称，再在对应条目内核对按钮语义。
   const entry = directory.getByText(name, { exact: true }).closest('li');
@@ -238,6 +244,7 @@ describe('Playground', () => {
 
   it('filters the grouped directory by English or Chinese name and clears empty results', () => {
     render(<Playground />);
+    fireEvent.click(screen.getByRole('button', { name: '打开组件目录' }));
     const search = screen.getByRole<HTMLInputElement>('searchbox', { name: '查找组件' });
     const directory = within(screen.getByRole('navigation', { name: '组件目录' }));
 

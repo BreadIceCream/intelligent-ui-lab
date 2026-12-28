@@ -8,7 +8,7 @@ for (const [name, label, query, option] of [
 ] as const) {
   test(`${name} 触屏重复点击后，点外部会持续收起且仍可编辑重开`, async ({ page }, info) => {
     await page.route('**/*', route => new URL(route.request().url()).origin === 'http://127.0.0.1:4173' ? route.continue() : route.abort());
-    await page.goto('/');
+    await page.goto('/#components');
     const directory = page.getByRole('button', { name: '打开组件目录', exact: true });
     if (await directory.isVisible()) await directory.tap();
     await page.getByRole('button', { name, exact: true }).tap();

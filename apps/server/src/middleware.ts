@@ -1,3 +1,4 @@
+import { handleSettings } from './model/settings-api';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isAnswerId, parseModelRequest, parseReplayRequest } from '@iui/protocol';
 import { runAnswer } from './model/answer';
@@ -85,6 +86,7 @@ type ReplayOptions = {
 export function createReplayMiddleware({ pauseTimeoutMs = 120_000, onUsage }: ReplayOptions = {}) {
   const active = new Map<string, ReplaySession>();
   let pendingBodies = 0;
+  let activeTests = 0;
 
   async function handle(request: IncomingMessage, response: ServerResponse, path: string) {
     if (request.method !== 'POST') {
@@ -95,16 +97,42 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000, onUsage }: Re
     if (request.headers.origin !== undefined && request.headers.origin !== `${scheme}://${request.headers.host}`) {
       throw new RequestError(403, '只接受同源请求。');
     }
+    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress ?? '') &&
+      /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i.test(request.headers.host ?? '');
+    if (path === '/api/settings' && (!local || !request.headers.origin ||
+        (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin'))) {
+      throw new RequestError(403, '设置仅供本机同源页面使用。');
+    }
     if (pendingBodies >= maxPendingBodies) throw new RequestError(503, '请求过多，请稍后重试。');
 
     let input: unknown;
     pendingBodies++;
     try {
-      input = await readJson(request, path === '/api/answer' ? 4096 : maxBodyBytes);
+      input = await readJson(request, path === '/api/settings' ? 16384 : path === '/api/answer' ? 4096 : maxBodyBytes);
     } finally {
       pendingBodies--;
     }
     if (response.destroyed) return;
+
+    if (path === '/api/settings') {
+      const testing = !!input && typeof input === 'object' && 'action' in input && input.action === 'test';
+      if (testing && activeTests >= 3) throw new RequestError(429, '已有测试正在进行。');
+      if (testing) activeTests++;
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once('close', abort);
+      try {
+        const reply = await handleSettings(input, controller.signal);
+        if (response.destroyed) return;
+        response.writeHead(reply.status, { 'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        response.end(JSON.stringify(reply.body));
+      } finally {
+        if (testing) activeTests--;
+        response.off('close', abort);
+      }
+      return;
+    }
 
     if (path === '/api/resume') {
       const answerId = resumeAnswerId(input);
@@ -122,7 +150,7 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000, onUsage }: Re
 
     const options = path === '/api/answer' ? parseModelRequest(input) : parseReplayRequest(input);
     if (options === null) throw new RequestError(400, '回答请求无效。');
-    if (options.mode === 'live' && !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress ?? '')) {
+    if (options.mode === 'live' && !local) {
       throw new RequestError(403, '真实模式仅限本机。');
     }
     if (active.has(options.answerId)) throw new RequestError(409, '回答标识正在使用。');
@@ -142,7 +170,7 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000, onUsage }: Re
 
   return (request: IncomingMessage, response: ServerResponse, next: () => void) => {
     const path = request.url?.split('?', 1)[0];
-    if (path !== '/api/replay' && path !== '/api/resume' && path !== '/api/answer') return next();
+    if (path !== '/api/settings' && path !== '/api/replay' && path !== '/api/resume' && path !== '/api/answer') return next();
     void handle(request, response, path).catch(error => {
       if (response.destroyed || response.writableEnded) return;
       if (response.headersSent) response.end();

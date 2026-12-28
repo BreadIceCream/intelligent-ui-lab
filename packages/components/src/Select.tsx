@@ -5,14 +5,17 @@ import { createPortal } from 'react-dom';
 import { useLayerContainer } from './layer-container';
 import './select.css';
 
+type Options = readonly string[] | readonly ChoiceOption[];
 type SelectProps = {
   label: string;
   value: string;
-  options: readonly string[] | readonly ChoiceOption[];
   size?: Extract<UINode, { type: 'Select' }>['props']['size'];
   disabled?: boolean;
   onChange: (value: string) => void;
-};
+} & (
+  | { options: Options; groups?: never }
+  | { groups: readonly { label: string; options: Options }[]; options?: never }
+);
 
 function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement, window: Window) {
   const viewport = window.visualViewport;
@@ -51,8 +54,18 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement, window: 
   return true;
 }
 
-export function Select({ label, value, options, size, disabled, onChange }: SelectProps) {
-  const choices = useMemo(() => choiceOptions(options), [options]);
+export function Select({ label, value, options, groups, size, disabled, onChange }: SelectProps) {
+  // 所有键盘操作和事件共用连续的选项索引，组名只参与展示。
+  const { choices, sections } = useMemo(() => {
+    if (!groups) return { choices: choiceOptions(options) };
+    const choices: ChoiceOption[] = [];
+    const sections = groups.map(group => {
+      const start = choices.length;
+      choices.push(...choiceOptions(group.options));
+      return { label: group.label, start, end: choices.length };
+    });
+    return { choices, sections };
+  }, [options, groups]);
   const id = useId();
   const listId = `${id}-listbox`;
   const labelId = `${id}-label`;
@@ -133,11 +146,14 @@ export function Select({ label, value, options, size, disabled, onChange }: Sele
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
-    const option = menu?.children[activeIndex];
+    const option = menu?.querySelector<HTMLElement>('[data-highlighted]');
     if (!open || !menu || !option || !scrollActive.current) return;
     const listRect = menu.getBoundingClientRect();
     const optionRect = option.getBoundingClientRect();
-    if (optionRect.top < listRect.top) menu.scrollTop += optionRect.top - listRect.top;
+    const heading = option.previousElementSibling;
+    const top = heading?.classList.contains('iui-select-group-title') ?
+      heading.getBoundingClientRect().top : optionRect.top;
+    if (top < listRect.top) menu.scrollTop += top - listRect.top;
     else if (optionRect.bottom > listRect.bottom) menu.scrollTop += optionRect.bottom - listRect.bottom;
   }, [open, activeIndex]);
 
@@ -198,6 +214,29 @@ export function Select({ label, value, options, size, disabled, onChange }: Sele
     return `${listId}-${index}`;
   }
 
+  function renderOption({ label: optionLabel, value: option }: ChoiceOption, index: number) {
+    return (
+      <div
+        key={option}
+        id={optionId(index)}
+        className="iui-select-option"
+        role="option"
+        aria-selected={option === value}
+        data-highlighted={index === activeIndex ? '' : undefined}
+        onPointerMove={(event) => {
+          if (event.pointerType === 'mouse' && option !== active) highlight(option, true);
+        }}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => commit(option)}
+      >
+        <span className="iui-select-indicator" aria-hidden="true">
+          {option === value && <Check />}
+        </span>
+        <span>{optionLabel}</span>
+      </div>
+    );
+  }
+
   return (
     <div className="iui-field" data-size={size} data-disabled={disabled}>
       <label id={labelId} htmlFor={id}>{label}</label>
@@ -238,26 +277,12 @@ export function Select({ label, value, options, size, disabled, onChange }: Sele
           data-size={size}
           tabIndex={-1}
         >
-          {choices.map(({ label: optionLabel, value: option }, index) => (
-            <div
-              key={option}
-              id={optionId(index)}
-              className="iui-select-option"
-              role="option"
-              aria-selected={option === value}
-              data-highlighted={index === activeIndex ? '' : undefined}
-              onPointerMove={(event) => {
-                if (event.pointerType === 'mouse' && option !== active) highlight(option, true);
-              }}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => commit(option)}
-            >
-              <span className="iui-select-indicator" aria-hidden="true">
-                {option === value && <Check />}
-              </span>
-              <span>{optionLabel}</span>
+          {sections ? sections.map(({ label, start, end }) => (
+            <div key={label} role="group" aria-label={label} className="iui-select-group">
+              <div aria-hidden="true" className="iui-select-group-title">{label}</div>
+              {choices.slice(start, end).map((choice, index) => renderOption(choice, start + index))}
             </div>
-          ))}
+          )) : choices.map(renderOption)}
         </div>,
         container ?? triggerRef.current.ownerDocument.body,
       )}

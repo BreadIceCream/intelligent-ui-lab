@@ -1,3 +1,4 @@
+import { settingsRead } from './settings-read.mjs';
 import { chromium } from '@playwright/test';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
@@ -66,6 +67,7 @@ try {
           item.blocked.push({ origin: url.origin, path: url.pathname });
           return route.abort();
         }
+        if (url.pathname === '/api/settings') return settingsRead(route);
         if (url.pathname === '/api/answer') {
           const request = route.request().postDataJSON();
           if (request.mode !== 'live' || request.protocol !== protocol) { item.errors.push('本次提交与采集协议不符'); return route.abort(); }

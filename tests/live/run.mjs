@@ -89,7 +89,7 @@ function safeBaselineConfig(settings) {
   const safeModel = model => typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(model) &&
     !model.startsWith('sk-') && !model.includes(settings.apiKey);
   if (!settings.enabled || !settings.apiKey || !safeModel(settings.model) || !settings.repair || !safeModel(settings.repair.model)) {
-    throw new EvaluationFailure('真实泛化基线要求启用真实模式和模型修复，并配置有效模型。');
+    throw new EvaluationFailure('真实泛化基线要求在本机设置中配置有效的模型和密钥，并开启模型修复。');
   }
   const { repair } = settings;
   return { model: settings.model, timeoutMs: settings.timeoutMs ?? defaultLiveTimeoutMs,
@@ -159,8 +159,8 @@ async function capture({ id, question, expected, index, round, interactive, hold
     if (baseline && !isDeepStrictEqual(baselineConfig, safeBaselineConfig(settings))) {
       throw new EvaluationFailure(`${id} 基线采集中模型配置变化，停止后续请求。`);
     }
-    if (natural && !settings.repair) throw new EvaluationFailure('自然修复评测要求启用真实模型及修复。');
-    if (!repairMode && settings.repair) throw new EvaluationFailure('首次生成对照要求关闭 IUI_ENABLE_MODEL_REPAIR。自然修复专项请显式使用 --natural。');
+    if (natural && !settings.repair) throw new EvaluationFailure('自然修复评测要求在设置中配置真实模型并开启修复。');
+    if (!repairMode && settings.repair) throw new EvaluationFailure('首次生成对照要求在设置中关闭模型修复。自然修复专项请显式使用 --natural。');
     if (repairMode) meta.repair.config = baseline ? baselineConfig.repair : settings.repair;
     meta.timeoutMs = settings.timeoutMs ?? defaultLiveTimeoutMs;
   }

@@ -70,7 +70,7 @@ for (const scheme of ['light', 'dark'] as const) {
   test(`开关对齐、受控状态和焦点 ${scheme}`, async ({ page }, info) => {
     await page.setViewportSize({ width: 375, height: 900 });
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'no-preference' });
-    await page.goto('/');
+    await page.goto('/#components');
     await page.addStyleTag({ content: 'html { font-size: 150% !important; }' });
     await choose(page, 'Switch');
     const root = preview(page), sw = root.getByRole('switch', { name: '显示水温提醒' });
@@ -140,7 +140,7 @@ for (const scheme of ['light', 'dark'] as const) {
   test(`增强对比下的表单边界 ${scheme}`, async ({ page }, info) => {
     await page.setViewportSize({ width: 375, height: 900 });
     await page.emulateMedia({ colorScheme: scheme, contrast: 'more', reducedMotion: 'reduce' });
-    await page.goto('/');
+    await page.goto('/#components');
     await choose(page, 'Input');
     const input = preview(page).getByRole('textbox', { name: '咖啡豆名称' });
     const field = await input.evaluate(el => {
@@ -187,7 +187,7 @@ for (const scheme of ['light', 'dark'] as const) {
   test(`强制颜色沿用系统色并可切换 ${scheme}`, async ({ page }, info) => {
     await page.setViewportSize({ width: 375, height: 900 });
     await page.emulateMedia({ colorScheme: scheme, forcedColors: 'active' });
-    await page.goto('/');
+    await page.goto('/#components');
     await choose(page, 'Switch');
     const sw = preview(page).getByRole('switch', { name: '显示水温提醒' });
     const track = preview(page).locator('.iui-switch-track');

@@ -9,7 +9,7 @@ const baseURL = 'https://api.openai.com/v1';
 const mockApiKey = 'iui-offline-placeholder';
 const mockModel = 'iui-offline';
 const messages = {
-  disabled: '真实模型尚未启用。',
+  disabled: '请在设置中配置 API 密钥并选择有效模型。',
   configuration: '真实模型配置不完整。',
   invalidLimit: 'OPENAI_MAX_OUTPUT_TOKENS 请填写正整数或留空。',
   invalidTimeout: 'OPENAI_TIMEOUT_MS 请填写 1 到 2147483647 的整数或留空。',
@@ -109,7 +109,7 @@ export async function* streamModel(
   const { protocol } = request;
   try {
     signal.throwIfAborted();
-    const config = request.mode === 'live' ? settings ?? await readModelConfig() : undefined;
+    const config = request.mode === 'live' ? settings ?? await readModelConfig(request.model) : undefined;
     if (config && !config.enabled) throw new ModelError(config.reason ?? 'disabled');
     const apiKey = config?.apiKey ?? mockApiKey;
     const model = config?.model ?? mockModel;

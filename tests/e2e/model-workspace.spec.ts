@@ -1,4 +1,8 @@
+import { respondToSettingsRead } from './settings-read-mock';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+const labCase = (JSON.parse(readFileSync('fixtures/model-lab-cases.json', 'utf8')) as Array<{ id: string; title: string; question: string }>).find(item => item.id === 'LAB')!;
 
 const drafts = {
   温度换算: '我的温度草稿：补充冰点的例子。',
@@ -16,6 +20,7 @@ async function offlineNetwork(page: Page, scenario: 'agent' | 'temperature') {
   const blocked: string[] = [];
   let submitted = false;
   await page.route('**/*', async route => {
+    if (await respondToSettingsRead(route)) return;
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === 'http://127.0.0.1:4173') {
@@ -73,12 +78,12 @@ for (const { width, height, theme } of layouts) {
 
     const field = question(page);
     const scenario = page.getByRole('combobox', { name: '模拟场景' });
-    await expect(field).toHaveValue('');
+    await expect(field).toHaveValue(/\S/);
     await expectSelectors(page, 'mock');
     await expect(shortcuts(page)).toHaveCount(3);
     await expectReachable(shortcut(page, '野餐采购'));
     await expectReachable(page.getByRole('heading', { name: '模型实验', exact: true }));
-    await expectReachable(page.getByRole('link', { name: '返回组件库' }));
+    await expectReachable(page.getByRole('button', { name: '打开组件目录' }));
     await page.screenshot({ path: testInfo.outputPath(`workspace-examples-${theme}.png`), animations: 'disabled' });
 
     const filledExamples = new Set<string>();
@@ -173,7 +178,10 @@ for (const [width, height, scale] of [[320, 600, 100], [375, 812, 100], [1000, 7
     expect(boxes[0].right).toBeLessThanOrEqual(boxes[1].left + 1);
     expect(boxes[1].right).toBeLessThanOrEqual(boxes[2].left + 1);
     await source(page, '真实模式');
-    await expect(question(page)).toHaveAttribute('placeholder', /Agent Evaluation Lab/);
+    await expect(question(page)).toHaveValue('');
+    await page.getByRole('combobox', { name: '测试用例' }).click();
+    await page.getByRole('option', { name: labCase.title, exact: true }).click();
+    await expect(question(page)).toHaveValue(labCase.question);
     const submit = page.getByRole('button', { name: '提交问题', exact: true });
     const cost = page.getByRole('button', { name: '可能产生费用', exact: true });
     await expect(submit).toBeInViewport({ ratio: 0.99 });
@@ -206,7 +214,7 @@ test('窄屏运行记录限制键盘焦点，关闭时回到入口并保留已�
 
   const open = page.getByRole('button', { name: '打开运行记录', exact: true });
   await expect(page.getByRole('button', { name: '切换深色主题' })).toBeVisible();
-  await expect(page.getByRole('link', { name: '返回组件库' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '打开组件目录' })).toBeVisible();
   await expect(page.getByRole('button', { name: '提交问题', exact: true })).toBeVisible();
   await open.click();
   const dialog = page.getByRole('dialog', { name: '回答检查器', exact: true });

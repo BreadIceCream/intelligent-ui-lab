@@ -1,3 +1,4 @@
+import { respondToSettingsRead } from './settings-read-mock';
 import { expect, test, type Page } from '@playwright/test';
 import { SourceCompiler } from '../../packages/compiler/src';
 
@@ -57,6 +58,7 @@ async function installStream(page: Page) {
     };
   });
   await page.route('**/*', async route => {
+    if (await respondToSettingsRead(route)) return;
     const url = new URL(route.request().url());
     if (url.origin !== 'http://127.0.0.1:4173' || url.pathname.startsWith('/api/')) {
       blocked.push(url.href);
@@ -64,6 +66,7 @@ async function installStream(page: Page) {
     } else await route.continue();
   });
   await page.route('**/api/answer', async route => {
+    if (new URL(route.request().url()).origin !== 'http://127.0.0.1:4173' || route.request().method() !== 'POST') return route.abort();
     const body = route.request().postDataJSON() as Record<string, unknown>;
     requests.push(body);
     expect(body).toMatchObject({ mode: 'live', protocol: 'cfg', question });

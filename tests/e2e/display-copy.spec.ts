@@ -27,7 +27,7 @@ for (const width of [1280, 375]) {
         },
       } });
     });
-    await page.goto('/');
+    await page.goto('/#components');
     const amount = 110 * (0.12 + 0.03 + 0.018);
     expect(amount).toBe(18.479999999999997);
     const data = { tasks: 110, result: { amount }, note: '18.479999999999997', id: '00110' };

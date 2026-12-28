@@ -1,3 +1,4 @@
+import { settingsRead } from './settings-read.mjs';
 import { chromium, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -135,6 +136,7 @@ export async function createProtocolBrowser(dir) {
       await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
       await context.route('**/*', route => {
         const requestUrl = new URL(route.request().url());
+        if (requestUrl.origin === origin && requestUrl.pathname === '/api/settings') return settingsRead(route);
         if (requestUrl.origin !== origin || (requestUrl.pathname.startsWith('/api/') && requestUrl.pathname !== '/api/answer')) {
           result.blocked.push(requestUrl.href); return route.abort();
         }

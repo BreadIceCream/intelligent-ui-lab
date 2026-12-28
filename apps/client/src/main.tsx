@@ -3,6 +3,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Playground } from './playground/Playground';
 import './styles.css';
+import './settings/error.css';
+import { SettingsProvider } from './settings/context';
 
 // 文本控件被点击后也会匹配 :focus-visible。统一跟踪交互来源，覆盖挂在 body 上的弹层。
 const root = document.documentElement;
@@ -18,6 +20,6 @@ document.addEventListener('keydown', (event) => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Playground />
+    <SettingsProvider><Playground /></SettingsProvider>
   </StrictMode>,
 );

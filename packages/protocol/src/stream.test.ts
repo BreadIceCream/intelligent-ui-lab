@@ -39,14 +39,16 @@ it('requires an explicit model source and rejects credentials and routing overri
   for (const protocol of [null, undefined, 'xml', {}]) {
     expect(parseModelRequest({ ...request, protocol })).toBeNull();
   }
+  expect(parseModelRequest({ ...request, model: 'client' })).toEqual({ ...request, model: 'client' });
   for (const scenario of modelScenarios) {
     const mock = { ...request, mode: 'mock', scenario };
     expect(parseModelRequest({ ...mock, question: '  问题  ' })).toEqual(mock);
     expect(parseModelRequest({ ...mock, apiKey: 'client' })).toBeNull();
+    expect(parseModelRequest({ ...mock, model: 'client' })).toBeNull();
   }
   for (const extra of [{ mode: 'mock' }, { mode: 'mock', scenario: 'bad' }, { question: ' ' },
     { question: '中'.repeat(501) }, { question: 1 }, { answerId: 'a/b' }, { mode: undefined },
-    { scenario: 'prose' }, { baseURL: 'test' }, { model: 'client' }, { apiKey: 'client' }]) {
+    { scenario: 'prose' }, { baseURL: 'test' }, { model: '../client' }, { model: '' }, { apiKey: 'client' }]) {
     expect(parseModelRequest({ ...request, ...extra })).toBeNull();
   }
 });

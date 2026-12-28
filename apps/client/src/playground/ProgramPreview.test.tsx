@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ExecutionEngine } from '@iui/runtime';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Playground } from './Playground';
 
 const { disposeEngine } = vi.hoisted(() => ({ disposeEngine: vi.fn() }));
@@ -28,12 +28,16 @@ vi.mock('../runtime-engine', async () => {
   return { RuntimeController, WorkerEngine };
 });
 
+beforeEach(() => { window.history.replaceState(null, '', '/#components'); });
 afterEach(() => {
   cleanup();
   disposeEngine.mockClear();
+  window.history.replaceState(null, '', '/');
 });
 
 function chooseSample(name: string) {
+  const open = screen.queryByRole('button', { name: '打开组件目录' });
+  if (open) fireEvent.click(open);
   fireEvent.click(within(screen.getByLabelText('组件目录')).getByText(name, { exact: true }));
 }
 

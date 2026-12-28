@@ -23,8 +23,8 @@ const { RuntimeController } = await load('packages/runtime/src/controller.ts');
 const { createQuickJSEngine } = await load('packages/runtime/src/quickjs.ts');
 const { applyRepairRecords } = await load('packages/protocol/src/index.ts');
 const settings = live ? await readModelConfig() : { enabled: true, apiKey: 'offline-only', model: 'offline' };
-if (!settings.enabled || !settings.apiKey || !settings.model) throw Error('需要启用真实模型并配置模型和凭据');
-if (live && reference && !settings.repair) throw Error('真实引用修复专项需要 IUI_ENABLE_MODEL_REPAIR=1 和有效的修复配置');
+if (!settings.enabled || !settings.apiKey || !settings.model) throw Error('请在本机设置中配置模型和 API 密钥');
+if (live && reference && !settings.repair) throw Error('真实引用修复专项需要在设置中开启模型修复并配置有效参数');
 const config = { ...settings, repair: { model: settings.model, maxTargets: 2, ...settings.repair,
   ...(reference && { maxTargets: 1 }), maxRequests: 1 } };
 if (reference && config.repair.model.includes(settings.apiKey)) throw Error('修复模型配置不合规');

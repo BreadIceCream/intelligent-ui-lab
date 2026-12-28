@@ -1,79 +1,164 @@
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { expect, it, vi } from 'vitest';
-import { readModelConfig } from './config';
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createModelConfigStore } from './config';
 
-vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }));
+const key = 'fake-storage-only';
+const baseline = { models: ['model-a', 'model-b'], repairEnabled: false };
+let temporaryRoot: string;
+let temporary: string;
+let directory: string;
+let legacyFile: string;
+let file: string;
 
-it('reads optional positive integers and treats whitespace as absent', async () => {
-  vi.mocked(readFile)
-    .mockResolvedValueOnce('IUI_ENABLE_LIVE=1\nOPENAI_MAX_OUTPUT_TOKENS=8000\nOPENAI_TIMEOUT_MS=60000')
-    .mockResolvedValueOnce('IUI_ENABLE_LIVE=1\nOPENAI_MAX_OUTPUT_TOKENS=\nOPENAI_TIMEOUT_MS="   "');
-  expect(await readModelConfig()).toMatchObject({ maxOutputTokens: 8000, timeoutMs: 60000 });
-  expect(await readModelConfig()).toMatchObject({ maxOutputTokens: undefined, timeoutMs: undefined });
+function setup() {
+  const protect = {
+    seal: vi.fn(async (secret: string) => Buffer.from(secret).toString('hex')),
+    unseal: vi.fn(async (stored: string) => Buffer.from(stored, 'hex').toString('utf8')),
+  };
+  return { store: createModelConfigStore({ directory, legacyFile, protect }), protect };
+}
+
+beforeEach(async () => {
+  temporaryRoot = await realpath(tmpdir());
+  temporary = await mkdtemp(join(temporaryRoot, 'iui-settings-'));
+  directory = join(temporary, 'storage');
+  legacyFile = join(temporary, 'legacy.env');
+  file = join(directory, 'model-settings.json');
 });
 
-it('resolves the project file independently of the client working directory', async () => {
-  vi.mocked(readFile).mockResolvedValueOnce(
-    'IUI_ENABLE_LIVE=1\r\nOPENAI_API_KEY=local-canary\r\nOPENAI_MODEL="model-a"\r\nVITE_OTHER=ignored',
-  );
-  expect(await readModelConfig()).toEqual({ enabled: true, apiKey: 'local-canary', model: 'model-a' });
-  const [file] = vi.mocked(readFile).mock.calls[0];
-  expect(fileURLToPath(file as URL)).toBe(resolve(import.meta.dirname, '../../../../.env'));
-  vi.mocked(readFile).mockRejectedValueOnce(new Error('private filesystem error'));
-  expect(await readModelConfig()).toEqual({ enabled: false });
+afterEach(async () => {
+  expect(dirname(temporary)).toBe(temporaryRoot);
+  await rm(temporary, { recursive: true, force: true });
 });
 
-const live = 'IUI_ENABLE_LIVE=1\nOPENAI_MODEL=model-a\nOPENAI_API_KEY=local-canary';
-const repair = live + '\nIUI_ENABLE_MODEL_REPAIR=1';
-
-it('keeps the optional repair configuration off unless both switches are enabled', async () => {
-  vi.mocked(readFile)
-    .mockResolvedValueOnce(live)
-    .mockResolvedValueOnce(live + '\nIUI_ENABLE_MODEL_REPAIR=0\nIUI_REPAIR_MODEL=model-b')
-    .mockResolvedValueOnce('IUI_ENABLE_LIVE=0\nIUI_ENABLE_MODEL_REPAIR=1');
-  expect(await readModelConfig()).not.toHaveProperty('repair');
-  expect(await readModelConfig()).not.toHaveProperty('repair');
-  expect(await readModelConfig()).toEqual({ enabled: false });
-});
-
-it('reads separate repair budgets and inherits the main model when the repair model is blank', async () => {
-  vi.mocked(readFile)
-    .mockResolvedValueOnce(`${repair}\nIUI_REPAIR_MODEL="  "\nIUI_REPAIR_TIMEOUT_MS="  "`)
-    .mockResolvedValueOnce(`${repair}\nIUI_REPAIR_MODEL=model-b\nIUI_REPAIR_TIMEOUT_MS=9000\nIUI_REPAIR_MAX_OUTPUT_TOKENS=512\nIUI_REPAIR_MAX_TARGETS=2`);
-  expect(await readModelConfig()).toMatchObject({
-    enabled: true, model: 'model-a', timeoutMs: undefined, maxOutputTokens: undefined,
-    repair: { model: 'model-a', timeoutMs: undefined, maxOutputTokens: undefined, maxTargets: 3 },
+it('stays offline until the legacy settings are explicitly imported', async () => {
+  const { store, protect } = setup();
+  expect(await store.readSettings()).toEqual({
+    models: [], repairEnabled: false, repairMaxRequests: 3, repairMaxTargets: 3, hasApiKey: false, canImport: false,
   });
-  expect(await readModelConfig()).toMatchObject({
-    enabled: true, model: 'model-a', repair: { model: 'model-b', timeoutMs: 9000, maxOutputTokens: 512, maxTargets: 2 },
+  const legacy = `IUI_ENABLE_LIVE=0\r\nOPENAI_API_KEY=${key}\r\nOPENAI_MODEL="model-a"\r\nOPENAI_TIMEOUT_MS=60000\r\nOPENAI_MAX_OUTPUT_TOKENS=8000\r\nIUI_ENABLE_MODEL_REPAIR=1\r\nIUI_REPAIR_MODEL="  "\r\nIUI_REPAIR_MAX_REQUESTS=4\r\nIUI_REPAIR_MAX_TARGETS=2\r\nIUI_REPAIR_TIMEOUT_MS=900\r\nIUI_REPAIR_MAX_OUTPUT_TOKENS=500\r\n`;
+  await writeFile(legacyFile, legacy);
+  expect(await store.readSettings()).toMatchObject({ models: [], hasApiKey: false, canImport: true });
+  expect(await store.readModelConfig()).toEqual({ enabled: false });
+  expect(await store.readStoredApiKey()).toBeUndefined();
+  expect(protect.seal).not.toHaveBeenCalled();
+  await expect(access(file)).rejects.toMatchObject({ code: 'ENOENT' });
+
+  const imported = await store.importSettings();
+  expect(imported).toMatchObject({ models: ['model-a'], hasApiKey: true, canImport: false });
+  expect(JSON.stringify(imported)).not.toContain(key);
+  expect(await store.readModelConfig()).toMatchObject({
+    enabled: true, apiKey: key, model: 'model-a', maxOutputTokens: 8000, timeoutMs: 60000,
+    repair: { model: 'model-a', maxTargets: 2, maxRequests: 4, maxOutputTokens: 500, timeoutMs: 900 },
   });
+  await expect(store.importSettings()).rejects.toThrow('当前无可导入的旧设置');
+  expect(await readFile(legacyFile, 'utf8')).toBe(legacy);
+  expect(await readFile(file, 'utf8')).not.toMatch(/IUI_ENABLE_LIVE|fake-storage-only/u);
 });
 
-it.each([
-  ['', undefined, undefined],
-  ['IUI_REPAIR_TIMEOUT_MS=\nIUI_REPAIR_MAX_OUTPUT_TOKENS=', undefined, undefined],
-  ['IUI_REPAIR_TIMEOUT_MS=800', 800, undefined],
-  ['IUI_REPAIR_MAX_OUTPUT_TOKENS=700', undefined, 700],
-] as const)('keeps optional repair limits independent of generation limits: %s', async (options, timeoutMs, maxOutputTokens) => {
-  vi.mocked(readFile).mockResolvedValueOnce(`${repair}\nOPENAI_TIMEOUT_MS=60000\nOPENAI_MAX_OUTPUT_TOKENS=1024\n${options}`);
-  expect(await readModelConfig()).toMatchObject({ repair: { timeoutMs, maxOutputTokens, maxTargets: 3 } });
+it('selects only configured models, defaults to the first and uses independent repair limits', async () => {
+  const { store, protect } = setup();
+  await store.saveSettings({ ...baseline, repairEnabled: true, apiKey: key, maxOutputTokens: 2048, timeoutMs: 7000 });
+  expect(await store.readModelConfig('unknown')).toEqual({ enabled: false });
+  expect(protect.unseal).not.toHaveBeenCalled();
+  expect(await store.readModelConfig()).toMatchObject({ enabled: true, model: 'model-a' });
+  expect(await store.readModelConfig('model-b')).toMatchObject({
+    enabled: true, model: 'model-b', timeoutMs: 7000, maxOutputTokens: 2048,
+    repair: { model: 'model-b', timeoutMs: undefined, maxOutputTokens: undefined, maxRequests: 1, maxTargets: 3 },
+  });
+  await store.saveSettings({ ...baseline, repairEnabled: true, repairModel: 'repair-a', repairMaxRequests: 5, repairMaxTargets: 1 });
+  expect(await store.readModelConfig('model-b')).toMatchObject({
+    repair: { model: 'repair-a', maxRequests: 5, maxTargets: 1 },
+  });
+  await store.saveSettings({ ...baseline, repairModel: 'repair-a' });
+  expect(await store.readModelConfig('model-b')).not.toHaveProperty('repair');
 });
 
-it.each([['', 1], ['1', 1], ['2', 2], ['3', 3], ['4', 4], ['1000000', 1000000]] as const)('loads the independent request cap %s', async (value, maxRequests) => {
-  vi.mocked(readFile).mockResolvedValueOnce(`${repair}\nIUI_REPAIR_MAX_REQUESTS=${value}\nIUI_REPAIR_MAX_TARGETS=2`);
-  expect(await readModelConfig()).toMatchObject({ repair: { maxTargets: 2, maxRequests } });
+it('retains omitted credentials, supports changing and clearing them, and serializes updates', async () => {
+  const { store, protect } = setup();
+  const [created, updated] = await Promise.all([
+    store.saveSettings({ ...baseline, apiKey: key }),
+    store.saveSettings({ ...baseline, models: ['model-updated'] }),
+  ]);
+  expect(created).toMatchObject({ hasApiKey: true, canImport: false });
+  expect(updated).toMatchObject({ models: ['model-updated'], hasApiKey: true });
+  expect(protect.seal).toHaveBeenCalledTimes(1);
+  expect(await store.readStoredApiKey()).toBe(key);
+  await expect(store.saveSettings({ ...baseline, models: [key] })).rejects.toThrow('无法保留当前凭据');
+  expect(JSON.stringify(await store.readSettings())).not.toContain(key);
+  await store.saveSettings({ ...baseline, apiKey: 'fake-replacement' });
+  expect(await store.readStoredApiKey()).toBe('fake-replacement');
+  expect(await store.saveSettings({ ...baseline, apiKey: null })).toMatchObject({ hasApiKey: false });
+  expect(await store.readStoredApiKey()).toBeUndefined();
+  expect(await store.readModelConfig()).toEqual({ enabled: false });
+  expect(await readdir(directory)).toEqual(['model-settings.json']);
 });
 
-it.each([
-  'IUI_REPAIR_MAX_REQUESTS=0', 'IUI_REPAIR_MAX_REQUESTS=bad', 'IUI_REPAIR_MAX_REQUESTS=2.5',
-  'IUI_REPAIR_MODEL="bad model"', 'IUI_REPAIR_TIMEOUT_MS=2147483648', 'IUI_REPAIR_TIMEOUT_MS=0',
-  'IUI_REPAIR_MAX_OUTPUT_TOKENS=48e1', 'IUI_REPAIR_MAX_OUTPUT_TOKENS=0', 'IUI_REPAIR_MAX_TARGETS=4',
-  'IUI_REPAIR_MAX_TARGETS=-1', 'IUI_REPAIR_MAX_TARGETS=1.5',
-])('only disables repair for invalid %s', async option => {
-  vi.mocked(readFile).mockResolvedValueOnce(`${repair}\n${option}\nOPENAI_TIMEOUT_MS=60000\nOPENAI_MAX_OUTPUT_TOKENS=1024`);
-  const result = await readModelConfig();
-  expect(result).toMatchObject({ enabled: true, model: 'model-a', timeoutMs: 60_000, maxOutputTokens: 1024 });
-  expect(result).not.toHaveProperty('repair');
+it('keeps the prior settings if protection or validation fails', async () => {
+  const { store, protect } = setup();
+  await store.saveSettings({ ...baseline, apiKey: key });
+  const before = await readFile(file, 'utf8');
+  protect.seal.mockRejectedValueOnce(new Error('unavailable'));
+  await expect(store.saveSettings({ ...baseline, models: ['other'], apiKey: 'fake-new' })).rejects.toThrow();
+  await expect(store.saveSettings({ ...baseline, repairTimeoutMs: 2147483648 })).rejects.toThrow();
+  expect(await readFile(file, 'utf8')).toBe(before);
+  expect(await store.readModelConfig()).toMatchObject({ enabled: true, model: 'model-a' });
+});
+
+it('refuses to replace damaged storage or accept an invalid migration', async () => {
+  const { store } = setup();
+  await writeFile(legacyFile, `OPENAI_MODEL=model-a\nOPENAI_API_KEY=${key}\nIUI_REPAIR_MAX_REQUESTS=2.5`);
+  await expect(store.importSettings()).rejects.toThrow();
+  expect(await store.readSettings()).toMatchObject({ canImport: true, hasApiKey: false });
+  await mkdir(directory, { mode: 0o700 });
+  await writeFile(file, '{', { mode: 0o600 });
+  await expect(store.saveSettings({ ...baseline, apiKey: key })).rejects.toThrow();
+  await expect(store.importSettings()).rejects.toThrow();
+  await expect(store.readSettings()).rejects.toThrow();
+  expect(await store.readModelConfig()).toEqual({ enabled: false });
+  expect(await readFile(file, 'utf8')).toBe('{');
+});
+
+it('refuses to store credentials inside the workspace', async () => {
+  const projectRoot = join(temporary, 'checkout');
+  await mkdir(projectRoot);
+  const unsafeDirectory = join(projectRoot, 'storage');
+  const store = createModelConfigStore({ directory: unsafeDirectory, projectRoot, legacyFile });
+  await expect(store.saveSettings(baseline)).rejects.toThrow('模型设置目录必须位于项目之外');
+  await expect(access(unsafeDirectory)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it.skipIf(process.platform === 'win32')('refuses to store credentials in an alias resolving into the workspace', async () => {
+  const projectRoot = join(temporary, 'checkout');
+  const alias = join(temporary, 'outside');
+  await mkdir(projectRoot);
+  await symlink(projectRoot, alias, 'dir');
+  const unsafeDirectory = join(alias, 'storage');
+  const store = createModelConfigStore({ directory: unsafeDirectory, projectRoot, legacyFile });
+  await expect(store.saveSettings(baseline)).rejects.toThrow('模型设置目录必须位于项目之外');
+  await expect(access(join(projectRoot, 'storage', 'model-settings.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it.skipIf(process.platform !== 'win32')('persists the fake credential using Windows user protection', async () => {
+  const options = { directory, legacyFile };
+  const store = createModelConfigStore(options);
+  expect(await store.saveSettings({ ...baseline, apiKey: key })).toMatchObject({ hasApiKey: true });
+  const stored = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+  expect(stored.secret).toMatch(/^[A-Za-z0-9+/]+={0,2}$/u);
+  expect(JSON.stringify(stored)).not.toContain(key);
+  expect(await createModelConfigStore(options).readStoredApiKey()).toBe(key);
+}, 20_000);
+
+it.skipIf(process.platform === 'win32')('restricts the file to the local user and refuses existing unsafe permissions', async () => {
+  const store = createModelConfigStore({ directory, legacyFile });
+  await store.saveSettings({ ...baseline, apiKey: key });
+  expect((await stat(directory)).mode & 0o777).toBe(0o700);
+  expect((await stat(file)).mode & 0o777).toBe(0o600);
+  await chmod(file, 0o644);
+  const before = await readFile(file, 'utf8');
+  expect(await store.readModelConfig()).toEqual({ enabled: false });
+  await expect(store.saveSettings({ ...baseline, apiKey: 'fake-other' })).rejects.toThrow();
+  expect(await readFile(file, 'utf8')).toBe(before);
 });

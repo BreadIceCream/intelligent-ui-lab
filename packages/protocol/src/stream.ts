@@ -1,3 +1,4 @@
+import { isModelId } from './settings';
 import type { ProgramSnapshot } from './types';
 import { validateProgram } from './validate-program';
 
@@ -47,7 +48,7 @@ const repairStatuses = ['pending', 'candidate', 'failed', 'timeout', 'rejected']
 export type RepairStatus = typeof repairStatuses[number];
 export type ModelRequest = { answerId: string; question: string; protocol: ModelProtocol } & (
   | { mode: 'mock'; scenario: typeof modelScenarios[number] }
-  | { mode: 'live' }
+  | { mode: 'live'; model?: string }
 );
 
 export type ReplayRequest = {
@@ -179,7 +180,10 @@ export function parseModelRequest(input: unknown): ModelRequest | null {
   if (!isAnswerId(answerId) || !text(question, 500) || !member(modelProtocols, protocol)) return null;
   const keys = ['answerId', 'question', 'mode', 'protocol'];
   const base = { answerId, question: question.trim(), protocol };
-  if (mode === 'live' && exact(input, ...keys)) return { ...base, mode };
+  if (mode === 'live') {
+    if (exact(input, ...keys)) return { ...base, mode };
+    if (exact(input, ...keys, 'model') && isModelId(input.model)) return { ...base, mode, model: input.model };
+  }
   if (mode === 'mock' && member(modelScenarios, scenario) &&
       exact(input, ...keys, 'scenario')) return { ...base, mode, scenario };
   return null;

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 async function mountPreview(page: Page, tree: object) {
-  await page.goto('/');
+  await page.goto('/#components');
   const show = page.getByRole('button', { name: '打开检查器', exact: true });
   if (await show.isVisible()) await show.click();
   await page.getByRole('textbox', { name: '节点树 JSON' }).fill(JSON.stringify(tree));

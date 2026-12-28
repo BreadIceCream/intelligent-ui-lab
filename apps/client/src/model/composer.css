@@ -109,7 +109,7 @@
   --iui-menu-min-rem: 14;
 }
 
-.model-settings .iui-field > label {
+.model-settings .iui-field > label, .model-model-picker .iui-field > label {
   position: absolute;
   clip-path: inset(50%);
   inline-size: 1px;
@@ -120,7 +120,7 @@
 
 .model-settings .iui-field { inline-size: auto; flex: 0 1 auto; }
 .model-settings .iui-field:first-child, .model-settings .iui-field:last-child { flex: none; }
-.model-settings .iui-field[data-size] .iui-select-trigger {
+:is(.model-settings, .model-model-picker) .iui-field[data-size] .iui-select-trigger {
   min-block-size: max(2.25rem, var(--iui-control-size));
   gap: 0.3rem;
   padding: 0.375rem 0.65rem;
@@ -143,13 +143,31 @@
   background: var(--iui-accent-soft);
 }
 
-.model-settings .iui-select-trigger span { min-inline-size: 0; text-overflow: ellipsis; overflow: hidden; }
-.model-settings .iui-select-chevron { color: currentColor; }
-.model-settings .iui-select-trigger[aria-expanded='true'] {
+:is(.model-settings, .model-model-picker) .iui-select-trigger span { min-inline-size: 0; text-overflow: ellipsis; overflow: hidden; }
+:is(.model-settings, .model-model-picker) .iui-select-chevron { color: currentColor; }
+:is(.model-settings, .model-model-picker) .iui-select-trigger[aria-expanded='true'] {
   background: var(--iui-active);
   color: var(--iui-text);
 }
-.model-settings .iui-field[data-disabled='true'] { opacity: 0.75; }
+:is(.model-settings, .model-model-picker) .iui-field[data-disabled='true'] { opacity: 0.75; }
+
+.model-model-picker {
+  order: -1;
+  min-inline-size: 0;
+  max-inline-size: 12rem;
+  --iui-menu-min-rem: 14;
+}
+.model-model-picker .iui-field[data-size] .iui-select-trigger {
+  padding-inline: 0.75rem;
+  border: 1px solid var(--iui-border);
+  border-radius: 999px;
+  background: var(--iui-subtle-surface);
+  color: var(--iui-text);
+}
+.model-model-picker .iui-field[data-size] .iui-select-trigger[aria-expanded='true'] {
+  background: var(--iui-accent-soft);
+  color: var(--iui-info);
+}
 
 .model-tools .model-round {
   flex: none;
@@ -177,6 +195,35 @@
 #model-question-length { font-variant-numeric: tabular-nums; }
 .model-composer:has([aria-invalid='true']) + .stream-error { margin: var(--iui-space-sm) 0.75rem 0; }
 .model-hints .model-source-note { margin-inline-start: auto; }
+.model-hints p.model-source-note { text-align: end; }
+.model-config-notice {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--iui-space-sm);
+  margin-block-start: 0.25rem;
+  padding: 0.25rem 0.375rem 0.25rem 0.75rem;
+  border-radius: var(--iui-radius-md);
+  background: var(--iui-info-soft);
+  color: var(--iui-info);
+}
+.model-config-notice button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--iui-space-unit);
+  min-block-size: var(--iui-control-size);
+  padding: 0 var(--iui-space-sm);
+  border: 0;
+  border-radius: var(--iui-radius-sm);
+  background: var(--iui-surface);
+  color: var(--iui-info);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.model-config-notice button:focus-visible { outline: var(--iui-focus-outline); }
 .model-hint { display: flex; }
 .model-hint button, .model-hints .model-example {
   display: inline-flex;
@@ -235,13 +282,6 @@
     margin-block-end: 4.5rem;
   }
 }
-.model-example kbd {
-  padding: 0 0.325rem;
-  border: 1px solid var(--iui-field-border);
-  border-radius: 0.375rem;
-  color: var(--iui-text);
-  font: inherit;
-}
 .model-checkpoints { order: -1; }
 
 /* 三个入口共享一条基线，每幅小图对应一种可实际操作的样本。 */
@@ -280,6 +320,8 @@
 @media (hover: hover) {
   .model-starters button:hover { background: var(--iui-hover); }
   .model-settings .iui-select-trigger:enabled:hover { background: var(--iui-hover); color: var(--iui-text); }
+  .model-model-picker .iui-select-trigger:enabled:hover { background: var(--iui-accent-soft); }
+  .model-config-notice button:hover { background: var(--iui-subtle-surface); }
   .model-tools .model-round:hover { background: color-mix(in srgb, var(--iui-accent), var(--iui-text) 12%); }
   .model-tools .model-stop:hover { background: var(--iui-action-hover); }
 }
@@ -301,13 +343,26 @@
   .model-welcome { font-size: 1.875rem; }
   .model-composer { padding-inline: 0.5rem; border-radius: 1.5rem; }
   .model-settings { gap: 0.125rem; }
-  .model-settings .iui-field[data-size] .iui-select-trigger {
+  :is(.model-settings, .model-model-picker) .iui-field[data-size] .iui-select-trigger {
     gap: 0.1rem;
     min-block-size: 2.75rem;
     padding-inline: 0.3125rem;
     font-size: 0.8125rem;
   }
-  .model-settings .iui-field .iui-select-chevron { inline-size: 0.8125rem; }
+  .model-model-picker .iui-field[data-size] .iui-select-trigger { gap: 0.375rem; padding-inline: 0.75rem; }
+  :is(.model-settings, .model-model-picker) .iui-field .iui-select-chevron { inline-size: 0.8125rem; }
+  .model-tools:has(.model-model-picker) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .model-tools:has(.model-model-picker) .model-settings {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    inline-size: 100%;
+  }
+  .model-tools:has(.model-model-picker) .model-import { grid-column: 1; grid-row: 2; }
+  .model-tools .model-model-picker { grid-column: 2; grid-row: 2; justify-self: start; max-inline-size: min(100%, 14rem); }
+  .model-tools:has(.model-model-picker) .model-round { grid-column: 3; grid-row: 2; }
   .model-hints { column-gap: 0.375rem; }
   .model-hint button, .model-hints .model-example { padding-inline: 0.25rem; }
   .model-starters { gap: 0.25rem; padding-inline: 0.5rem; }
@@ -334,6 +389,7 @@
   .model-tools .model-round { grid-row: 2; grid-column: 2; }
   .model-hints { justify-content: center; }
   .model-hints .model-source-note { margin-inline-start: 0; }
+  .model-hints p.model-source-note { margin-inline-start: auto; }
 }
 @media (max-height: 32rem) {
   .model-welcome { margin-block-end: 1rem; font-size: 1.625rem; }

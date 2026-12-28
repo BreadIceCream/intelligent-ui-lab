@@ -3,10 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { proseSource, temperatureParts } from '../../../../fixtures/source';
 import { createMockFetch } from './mock';
 import { readModelConfig } from './config';
-import { appendFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { buildInstructions } from './prompt';
 import { ModelError, streamModel } from './provider';
 
@@ -20,7 +19,7 @@ vi.mock('./config', () => ({ readModelConfig: vi.fn() }));
 const actualConfig = await vi.importActual<typeof import('./config')>('./config');
 const config = vi.mocked(readModelConfig);
 let tempDir: string;
-let localFile: URL;
+let store: ReturnType<typeof actualConfig.createModelConfigStore>;
 const network = vi.fn<typeof fetch>();
 const mockFetch = vi.mocked(createMockFetch);
 const base = { answerId: 'offline-test', question: '   保留问题原文和字距？ 📖\n', protocol: 'legacy' } as const;
@@ -30,9 +29,11 @@ const upstreamCanary = 'private upstream detail';
 
 beforeEach(() => {
   tempDir = mkdtempSync(join(tmpdir(), 'iui-config-'));
-  localFile = pathToFileURL(join(tempDir, '.env'));
-  config.mockReset().mockImplementation(() => actualConfig.readModelConfig(localFile));
-  vi.stubEnv('IUI_ENABLE_LIVE', '1');
+  store = actualConfig.createModelConfigStore({
+    directory: join(tempDir, 'local'), legacyFile: join(tempDir, '.env'),
+    protect: { seal: async key => key, unseal: async stored => stored },
+  });
+  config.mockReset().mockImplementation(model => store.readModelConfig(model));
   vi.stubEnv('OPENAI_API_KEY', 'unused-env-key');
   vi.stubEnv('OPENAI_MODEL', 'unused-env-model');
   vi.stubEnv('OPENAI_BASE_URL', 'https://unexpected.invalid/v1');
@@ -54,8 +55,8 @@ async function collect(request: ModelRequest, signal = new AbortController().sig
   return chunks;
 }
 
-function enableLive(model = 'offline-test-model', key = keyCanary) {
-  writeFileSync(localFile, `IUI_ENABLE_LIVE=1\nOPENAI_MODEL="${model}"\nOPENAI_API_KEY="${key}"\n`);
+async function enableLive(model = 'offline-test-model', key = keyCanary) {
+  await store.saveSettings({ models: [model], apiKey: key, repairEnabled: false });
 }
 
 function event(type: string, fields: Record<string, unknown> = {}) {
@@ -90,7 +91,7 @@ it('uses the official SDK once with independent input and instructions in offlin
 });
 
 it('does not use configured live credentials, even if mock was selected while live is enabled', async () => {
-  enableLive();
+  await enableLive();
   vi.stubEnv('OPENAI_CUSTOM_HEADERS', `Authorization: Bearer ${keyCanary}`);
   const respond = actualMock.createMockFetch('prose', 'legacy', 1);
   const spy = vi.fn(respond);
@@ -160,22 +161,24 @@ it('cancels the simulated upstream during the gap before calculation', async () 
   expect(network).not.toHaveBeenCalled();
 });
 
-it('blocks live mode by default and requires both configured values when enabled', async () => {
+it('blocks live requests without credentials and rejects stale models before contacting the provider', async () => {
   await expect(collect(live)).rejects.toMatchObject({ kind: 'disabled' });
-  writeFileSync(localFile, 'IUI_ENABLE_LIVE=0\nOPENAI_MODEL=mock\nOPENAI_API_KEY=mock');
+  await store.saveSettings({ models: ['mock'], repairEnabled: false });
   await expect(collect(live)).rejects.toMatchObject({ kind: 'disabled' });
-  enableLive('  ');
-  await expect(collect(live)).rejects.toMatchObject({ kind: 'configuration', message: '真实模型配置不完整。' });
-  enableLive('offline-test-model', '');
-  await expect(collect(live)).rejects.toMatchObject({ kind: 'configuration' });
+  await enableLive('configured');
+  await expect(collect({ ...live, model: 'stale' })).rejects.toMatchObject({ kind: 'disabled' });
+  for (const [model, apiKey] of [['', 'key'], ['model', '']]) {
+    config.mockResolvedValueOnce({ enabled: true, model, apiKey });
+    await expect(collect(live)).rejects.toMatchObject({ kind: 'configuration', message: '真实模型配置不完整。' });
+  }
   expect(network).not.toHaveBeenCalled();
   expect(mockFetch).not.toHaveBeenCalled();
 });
 
-it('reads updated .env settings on each live request without modifying the shell', async () => {
+it('reads updated local settings on each live request without modifying the shell', async () => {
   network.mockImplementation(async () => sse(event('response.completed', { response: { status: 'completed', output: [] } })));
   for (const model of ['first', 'second']) {
-    enableLive(model);
+    await enableLive(model);
     await collect(live);
     const request = new Request(...network.mock.calls.at(-1)!);
     expect(await request.json()).toMatchObject({ model });
@@ -183,12 +186,24 @@ it('reads updated .env settings on each live request without modifying the shell
   expect(process.env.OPENAI_MODEL).toBe('unused-env-model');
 });
 
+it('uses the selected configured model and never transmits the model roster', async () => {
+  network.mockImplementation(async () => sse(event('response.completed', { response: { status: 'completed', output: [] } })));
+  await store.saveSettings({ models: ['model-a', 'model-b'], repairEnabled: true, apiKey: keyCanary });
+  await collect({ ...live, model: 'model-b' });
+  const request = new Request(...network.mock.calls[0]);
+  const body = await request.json();
+  expect(body.model).toBe('model-b');
+  expect(JSON.stringify(body)).not.toContain('model-a');
+  expect(request.headers.get('authorization')).toBe('Bearer ' + keyCanary);
+});
+
 it('omits a blank output limit and serializes only the current numeric override', async () => {
   vi.stubEnv('OPENAI_MAX_OUTPUT_TOKENS', '777');
   network.mockImplementation(async () => sse(event('response.completed', { response: { status: 'completed', output: [] } })));
   for (const value of [undefined, '', '"  "', '8192', '1024', '']) {
-    enableLive();
-    if (value !== undefined) appendFileSync(localFile, `OPENAI_MAX_OUTPUT_TOKENS=${value}\nOPENAI_TIMEOUT_MS=60000\n`);
+    const limit = Number(value?.replaceAll('"', '').trim()) || undefined;
+    await store.saveSettings({ models: ['offline-test-model'], repairEnabled: false, apiKey: keyCanary,
+      timeoutMs: 60000, maxOutputTokens: limit });
     await collect(live);
     const body = await new Request(...network.mock.calls.at(-1)!).json();
     expect(body).toEqual({
@@ -206,17 +221,15 @@ it.each([
   ['OPENAI_MAX_OUTPUT_TOKENS', '9007199254740992'], ['OPENAI_TIMEOUT_MS', '2147483648'],
   ['OPENAI_TIMEOUT_MS', '0'], ['OPENAI_TIMEOUT_MS', 'private-invalid-value'],
 ])('rejects invalid %s before sending the request (%#)', async (key, value) => {
-  enableLive();
-  appendFileSync(localFile, `${key}=${value}\n`);
-  const error = await collect(live).catch((failure: unknown) => failure);
-  expect(error).toBeInstanceOf(ModelError);
-  expect(String(error)).toContain(key);
-  expect(String(error)).not.toContain('private-invalid-value');
+  const field = key === 'OPENAI_TIMEOUT_MS' ? 'timeoutMs' : 'maxOutputTokens';
+  await expect(store.saveSettings({ models: ['test'], repairEnabled: false,
+    [field]: /^-?[0-9.]+$/.test(value) ? Number(value) : value })).rejects.toThrow();
+  await expect(collect(live)).rejects.toMatchObject({ kind: 'disabled' });
   expect(network).not.toHaveBeenCalled();
 });
 
 it('uses the fixed live endpoint with redirects disabled and ignores repeated full text', async () => {
-  enableLive();
+  await enableLive();
   network.mockResolvedValue(sse(
     event('response.output_text.delta', { delta: '离' }),
     event('response.output_text.delta', { delta: '线' }),
@@ -244,7 +257,7 @@ it.each([
   [`data: invalid ${upstreamCanary}\n\n`, 'upstream'],
   ['data: [DONE]\n\n', 'interrupted'],
 ])('classifies invalid or unsuccessful SDK termination %# without exposing upstream data', async (frame, kind) => {
-  enableLive();
+  await enableLive();
   network.mockResolvedValue(sse(frame));
   const error = await collect(live).catch((failure: unknown) => failure);
   expect(error).toBeInstanceOf(ModelError);
@@ -255,7 +268,7 @@ it.each([
 });
 
 it('does not retry HTTP errors and suppresses their body', async () => {
-  enableLive();
+  await enableLive();
   network.mockResolvedValue(new Response(JSON.stringify({ error: { message: `${upstreamCanary} ${keyCanary} ${base.question}` } }), {
     status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '0' },
   }));
@@ -279,7 +292,7 @@ const cfgComplete = event('response.completed', { response: {
 } });
 
 it('forces exactly the named Lark tool and yields only its incremental input', async () => {
-  enableLive();
+  await enableLive();
   network.mockResolvedValue(sse(cfgStart, cfgDelta, cfgEnd, cfgItemDone, cfgComplete));
   const usage = vi.fn();
   const stream = streamModel(cfg, new AbortController().signal, undefined, usage);
@@ -332,7 +345,7 @@ it.each([
   ['a tool-free completion', [event('response.completed', { response: { status: 'completed', output: [] } })]],
   ['text instead of a tool call', [event('response.output_text.delta', { delta: upstreamCanary })]],
 ] as const)('rejects CFG with %s using a safe protocol error and no retry', async (_label, frames) => {
-  enableLive();
+  await enableLive();
   network.mockResolvedValue(sse(...frames));
   const error = await collect(cfg).catch((failure: unknown) => failure);
   expect(error).toMatchObject({ kind: 'protocol', message: '模型输出与所选协议不符。' });
@@ -341,7 +354,7 @@ it.each([
 });
 
 it('requests a strict schema with only nonempty single-key JSON blocks', async () => {
-  enableLive();
+  await enableLive();
   const text = '{"blocks":[{"md":"正文"}]}';
   network.mockResolvedValue(sse(
     event('response.output_text.delta', { delta: text }),
@@ -370,7 +383,7 @@ it('requests a strict schema with only nonempty single-key JSON blocks', async (
 });
 
 it('retains reported paid usage on incomplete output without exposing private details', async () => {
-  enableLive();
+  await enableLive();
   network.mockResolvedValue(sse(event('response.incomplete', { response: {
     incomplete_details: { reason: upstreamCanary },
     usage: { input_tokens: 12, output_tokens: 34, total_tokens: 46 },
@@ -382,7 +395,7 @@ it('retains reported paid usage on incomplete output without exposing private de
 });
 
 it('rejects tool output in JSON mode', async () => {
-  enableLive();
+  await enableLive();
   network.mockResolvedValue(sse(cfgStart, cfgDelta, cfgEnd, cfgItemDone, cfgComplete));
   await expect(collect(json)).rejects.toMatchObject({ kind: 'protocol' });
   expect(network).toHaveBeenCalledTimes(1);
@@ -392,7 +405,7 @@ it.each([
   [cfg, 'tools[0].format'],
   [json, 'text.format'],
 ] as const)('distinguishes a rejected $0.protocol format without exposing the upstream error', async (request, param) => {
-  enableLive();
+  await enableLive();
   network.mockResolvedValue(new Response(JSON.stringify({ error: { param, message: upstreamCanary } }), {
     status: 400, headers: { 'Content-Type': 'application/json' },
   }));

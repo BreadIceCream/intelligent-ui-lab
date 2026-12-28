@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
 });
 
 test('专用 Worker 内确实实例化 WebAssembly', async ({ page, context }) => {

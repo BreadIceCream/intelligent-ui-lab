@@ -78,7 +78,9 @@ async function stopTemperatureTrace(page: Page) {
 }
 
 test('组件目录可进入回放，主题切换后可返回', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
+  const openDirectory = page.getByRole('button', { name: '打开组件目录', exact: true });
+  if (await openDirectory.isVisible()) await openDirectory.click();
   await page.getByRole('link', { name: '程序回放', exact: true }).click();
   await expect(page).toHaveURL(/#runtime$/);
   await expect(version(answer(page))).toHaveText('V1');
@@ -87,9 +89,11 @@ test('组件目录可进入回放，主题切换后可返回', async ({ page }) 
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByRole('button', { name: '切换浅色主题' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await page.getByRole('link', { name: '返回组件库', exact: true }).click();
-  await expect(page).not.toHaveURL(/#runtime$/);
-  await expect(page.getByRole('button', { name: '食谱配方', exact: true })).toBeVisible();
+  if (await openDirectory.isVisible()) await openDirectory.click();
+  const recipe = page.getByRole('button', { name: '食谱配方', exact: true });
+  await recipe.click();
+  await expect(page).toHaveURL(/#components$/);
+  await expect(recipe).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('C1 温度 V1–V4 首次显示、状态保留、边界与重置', async ({ page }, testInfo) => {

@@ -184,7 +184,7 @@ for (const [width, theme] of [[1280, 'light'], [375, 'dark']] as const) {
     test.setTimeout(240_000);
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/');
+    await page.goto('/#components');
     const results: Record<string, unknown> = {};
     for (const type of types) {
       await choose(page, type);
@@ -244,7 +244,7 @@ for (const [width, theme] of [[1280, 'light'], [375, 'dark']] as const) {
 }
 
 test('语义属性组合联动、非法输入隔离及修复', async ({ page }, testInfo) => {
-  await page.goto('/');
+  await page.goto('/#components');
   const tree: Node = { id: 'root', type: 'Box', props: { padding: 'lg', gap: 'sm', radius: 'lg', surface: 'subtle', border: true }, children: [
     { id: 'slider', type: 'Slider', props: { label: '调节份量', value: 20, min: 0, max: 100, step: 4, size: 'lg', tone: 'accent', onChange: 'update_amount' } },
     { id: 'result', type: 'Value', props: { source: 'slider', scale: 2, unit: '份', size: 'lg' } },
@@ -282,7 +282,7 @@ test('语义属性组合联动、非法输入隔离及修复', async ({ page }, 
 
 test('自定义预设编辑还原、切换与 200% 缩放', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 900 });
-  await page.goto('/');
+  await page.goto('/#components');
   await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
   await choose(page, 'Text');
   await preset(page, '自定义').click();

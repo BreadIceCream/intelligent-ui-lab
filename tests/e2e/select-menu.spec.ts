@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 async function sample(page: Page) {
-  await page.goto('/');
+  await page.goto('/#components');
   const open = page.getByRole('button', { name: '打开组件目录', exact: true });
   if (await open.isVisible()) await open.click();
   await page.getByRole('button', { name: 'Select', exact: true }).click();

@@ -1,3 +1,5 @@
+export { defaultModelSettings, isApiKey, isModelId, parseSettingsUpdate } from './settings';
+export type { ModelSettings, SettingsUpdate, PublicSettings } from './settings';
 export { componentMetadata, type ComponentField, type ComponentDefinition } from './component-metadata';
 export { ignoredRecoveryAttributes, type ComponentFieldRecovery } from './component-metadata';
 export { normalizeVisualValue } from './visual-recovery';

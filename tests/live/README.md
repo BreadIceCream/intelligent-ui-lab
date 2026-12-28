@@ -35,7 +35,7 @@ NDJSON 逐条保留请求选项、版本与指纹、HTTP 结果、下游事件�
 
 [30 道题](../../docs/model-evaluation.md#真实评测题库)独立生成三轮，槽位从 `G01R1` 到 `G30R3`。前 24 题要求交互，其中第 21 至 24 题为留出题，最后六题只需文字。
 
-1. 先完成离线回归并确认本次真实请求已获授权。按本机配置启用真实模式及模型修复，核对主模型、超时和修复预算。以下 CFG 命令省略题号时提交 **90 次独立主请求**。每题还可能按 `IUI_REPAIR_MAX_REQUESTS` 发出有费用的修复请求。主生成与修复的次数和用量分开统计。只采部分槽位时，在 `--baseline` 后列出题号。SDK 不自动重试，题目之间不传历史。
+1. 先完成离线回归并确认本次真实请求已获授权。在[设置页](../../apps/server/README.md#模型配置)配置密钥、模型列表并开启自动修复，核对主模型、超时和修复预算。脚本使用首个已保存模型，不读取网页草稿或上次选择。以下 CFG 命令省略题号时提交 **90 次独立主请求**。每题还可能按 「最多修复请求」 发出有费用的修复请求。主生成与修复的次数和用量分开统计。只采部分槽位时，在 `--baseline` 后列出题号。SDK 不自动重试，题目之间不传历史。
 2. 使用新批次名采集。默认串行，`--workers 3` 允许三个题在独立进程中并行。比较耗时时注明调度方式。保留 `manifest.json`、首轮事件和失败样本。中断后以相同参数加 `--resume`，只补原清单中 JSON 和 NDJSON 都不存在的槽位。续跑会核对提交、Node 与 SDK 版本、源码、锁文件、`tests/live/`、题库、指令、协议格式和采集配置。评测目录中的说明改动也会改变源码指纹。条件变化时另开批次。
 3. 对同一份记录做 QuickJS 审计与离线浏览器回放，再汇总各自的 `report.json`。目录参数替换为工具打印的实际名称。审计和回放也接受题号以限定范围。
 
@@ -52,7 +52,7 @@ node tests/live/generalization/report.mjs baseline-live audit-XXX browser-XXX
 
 ## 真实专项和 A/B/C 对照
 
-[固定题](cases.json)、[动态界面题](dynamic.json)、[基础组件题](foundations.json)和[自然错误题](natural.json)用于专项。每个题号有一次主生成，专项和独立补测不计入 90 次基线。下列 `--live` 命令均需要手动授权，会产生费用。首次生成对照要求关闭 `IUI_ENABLE_MODEL_REPAIR`，基线及 `--natural` 要求启用它。自然错误专项使用模型原始输出并按上限处理额外修复，可查看 `strictCompiled`、`strictError`、`repair.requests`、`repair.progress` 和 `committedRepairs`。隔离、未触发、候选被拒和提交成功分别记录。
+[固定题](cases.json)、[动态界面题](dynamic.json)、[基础组件题](foundations.json)和[自然错误题](natural.json)用于专项。每个题号有一次主生成，专项和独立补测不计入 90 次基线。下列 `--live` 命令均需要手动授权，会产生费用。首次生成对照要求关闭 设置中的「启用自动修复」，基线及 `--natural` 要求启用它。自然错误专项使用模型原始输出并按上限处理额外修复，可查看 `strictCompiled`、`strictError`、`repair.requests`、`repair.progress` 和 `committedRepairs`。隔离、未触发、候选被拒和提交成功分别记录。
 
 ```sh
 node tests/live/run.mjs --live sample-live --protocol cfg LAB BAR TABLE
@@ -74,7 +74,7 @@ node tests/live/compare.mjs sample-c sample-a sample-b
 
 ## 受控修复
 
-先用模拟响应验证固定残缺样本，再决定是否授权真实复核。下列两个 `--live` 调用各最多请求一次修复，不发主生成请求。普通样本检查残缺换算和缺标签控件，网页自动修复关闭时仍可显式运行。使用 `--reference` 时，真实模式及模型修复都须启用，且使用独立新批次。它只允许修一个固定引用，检查修复期间的输入、后续正文、原字段名与绑定保留，以及修复后的摘要更新。查看 `repair.ndjson` 中的请求、回执、用量和核对结果。
+先用模拟响应验证固定残缺样本，再决定是否授权真实复核。下列两个 `--live` 调用各最多请求一次修复，不发主生成请求。普通样本检查残缺换算和缺标签控件，网页自动修复关闭时仍可显式运行。使用 `--reference` 时，须配置密钥、主模型并开启自动修复，且使用独立新批次。它只允许修一个固定引用，检查修复期间的输入、后续正文、原字段名与绑定保留，以及修复后的摘要更新。查看 `repair.ndjson` 中的请求、回执、用量和核对结果。
 
 ```sh
 node tests/live/repair.mjs --offline repair-smoke

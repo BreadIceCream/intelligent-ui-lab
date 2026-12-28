@@ -9,6 +9,13 @@ import labCases from '../../../../fixtures/model-lab-cases.json';
 import { ExperimentJournal } from '../experiment/journal';
 import { ModelPage } from './ModelPage';
 
+const settingsFixture = vi.hoisted(() => ({
+  settings: { models: [] as string[], hasApiKey: false },
+  openSettings: vi.fn(),
+  refreshSettings: vi.fn(async () => {}),
+}));
+vi.mock('../settings/context', () => ({ useSettings: () => settingsFixture }));
+
 vi.mock('../runtime-engine', async (importOriginal) => ({
   ...await importOriginal<typeof import('../runtime-engine')>(),
   WorkerEngine: class {
@@ -92,6 +99,9 @@ const repairCandidate = { type: 'repair.status', status: 'candidate', count: 1, 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  settingsFixture.settings = { models: [], hasApiKey: false };
+  settingsFixture.openSettings.mockClear();
+  settingsFixture.refreshSettings.mockClear();
 });
 
 it('publishes one source update per drawing frame and flushes pending deltas on cancel', async () => {
@@ -239,34 +249,38 @@ it('shows local appearance recovery and rejection while the preview retains the 
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it('offers the evaluation prompt only in a blank live draft and submits only the edited text', async () => {
+it('leaves custom live input blank and only prefills the explicitly selected evaluation case', async () => {
   const { fetch, connections } = mockAnswerTransport();
   render(<ModelPage />);
   const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
   const tab = { key: 'Tab' };
   expect(fireEvent.keyDown(field, tab)).toBe(true);
-  expect(field.placeholder).not.toContain('Agent Evaluation Lab');
+  expect(field.value).toContain('摄氏');
   enterQuestion('离线草稿');
   select('回答来源', '真实模式');
-  const example = field.placeholder;
+  expect(field.hasAttribute('placeholder')).toBe(false);
+  expect(screen.queryByText('填入示例')).toBeNull();
+  expect(field.value).toBe('');
+  for (const modifier of ['shiftKey', 'ctrlKey', 'altKey', 'metaKey', 'isComposing']) {
+    expect(fireEvent.keyDown(field, { ...tab, [modifier]: true })).toBe(true);
+    expect(field.value).toBe('');
+  }
+  expect(fireEvent.keyDown(field, tab)).toBe(true);
+  expect(field.value).toBe('');
+  click('提交问题');
+  expect(screen.getByRole('alert')).toBeDefined();
+  expect(fetch).not.toHaveBeenCalled();
+  const evaluation = labCases.find(item => item.id === 'LAB')!;
+  select('测试用例', evaluation.title);
+  const example = field.value;
+  expect(example).toBe(evaluation.question);
+  expect(screen.queryByRole('alert')).toBeNull();
   expect(example.length).toBeLessThanOrEqual(500);
   for (const name of componentTypes) expect(example).not.toContain(name);
   expect(example).not.toMatch(/JSX|JavaScript|js live|组件|围栏|代码|useState/i);
   for (const term of ['Agent Evaluation Lab', '两列', '100 项任务', '4 路并发', '30 美元', '立即更新', '费用占比', '恢复默认设置']) {
     expect(example).toContain(term);
   }
-  expect(field.value).toBe('');
-  for (const modifier of ['shiftKey', 'ctrlKey', 'altKey', 'metaKey', 'isComposing']) {
-    expect(fireEvent.keyDown(field, { ...tab, [modifier]: true })).toBe(true);
-    expect(field.value).toBe('');
-  }
-  click('提交问题');
-  expect(screen.getByRole('alert')).toBeDefined();
-  field.focus();
-  expect(fireEvent.keyDown(field, tab)).toBe(false);
-  expect(field.value).toBe(example);
-  expect(document.activeElement).toBe(field);
-  expect(screen.queryByRole('alert')).toBeNull();
   const edited = example.replace('30 美元', '45 美元');
   expect(edited).not.toBe(example);
   enterQuestion(edited);
@@ -275,12 +289,125 @@ it('offers the evaluation prompt only in a blank live draft and submits only the
   expect(field.value).toBe('离线草稿');
   select('回答来源', '真实模式');
   expect(field.value).toBe(edited);
+  select('测试用例', '自定义问题');
+  expect(field.value).toBe('');
+  expect(field.hasAttribute('placeholder')).toBe(false);
+  select('测试用例', evaluation.title);
+  expect(field.value).toBe(edited);
   expect(fetch).not.toHaveBeenCalled();
   click('提交问题');
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(connections[0].request).toMatchObject({ mode: 'live', protocol: 'cfg', question: edited });
   connections[0].send({ type: 'answer.start' }, { type: 'answer.complete' });
   await status('已完成');
+});
+
+it('按场景用途分组，方向键跨组移动时跳过标题', () => {
+  const { fetch } = mockAnswerTransport();
+  render(<ModelPage />);
+  const selector = screen.getByRole('combobox', { name: '模拟场景' });
+  fireEvent.click(selector);
+  for (const [name, labels] of [
+    ['正常示例', ['温度换算', '智能体工作流', '野餐采购', '纯文字']],
+    ['异常处理', ['拒答', '中途断流', '局部错误']],
+  ] as const) {
+    const group = screen.getByRole('group', { name });
+    expect(within(group).getAllByRole('option').map(item => item.textContent)).toEqual(labels);
+  }
+  for (let i = 0; i < 4; i++) fireEvent.keyDown(selector, { key: 'ArrowDown' });
+  expect(document.getElementById(selector.getAttribute('aria-activedescendant')!)?.textContent).toBe('拒答');
+  fireEvent.keyDown(selector, { key: 'Enter' });
+  expect(selector.textContent).toBe('拒答');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('prefills all seven simulation scenarios and keeps individual edits through both menus and shortcuts', () => {
+  const { fetch } = mockAnswerTransport();
+  render(<ModelPage />);
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
+  expect(field.value).toContain('摄氏');
+  expect(screen.getByText('输出仅取决于所选场景，与输入无关，不调用模型。')).toBeDefined();
+  expect(screen.queryByRole('button', { name: '去设置' })).toBeNull();
+  expect(settingsFixture.refreshSettings).not.toHaveBeenCalled();
+
+  click('填入野餐采购示例');
+  expect(screen.getByRole('combobox', { name: '模拟场景' }).textContent).toBe('野餐采购');
+  expect(field.value).toContain('野餐采购');
+  expect(document.activeElement).toBe(field);
+  const names = ['温度换算', '智能体工作流', '野餐采购', '纯文字', '拒答', '中途断流', '局部错误'];
+  const prefills = names.map(name => {
+    select('模拟场景', name);
+    const prefill = field.value;
+    enterQuestion(`编辑后的${name}`);
+    return prefill;
+  });
+  expect(prefills.every(value => value.trim().length > 0)).toBe(true);
+  expect(new Set(prefills).size).toBe(7);
+  click('填入温度换算示例');
+  expect(field.value).toBe('编辑后的温度换算');
+  for (const name of names) {
+    select('模拟场景', name);
+    expect(field.value).toBe(`编辑后的${name}`);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('submits the prefilled default scenario without manually entering a question', () => {
+  const { fetch, connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  const question = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' }).value;
+  expect(question).toContain('华氏温度');
+  click('提交问题');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(connections[0].request).toEqual({ answerId: expect.any(String), mode: 'mock', protocol: 'cfg', scenario: 'temperature', question });
+  expect(screen.getByTestId('model-user-message').textContent).toBe(question);
+});
+
+it('offers local setup from live mode without issuing a generation request', () => {
+  const { fetch } = mockAnswerTransport();
+  render(<ModelPage />);
+  expect(settingsFixture.refreshSettings).not.toHaveBeenCalled();
+  select('回答来源', '真实模式');
+  expect(screen.getByText('请配置 API 密钥和模型')).toBeDefined();
+  expect(screen.queryByRole('combobox', { name: '模型' })).toBeNull();
+  expect(settingsFixture.refreshSettings).toHaveBeenCalledTimes(1);
+  click('去设置');
+  expect(settingsFixture.openSettings).toHaveBeenCalledTimes(1);
+  select('回答来源', '离线模拟');
+  expect(screen.queryByRole('button', { name: '去设置' })).toBeNull();
+  expect(settingsFixture.refreshSettings).toHaveBeenCalledTimes(1);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('defaults to the first configured model and freezes the chosen model for the submitted answer', async () => {
+  const { fetch, connections } = mockAnswerTransport();
+  settingsFixture.settings = { hasApiKey: true, models: ['first-model', 'second-model'] };
+  const { rerender } = render(<ModelPage />);
+  expect(screen.queryByRole('combobox', { name: '模型' })).toBeNull();
+  select('回答来源', '真实模式');
+  const picker = screen.getByRole<HTMLButtonElement>('combobox', { name: '模型' });
+  expect(picker.textContent).toBe('first-model');
+  expect(screen.queryByRole('button', { name: '去设置' })).toBeNull();
+  select('模型', 'second-model');
+  enterQuestion('真实问题');
+  expect(fetch).not.toHaveBeenCalled();
+  click('提交问题');
+  expect(connections[0].request).toEqual({ answerId: expect.any(String), mode: 'live', protocol: 'cfg', question: '真实问题', model: 'second-model' });
+  expect(picker.disabled).toBe(true);
+  expect(screen.getByTestId('model-name').textContent).toBe('second-model');
+  connections[0].send({ type: 'answer.start' }, { type: 'answer.complete' });
+  await status('已完成');
+
+  settingsFixture.settings = { hasApiKey: true, models: ['third-model', 'first-model'] };
+  rerender(<ModelPage />);
+  expect(picker.textContent).toBe('third-model');
+  expect(screen.getByTestId('model-name').textContent).toBe('second-model');
+  select('模型', 'first-model');
+  expect(screen.getByTestId('model-name').textContent).toBe('second-model');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  click('提交问题');
+  expect(connections[1].request).toMatchObject({ model: 'first-model' });
+  expect(screen.getByTestId('model-name').textContent).toBe('first-model');
 });
 
 it.each(labCases)('loads the registered $title question and checks locally', item => {
@@ -293,7 +420,7 @@ it.each(labCases)('loads the registered $title question and checks locally', ite
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('keeps eight separate drafts, restores one and retains custom input', () => {
+it('keeps separate drafts for every registered case and custom input', () => {
   const { fetch } = mockAnswerTransport();
   render(<ModelPage />);
   const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
@@ -323,6 +450,7 @@ it('only sends the active question on submission and retains the answer label', 
   const { fetch, connections } = mockAnswerTransport();
   render(<ModelPage />);
   const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
+  const offlineQuestion = field.value;
   expect(screen.queryByRole('combobox', { name: '测试用例' })).toBeNull();
   select('回答来源', '真实模式');
   select('测试用例', labCases[1].title);
@@ -332,7 +460,7 @@ it('only sends the active question on submission and retains the answer label', 
   expect(field.value).toBe(first.question);
   enterQuestion('当前编辑版');
   select('回答来源', '离线模拟');
-  expect(field.value).toBe('');
+  expect(field.value).toBe(offlineQuestion);
   select('回答来源', '真实模式');
   expect(field.value).toBe('当前编辑版');
   expect(fetch).not.toHaveBeenCalled();
@@ -386,9 +514,9 @@ it('validates the trimmed question and requires a separate, explicit live submis
   const live = connections[1];
   expect(live.request).toEqual({ answerId: expect.any(String), mode: 'live', protocol: 'cfg', question: '明确提交的真实问题' });
   expect(live.request.answerId).not.toBe(offline.request.answerId);
-  live.send({ type: 'answer.start' }, { type: 'answer.error', message: '真实模型尚未启用。' });
+  live.send({ type: 'answer.start' }, { type: 'answer.error', message: '请在设置中配置 API 密钥并选择有效模型。' });
   await status('生成失败');
-  expect(screen.getByTestId('model-error').textContent).toBe('真实模型尚未启用。');
+  expect(screen.getByTestId('model-error').textContent).toBe('请在设置中配置 API 密钥并选择有效模型。');
   expect(screen.getByTestId('model-source').textContent).toBe('真实模式');
 });
 
@@ -399,9 +527,9 @@ it.each([
   const { fetch, connections } = mockAnswerTransport();
   render(<ModelPage />);
   if (mode === 'live') select('回答来源', source);
-  const protocolNames = ['C · Custom Tools + CFG', 'A · 现有 Markdown', 'B · Structured Outputs'];
+  const protocolNames = ['A · 现有 Markdown', 'B · Structured Outputs', 'C · Custom Tools + CFG'];
   const selector = screen.getByRole<HTMLButtonElement>('combobox', { name: '输出协议' });
-  expect(selector.textContent).toBe(protocolNames[0]);
+  expect(selector.textContent).toBe(protocolNames[2]);
   fireEvent.click(selector);
   expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(protocolNames);
   fireEvent.keyDown(selector, { key: 'Escape' });
@@ -411,7 +539,7 @@ it.each([
   const [first] = connections;
   expect(first.request).toMatchObject({ mode, protocol: 'cfg', question });
   expect(selector.disabled).toBe(true);
-  expect(screen.getByTestId('model-protocol').textContent).toBe(protocolNames[0]);
+  expect(screen.getByTestId('model-protocol').textContent).toBe(protocolNames[2]);
 
   const cfg = '@@md\n温度换算\n@@end\n@@jsx\n<Slider';
   first.send(
@@ -425,16 +553,16 @@ it.each([
   expect(diagnostic.getByText('输出协议')).toBeDefined();
   expect(screen.queryByTestId('model-raw')?.textContent).toBe(mode === 'live' ? cfg : undefined);
 
-  select('输出协议', protocolNames[2]);
+  select('输出协议', protocolNames[1]);
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(screen.getByTestId('model-protocol').textContent).toBe(protocolNames[0]);
+  expect(screen.getByTestId('model-protocol').textContent).toBe(protocolNames[2]);
   expect(screen.queryByTestId('model-raw')?.textContent).toBe(mode === 'live' ? cfg : undefined);
 
   click('提交问题');
   const [, next] = connections;
   expect(next.request).toMatchObject({ mode, protocol: 'json', question });
   expect(next.request.answerId).not.toBe(first.request.answerId);
-  expect(screen.getByTestId('model-protocol').textContent).toBe(protocolNames[2]);
+  expect(screen.getByTestId('model-protocol').textContent).toBe(protocolNames[1]);
   expect(screen.queryByTestId('model-diagnostic')).toBeNull();
   expect(screen.queryByTestId('model-raw')).toBeNull();
   const json = '{"blocks": [ {"md": "温度\\n换算"} ]}\n';

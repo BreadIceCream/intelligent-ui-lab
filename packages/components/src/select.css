@@ -71,6 +71,19 @@
   visibility: hidden;
 }
 
+.iui-select-group + .iui-select-group {
+  margin-block-start: .375rem;
+  padding-block-start: .375rem;
+  border-block-start: 1px solid var(--iui-border);
+}
+
+.iui-select-group-title {
+  padding: .25rem .625rem .375rem;
+  color: var(--iui-secondary);
+  font: var(--iui-font-caption);
+  font-weight: 500;
+}
+
 .iui-select-option {
   display: flex;
   align-items: center;
@@ -109,6 +122,15 @@
 }
 
 @media (pointer: coarse), (max-width: 40rem) {
+  /* 优先为可点击的选项保留高度，缩减分组标题的留白。 */
+  .iui-select-group-title {
+    padding-block: 0.0625rem;
+    line-height: 1rem;
+  }
+  .iui-select-group + .iui-select-group {
+    margin-block-start: 0.25rem;
+    padding-block-start: 0.25rem;
+  }
   .iui-select-option {
     min-block-size: 2.75rem;
   }

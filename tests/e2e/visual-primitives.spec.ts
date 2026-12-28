@@ -58,7 +58,7 @@ for (const [width, theme] of [[1280, 'light'], [375, 'dark']] as const) {
     test.setTimeout(180_000);
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/');
+    await page.goto('/#components');
     const results: Record<string, unknown> = {};
     for (const type of addedTypes) {
       await choose(page, type);
@@ -107,7 +107,7 @@ test('复制仅由用户触发，使用最新文本并报告拒绝', async ({ pa
       if (state.reject) throw new DOMException('Denied', 'NotAllowedError');
     } } });
   });
-  await page.goto('/');
+  await page.goto('/#components');
   const tree: Node = { id: 'copy', type: 'CopyButton', props: { text: '第一版', label: '复制内容' } };
   await apply(page, tree);
   const copy = preview(page).getByRole('button', { name: '复制内容' });
@@ -146,7 +146,7 @@ test('安全链接显示目标并隔离新窗口，渲染不访问外站', async
       await route.abort();
     } else await route.continue();
   });
-  await page.goto('/');
+  await page.goto('/#components');
   await apply(page, { id: 'link', type: 'Link', props: { label: '参考资料', href: 'https://example.com/reference' } });
   await expect(page.getByRole('alert')).toHaveCount(0);
   const link = preview(page).getByRole('link', { name: /参考资料/ });
@@ -169,7 +169,7 @@ test('安全链接显示目标并隔离新窗口，渲染不访问外站', async
 });
 
 test('条件容器隐藏子树并阻止键盘访问，恢复后内容仍可用', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   const tree: Node = { id: 'show', type: 'Show', props: { when: false }, children: [
     { id: 'hidden', type: 'Button', props: { label: '条件操作', onClick: 'conditional_action' } },
   ] };
@@ -195,7 +195,7 @@ test('条件容器隐藏子树并阻止键盘访问，恢复后内容仍可用',
 test('新增语义属性改变信息层级并保留控件行为', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
+  await page.goto('/#components');
   const tree: Node = { id: 'root', type: 'Card', props: { surface: 'success', padding: 'md', gap: 'sm' }, children: [
     { id: 'icon', type: 'Icon', props: { name: 'flask', label: '实验', tile: true } },
     { id: 'badge', type: 'Badge', props: { content: '进行中', tone: 'info', dot: true } },
@@ -247,7 +247,7 @@ test('新增组件窄屏文字放大后仍可阅读且页面不横溢', async ({
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 375, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
+  await page.goto('/#components');
   await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
   for (const type of addedTypes) {
     await choose(page, type);
@@ -260,7 +260,7 @@ test('新增组件窄屏文字放大后仍可阅读且页面不横溢', async ({
 test('日期键盘选择、范围约束、焦点恢复和禁用', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
+  await page.goto('/#components');
   const tree: Node = { id: 'date', type: 'DatePicker', props: { label: '计划日期', value: '2026-12-26', min: '2026-12-24', max: '2026-12-28', onChange: 'set_date' } };
   await apply(page, tree);
   await closeInspector(page);
@@ -299,7 +299,7 @@ test('日期键盘选择、范围约束、焦点恢复和禁用', async ({ page 
 test('窄屏轮播逐项到达最后一项且滚动局限在容器', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/');
+  await page.goto('/#components');
   await choose(page, 'Carousel');
   const track = preview(page).getByRole('list', { name: '周末路线导览' });
   const last = track.getByRole('listitem').last();
@@ -331,7 +331,7 @@ test('双线第三点、零值环图、分支和离线地图可读', async ({ pa
       await route.abort();
     } else await route.continue();
   });
-  await page.goto('/');
+  await page.goto('/#components');
   await choose(page, 'LineChart');
   const chart = preview(page).getByRole('figure', { name: '版本解决率' });
   const points = chart.locator('.iui-line-target');
@@ -381,7 +381,7 @@ test('分式下标排版，非法公式安全降级', async ({ page }) => {
       await route.abort();
     } else await route.continue();
   });
-  await page.goto('/');
+  await page.goto('/#components');
   await apply(page, { id: 'formula', type: 'Formula', props: { expression: String.raw`\frac{x_1}{y_2}` } });
   const formula = preview(page).locator('.iui-formula');
   await expect(formula.locator('.katex .mfrac')).toBeVisible();

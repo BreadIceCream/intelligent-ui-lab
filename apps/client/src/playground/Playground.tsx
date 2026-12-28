@@ -3,7 +3,6 @@ import { validateProgram, type Diagnostic, type UIEvent, type UINode } from '@iu
 import { prepareTree, TreeRenderer } from '@iui/renderer-react';
 import {
   Activity,
-  ArrowLeft,
   Check,
   ChevronRight,
   CodeXml,
@@ -14,9 +13,9 @@ import {
   Sun,
   TriangleAlert,
 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import labMark from '../lab-mark.svg';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { RuntimeTree } from '../runtime/RuntimeTree';
+import { useSettings } from '../settings/context';
 import { defaultSample, SampleDirectory, type Sample } from './SampleDirectory';
 import { JsonText, SourceEditor } from './SourceEditor';
 import { useProgramPreview } from './useProgramPreview';
@@ -26,12 +25,19 @@ const defaultSource = JSON.stringify(defaultSample.tree, null, 2);
 const ReplayPage = lazy(async () => ({ default: (await import('../runtime/ReplayPage')).ReplayPage }));
 const StreamReplayPage = lazy(async () => ({ default: (await import('../stream/StreamReplayPage')).StreamReplayPage }));
 const ModelPage = lazy(async () => ({ default: (await import('../model/ModelPage')).ModelPage }));
-const labPages: Partial<Record<string, typeof ReplayPage>> = {
+const labPages = {
   '#runtime': ReplayPage,
   '#stream': StreamReplayPage,
   '#model': ModelPage,
   '#lab': lazy(async () => ({ default: (await import('../runtime/VisualLabPage')).VisualLabPage })),
 };
+type Route = keyof typeof labPages | '#components';
+const drawerQuery = '(width < 48rem)';
+
+function readRoute(hash = window.location.hash): Route {
+  if (!hash) return '#model';
+  return Object.hasOwn(labPages, hash) ? hash as keyof typeof labPages : '#components';
+}
 type Theme = 'light' | 'dark';
 const presets = { default: '默认', custom: '自定义' } as const;
 type Preset = keyof typeof presets;
@@ -181,14 +187,33 @@ function useThemeToggle() {
 
 export function Playground({ initialSource = defaultSource }: { initialSource?: string }) {
   const themeToggle = useThemeToggle();
-  const [route, setRoute] = useState(() => window.location.hash);
+  const { openSettings } = useSettings();
+  const [route, setRoute] = useState(() => readRoute());
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.(drawerQuery).matches ?? false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [desktopCatalog, setDesktopCatalog] = useState(false);
+  const catalogOpen = narrow ? drawerOpen : desktopCatalog;
   useEffect(() => {
     function navigate() {
-      setRoute(window.location.hash);
+      setRoute(readRoute());
+      setDrawerOpen(false);
       window.scrollTo({ top: 0 });
     }
     window.addEventListener('hashchange', navigate);
     return () => window.removeEventListener('hashchange', navigate);
+  }, []);
+
+  useEffect(() => {
+    const query = window.matchMedia?.(drawerQuery);
+    function update(event: MediaQueryListEvent) {
+      setNarrow(event.matches);
+      setDrawerOpen(false);
+      if (event.matches && document.activeElement?.closest('#component-directory')) {
+        catalogToggle.current?.focus({ preventScroll: true });
+      }
+    }
+    query?.addEventListener('change', update);
+    return () => query?.removeEventListener('change', update);
   }, []);
 
   const [selection, setSelection] = useState<Selection>({ sample: defaultSample, preset: 'default' });
@@ -196,9 +221,9 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   const [{ draft, revision }, setEditor] = useState({ draft: initialSource, revision: 0 });
   const [session, setSession] = useState(() => readSource(initialSource));
   const programPreview = useProgramPreview();
-  const [catalogOpen, setCatalogOpen] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const catalogToggle = useRef<HTMLButtonElement>(null);
+  const focusAfterNavigation = useRef(false);
   const inspector = useRef<HTMLElement>(null);
   const discardNotice = useRef<HTMLDivElement>(null);
 
@@ -208,6 +233,12 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   const eventCount = programPreview.snapshot?.eventCount ?? session.eventCount;
   const hasDraft = draft !== (appliedSource ?? initialSource);
   const sourceLabel = sample.program ? '程序快照 JSON' : '节点树 JSON';
+
+  useLayoutEffect(() => {
+    if (!focusAfterNavigation.current) return;
+    focusAfterNavigation.current = false;
+    catalogToggle.current?.focus({ preventScroll: true });
+  }, [route]);
 
   useEffect(() => {
     if (inspecting && window.matchMedia?.('(width < 70rem)').matches) {
@@ -243,6 +274,11 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     });
   }
 
+  function setCatalogOpen(open: boolean) {
+    if (narrow) setDrawerOpen(open);
+    else setDesktopCatalog(open);
+  }
+
   function closeCatalog() {
     setCatalogOpen(false);
     catalogToggle.current?.focus({ preventScroll: true });
@@ -261,15 +297,30 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   }
 
   function requestPreset(next: Selection, action: PendingSelection['action'] = 'switch') {
-    if (catalogOpen) {
-      closeCatalog();
-      window.scrollTo({ top: 0 });
-    }
     if (hasDraft) {
       setPending({ selection: next, action });
       return;
     }
     loadPreset(next);
+  }
+
+  function selectFromDirectory(next: Sample) {
+    if (narrow) closeCatalog();
+    if (route === '#components') {
+      if (narrow) window.scrollTo({ top: 0 });
+    } else {
+      focusAfterNavigation.current = true;
+      window.location.hash = '#components';
+      setRoute('#components');
+    }
+    requestPreset({ sample: next, preset: 'default' });
+  }
+
+  function followDirectoryLink(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const next = readRoute(event.currentTarget.hash);
+    if (next !== route) focusAfterNavigation.current = true;
+    if (narrow) closeCatalog();
   }
 
   function receiveEvent(event: UIEvent) {
@@ -281,28 +332,29 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     }));
   }
 
-  const LabPage = labPages[route];
-  if (LabPage) {
-    return (
-      <div className="runtime-shell">
-        <header className="runtime-bar">
-          <a href="#components" className="toolbar-button" aria-label="返回组件库">
-            <ArrowLeft size={18} strokeWidth={1.75} aria-hidden="true" />
-            组件库
-          </a>
-          <div className="runtime-brand">
-            <img src={labMark} width={26} height={26} alt="" />
-            <span>Intelligence UI Lab</span>
-          </div>
-          {themeToggle}
-        </header>
-        <Suspense fallback={<p role="status" className="runtime-loading">正在加载…</p>}>
-          <LabPage />
-        </Suspense>
-      </div>
-    );
+  const label = catalogOpen ? '收起组件目录' : '打开组件目录';
+  const directoryToggle = (
+    <button className="toolbar-button catalog-toggle" type="button" ref={catalogToggle}
+      aria-label={label} title={label} aria-controls="component-directory" aria-expanded={catalogOpen}
+      onClick={() => catalogOpen ? closeCatalog() : setCatalogOpen(true)}>
+      <PanelLeft size={20} strokeWidth={1.7} aria-hidden="true" />
+    </button>
+  );
+  const directory = (
+    <SampleDirectory sample={sample} route={route} open={catalogOpen}
+      onSelect={selectFromDirectory} onNavigate={followDirectoryLink} onClose={closeCatalog} onSettings={openSettings} />
+  );
+  const drawer = narrow && catalogOpen;
+  function dismissDrawer(event: KeyboardEvent<HTMLElement>) {
+    if (drawer && event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault();
+      closeCatalog();
+    }
   }
-
+  const scrim = drawer && (
+    <div className="catalog-scrim" aria-hidden="true" onClick={closeCatalog} />
+  );
+  const LabPage = route === '#components' ? undefined : labPages[route];
   const pendingAction = pending?.action === 'restore' ? '还原' : '切换';
   const diagnostic = error && (
     <div className="diagnostic" role="alert">
@@ -318,157 +370,146 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   );
 
   return (
-    <div className="lab">
-      <header className="lab-bar">
-        <div className="brand">
-          <img src={labMark} width={28} height={28} alt="" />
-          <span>Intelligence UI Lab</span>
-        </div>
-        <div className="toolbar">
-          <button
-            className="toolbar-button catalog-toggle"
-            type="button"
-            ref={catalogToggle}
-            aria-label={catalogOpen ? '收起组件目录' : '打开组件目录'}
-            title={catalogOpen ? '收起组件目录' : '打开组件目录'}
-            aria-controls="component-directory"
-            aria-expanded={catalogOpen}
-            onClick={() => setCatalogOpen(!catalogOpen)}
-          >
-            <PanelLeft size={18} strokeWidth={1.75} aria-hidden="true" />
-          </button>
-          <div className="breadcrumb">
-            <span>{sample.category}</span>
-            <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
-            <h1>{sample.label}</h1>
+    <div className={LabPage ? 'runtime-shell' : 'lab'} data-catalog-open={catalogOpen} onKeyDown={dismissDrawer}>
+      {directoryToggle}
+      {directory}
+      {scrim}
+      <header className={LabPage ? 'runtime-bar' : 'lab-bar'} inert={drawer}>
+        {LabPage ? themeToggle : (
+          <div className="toolbar">
+            <div className="breadcrumb">
+              <span>{sample.category}</span>
+              <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+              <h1>{sample.label}</h1>
+            </div>
+            <div className="toolbar__actions">
+              {themeToggle}
+              <button
+                className="toolbar-button inspector-toggle"
+                type="button"
+                aria-label={inspecting ? '收起检查器' : '打开检查器'}
+                title={inspecting ? '收起检查器' : '打开检查器'}
+                aria-controls="inspector"
+                aria-expanded={inspecting}
+                onClick={() => setInspecting(!inspecting)}
+              >
+                <PanelRight size={18} strokeWidth={1.75} aria-hidden="true" />
+                <span>检查器</span>
+              </button>
+            </div>
           </div>
-          <div className="toolbar__actions">
-            {themeToggle}
-            <button
-              className="toolbar-button inspector-toggle"
-              type="button"
-              aria-label={inspecting ? '收起检查器' : '打开检查器'}
-              title={inspecting ? '收起检查器' : '打开检查器'}
-              aria-controls="inspector"
-              aria-expanded={inspecting}
-              onClick={() => setInspecting(!inspecting)}
-            >
-              <PanelRight size={18} strokeWidth={1.75} aria-hidden="true" />
-              <span>检查器</span>
-            </button>
-          </div>
-        </div>
+        )}
       </header>
-
-      <SampleDirectory
-        sample={sample}
-        open={catalogOpen}
-        onSelect={(next) => requestPreset({ sample: next, preset: 'default' })}
-        onClose={closeCatalog}
-      />
-
-      <main className="workspace" data-inspecting={inspecting}>
-        <section className="preview" aria-label="预览">
-          {!inspecting && diagnostic}
-          {sample.intro && (
-            <header className="preview__intro">
-              {tree?.type === sample.id && (
-                <div className="preview__copy">
-                  <h2>{sample.intro.title}</h2>
-                  <p>{sample.intro.description}</p>
+      {LabPage ? (
+        <div className="runtime-content" inert={drawer}>
+          <Suspense fallback={<p role="status" className="runtime-loading">正在加载…</p>}>
+            <LabPage />
+          </Suspense>
+        </div>
+      ) : (
+        <main className="workspace" data-inspecting={inspecting} inert={drawer}>
+          <section className="preview" aria-label="预览">
+            {!inspecting && diagnostic}
+            {sample.intro && (
+              <header className="preview__intro">
+                {tree?.type === sample.id && (
+                  <div className="preview__copy">
+                    <h2>{sample.intro.title}</h2>
+                    <p>{sample.intro.description}</p>
+                  </div>
+                )}
+                <div className="preset-switch" role="group" aria-label="样本外观">
+                  {(Object.keys(presets) as Preset[]).map((option) => (
+                    <button
+                      type="button"
+                      key={option}
+                      aria-pressed={preset === option}
+                      onClick={() => {
+                        if (preset !== option) requestPreset({ sample, preset: option });
+                      }}
+                    >
+                      {presets[option]}
+                    </button>
+                  ))}
                 </div>
-              )}
-              <div className="preset-switch" role="group" aria-label="样本外观">
-                {(Object.keys(presets) as Preset[]).map((option) => (
-                  <button
-                    type="button"
-                    key={option}
-                    aria-pressed={preset === option}
-                    onClick={() => {
-                      if (preset !== option) requestPreset({ sample, preset: option });
-                    }}
-                  >
-                    {presets[option]}
+              </header>
+            )}
+            {pending && (
+              <div
+                className="preset-notice"
+                role="group"
+                aria-label={`确认${pendingAction}样本`}
+                aria-describedby="preset-notice-text"
+                tabIndex={-1}
+                ref={discardNotice}
+              >
+                <p id="preset-notice-text">有未应用的 JSON 修改，{pendingAction}样本会丢弃草稿。</p>
+                <div className="preset-notice__actions">
+                  <button className="restore-button" type="button" onClick={() => setPending(null)}>取消</button>
+                  <button className="apply-button" type="button" onClick={() => loadPreset(pending.selection)}>
+                    放弃草稿并{pendingAction}
                   </button>
-                ))}
+                </div>
               </div>
-            </header>
-          )}
-          {pending && (
-            <div
-              className="preset-notice"
-              role="group"
-              aria-label={`确认${pendingAction}样本`}
-              aria-describedby="preset-notice-text"
-              tabIndex={-1}
-              ref={discardNotice}
-            >
-              <p id="preset-notice-text">有未应用的 JSON 修改，{pendingAction}样本会丢弃草稿。</p>
-              <div className="preset-notice__actions">
-                <button className="restore-button" type="button" onClick={() => setPending(null)}>取消</button>
-                <button className="apply-button" type="button" onClick={() => loadPreset(pending.selection)}>
-                  放弃草稿并{pendingAction}
+            )}
+            {tree && (
+              <div className="preview__document" data-testid="tree-preview">
+                <StaticPreview key={previewRevision} tree={tree} onEvent={receiveEvent} showSampleContext={tree.type === sample.id} />
+              </div>
+            )}
+            {programPreview.controller && (
+              <div className="preview__document" data-testid="tree-preview">
+                <RuntimeTree key={previewRevision} controller={programPreview.controller} />
+              </div>
+            )}
+            {programPreview.snapshot?.diagnostic && <p role="alert">{programPreview.snapshot.diagnostic.message}</p>}
+            <div className="preview__feedback" role="status">
+              {programPreview.loading ? '正在运行实验…' : latestEvent?.type === 'click' && (
+                <><Check size={16} strokeWidth={1.75} aria-hidden="true" />已触发点击事件（第 {eventCount} 次）</>
+              )}
+            </div>
+          </section>
+
+          <aside className="inspector" id="inspector" aria-label="检查器" ref={inspector} hidden={!inspecting}>
+            <section className="source-panel" aria-labelledby="source-heading">
+              <div className="inspector__heading">
+                <h2 id="source-heading"><CodeXml size={16} strokeWidth={1.75} aria-hidden="true" />{sourceLabel}</h2>
+                {hasDraft && <span className="source-status">未应用</span>}
+              </div>
+              <SourceEditor
+                key={revision}
+                value={draft}
+                label={sourceLabel}
+                onChange={(source) => setEditor((current) => ({ ...current, draft: source }))}
+              />
+              {inspecting && diagnostic}
+              <div className="source-panel__actions">
+                <button className="restore-button" type="button" onClick={() => requestPreset(selection, 'restore')}>
+                  <RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" />
+                  还原样本
+                </button>
+                <button className="apply-button" type="button" onClick={() => applySource(draft)}>
+                  应用到预览
                 </button>
               </div>
-            </div>
-          )}
-          {tree && (
-            <div className="preview__document" data-testid="tree-preview">
-              <StaticPreview key={previewRevision} tree={tree} onEvent={receiveEvent} showSampleContext={tree.type === sample.id} />
-            </div>
-          )}
-          {programPreview.controller && (
-            <div className="preview__document" data-testid="tree-preview">
-              <RuntimeTree key={previewRevision} controller={programPreview.controller} />
-            </div>
-          )}
-          {programPreview.snapshot?.diagnostic && <p role="alert">{programPreview.snapshot.diagnostic.message}</p>}
-          <div className="preview__feedback" role="status">
-            {programPreview.loading ? '正在运行实验…' : latestEvent?.type === 'click' && (
-              <><Check size={16} strokeWidth={1.75} aria-hidden="true" />已触发点击事件（第 {eventCount} 次）</>
-            )}
-          </div>
-        </section>
+            </section>
 
-        <aside className="inspector" id="inspector" aria-label="检查器" ref={inspector} hidden={!inspecting}>
-          <section className="source-panel" aria-labelledby="source-heading">
-            <div className="inspector__heading">
-              <h2 id="source-heading"><CodeXml size={16} strokeWidth={1.75} aria-hidden="true" />{sourceLabel}</h2>
-              {hasDraft && <span className="source-status">未应用</span>}
-            </div>
-            <SourceEditor
-              key={revision}
-              value={draft}
-              label={sourceLabel}
-              onChange={(source) => setEditor((current) => ({ ...current, draft: source }))}
-            />
-            {inspecting && diagnostic}
-            <div className="source-panel__actions">
-              <button className="restore-button" type="button" onClick={() => requestPreset(selection, 'restore')}>
-                <RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" />
-                还原样本
-              </button>
-              <button className="apply-button" type="button" onClick={() => applySource(draft)}>
-                应用到预览
-              </button>
-            </div>
-          </section>
-
-          <section className="event-panel" aria-labelledby="event-heading">
-            <div className="inspector__heading">
-              <h2 id="event-heading"><Activity size={16} strokeWidth={1.75} aria-hidden="true" />最近一次事件</h2>
-              <span className="event-panel__count">共 <span data-testid="event-count">{eventCount}</span> 次</span>
-            </div>
-            <div className="event-panel__value" aria-live="polite">
-              {latestEvent ? (
-                <pre data-testid="latest-event"><JsonText source={JSON.stringify(latestEvent, null, 2)} /></pre>
-              ) : (
-                <p>操作预览中的控件以查看事件。</p>
-              )}
-            </div>
-          </section>
-        </aside>
-      </main>
+            <section className="event-panel" aria-labelledby="event-heading">
+              <div className="inspector__heading">
+                <h2 id="event-heading"><Activity size={16} strokeWidth={1.75} aria-hidden="true" />最近一次事件</h2>
+                <span className="event-panel__count">共 <span data-testid="event-count">{eventCount}</span> 次</span>
+              </div>
+              <div className="event-panel__value" aria-live="polite">
+                {latestEvent ? (
+                  <pre data-testid="latest-event"><JsonText source={JSON.stringify(latestEvent, null, 2)} /></pre>
+                ) : (
+                  <p>操作预览中的控件以查看事件。</p>
+                )}
+              </div>
+            </section>
+          </aside>
+        </main>
+      )}
     </div>
   );
 }

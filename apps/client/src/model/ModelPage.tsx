@@ -203,6 +203,9 @@ export function ModelPage() {
               <h2 id="model-answer-heading" className="model-sr">回答</h2>
               <span className="model-answer-label" data-testid="model-source">{answerSettings?.source ?? '离线模拟'}</span>
               {answerSettings?.source === '离线模拟' && <span className="model-answer-label">{answerSettings.scenario}</span>}
+              {answerSettings?.source === '真实模式' && answerSettings.model && (
+                <span className="model-answer-label model-answer-model" data-testid="model-name" title={answerSettings.model}>{answerSettings.model}</span>
+              )}
               {answerSettings?.source === '真实模式' && answerSettings.caseTitle && <span className="model-answer-label">{answerSettings.caseTitle}</span>}
               {answerSettings && <span className="model-answer-label model-protocol" data-testid="model-protocol">{answerSettings.protocol}</span>}
             </div>

@@ -60,7 +60,7 @@ for (const [width, theme, zoom] of [[1280, 'light', false], [375, 'dark', false]
   test(`字号层级：折叠面板 ${width} ${theme}${zoom ? ' 放大' : ''}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/');
+    await page.goto('/#components');
     if (zoom) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
     await select(page, 'Disclosure');
     const panel = preview(page).locator('details');
@@ -73,7 +73,7 @@ for (const [width, theme, zoom] of [[1280, 'light', false], [375, 'dark', false]
   test(`字号层级：嵌套折叠面板 ${width} ${theme}${zoom ? ' 放大' : ''}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/');
+    await page.goto('/#components');
     if (zoom) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
     const nested: Node = { id: 'outer', type: 'Disclosure', props: { label: '外层标题' }, children: [
       { id: 'inner', type: 'Disclosure', props: { label: '内层标题' }, children: [
@@ -99,7 +99,7 @@ for (const [width, theme, zoom] of [[1280, 'light', false], [375, 'dark', false]
 }
 
 test('字号层级：出行费用明细', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, '出行预算');
   await preview(page).getByText('费用明细', { exact: true }).click();
   await descending('费用名称', preview(page).getByRole('heading', { name: '山湖徒步' }), preview(page).getByText('费用明细', { exact: true }), preview(page).getByText('往返车费', { exact: true }));
@@ -107,35 +107,35 @@ test('字号层级：出行费用明细', async ({ page }) => {
 });
 
 test('字号层级：食谱', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, '食谱配方');
   await descending('食谱', preview(page).getByRole('heading', { name: '松饼食谱' }), preview(page).getByRole('heading', { name: '干料' }), preview(page).getByText('普通面粉', { exact: true }));
 });
 test('字号层级：表格', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, 'Table');
   await descending('表格', preview(page).locator('caption'), preview(page).locator('th').first(), preview(page).locator('td').first());
 });
 for (const type of ['BarChart', 'LineChart']) {
   test(`字号层级：${type}`, async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/#components');
     await select(page, type);
     await descending(type, preview(page).locator('figcaption'), preview(page).locator('dd').first(), preview(page).locator('dt').first());
   });
 }
 test('字号层级：卡片', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, 'Card');
   await descending('卡片', page.locator('.preview__intro h2'), preview(page).getByRole('heading', { name: '海岸手冲' }), preview(page).locator('.iui-text'));
 });
 
 test('字号层级：Markdown 各级标题与正文', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await apply(page, { id: 'headings', type: 'Markdown', props: { content: '# 一级\n\n## 二级\n\n### 三级\n\n#### 四级\n\n##### 五级\n\n###### 六级\n\n正文内容' } });
   await descending('Markdown', ...['一级', '二级', '三级', '四级', '五级', '六级'].map(name => preview(page).getByRole('heading', { name, exact: true })), preview(page).getByText('正文内容', { exact: true }));
 });
 test('食谱七种配料实时换算并往返', async ({ page }, testInfo) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, '食谱配方');
   const names = ['普通面粉', '泡打粉', '细砂糖', '盐', '牛奶', '鸡蛋', '融化的无盐黄油'];
   const units = ['克', '克', '克', '克', '毫升', '个', '克'];
@@ -159,7 +159,7 @@ test('食谱七种配料实时换算并往返', async ({ page }, testInfo) => {
 });
 
 test('温度绑定边界、编辑倍率与非法引用恢复', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, '温度调节');
   const result = preview(page).locator('.iui-row').filter({ hasText: '华氏温度' }).locator('.iui-value');
   await expect(result).toHaveText('68 °F');
@@ -191,7 +191,7 @@ test('出行预算人数、费用明细和本地图片', async ({ page }, testIn
     if (url.origin !== 'http://127.0.0.1:4173') { external.push(url.href); await route.abort(); return; }
     await route.continue();
   });
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, '出行预算');
   const image = preview(page).getByRole('img', { name: '雪山下的松林与蓝绿色湖泊' });
   await expect(image).toBeVisible();
@@ -217,7 +217,7 @@ for (const width of [375, 1280]) for (const colorScheme of ['light', 'dark'] as 
   test(`样本布局 ${width}px ${colorScheme}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme });
-    await page.goto('/');
+    await page.goto('/#components');
     for (const [name, heading, file] of [
       ['温度调节', '温度调节器', 'temperature'],
       ['食谱配方', '松饼食谱', 'recipe'],
@@ -260,7 +260,7 @@ for (const width of [375, 1280]) for (const colorScheme of ['light', 'dark'] as 
 
 test('用户指定视口食谱截图', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1553, height: 785 });
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, '食谱配方');
   await expect(preview(page).getByRole('heading', { name: '松饼食谱' })).toBeVisible();
   await noPageOverflow(page);
@@ -269,7 +269,7 @@ test('用户指定视口食谱截图', async ({ page }, testInfo) => {
 
 for (const colorScheme of ['light', 'dark'] as const) test(`官方样式、对比度和图标 ${colorScheme}`, async ({ page }) => {
   await page.emulateMedia({ colorScheme });
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, '食谱配方');
   const colors = await page.evaluate(() => {
     const root = getComputedStyle(document.documentElement);
@@ -312,10 +312,14 @@ for (const colorScheme of ['light', 'dark'] as const) test(`官方样式、对�
   const icons = await page.locator('.catalog button svg, .toolbar button svg').evaluateAll(elements => elements.map(el => ({ fill: el.getAttribute('fill'), stroke: el.getAttribute('stroke') })));
   expect(icons.length).toBeGreaterThan(10);
   expect(icons.every(icon => icon.fill === 'none' && icon.stroke === 'currentColor')).toBe(true);
-  for (const [selector, size] of [['.catalog button svg', 16], ['.toolbar-button:visible svg', 18]] as const) {
+  for (const [selector, size, stroke] of [
+    ['.catalog button:not(.catalog-toggle) svg', 16, 1.75],
+    ['.toolbar-button:not(.catalog-toggle):visible svg', 18, 1.75],
+    ['.catalog-toggle:visible svg', 20, 1.7],
+  ] as const) {
     const metrics = await page.locator(selector).evaluateAll(elements => elements.filter(el => el.getBoundingClientRect().width > 0).map(el => ({ width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height, stroke: getComputedStyle(el).strokeWidth })));
     expect(metrics.length).toBeGreaterThan(0);
-    expect(metrics.every(metric => metric.width === size && metric.height === size && parseFloat(metric.stroke) === 1.75)).toBe(true);
+    expect(metrics.every(metric => metric.width === size && metric.height === size && parseFloat(metric.stroke) === stroke)).toBe(true);
   }
   for (const group of await preview(page).locator('.iui-grid > .iui-box').all()) {
     const rows = group.locator('.iui-row');
@@ -326,11 +330,15 @@ for (const colorScheme of ['light', 'dark'] as const) test(`官方样式、对�
 
 for (const width of [320, 375]) test(`文字放大 200% 下窄屏 ${width}px`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height: 800 });
-  await page.goto('/');
+  await page.goto('/#components');
   await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
   await page.getByRole('button', { name: '打开组件目录' }).click();
-  const edges = await page.evaluate(() => ({ bar: document.querySelector('.lab-bar')!.getBoundingClientRect().bottom, catalog: document.querySelector('.catalog')!.getBoundingClientRect().top }));
-  expect(Math.abs(edges.bar - edges.catalog)).toBeLessThanOrEqual(1);
+  const edges = await page.locator('#component-directory').evaluate(el => {
+    const { top, bottom } = el.getBoundingClientRect();
+    return { top, bottom, viewport: window.innerHeight };
+  });
+  expect(Math.abs(edges.top)).toBeLessThanOrEqual(1);
+  expect(edges.bottom).toBeGreaterThanOrEqual(edges.viewport - 1);
   const markdownLines = await page.getByRole('button', { name: 'Markdown', exact: true }).evaluate(el => {
     const text = [...el.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim() === 'Markdown')!;
     const range = document.createRange();
@@ -369,7 +377,7 @@ for (const width of [320, 375]) test(`文字放大 200% 下窄屏 ${width}px`, a
 
 test('320px 原始字级目录与检查器', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
-  await page.goto('/');
+  await page.goto('/#components');
   await noPageOverflow(page);
   await select(page, 'Input');
   await inspector(page);
@@ -380,7 +388,9 @@ test('320px 原始字级目录与检查器', async ({ page }, testInfo) => {
 });
 
 test('目录按英文和中文搜索并清除', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
+  const directory = page.getByRole('button', { name: '打开组件目录', exact: true });
+  if (await directory.isVisible()) await directory.click();
   const search = page.getByRole('searchbox', { name: '查找组件' });
   await search.fill('stepper');
   await expect(page.getByRole('button', { name: 'Stepper', exact: true })).toBeVisible();
@@ -396,7 +406,7 @@ test('目录按英文和中文搜索并清除', async ({ page }) => {
 
 test('三十种单项预览均可编辑和还原', async ({ page }) => {
   test.setTimeout(90_000);
-  await page.goto('/');
+  await page.goto('/#components');
   const types = ['Box', 'Text', 'Markdown', 'Slider', 'Button', 'Row', 'Grid', 'Heading', 'Divider', 'Value', 'Progress', 'Input', 'Checkbox', 'Select', 'Card', 'List', 'Disclosure', 'Image', 'Icon', 'Avatar', 'Badge', 'CodeBlock', 'Table', 'BarChart', 'LineChart', 'Switch', 'Textarea', 'RadioGroup', 'SegmentedControl', 'Stepper'];
   const expected: Record<string, string> = {
     Box: '.iui-box', Text: '.iui-text', Markdown: '.iui-markdown', Slider: 'input[type=range]',
@@ -429,7 +439,7 @@ test('三十种单项预览均可编辑和还原', async ({ page }) => {
 });
 
 test('输入、复选和选择控件派发有类型事件，禁用不派发', async ({ page }, testInfo) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, 'Slider');
   const slider = preview(page).getByRole('slider', { name: '冲煮水温' });
   await expect(slider).toHaveValue('92');
@@ -472,7 +482,7 @@ test('输入、复选和选择控件派发有类型事件，禁用不派发', as
 });
 
 test('新增输入控件交付类型正确的事件和禁用状态', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, 'Switch');
   const toggle = preview(page).getByRole('switch', { name: '显示水温提醒' });
   await toggle.click();
@@ -518,7 +528,7 @@ test('新增输入控件交付类型正确的事件和禁用状态', async ({ pa
 });
 
 test('媒体与数据语义及 Disclosure 键盘切换', async ({ page }, testInfo) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, 'Disclosure');
   const summary = preview(page).getByText('水温与注水建议', { exact: true });
   await summary.focus();
@@ -547,7 +557,7 @@ test('媒体与数据语义及 Disclosure 键盘切换', async ({ page }, testIn
 
 test('窄屏目录与按钮反馈不依赖检查器', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 785 });
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, 'Button');
   const button = preview(page).getByRole('button', { name: '添加到清单' });
   await button.click();
@@ -560,7 +570,7 @@ test('窄屏目录与按钮反馈不依赖检查器', async ({ page }) => {
 
 for (const colorScheme of ['light', 'dark'] as const) test(`默认与语义样式映射到当前主题令牌 ${colorScheme}`, async ({ page }) => {
   await page.emulateMedia({ colorScheme });
-  await page.goto('/');
+  await page.goto('/#components');
   const tree: Node = { id: 'root', type: 'Box', props: {}, children: [
     { id: 'styled', type: 'Box', props: { padding: 'md', gap: 'sm' }, children: [
       { id: 'text', type: 'Text', props: { content: '次要说明', color: 'secondary' } },
@@ -597,7 +607,7 @@ for (const colorScheme of ['light', 'dark'] as const) test(`默认与语义样�
 });
 
 test('范围、键盘焦点、拖动与按钮事件', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, '温度调节');
   const slider = preview(page).getByRole('slider', { name: '摄氏温度' });
   await expect(slider).toHaveAttribute('min', '0');
@@ -660,7 +670,7 @@ test('范围、键盘焦点、拖动与按钮事件', async ({ page }) => {
 });
 
 test('重排节点、非法输入隔离和恢复', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   const recipe = fixture('recipe');
   const children = recipe.children!.find(node => node.id === 'ingredient-grid')!.children!;
   const dry = children.findIndex(node => node.id === 'dry-ingredients');
@@ -700,7 +710,7 @@ test('Markdown 语义、外部资源隔离和无业务请求', async ({ page }) 
     if (['fetch', 'xhr'].includes(route.request().resourceType()) || /\/(api|model|generate)(\/|\?|$)/i.test(url.pathname)) api.push(url.href);
     await route.continue();
   });
-  await page.goto('/');
+  await page.goto('/#components');
   await select(page, '温度调节');
   await select(page, '食谱配方');
   await select(page, 'Markdown');
@@ -720,7 +730,7 @@ test('Markdown 语义、外部资源隔离和无业务请求', async ({ page }) 
 test('主题切换、源码滚动与还原', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 900 });
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.goto('/');
+  await page.goto('/#components');
   await page.getByRole('button', { name: '切换深色主题' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByRole('button', { name: '切换浅色主题' }).click();

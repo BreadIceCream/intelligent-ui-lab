@@ -1,26 +1,30 @@
 import { Select } from '@iui/components';
 import type { ModelProtocol, ModelRequest } from '@iui/protocol';
-import { ArrowUp, FileUp, Info, ListChecks, RotateCcw, Square } from 'lucide-react';
+import { ArrowUp, FileUp, Info, ListChecks, RotateCcw, Settings2, Square } from 'lucide-react';
 import { memo, useCallback, useRef, useState, type FormEvent } from 'react';
 import labCases from '../../../../fixtures/model-lab-cases.json';
+import { useSettings } from '../settings/context';
 import './composer.css';
 
 const sources = { 离线模拟: 'mock', 真实模式: 'live' } satisfies Record<string, ModelRequest['mode']>;
 const sourceOptions = Object.keys(sources);
 const scenarios = {
-  温度换算: 'temperature',
-  智能体工作流: 'agent',
-  野餐采购: 'cart',
-  纯文字: 'prose',
-  拒答: 'refusal',
-  中途断流: 'interrupt',
-  局部错误: 'invalid',
-} satisfies Record<string, Extract<ModelRequest, { mode: 'mock' }>['scenario']>;
-const scenarioOptions = Object.keys(scenarios);
+  温度换算: { id: 'temperature', question: '用滑块调节摄氏温度，实时显示对应的华氏温度。' },
+  智能体工作流: { id: 'agent', question: '用例会改期的例子演示智能体的工作流程，让我能一步步观察它如何判断和行动。' },
+  野餐采购: { id: 'cart', question: '帮我做一份野餐采购清单。调整购买数量时，帮我算出新的总价。' },
+  纯文字: { id: 'prose', question: '写一份简短的学习笔记，用列表说明学习步骤，再展示一段代码示例。' },
+  拒答: { id: 'refusal', question: '演示模型拒答时，页面如何提示我。' },
+  中途断流: { id: 'interrupt', question: '演示温度换算生成中途断开时，已经显示的滑块还能否使用。' },
+  局部错误: { id: 'invalid', question: '演示温度换算中有一个组件出错时，其他部分能否继续显示。' },
+} satisfies Record<string, { id: Extract<ModelRequest, { mode: 'mock' }>['scenario']; question: string }>;
+const scenarioGroups = [
+  { label: '正常示例', options: ['温度换算', '智能体工作流', '野餐采购', '纯文字'] },
+  { label: '异常处理', options: ['拒答', '中途断流', '局部错误'] },
+] satisfies { label: string; options: Scenario[] }[];
 const protocols = {
-  'C · Custom Tools + CFG': 'cfg',
   'A · 现有 Markdown': 'legacy',
   'B · Structured Outputs': 'json',
+  'C · Custom Tools + CFG': 'cfg',
 } satisfies Record<string, ModelProtocol>;
 const protocolOptions = Object.keys(protocols);
 
@@ -28,7 +32,6 @@ const questionMaxLength = 500;
 
 const customQuestion = '自定义问题';
 const caseOptions = [customQuestion, ...labCases.map(item => item.title)];
-const evaluationPrompt = labCases.find(item => item.id === 'LAB')!.question;
 
 type Scenario = keyof typeof scenarios;
 type QuestionMode = keyof typeof sources;
@@ -36,20 +39,20 @@ type Protocol = keyof typeof protocols;
 
 export type Submission = { question: string; protocol: Protocol } & (
   | { source: '离线模拟'; scenario: Scenario }
-  | { source: '真实模式'; caseTitle?: string }
+  | { source: '真实模式'; caseTitle?: string; model?: string }
 );
 
 export function modelRequest({ question, protocol, ...selection }: Submission) {
   const common = { question, protocol: protocols[protocol] };
   return selection.source === '离线模拟'
-    ? { ...common, mode: 'mock' as const, scenario: scenarios[selection.scenario] }
-    : { ...common, mode: 'live' as const };
+    ? { ...common, mode: 'mock' as const, scenario: scenarios[selection.scenario].id }
+    : { ...common, mode: 'live' as const, ...(selection.model && { model: selection.model }) };
 }
 
 const suggestions = [
-  { name: '温度换算', label: '换算温度', question: '用滑块调节摄氏温度，实时显示对应的华氏温度。' },
-  { name: '智能体工作流', label: '给例会改期', question: '用例会改期的例子演示智能体的工作流程，让我能一步步观察它如何判断和行动。' },
-  { name: '野餐采购', label: '核算野餐费用', question: '帮我做一份野餐采购清单。调整购买数量时，帮我算出新的总价。' },
+  { name: '温度换算', label: '换算温度' },
+  { name: '智能体工作流', label: '给例会改期' },
+  { name: '野餐采购', label: '核算野餐费用' },
 ] as const;
 
 // 每幅微型示意图只是按钮内的插图，只有按钮本身参与键盘导航。
@@ -93,7 +96,7 @@ const ComposerSettings = memo(function ComposerSettings({
       <Select label="回答来源" value={source} options={sourceOptions} size="sm" disabled={running}
         onChange={value => onSource(value as QuestionMode)} />
       {source === '离线模拟' ? (
-        <Select label="模拟场景" value={scenario} options={scenarioOptions} size="sm" disabled={running}
+        <Select label="模拟场景" value={scenario} groups={scenarioGroups} size="sm" disabled={running}
           onChange={value => onScenario(value as Scenario)} />
       ) : (
         <Select label="测试用例" value={caseName} options={caseOptions} size="sm" disabled={running} onChange={onCase} />
@@ -113,10 +116,12 @@ type ComposerProps = {
 };
 
 export function ModelComposer({ submitted, running, onSend, onCancel, onImport }: ComposerProps) {
+  const { settings, openSettings, refreshSettings } = useSettings();
   const [source, setSource] = useState<QuestionMode>('离线模拟');
   const [protocol, setProtocol] = useState<Protocol>('C · Custom Tools + CFG');
   const [scenario, setScenario] = useState<Scenario>('温度换算');
   const [selectedCase, setSelectedCase] = useState<(typeof labCases)[number]>();
+  const [modelChoice, setModelChoice] = useState<string>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const questionField = useRef<HTMLTextAreaElement>(null);
@@ -125,10 +130,13 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
   const mode = sources[source];
   const mock = mode === 'mock';
   const activeCase = mock ? undefined : selectedCase;
-  const draftKey = mock ? scenarios[scenario] : activeCase?.id ?? mode;
-  const question = drafts[draftKey] ?? activeCase?.question ?? '';
+  const model = modelChoice && settings.models.includes(modelChoice) ? modelChoice : settings.models[0];
+  const draftKey = mock ? scenarios[scenario].id : activeCase?.id ?? mode;
+  const question = drafts[draftKey] ?? (mock ? scenarios[scenario].question : activeCase?.question ?? '');
   const edited = activeCase && question !== activeCase.question;
-  const canComplete = !mock && !activeCase && !running && question === '';
+  const missingSetup = !mock && (!settings.hasApiKey || !model);
+  const missingDetails = !settings.hasApiKey && !model ? '请配置 API 密钥和模型'
+    : !settings.hasApiKey ? '请配置 API 密钥' : '请添加模型';
 
   const resetField = useCallback(() => {
     setFormError(null);
@@ -138,7 +146,8 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
   const switchSource = useCallback((next: QuestionMode) => {
     setSource(next);
     resetField();
-  }, [resetField]);
+    if (source !== next && next === '真实模式') void refreshSettings();
+  }, [source, resetField, refreshSettings]);
 
   const switchCase = useCallback((title: string) => {
     setSelectedCase(labCases.find(item => item.title === title));
@@ -146,16 +155,9 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
   }, [resetField]);
 
   const switchScenario = useCallback((next: Scenario) => {
-    // 用菜单更换模拟输出时可沿用手头的问题，返回已有场景则恢复它的独立草稿。
-    const key = scenarios[next];
-    setDrafts(previous => {
-      const current = previous[scenarios[scenario]];
-      if (previous[key] !== undefined || !current || suggestions.some(item => item.question === current)) return previous;
-      return { ...previous, [key]: current };
-    });
     setScenario(next);
     resetField();
-  }, [scenario, resetField]);
+  }, [resetField]);
 
   function dismissHints(field: HTMLTextAreaElement) {
     // 键盘切回输入框不会触发原生 popover 的外部点按关闭。
@@ -163,18 +165,15 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
     field.form?.querySelector<HTMLElement>('.model-hint-panel:popover-open')?.hidePopover();
   }
 
-  function fillExample() {
-    if (running || mock) return;
-    setDrafts(previous => ({ ...previous, [draftKey]: activeCase?.question ?? evaluationPrompt }));
+  function restoreCase() {
+    if (running || !activeCase) return;
+    setDrafts(previous => ({ ...previous, [draftKey]: activeCase.question }));
     resetField();
     questionField.current?.focus();
   }
 
-  function startExample({ name, question: example }: typeof suggestions[number]) {
-    const key = scenarios[name];
-    setScenario(name);
-    setDrafts(previous => previous[key]?.trim() ? previous : { ...previous, [key]: example });
-    resetField();
+  function startExample(name: Scenario) {
+    switchScenario(name);
     questionField.current?.focus();
   }
 
@@ -190,14 +189,11 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
 
     if (onSend(source === '离线模拟'
       ? { source, protocol, question: input, scenario }
-      : { source, protocol, question: input, caseTitle: activeCase?.title })) {
+      : { source, protocol, question: input, caseTitle: activeCase?.title, model })) {
       resetField();
       questionField.current?.blur();
     }
   }
-
-  const offlineHint = scenario === '温度换算' ? '例如，用滑块把摄氏温度换算成华氏温度。'
-    : suggestions.find(item => item.name === scenario)?.question ?? '输入这次演示的问题。';
 
   return (
     <div className="model-dock">
@@ -210,22 +206,19 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
             data-mode={mode}
             ref={questionField}
             onFocus={event => dismissHints(event.currentTarget)}
-            aria-describedby={`model-question-length${canComplete ? ' model-example' : ''}${formError ? ' model-question-error' : ''}`}
+            aria-describedby={`model-question-length${mock ? ' model-offline-note' : ''}${formError ? ' model-question-error' : ''}`}
             aria-invalid={formError ? true : undefined}
             rows={1}
             data-submitted={submitted === question.trim()}
             readOnly={running}
             value={question}
-            placeholder={mock ? offlineHint : activeCase ? '输入问题，或恢复用例原文。' : evaluationPrompt}
+            placeholder={activeCase ? '输入问题，或恢复用例原文。' : undefined}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
                 event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
               if (event.key === 'Enter') {
                 event.preventDefault();
                 if (!running && !event.repeat) event.currentTarget.form?.requestSubmit();
-              } else if (event.key === 'Tab' && canComplete) {
-                event.preventDefault();
-                fillExample();
               }
             }}
             onChange={(event) => {
@@ -249,6 +242,11 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
             <ComposerSettings source={source} scenario={scenario} caseName={activeCase?.title ?? customQuestion}
               protocol={protocol} running={running} onSource={switchSource} onScenario={switchScenario}
               onCase={switchCase} onProtocol={setProtocol} />
+            {!mock && model && (
+              <div className="model-model-picker" title={model}>
+                <Select label="模型" value={model} options={settings.models} size="sm" disabled={running} onChange={setModelChoice} />
+              </div>
+            )}
             <button type="button" className="model-import model-close" disabled={running}
               title="导入本地回放" aria-label="导入本地回放" onClick={() => filePicker.current?.click()}>
               <FileUp size={19} strokeWidth={1.75} aria-hidden="true" />
@@ -257,13 +255,8 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
         </div>
         {formError && <p id="model-question-error" className="stream-error" role="alert">{formError}</p>}
         <div className="model-hints">
-          {canComplete && (
-            <button type="button" id="model-example" className="model-example" onClick={fillExample}>
-              <kbd>Tab</kbd> 填入示例
-            </button>
-          )}
           {edited && !running && (
-            <button type="button" className="model-example" onClick={fillExample}><RotateCcw size={14} aria-hidden="true" />恢复原文</button>
+            <button type="button" className="model-example" onClick={restoreCase}><RotateCcw size={14} aria-hidden="true" />恢复原文</button>
           )}
           <span id="model-question-length" title={`可输入 1–${questionMaxLength} 个字符`}>{question.trim().length} / {questionMaxLength}</span>
           {activeCase && (
@@ -277,7 +270,7 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
               </div>
             </div>
           )}
-          {mock ? <p className="model-source-note">仅演示所选场景，不调用模型</p> : (
+          {mock ? <p id="model-offline-note" className="model-source-note">输出仅取决于所选场景，与输入无关，不调用模型。</p> : (
             <div className="model-hint model-source-note">
               <button type="button" popoverTarget="model-cost">
                 <Info size={15} aria-hidden="true" />可能产生费用
@@ -288,13 +281,19 @@ export function ModelComposer({ submitted, running, onSend, onCancel, onImport }
               </div>
             </div>
           )}
+          {missingSetup && (
+            <div className="model-config-notice">
+              <span>{missingDetails}</span>
+              <button type="button" onClick={() => openSettings()}><Settings2 size={15} aria-hidden="true" />去设置</button>
+            </div>
+          )}
         </div>
       </form>
       {idle && mock && (
         <div className="model-starters" role="group" aria-label="离线示例">
           {suggestions.map(example => (
             <button key={example.name} type="button" aria-label={`填入${example.name}示例`}
-              data-scene={scenarios[example.name]} onClick={() => startExample(example)}>
+              data-scene={scenarios[example.name].id} onClick={() => startExample(example.name)}>
               <ExampleArt scene={example.name} />
               <span>{example.label}</span>
             </button>

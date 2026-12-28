@@ -40,7 +40,7 @@ for (const [width, theme] of [[1280, 'light'], [375, 'dark']] as const) {
     test.setTimeout(180_000);
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/');
+    await page.goto('/#components');
     for (const type of types) {
       await choose(page, type);
       let initial: unknown;
@@ -65,7 +65,7 @@ for (const [width, theme] of [[1280, 'light'], [375, 'dark']] as const) {
 }
 
 test('数值、双滑块和选项记录派发正确值', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await choose(page, 'NumberInput');
   const number = preview(page).getByRole('spinbutton', { name: '咖啡粉重量' });
   await number.fill('18');
@@ -91,7 +91,7 @@ test('数值、双滑块和选项记录派发正确值', async ({ page }) => {
 });
 
 test('标签页与浮层支持指针、键盘和关闭焦点', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await choose(page, 'Tabs');
   await preview(page).getByRole('tab', { name: '待读' }).click();
   expect(await latest(page)).toMatchObject({ type: 'select', nodeId: 'tabs', value: 'queued' });
@@ -132,7 +132,7 @@ test('标签页与浮层支持指针、键盘和关闭焦点', async ({ page }) 
 test('窄屏文字放大后区间控件和对话框仍可操作', async ({ page }, info) => {
   await page.setViewportSize({ width: 375, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
+  await page.goto('/#components');
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
   await choose(page, 'RangeSlider');
   const lower = preview(page).getByRole('slider', { name: '冲煮水温区间下限' });
@@ -150,7 +150,7 @@ test('窄屏文字放大后区间控件和对话框仍可操作', async ({ page 
 });
 
 test('面积图、散点图和比例图片呈现本地数据', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#components');
   await choose(page, 'AreaChart');
   const area = preview(page).getByRole('figure', { name: '手冲各阶段的累计注水' });
   await expect(area).toContainText('240');
@@ -169,7 +169,7 @@ test('面积图、散点图和比例图片呈现本地数据', async ({ page }) 
 for (const width of [1280, 375]) {
   test(`手冲实验筛选的计算、排序和重置 ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
+    await page.goto('/#components');
     await choose(page, '手冲实验筛选');
     const root = preview(page);
     await expect(root.getByRole('heading', { name: '手冲实验筛选' })).toBeVisible();

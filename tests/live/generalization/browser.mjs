@@ -1,3 +1,4 @@
+import { settingsRead } from '../settings-read.mjs';
 import { chromium } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -72,6 +73,7 @@ try {
           result.blocked.push({ origin: url.origin, path: url.pathname });
           return route.abort();
         }
+        if (url.pathname === '/api/settings') return settingsRead(route);
         if (url.pathname === '/api/answer') {
           const request = route.request().postDataJSON();
           result.observations.answerRequests = (result.observations.answerRequests ?? 0) + 1;
