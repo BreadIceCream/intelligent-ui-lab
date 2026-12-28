@@ -19,6 +19,7 @@
   --iui-field-border: light-dark(rgb(13 13 13 / 19%), rgb(255 255 255 / 27%));
   --iui-field-border-hover: light-dark(rgb(13 13 13 / 34%), rgb(255 255 255 / 42%));
   --iui-indicator-border: light-dark(#838383, #858585);
+  --iui-switch-thumb: light-dark(#747478, #d6d6db);
   --iui-danger: light-dark(#ba2623, #ff7773);
   --iui-success: light-dark(#006b34, #9ae4bc);
   --iui-success-soft: light-dark(#e9f7ee, #183326);
@@ -92,6 +93,18 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
+}
+
+/* 控件轮廓不依赖焦点或悬停。系统强制颜色仍由各控件的原生规则处理。 */
+@media (prefers-contrast: more) and (forced-colors: none) {
+  :root {
+    --iui-field-border: var(--iui-secondary);
+    --iui-field-border-hover: var(--iui-text);
+    --iui-indicator-border: var(--iui-text);
+    --iui-switch-thumb: var(--iui-text);
+    --iui-track-edge: var(--iui-secondary);
+    --iui-selection-edge: var(--iui-text);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

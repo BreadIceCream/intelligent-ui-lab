@@ -24,28 +24,34 @@
 }
 
 .iui-switch-track {
-  --iui-switch-knob-size: 0.9375rem;
+  --switch-width: calc(2 * var(--iui-control-glyph-size, 1rem));
+  --switch-height: calc(var(--iui-control-glyph-size, 1rem) + 0.1875rem);
+  --switch-distance: calc(var(--switch-width) - var(--switch-height));
+  /* 两侧间距含轨道的 1px 边框，字号缩放后保持同心。 */
+  --switch-inset: max(0px, 0.125rem - 1px);
   position: relative;
   flex: none;
   box-sizing: border-box;
-  inline-size: 2rem;
-  block-size: 1.1875rem;
+  inline-size: var(--switch-width);
+  block-size: var(--switch-height);
   border: 1px solid var(--iui-indicator-border);
   border-radius: 9999px;
   background: var(--iui-track);
-  transition: background-color var(--iui-duration-fast) ease, border-color var(--iui-duration-fast) ease;
+  transition: border-color var(--iui-duration-fast) ease;
 }
+
+.iui-switch-track:dir(rtl) { --switch-distance: calc(var(--switch-height) - var(--switch-width)); }
 
 .iui-switch-track::after {
   position: absolute;
-  inset-block-start: 0.0625rem;
-  inset-inline-start: 0.0625rem;
-  inline-size: var(--iui-switch-knob-size);
-  block-size: var(--iui-switch-knob-size);
+  inset-block-start: var(--switch-inset);
+  inset-inline-start: var(--switch-inset);
+  block-size: calc(100% - 2 * var(--switch-inset));
+  aspect-ratio: 1;
   border-radius: 50%;
-  background: var(--iui-surface);
+  background: var(--iui-switch-thumb);
   content: '';
-  transition: inset-inline-start var(--iui-duration-fast) ease;
+  transition: transform var(--iui-duration-fast) ease-out;
 }
 
 .iui-switch input:checked + .iui-switch-track {
@@ -54,7 +60,7 @@
 }
 
 .iui-switch input:checked + .iui-switch-track::after {
-  inset-inline-start: calc(100% - var(--iui-switch-knob-size) - 0.0625rem);
+  transform: translateX(var(--switch-distance));
   background: var(--iui-on-action);
 }
 
@@ -165,6 +171,7 @@
 }
 
 .iui-choice[data-segmented='true'] input:checked + span {
+  border-color: var(--iui-selection-edge, transparent);
   background: var(--iui-selected);
   color: var(--iui-text);
   font-weight: 500;

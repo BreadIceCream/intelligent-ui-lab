@@ -108,12 +108,6 @@
   --iui-slider-fill-color: var(--iui-accent);
 }
 
-.iui-switch[data-size] .iui-switch-track {
-  --iui-switch-knob-size: calc(var(--iui-control-glyph-size) - 0.0625rem);
-  inline-size: calc(2 * var(--iui-control-glyph-size));
-  block-size: calc(var(--iui-control-glyph-size) + 0.1875rem);
-}
-
 .iui-field[data-size] .iui-textarea,
 .iui-field .iui-textarea[data-rows] {
   min-block-size: var(--iui-control-size);

@@ -178,7 +178,12 @@
 }
 
 .iui-range-track, .iui-range-indicator { border-radius: 9999px; }
-.iui-range-track { inline-size: 100%; block-size: 0.375rem; background: var(--iui-track); }
+.iui-range-track {
+  inline-size: 100%;
+  block-size: 0.375rem;
+  background: var(--iui-track);
+  box-shadow: inset 0 0 0 1px var(--iui-track-edge, transparent);
+}
 .iui-range-indicator { background: var(--iui-track-fill); }
 .iui-range-control[data-tone='accent'] .iui-range-indicator { background: var(--iui-accent); }
 
@@ -344,7 +349,7 @@
 }
 
 .iui-tabs[data-variant='pill'] .iui-tab[data-active] {
-  border-color: var(--iui-border);
+  border-color: var(--iui-selection-edge, var(--iui-border));
   background: var(--iui-selected);
 }
 
