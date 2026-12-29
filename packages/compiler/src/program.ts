@@ -150,7 +150,7 @@ export function compileItems(
     const type = start.name.name;
     if (!Object.hasOwn(componentMetadata, type)) fail(at(start), `未知组件 ${type}`);
     const component = type as UINode['type'];
-    const { fields, container, control } = componentMetadata[component];
+    const { jsxFields: fields, container, control } = componentMetadata[component];
     const attributes = new Map<string, JSXAttribute>();
     const identity = jsx.start == null ? undefined : identities?.elements.get(jsx.start);
     const node = makeNode(type, { ...at(start), element: jsx, attributes }, identity?.nodeId);
@@ -165,7 +165,7 @@ export function compileItems(
       const key = attribute.name.name;
       if (attributes.has(key)) fail(at(attribute), `重复属性 ${key}`);
       attributes.set(key, attribute);
-      if (!Object.hasOwn(fields, key) || key === 'source') fail(at(attribute), `不支持的属性 ${key}`);
+      if (!Object.hasOwn(fields, key)) fail(at(attribute), `不支持的属性 ${key}`);
       const field = fields[key];
       if (attribute.value == null) {
         if (field.kind !== 'boolean') fail(at(attribute), '该属性需要显式赋值');

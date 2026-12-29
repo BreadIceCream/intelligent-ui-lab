@@ -36,7 +36,7 @@ function sameDomain(first: ComponentField, next: ComponentField): boolean {
 function misplacedVisualFields(): Map<string, ComponentField | null> {
   const fields = new Map<string, ComponentField | null>();
   for (const component of Object.values(componentMetadata)) {
-    for (const [prop, field] of Object.entries(component.fields)) {
+    for (const [prop, field] of Object.entries(component.jsxFields)) {
       const first = fields.get(prop);
       // 任一组件的声明不兼容时，该属性名不再允许跨组件省略。
       if (first === null) continue;
@@ -84,7 +84,7 @@ function planEdits(component: ComponentDefinition, attributes: readonly Attribut
   const edits = new Map<JSXAttribute, Edit>();
   for (const [key, group] of attributeGroups(attributes)) {
     const [first, ...duplicates] = group;
-    const field = Object.hasOwn(component.fields, key) ? component.fields[key] : undefined;
+    const field = Object.hasOwn(component.jsxFields, key) ? component.jsxFields[key] : undefined;
     const ignored = !field && Object.hasOwn(ignoredRecoveryAttributes, key)
       ? ignoredRecoveryAttributes[key as keyof typeof ignoredRecoveryAttributes]
       : undefined;

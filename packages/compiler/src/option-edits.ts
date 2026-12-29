@@ -13,7 +13,7 @@ function controlFields(node: t.JSXElement) {
   const opening = node.openingElement;
   if ((!opening.selfClosing && !node.closingElement) || !t.isJSXIdentifier(opening.name) ||
       !Object.hasOwn(componentMetadata, opening.name.name)) return;
-  const { control, fields } = componentMetadata[opening.name.name as UINode['type']];
+  const { control, jsxFields: fields } = componentMetadata[opening.name.name as UINode['type']];
   if (control?.event !== 'onChange' || control.prop !== 'value' ||
       fields.value?.kind !== 'string' || fields.options?.kind !== 'option[]') return;
   const expressions = new Map<string, t.Expression>();

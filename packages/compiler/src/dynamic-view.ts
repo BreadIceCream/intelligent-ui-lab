@@ -19,7 +19,7 @@ function readElement(node: t.JSXElement, site: number): ViewSite {
   if (!t.isJSXIdentifier(opening.name)) fail(opening.name, '只能使用注册的组件名');
   const type = opening.name.name as UINode['type'];
   if (!Object.hasOwn(componentMetadata, type)) fail(opening.name, `未知组件 ${type}`);
-  const { fields, container, control } = componentMetadata[type];
+  const { jsxFields: fields, container, control } = componentMetadata[type];
   const props: Record<string, unknown> = Object.create(null);
   const dynamic = new Map<string, t.Expression>();
   const attributes = new Map<string, t.Expression>();
@@ -30,7 +30,7 @@ function readElement(node: t.JSXElement, site: number): ViewSite {
     if (!t.isJSXAttribute(attribute) || !t.isJSXIdentifier(attribute.name)) fail(attribute, '不支持展开或命名空间属性');
     const name = attribute.name.name;
     if (attributes.has(name)) fail(attribute, `重复属性 ${name}`);
-    if (name !== 'key' && (name === 'source' || !Object.hasOwn(fields, name))) fail(attribute, `不支持的属性 ${name}`);
+    if (name !== 'key' && !Object.hasOwn(fields, name)) fail(attribute, `不支持的属性 ${name}`);
     const value = attribute.value;
     if (value == null && (name === 'key' || fields[name].kind !== 'boolean')) fail(attribute, '该属性需要显式赋值');
     const expression = t.isJSXExpressionContainer(value) ? value.expression : value ?? t.booleanLiteral(true);

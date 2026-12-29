@@ -2,7 +2,7 @@
 
 本页由 Shared 组件目录生成。修改元数据后，在项目根目录运行 `pnpm test fixtures/component-reference.test.ts -u` 更新。
 
-“可绑定”表示允许把状态或计算结果用于这个属性。默认值只列协议补齐的行为值，省略的外观参数由客户端主题和组件处理。事件说明列出源文中的回调属性，编译后以事件标识传递。
+各组件的属性表按模型可用的 JSX 列出。静态组件树有差异时另列说明。“可绑定”表示允许把状态或计算结果用于这个属性。默认值只列协议补齐的行为值，省略的外观参数由客户端主题和组件处理。事件说明列出源文中的回调属性，编译后以事件标识传递。
 
 [Box](#box) · [Text](#text) · [Markdown](#markdown) · [Slider](#slider) · [Button](#button) · [Row](#row) · [Grid](#grid) · [Heading](#heading) · [Divider](#divider) · [Progress](#progress) · [Input](#input) · [Checkbox](#checkbox) · [Select](#select) · [Value](#value) · [Card](#card) · [List](#list) · [Disclosure](#disclosure) · [Image](#image) · [Icon](#icon) · [Avatar](#avatar) · [Badge](#badge) · [CodeBlock](#codeblock) · [Table](#table) · [BarChart](#barchart) · [LineChart](#linechart) · [Switch](#switch) · [Textarea](#textarea) · [RadioGroup](#radiogroup) · [SegmentedControl](#segmentedcontrol) · [Stepper](#stepper) · [DatePicker](#datepicker) · [CopyButton](#copybutton) · [Link](#link) · [Show](#show) · [Carousel](#carousel) · [Formula](#formula) · [DonutChart](#donutchart) · [Diagram](#diagram) · [GeoMap](#geomap) · [Stack](#stack) · [Spacer](#spacer) · [ScrollArea](#scrollarea) · [AspectRatio](#aspectratio) · [NumberInput](#numberinput) · [RangeSlider](#rangeslider) · [Combobox](#combobox) · [MultiSelect](#multiselect) · [Tabs](#tabs) · [Tooltip](#tooltip) · [Popover](#popover) · [Dialog](#dialog) · [Spinner](#spinner) · [Skeleton](#skeleton) · [Alert](#alert) · [AreaChart](#areachart) · [ScatterChart](#scatterchart)
 
@@ -182,8 +182,7 @@
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `value` | number | 否 | — | 是 | 与 source 二选一 |
-| `source` | string | 否 | — | 否 | 静态树数字控件引用 |
+| `value` | number | 是 | — | 是 | — |
 | `scale` | number | 否 | `1` | 否 | — |
 | `offset` | number | 否 | `0` | 否 | — |
 | `precision` | number | 否 | — | 是 | 0–6，固定小数位数，整数也补零。省略时整数不补零，非整数默认 2 位 |
@@ -193,6 +192,15 @@
 | `emphasis` | boolean | 否 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `weight` | normal / medium / semibold | 否 | — | 是 | — |
+
+**静态组件树的差异**
+
+静态树使用下表中的要求替代上表的同名字段。仅在下表出现的属性不能用于 JSX。
+
+| 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `value` | number | 否 | — | 是 | 与 source 二选一 |
+| `source` | string | 否 | — | 否 | 静态树数字控件引用 |
 
 ## Card
 

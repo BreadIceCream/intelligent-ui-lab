@@ -24,20 +24,27 @@ export type ComponentFieldRecovery =
   | { readonly kind: 'numberChoice' }
   | { readonly kind: 'boolean' };
 
-type FieldSpec<T> = {
-  domain: Domain<NonNullable<T>>;
+type FieldOptions = {
   rule?: string;
   fixed?: boolean;
-  defaultValue?: NonNullable<T>;
   recovery?: ComponentFieldRecovery;
+  /** 未声明时，JSX 沿用静态树的字段定义。 */
+  jsx?: false | { required: true; rule?: string };
+  /** 修复时不得丢失这项文字。可编辑的状态值另由绑定契约保护。 */
+  preserveText?: true;
+};
+
+type FieldSpec<T> = FieldOptions & {
+  domain: Domain<NonNullable<T>>;
+  defaultValue?: NonNullable<T>;
 } & ({ sample: Sample<NonNullable<T>> } | { optional: true });
 type Contracts = {
   [C in Component]: {
     fields: { [P in keyof Props<C>]-?: FieldSpec<Props<C>[P]> };
     use: string;
   } & (NodeOf<C> extends { children: UINode[] }
-    ? { container: true; requiresCompleteChildren?: true }
-    : { container?: never; requiresCompleteChildren?: never });
+    ? { container: true; requiresCompleteChildren?: true; allowDecorative?: never }
+    : { container?: never; requiresCompleteChildren?: never; allowDecorative?: true });
 };
 
 function required<const Kind, const Value>(domain: Kind, sample: Value, rule?: string) {
@@ -48,6 +55,7 @@ function optional<const Kind>(domain: Kind, rule?: string) {
   return { domain, optional: true, rule } as const;
 }
 
+function displayText<T>(spec: T) { return { ...spec, preserveText: true as const }; }
 function fixed<T>(spec: T) { return { ...spec, fixed: true }; }
 function preset<T, const D extends Scalar>(spec: T, defaultValue: D) { return { ...spec, defaultValue }; }
 
@@ -69,8 +77,9 @@ function visualChoice<const Values extends readonly string[]>(values: Values) {
 export const ignoredRecoveryAttributes = Object.freeze({ className: 'classList' } as const);
 
 // 展示文案可由状态或计算结果提供。资源选择、事件身份与结构约束单独固定。
-const label = required('nonEmpty', '示例');
-const content = required('text', '示例');
+const label = displayText(required('nonEmpty', '示例'));
+const stringValue = required('text', '示例');
+const content = displayText(stringValue);
 const boolean = optional('flag');
 const visualBoolean = recoverable(boolean, booleanRecovery);
 const size = recoverable(optional(sizes), sizeRecovery);
@@ -89,12 +98,12 @@ const change = { label, onChange: required('event', 'event'), disabled: preset(b
 const numberControl = { ...change, value: required('numeric', 1), min: fixed(preset(optional('numeric'), 0)), max: fixed(preset(optional('numeric'), 100)) };
 const step = fixed(optional('numeric', '正数，max 和 value 均须从 min 按整步到达'));
 const stepped = { step, prefix: optional('text'), unit: optional('text') };
-const textControl = { ...change, value: content, placeholder: optional('text') };
+const textControl = { ...change, value: stringValue, placeholder: optional('text') };
 const checkControl = { ...change, checked: required('flag', false) };
 const optionRule = '非空。全部为非空字符串，或全部为含非空字符串 label 和 value 的记录。值唯一';
 const options = required('options', ['示例'], `${optionRule}，须包含 value`);
-const choiceControl = { ...change, value: content, options };
-const title = optional('nonEmpty');
+const choiceControl = { ...change, value: stringValue, options };
+const title = displayText(optional('nonEmpty'));
 const sized = preset(size, 'md');
 const chartData = {
   label, labels: required('strings', ['示例'], '非空且每项非空'),
@@ -120,17 +129,18 @@ const contracts: Contracts = {
   Row: { container: true, fields: flex, use: '横向，默认基线对齐、两端分布、不换行。' },
   Grid: { container: true, fields: { ...layout, columns }, use: '网格，默认最多两列，窄处换行。' },
   Heading: { fields: { content, level: optional(headingLevels), align }, use: '标题，默认二级。' },
-  Divider: { fields: { variant: visualChoice(dividerVariants), weight: visualChoice(dividerWeights) }, use: '分隔线，默认细实线。' },
+  Divider: { allowDecorative: true, fields: { variant: visualChoice(dividerVariants), weight: visualChoice(dividerWeights) }, use: '分隔线，默认细实线。' },
   Progress: {
     fields: { label, value: required('numeric', 1, '0–100'), size, tone: visualChoice(progressTones), showLabel: boolean },
     use: '百分比，默认中性色。showLabel={false} 隐藏标签与读数，保留可访问名称。',
   },
   Input: { fields: textControl, use: '单行文本。' },
-  Checkbox: { fields: { ...checkControl, description: optional('text'), strikeThrough: boolean }, use: '布尔勾选，可划去已完成项。' },
+  Checkbox: { fields: { ...checkControl, description: displayText(optional('text')), strikeThrough: boolean }, use: '布尔勾选，可划去已完成项。' },
   Select: { fields: choiceControl, use: '下拉单选。' },
   Value: {
     fields: {
-      value: optional('numeric', '与 source 二选一'), source: fixed(optional('nonEmpty', '静态树数字控件引用')),
+      value: { ...optional('numeric', '与 source 二选一'), jsx: { required: true } },
+      source: { ...fixed(optional('nonEmpty', '静态树数字控件引用')), jsx: false },
       scale: fixed(preset(optional('numeric'), 1)), offset: fixed(preset(optional('numeric'), 0)),
       precision: optional('integer', '0–6，固定小数位数，整数也补零。省略时整数不补零，非整数默认 2 位'), unit: optional('text'),
       prefix: optional('text'), tone: visualChoice(valueTones), emphasis: visualBoolean, ...typography,
@@ -147,7 +157,7 @@ const contracts: Contracts = {
     fields: { asset: fixed(required(imageAssets, imageAssets[0])), alt: content, aspectRatio: preset(visualChoice(imageAspectRatios), '16:9'), fit: preset(visualChoice(imageFits), 'cover'), width: visualChoice(imageWidths), radius, loading: optional(imageLoadings) },
     use: '本地图片，默认全宽，alt 写图片说明。',
   },
-  Icon: { fields: { name: required(iconNames, iconNames[0]), label, size, color: visualChoice(textColors), tile: visualBoolean }, use: '单色图标，label 为可访问名称。tile 省略 color 时随主题，浅色下蓝底白图。指定 color 则前景着色、底色变淡，primary 为正文色。' },
+  Icon: { allowDecorative: true, fields: { name: required(iconNames, iconNames[0]), label, size, color: visualChoice(textColors), tile: visualBoolean }, use: '单色图标，label 为可访问名称。tile 省略 color 时随主题，浅色下蓝底白图。指定 color 则前景着色、底色变淡，primary 为正文色。' },
   Avatar: { fields: { name: label, size, shape: visualChoice(avatarShapes) }, use: '姓名头像，默认圆形。' },
   Badge: { fields: { content, tone: preset(visualChoice(badgeTones), 'neutral'), variant: visualChoice(badgeVariants), size, dot: visualBoolean }, use: '浅底状态徽标，可加圆点。' },
   CodeBlock: { fields: { code: fixed(content), language: fixed(optional('text')), wrap: visualBoolean, size }, use: '字面代码，长行默认横滚。' },
@@ -163,8 +173,8 @@ const contracts: Contracts = {
   BarChart: { fields: chart, use: '分类比较，默认强调色、有网格。' },
   LineChart: {
     fields: {
-      ...chart, seriesName: optional('nonEmpty'),
-      compareName: optional('nonEmpty', '与 compareValues 同时提供'),
+      ...chart, seriesName: title,
+      compareName: displayText(optional('nonEmpty', '与 compareValues 同时提供')),
       compareValues: { ...optional('numbers', '与 compareName 同时提供，与 labels 等长且均非负'), sample: [1] },
     },
     use: '一或两组趋势，默认强调色、有网格。',
@@ -186,7 +196,7 @@ const contracts: Contracts = {
     use: '选择日期，input 返回字符串。value 须在所给上下界内，含端点。',
   },
   CopyButton: {
-    fields: { text: required('text', '待复制的内容'), label: optional('nonEmpty'), ...buttonAppearance, disabled: boolean },
+    fields: { text: required('text', '待复制的内容'), label: title, ...buttonAppearance, disabled: boolean },
     use: '点击复制 text，默认标签“复制”、图标 copy。',
   },
   Link: {
@@ -202,7 +212,7 @@ const contracts: Contracts = {
     use: '横向浏览，默认最多三列。',
   },
   Formula: {
-    fields: { expression: required('text', '\\frac{a}{b}'), inline: visualBoolean, size },
+    fields: { expression: displayText(required('text', '\\frac{a}{b}')), inline: visualBoolean, size },
     use: '数学排版，默认独立显示。无效时显示原文。',
   },
   DonutChart: { fields: { ...chartData, size }, use: '占比与合计，允许全零。' },
@@ -226,6 +236,7 @@ const contracts: Contracts = {
     use: '按行或列排列，默认纵向不换行。',
   },
   Spacer: {
+    allowDecorative: true,
     fields: { size: sized, orientation: preset(visualChoice(orientations), 'vertical'), grow: preset(visualBoolean, false) },
     use: '留空，grow 填满剩余空间。',
   },
@@ -256,7 +267,7 @@ const contracts: Contracts = {
   },
   Tooltip: { fields: { label, content, placement: preset(visualChoice(placements), 'top') }, use: '悬停或聚焦时显示提示。' },
   Popover: { container: true, fields: { label, title, placement: preset(visualChoice(placements), 'bottom') }, use: '点击在触发点旁展开。' },
-  Dialog: { container: true, fields: { label, title: label, description: textControl.placeholder, size: sized }, use: '点击打开模态对话框。' },
+  Dialog: { container: true, fields: { label, title: label, description: displayText(textControl.placeholder), size: sized }, use: '点击打开模态对话框。' },
   Spinner: { fields: { label, size: sized, tone: preset(tone, 'neutral') }, use: '带可访问名称的等待提示。' },
   Skeleton: {
     fields: { label, lines: preset(recoverable(optional(skeletonLines), numberChoiceRecovery), 3), size: sized, animate: preset(visualBoolean, true) },
@@ -279,6 +290,7 @@ type ControlKind = Kind | 'number[]' | 'string[]';
 export interface ComponentField {
   readonly kind: Kind | CollectionKind;
   readonly required: boolean;
+  readonly preserveText?: true;
   readonly values?: readonly (string | number)[];
   readonly description: string;
   readonly rule?: string;
@@ -293,11 +305,14 @@ export interface ComponentDefinition {
   readonly container: boolean;
   readonly requiresCompleteChildren?: true;
   readonly fields: Readonly<Record<string, ComponentField>>;
+  readonly jsxFields: Readonly<Record<string, ComponentField>>;
+  /** 仅无语义文案、无事件和无依赖的静态子节点可作装饰。 */
+  readonly allowDecorative?: true;
   readonly control?: { event: 'onClick' } | { event: 'onChange'; prop: 'value' | 'checked'; kind: ControlKind };
 }
 
-type Spec = { domain: keyof typeof domains | readonly (string | number)[]; sample?: Scalar | readonly unknown[];
-  rule?: string; defaultValue?: Scalar; fixed?: boolean; optional?: true; recovery?: ComponentFieldRecovery };
+type Spec = FieldOptions & { domain: keyof typeof domains | readonly (string | number)[]; sample?: Scalar | readonly unknown[];
+  defaultValue?: Scalar; optional?: true };
 
 const domains = {
   text: ['string', '字符串'], nonEmpty: ['string', '非空字符串'], event: ['string', '状态引用'],
@@ -315,12 +330,25 @@ function describeField(spec: Spec): ComponentField {
   const sample = spec.sample ?? spec.defaultValue ?? values?.[0] ??
     (kind === 'number' ? 1 : kind === 'boolean' ? false : '示例');
   return Object.freeze({ kind, required: !spec.optional, values, description, rule: spec.rule,
-    target, defaultValue: spec.defaultValue, sample, ...(spec.recovery && { recovery: spec.recovery }) });
+    target, defaultValue: spec.defaultValue, sample, ...(spec.recovery && { recovery: spec.recovery }),
+    ...(spec.preserveText && { preserveText: spec.preserveText }) });
+}
+
+// 在目录创建时派生一次。没有声明差异的组件和字段共用冻结的定义。
+function projectJsxFields(fields: ComponentDefinition['fields'], specs: Readonly<Record<string, FieldOptions>>) {
+  let projected: Record<string, ComponentField> | undefined;
+  for (const [key, { jsx }] of Object.entries(specs)) {
+    if (jsx === undefined) continue;
+    projected ??= { ...fields };
+    if (jsx === false) delete projected[key];
+    else projected[key] = Object.freeze({ ...fields[key], required: jsx.required, rule: jsx.rule });
+  }
+  return projected ? Object.freeze(projected) : fields;
 }
 
 function describeComponent(type: Component): ComponentDefinition {
-  const { fields: specs, container, requiresCompleteChildren, use } = contracts[type];
-  const fields = Object.fromEntries(Object.entries(specs).map(([key, spec]) => [key, describeField(spec)]));
+  const { fields: specs, container, requiresCompleteChildren, use, allowDecorative } = contracts[type];
+  const fields = Object.freeze(Object.fromEntries(Object.entries(specs).map(([key, spec]) => [key, describeField(spec)])));
   const prop = fields.checked ? 'checked' : 'value';
   let control: ComponentDefinition['control'];
   if (fields.onClick) control = { event: 'onClick' };
@@ -331,7 +359,8 @@ function describeComponent(type: Component): ComponentDefinition {
     }
     control = { event: 'onChange', prop, kind };
   }
-  return Object.freeze({ use, container: !!container, fields: Object.freeze(fields),
+  return Object.freeze({ use, container: !!container, fields, jsxFields: projectJsxFields(fields, specs),
+    ...(allowDecorative && { allowDecorative }),
     ...(requiresCompleteChildren && { requiresCompleteChildren }),
     control: control && Object.freeze(control) });
 }

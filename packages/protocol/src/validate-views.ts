@@ -21,7 +21,7 @@ function readTemplate(input: unknown, site: Site, states: Record<string, StateVa
   const name = readNonEmptyString(data.type, typeSite);
   if (name === 'Markdown' || !Object.hasOwn(componentMetadata, name)) fail(typeSite, '此组件不能用于动态视图');
   const type = name as UINode['type'];
-  const { fields, control, container } = componentMetadata[type];
+  const { jsxFields: fields, control, container } = componentMetadata[type];
 
   const dynamic = new Set<string>();
   const dynamicSite = atField(site, 'dynamic');
@@ -37,7 +37,7 @@ function readTemplate(input: unknown, site: Site, states: Record<string, StateVa
   const props = readObject(data.props, propsSite);
   for (const [key, value] of Object.entries(props)) {
     const propSite = atField(propsSite, key);
-    if (key === 'source' || key === control?.event || !Object.hasOwn(fields, key)) fail(propSite, '此属性不能用于模板静态属性');
+    if (key === control?.event || !Object.hasOwn(fields, key)) fail(propSite, '此属性不能用于模板静态属性');
     if (dynamic.has(key)) fail(propSite, '静态属性不能同时声明为动态属性');
     const field = fields[key];
     if (field.kind === 'option[]') readChoiceOptions(value, propSite);
@@ -45,7 +45,7 @@ function readTemplate(input: unknown, site: Site, states: Record<string, StateVa
     if (field.values && !field.values.some(option => value === option)) fail(propSite, `必须是 ${field.values.join(' 或 ')}`);
   }
   for (const [key, field] of Object.entries(fields)) {
-    if ((field.required || (type === 'Value' && key === 'value')) &&
+    if (field.required &&
         field.defaultValue === undefined && key !== control?.event && !dynamic.has(key) && !Object.hasOwn(props, key)) {
       fail(atField(propsSite, key), '缺少必需的模板属性');
     }

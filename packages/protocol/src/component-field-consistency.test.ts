@@ -163,6 +163,38 @@ function domainOf({ kind, values, description }: ComponentField): Domain {
   return { kind, values, description };
 }
 
+it('JSX 读数必须提供 value，静态树仍可引用控件且原契约不变', () => {
+  const fields = componentMetadata.Value.jsxFields;
+  expect(fields).not.toHaveProperty('source');
+  expect(fields.value).toEqual({ ...componentMetadata.Value.fields.value, required: true, rule: undefined });
+  expect(componentMetadata.Value.fields.value.required).toBe(false);
+  expect(componentMetadata.Value.fields.source).toBeDefined();
+  expect(Object.isFrozen(fields)).toBe(true);
+});
+
+it('注册表的 JSX 视图不改变字段类型、控件绑定或默认值，显式保护的文案仍是字符串', () => {
+  for (const [type, definition] of Object.entries(componentMetadata)) {
+    const { fields, jsxFields, control } = definition;
+    expect(Object.isFrozen(jsxFields), type).toBe(true);
+    for (const [name, field] of Object.entries(jsxFields)) {
+      expect(fields, type).toHaveProperty(name);
+      const { required: _required, rule: _rule, ...same } = fields[name];
+      expect(field, `${type}.${name}`).toMatchObject(same);
+      expect(Object.isFrozen(field)).toBe(true);
+      if (field.preserveText) expect(field.kind, type).toBe('string');
+    }
+    if (control) expect(jsxFields[control.event]).toBe(fields[control.event]);
+    if (control?.event === 'onChange') {
+      expect(jsxFields[control.prop]).toBe(fields[control.prop]);
+      expect(jsxFields[control.prop].preserveText).toBeUndefined();
+    }
+    if (definition.allowDecorative) {
+      expect(control, type).toBeUndefined();
+      expect(definition.container, type).toBe(false);
+    }
+  }
+});
+
 describe('同名组件属性', () => {
   it('检查注册表当前声明，保留已说明的语义和缺省值差异', () => {
     expect(inconsistencies(componentMetadata)).toEqual([]);

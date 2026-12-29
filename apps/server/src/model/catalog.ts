@@ -1,4 +1,4 @@
-import { componentMetadata, componentTypes, type ComponentDefinition, type ComponentField, type UINode } from '@iui/protocol';
+import { componentMetadata, componentTypes, type ComponentDefinition, type ComponentField } from '@iui/protocol';
 
 type Parameter = { name: string; label: string; detail: string };
 const componentSpecificFields = new Set(['tone', 'variant', 'weight', 'value', 'onChange', 'title']);
@@ -6,14 +6,13 @@ const componentSpecificFields = new Set(['tone', 'variant', 'weight', 'value', '
 const changeHandler = (prop: string) => `与 ${prop} 对应的 setter`;
 
 function describeParameter(
-  component: UINode['type'], name: string, field: ComponentField, control: ComponentDefinition['control'],
+  name: string, field: ComponentField, control: ComponentDefinition['control'],
 ): Parameter {
   if (name === control?.event) {
     return { name, label: name, detail: control.event === 'onChange' ? changeHandler(control.prop) : 'setter 回调' };
   }
-  const usesExplicitValue = component === 'Value' && name === 'value';
-  const optional = !field.required && !usesExplicitValue;
-  const details = usesExplicitValue ? [] : [field.rule];
+  const optional = !field.required;
+  const details = [field.rule];
   if (field.defaultValue !== undefined) details.push(`默认 ${JSON.stringify(field.defaultValue)}`);
   const notes = details.filter(Boolean).join('，');
   return {
@@ -23,18 +22,25 @@ function describeParameter(
 }
 
 const entries = componentTypes.map(component => {
-  const { fields, use, container, control } = componentMetadata[component];
-  const parameters = Object.entries(fields)
-    .filter(([name]) => name !== 'source')
-    .map(([name, field]) => describeParameter(component, name, field, control));
+  const { use, container, control, jsxFields } = componentMetadata[component];
+  const parameters = Object.entries(jsxFields)
+    .map(([name, field]) => describeParameter(name, field, control));
   return { component, parameters, use, container };
 });
 
 const describe = ({ label, detail }: Parameter) => `${label} ${detail}`;
 
+function expandedEntry({ component, container, parameters, use }: typeof entries[number]): string {
+  return `${component} [${container ? '容器' : '叶节点'}] ${parameters.map(describe).join('，')}。 ${use}`;
+}
+
 export function expandedCatalog(): string[] {
-  return entries.map(({ component, container, parameters, use }) =>
-    `${component} [${container ? '容器' : '叶节点'}] ${parameters.map(describe).join('，')}。 ${use}`);
+  return entries.map(expandedEntry);
+}
+
+export function scopedCatalog(components: readonly string[]): string[] {
+  const selected = new Set(components);
+  return entries.filter(({ component }) => selected.has(component)).map(expandedEntry);
 }
 
 // 词典只复用同名字段的相同类型与约束。每个组件行保留所有属性名、可选性和绑定标记。
@@ -50,8 +56,8 @@ export function compactCatalog(): string[] {
   }
 
   // 词典只复用类型。每个 onChange 仍在行内标明对应的受控属性。
-  const icons = componentMetadata.Icon.fields.name.description;
-  const date = describeParameter('DatePicker', 'value', componentMetadata.DatePicker.fields.value, undefined).detail;
+  const icons = componentMetadata.Icon.jsxFields.name.description;
+  const date = describeParameter('value', componentMetadata.DatePicker.jsxFields.value, undefined).detail;
   const types = new Map([[icons, '图标名'], [date, '日期']]);
   for (const { control } of Object.values(componentMetadata)) {
     if (control?.event === 'onChange') types.set(changeHandler(control.prop), `${control.prop} setter`);
