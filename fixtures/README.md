@@ -13,6 +13,7 @@
 | Markdown 排版 | [Markdown 样本](markdown.json)包含标题、段落、列表和普通围栏代码 |
 | 筛选、排序与重置 | [手冲实验](brew-experiment.ts)默认命中 6 组，平均 84.8 分。筛选同步更新表格和散点图，重置恢复初值 |
 | 配置、图表与业务复制 | [实验评估源文](evaluation.md)及其[程序快照](evaluation.json)供 `/#lab` 使用。任务数从 100 调到 110 时，预计运行成本从 16.80 美元变为 18.48 美元 |
+| 报名、票务与活动筹备 | [咖啡节源文](coffee-festival.cfg)和[程序快照](coffee-festival.json)供 `/#coffee-festival` 使用。增加 5 人后核对 73 人、2,774 元与 87%，再切换票种或复制筹备清单 |
 | 版本衔接与错误 | [Runtime 快照](runtime.ts)用于验证标识、正确状态与失败后的可操作性。[源文样本](source.ts)用于验证指定流式停顿点 |
 
 ## 静态树常见约束
@@ -24,7 +25,7 @@
 
 ## 模型实验用例
 
-模型实验的[17 道公开题](model-lab-cases.json)由[题库对照测试](model-lab-cases.test.ts)从温度、固定、自然错误、动态界面与基础组件的[专项样本](../tests/live/README.md#真实专项和-abc-对照)中按题号选取。预期结果供读者查看，提交给模型的只有题干。公开题与[30 道泛化题](../docs/model-evaluation.md#真实评测题库)分别维护。题目改动后按下文命令同步。
+模型实验的[18 道公开题](model-lab-cases.json)由[题库对照测试](model-lab-cases.test.ts)从[咖啡节](../tests/live/festival.json)、温度、固定、自然错误、动态界面与基础组件的[专项样本](../tests/live/README.md#真实专项和-abc-对照)中按题号选取。`complexity` 只供页面分组。预期结果供读者查看，提交给模型的只有题干。公开题与[30 道泛化题](../docs/model-evaluation.md#真实评测题库)分别维护。题目改动后按下文命令同步。
 
 ## 自定义属性
 
@@ -69,6 +70,7 @@
 | 派生文件 | 更新命令 |
 | --- | --- |
 | [实验评估快照](evaluation.json) | `pnpm test fixtures/evaluation.test.ts -u` |
+| [咖啡节快照](coffee-festival.json) | `pnpm test fixtures/coffee-festival.test.ts -u` |
 | [模型实验公开题](model-lab-cases.json) | `pnpm test fixtures/model-lab-cases.test.ts -u` |
 | [组件属性参考](../docs/component-reference.md) | `pnpm test fixtures/component-reference.test.ts -u` |
 

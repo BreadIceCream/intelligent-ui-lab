@@ -27,6 +27,8 @@ node tests/live/run.mjs --offline baseline-smoke --protocol cfg --baseline G01R1
 
 NDJSON 逐条保留请求选项、版本与指纹、HTTP 结果、下游事件和用量。JSON 保存元数据及回放所需事件。断流后保留两者，优先查看最后一条完整事件。连接重置、超时和上游错误可使采集非零退出，并发队列停止领取新题并等待已开始的题保存证据。进程正常结束只表示采集结束。模型拒答、协议错误和编译异常还须核对终态与诊断。Token 取 API 回执，缺少用量留空。
 
+核对主模型输出时，在每题 NDJSON 查找 `kind: output-boundary`。`data` 只含 `event`（`added` 或 `done`）、`index`（上游输出项序号，从 0 开始）、`kind`（输出项类别）和 `phase`（`commentary`、`final_answer` 或 `unspecified`）。同一 `index` 的开始与结束属于同一输出项。判断正文来自一个还是多个消息时，按 `kind: message` 的 `index` 去重，合看两端的阶段，并和下游诊断、终态对照。`commentary` 单独计作过程说明，`unspecified` 表示该边界的阶段未知。已中断的输出项可能只有 `added`。边界行仅写入 NDJSON，回放继续使用 JSON 的答题事件。
+
 原文、截图、剪贴板和 Trace 只在本机保留。共享报告用题号、协议和指令版本标识样本，列出关键操作、实测值及判定。复现步骤使用公开题库或合成输入。采集不记录认证头，浏览器轨迹不保存上游 HTTP 数据包。
 
 ## 真实生成基线
@@ -50,12 +52,13 @@ node tests/live/generalization/report.mjs baseline-live audit-XXX browser-XXX
 
 ## 真实专项和 A/B/C 对照
 
-[固定题](cases.json)、[动态界面题](dynamic.json)、[基础组件题](foundations.json)和[自然错误题](natural.json)用于专项。每个题号有一次主生成，专项和独立补测不计入 90 次基线。下列 `--live` 命令均需要手动授权，会产生费用。首次生成对照要求关闭 设置中的「启用自动修复」，基线及 `--natural` 要求启用它。自然错误专项使用模型原始输出并按上限处理额外修复，可查看 `strictCompiled`、`strictError`、`repair.requests`、`repair.progress` 和 `committedRepairs`。隔离、未触发、候选被拒和提交成功分别记录。
+[固定题](cases.json)、[动态界面题](dynamic.json)、[基础组件题](foundations.json)、[自然错误题](natural.json)和[咖啡节工作台](festival.json)用于专项。每个题号有一次主生成，专项和独立补测不计入 90 次基线。下列 `--live` 命令均需要手动授权，会产生费用。首次生成对照要求关闭设置中的「启用自动修复」，基线及 `--natural` 要求启用它。自然错误专项使用模型原始输出并按上限处理额外修复，可查看 `strictCompiled`、`strictError`、`repair.requests`、`repair.progress`、`repair.decisions` 和 `committedRepairs`。隔离、未触发、候选被拒和提交成功分别记录。
 
 ```sh
 node tests/live/run.mjs --live sample-live --protocol cfg LAB BAR TABLE
 node tests/live/run.mjs --live natural-live --protocol cfg --natural GROUP SCHEDULE RANGE TEMP FILTER LAB QUOTE OPS POWER CAFE PLAN
 node tests/live/run.mjs --live foundations-live --protocol cfg --natural --workers 3 LABEL WINDOW PANELS PLOTS LAYER CART
+node tests/live/run.mjs --live festival-live --protocol cfg --natural FESTIVAL
 node tests/live/generalization/browser.mjs foundations-live --foundations
 ```
 
@@ -80,6 +83,42 @@ node tests/live/repair.mjs --offline reference-smoke --reference
 node tests/live/repair.mjs --live repair-live
 node tests/live/repair.mjs --live reference-live --reference
 ```
+
+### 跨块引用与配置导出
+
+以下命令从固定合成源码运行 A（`legacy`）、B（`json`）、C（`cfg`）。源码用 `JSON.stringify` 导出实验配置，错误片段是相邻简写 `记忆,memory`。合规候选只把该片段改成 `记忆:memory`。真实复核需要先授权，并在本机设置配置模型和密钥，启用自动修复。每种协议最多发一次修复请求，整批最多三次，没有主生成请求。脚本把授权范围固定为一个目标，保留本机配置的修复模型和时限。
+
+```sh
+node --test tests/live/repair-properties.test.mjs
+node tests/live/repair-properties.mjs --offline repair-properties-smoke
+node tests/live/repair-properties.mjs --live repair-properties-live
+```
+
+每次使用新的批次名。脚本在正式 SDK 等待期间切换已发布的记忆开关并追加复制按钮和说明。修复完成后，用 QuickJS 读取 `CopyButton.text`，核对精确的三项 JSON、等待期间的状态、修复后两次操作及原绑定。最后用修复记录重建有效原文，在另一 QuickJS 实例中严格重编并重做操作。核对 `report.json` 和三份 NDJSON 中的合成原文、请求范围、模型建议、拒绝原因、用量、耗时和复制值。离线用量来自固定模拟回执，复制核对基于按钮文本。
+
+独立新生成可以沿用同一模型和修复配置，单独采集同一道预登记题。每行会发一次主请求，并可能按设置追加修复请求。用 `repair.calls`、`repair.decisions` 和 `committedRepairs` 分别核对请求、决策和生效记录。原文通过严格编译及业务检查时记为首次生成通过。
+
+```sh
+node tests/live/run.mjs --live generation-a --protocol legacy --natural LAB
+node tests/live/run.mjs --live generation-b --protocol json --natural LAB
+node tests/live/run.mjs --live generation-c --protocol cfg --natural LAB
+```
+
+用 `node tests/live/replay.mjs <生成批次> LAB` 离线复核各批次的交互和复制证据。
+
+在 `<题号>.ndjson` 按版本对应 `repair.status` 的 `candidate`、相邻 `repair.records` 与 `program.snapshot`，再查看 `kind: runtime` 的 `result.status`。只有 `committedRepairs` 中 `method: model` 的记录可计为模型修复生效。`result.status: rejected` 的 `diagnostic` 提供本机拒绝原因。终态前的 `repair.baseline` 是原文编译的备用程序，采集 JSON 的 `meta.repair.baseline` 记录本机是否试算以及结果。未生效的累计候选使 `meta.runtimeEnd` 记录为部分可用或失败。已生效的旧修复会保留，未曾生效时可用备用程序保留独立后文。备用提交后，`committedRepairs` 保留该帧自带的本地记录。QuickJS 采集和浏览器回放按各自操作时点试算，结果应结合各自轨迹和当时的控件状态核对。
+
+### A 类页签选项映射
+
+用内置合成原文复现 A（`legacy`）的页签选项冲突。初始值和重置按钮使用 `rate`，三个静态选项原先只有中文标签。收尾时仅授权重建静态选项数组，响应枚举只接受已有标签或放弃。复核时检查收尾前的独立样本控件、等待响应时的再次操作，以及修复后两次切换和重置是否保留样本值。严格重编使用本机保存的合成原文与获准编辑。
+
+```sh
+node --test tests/live/repair-option.test.mjs
+node tests/live/repair-option.mjs --offline repair-option-smoke
+node tests/live/repair-option.mjs --live repair-option-live
+```
+
+使用新批次名。真实复核需先授权并在本机启用自动修复，整批最多一次局部模型请求，主生成请求为零。可在 `A-legacy.ndjson` 和 `report.json` 查看授权范围、所选标签或拒绝原因、用量、操作结果和耗时。
 
 ## 独立离线复核
 
