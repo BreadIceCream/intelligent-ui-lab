@@ -312,6 +312,14 @@
 }
 
 .experiment-decisions { margin: 0; padding: 0; list-style: none; }
+.experiment-diagnostics {
+  max-block-size: min(50dvh, 26rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.experiment-diagnostics strong { font: var(--experiment-support-font); font-weight: 600; }
+.experiment-diagnostics p { margin: .125rem 0 .375rem; overflow-wrap: anywhere; }
 .experiment-decisions > li { padding: .375rem .5rem; }
 .experiment-decisions > li + li { border-block-start: 1px solid var(--iui-border); }
 .experiment-decision, .experiment-decision-reason {

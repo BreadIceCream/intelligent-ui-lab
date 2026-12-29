@@ -1,3 +1,4 @@
+import { closeRecord, expandRecord, expectChatClean, openModelSource } from './model-inspector-helpers';
 import { respondToSettingsRead } from './settings-read-mock';
 import { expect, test, type Page } from '@playwright/test';
 import { SourceCompiler } from '../../packages/compiler/src';
@@ -107,10 +108,13 @@ for (const width of [1280, 375]) {
     const network = await installStream(page);
     await page.setViewportSize({ width, height: 900 });
     await submit(page);
-    await page.getByRole('button', { name: '打开模型响应' }).click();
+    await openModelSource(page);
     await expect(raw(page)).toHaveText(original);
     await page.getByRole('button', { name: '关闭模型响应' }).click();
+    await expectChatClean(page);
+    await expandRecord(page, '生成诊断');
     await expect(page.getByTestId('model-diagnostic-entry')).toHaveCount(1);
+    await closeRecord(page);
     await expect(slider(page)).toHaveValue('20');
     await expect(preview(page).getByText('前序内容', { exact: true })).toHaveCount(0);
     await slider(page).focus();
@@ -125,7 +129,7 @@ for (const width of [1280, 375]) {
     await expect(slider(page)).toBeFocused();
     await page.keyboard.press('ArrowRight');
     await expect(preview(page).locator('.iui-value')).toHaveText('22 %');
-    await page.getByRole('button', { name: '打开模型响应' }).click();
+    await openModelSource(page);
     await expect(raw(page)).toHaveText(original);
     const tabs = page.getByRole('tablist');
     await expect(tabs).toBeVisible();
@@ -151,7 +155,7 @@ for (const width of [1280, 375]) {
 
     await page.getByRole('button', { name: '关闭模型响应' }).click();
     await page.getByRole('button', { name: '提交问题', exact: true }).click();
-    await page.getByRole('button', { name: '打开模型响应' }).click();
+    await openModelSource(page);
     await expect(raw(page)).toHaveText(original);
     await page.getByRole('button', { name: '关闭模型响应' }).click();
     await expect(slider(page)).toHaveValue('20');

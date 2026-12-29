@@ -2,7 +2,11 @@ import { parseStreamMessage, type StreamMessage } from '@iui/protocol';
 
 const maxFrameLength = 1024 * 1024;
 
-export class StreamReadError extends Error {}
+export class StreamReadError extends Error {
+  constructor(message: string, readonly kind: 'protocol' | 'connection' = 'protocol') {
+    super(message);
+  }
+}
 
 async function* readEventData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -44,7 +48,7 @@ async function* readEventData(body: ReadableStream<Uint8Array>): AsyncGenerator<
       }
 
       if (chunk.done) {
-        if (pending || data.length > 0) throw new StreamReadError('连接在一条消息结束前中断。');
+        if (pending || data.length > 0) throw new StreamReadError('连接在一条消息结束前中断。', 'connection');
         return;
       }
     }
@@ -62,7 +66,7 @@ export async function* readStreamMessages(
   const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
   if (!response.ok || contentType !== 'text/event-stream' || !response.body) {
     await response.body?.cancel().catch(() => {});
-    throw new StreamReadError(unavailableMessage);
+    throw new StreamReadError(unavailableMessage, 'connection');
   }
 
   for await (const data of readEventData(response.body)) {

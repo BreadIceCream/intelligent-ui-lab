@@ -157,7 +157,7 @@ body {
 }
 
 .lab-bar .toolbar__actions { inline-size: var(--lab-control-size); }
-.inspector-toggle > span:not(.model-fix-count) { display: none; }
+.inspector-toggle > span { display: none; }
 .inspector-toggle svg rect { fill: currentColor; fill-opacity: .04; }
 .inspector-toggle[aria-expanded='true'] svg rect { fill-opacity: .09; }
 .inspector-toggle:active svg { transform: scale(.89); }

@@ -10,7 +10,7 @@ const interactionErrorReasons = {
 };
 
 export const ModelRuntimeFeedback = memo(function ModelRuntimeFeedback({ controller }: { controller: RuntimeController }) {
-  const { diagnostic, version, visualRecoveryCount } = useSyncExternalStore(
+  const { diagnostic, version } = useSyncExternalStore(
     controller.subscribe, controller.getSnapshot, controller.getSnapshot,
   );
   // 快照校验失败由生成诊断反馈。交互拒绝针对当前已提交的版本。
@@ -18,18 +18,9 @@ export const ModelRuntimeFeedback = memo(function ModelRuntimeFeedback({ control
     ? interactionErrorReasons[diagnostic.phase]
     : null;
 
-  return (
-    <>
-      {visualRecoveryCount > 0 && (
-        <p className="model-runtime-notice" data-testid="model-visual-recovery" role="status">
-          已调整 {visualRecoveryCount} 项外观设置。
-        </p>
-      )}
-      {reason && (
-        <p className="model-runtime-notice" data-testid="model-interaction-error" role="alert">
-          操作未应用。{reason}
-        </p>
-      )}
-    </>
+  return reason && (
+    <p className="model-runtime-notice" data-testid="model-interaction-error" role="alert">
+      操作未应用。{reason}
+    </p>
   );
 });

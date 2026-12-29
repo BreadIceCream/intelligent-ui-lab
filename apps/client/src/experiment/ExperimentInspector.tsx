@@ -1,10 +1,10 @@
 import { Select } from '@iui/components';
 import type { ModelProtocol, RepairDecision, RepairReason, RepairStatus, StateValue, UIEvent } from '@iui/protocol';
-import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, FileDown, Info, Layers, ListChecks, ListTree, ShieldAlert, Wrench } from 'lucide-react';
+import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, FileDown, Info, Layers, ListChecks, ListTree, ScanText, ShieldAlert, Wrench } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { repairDecisionKinds } from '../stream/repair-decisions';
 import { isProgramPublication } from '../stream/repair-publications';
-import { sourcePosition, type SourceLocation } from '../stream/source-location';
+import { sourceLineRanges, sourcePosition, type SourceLocation } from '../stream/source-location';
 import { serializeReplay, serializeSummary, summarizeExperiment } from './journal';
 import { saveExperimentFile, supportsExperimentSavePicker } from './save-experiment-file';
 import type { ExperimentPhase, ExperimentRecord, ExperimentStep, OperationResult, RecordedStreamMessage } from './types';
@@ -113,6 +113,11 @@ type TokenUsage = { inputTokens?: number | bigint; outputTokens?: number | bigin
 type TokenCompleteness = Record<keyof TokenUsage, boolean>;
 const tokenColumns = ['inputTokens', 'outputTokens'] as const;
 type LocateDecision = (position: SourceLocation) => void;
+type GenerationDiagnostic = Extract<RecordedStreamMessage, { type: 'diagnostic' }>;
+
+function diagnosticStage(stage: string) {
+  return Object.hasOwn(streamDiagnostics, stage) ? streamDiagnostics[stage] : '生成检查';
+}
 
 const filterOptions = Object.entries(filters).map(([value, label]) => ({ value, label }));
 const stepsPerPage = 10;
@@ -248,11 +253,13 @@ function MetricHint({ label, children }: { label: string; children: ReactNode })
   );
 }
 
-function UsageRow({ name, usage, missing, total, complete }: {
+function UsageRow({ name, usage, missing, total, complete, batch }: {
+  batch?: { number: number; status: RepairStatus | 'applied' };
   name: ReactNode; usage?: TokenUsage | null; missing: ReactNode; total?: boolean; complete?: TokenCompleteness;
 }) {
   return (
-    <tr data-total={total || undefined}>
+    <tr data-total={total || undefined} data-testid={batch && 'model-repair-status'}
+      data-batch={batch?.number} data-status={batch?.status}>
       <th scope="row">{name}</th>
       {tokenColumns.map(column => {
         const value = usage?.[column];
@@ -338,7 +345,7 @@ function RepairBatches({ batches, models }: { batches: Summary['repairBatches'];
     <>
       <UsageTable label="逐批修复 token 用量">
         {batches.slice(first, first + repairsPerPage).map((batch, index) => (
-          <UsageRow key={first + index} name={<>
+          <UsageRow key={first + index} batch={{ number: first + index + 1, status: batch.status }} name={<>
             第 {first + index + 1} 批
             <small>{repairs[batch.status]} · {batch.count} 个目标</small>
             {batch.elapsedMs !== undefined && <small>耗时 {duration(batch.elapsedMs)}</small>}
@@ -351,19 +358,48 @@ function RepairBatches({ batches, models }: { batches: Summary['repairBatches'];
   );
 }
 
+function SourceLink({ location, onLocate }: { location: SourceLocation; onLocate?: LocateDecision }) {
+  const { line, column } = location;
+  const position = sourcePosition(location);
+  return onLocate ? <button type="button" className="experiment-decision-location" aria-label={`定位到${position}`}
+    onClick={() => onLocate({ line, column })}>{position}</button> : <span className="experiment-muted">{position}</span>;
+}
+
+function GenerationDiagnostics({ items, rawText, onLocate, readOnly }: {
+  items: readonly GenerationDiagnostic[]; rawText?: string; onLocate?: LocateDecision; readOnly?: boolean;
+}) {
+  const [page, setPage] = useState(0);
+  const first = page * repairsPerPage;
+  const lines = useMemo(() => rawText ? sourceLineRanges(rawText) : [], [rawText]);
+  return (
+    <>
+      <ul className="experiment-decisions experiment-diagnostics" data-testid="model-diagnostic" aria-label="生成诊断列表" role="list">
+        {items.slice(first, first + repairsPerPage).map((item, index) => (
+          <li key={first + index} data-testid="model-diagnostic-entry" data-recoverable={!!item.recoverable}>
+            <div className="experiment-decision">
+              <strong>{diagnosticStage(item.stage)}</strong>
+              <SourceLink location={item} onLocate={lines[item.line - 1] ? onLocate : undefined} />
+            </div>
+            {/* 导入文件的自由文本未经本机服务端脱敏，仅展示可验证的诊断字段。 */}
+            <p>{readOnly ? (item.recoverable ? '生成时已跳过局部内容。' : '此处未通过生成检查。') : item.message}</p>
+          </li>
+        ))}
+      </ul>
+      <Pager label="生成诊断" size={repairsPerPage} page={page} count={items.length} setPage={setPage} />
+    </>
+  );
+}
+
 function DecisionDetail({ decision, onLocate }: { decision: RepairDecision; onLocate?: LocateDecision }) {
-  const { reason, line, column } = decision;
+  const { reason } = decision;
   const kind = repairDecisionKinds[reason];
-  const position = sourcePosition(decision);
   return (
     <div className="experiment-decision">
       <div className="experiment-decision-reason">
         <span className="experiment-decision-kind" data-decision-kind={kind}>{decisionKinds[kind]}</span>
         <span>{decisionReasons[reason]}</span>
       </div>
-      {onLocate ? <button type="button" className="experiment-decision-location" aria-label={`定位到${position}`}
-        onClick={() => onLocate({ line, column })}>{position}</button>
-        : <span className="experiment-muted">{position}</span>}
+      <SourceLink location={decision} onLocate={onLocate} />
     </div>
   );
 }
@@ -502,8 +538,8 @@ function MessageDetail({ message, onLocateDecision }: { message: RecordedStreamM
       ]} />;
     case 'diagnostic':
       return <Facts entries={[
-        ['类别', Object.hasOwn(streamDiagnostics, message.stage) ? streamDiagnostics[message.stage] : '生成检查'],
-        ['位置', `第 ${message.line} 行${message.column === undefined ? '' : `第 ${message.column} 列`}`],
+        ['类别', diagnosticStage(message.stage)],
+        ['位置', sourcePosition(message)],
         ['结果', message.recoverable ? '已跳过局部内容' : '生成检查未通过'],
       ]} />;
     case 'answer.error':
@@ -722,17 +758,38 @@ function Downloads({ record }: { record: ExperimentRecord }) {
   );
 }
 
-type InspectorProps = { record: ExperimentRecord; readOnly?: boolean; onLocateDecision?: LocateDecision };
+type InspectorProps = {
+  record: ExperimentRecord; readOnly?: boolean; rawText?: string; runError?: string | null; onLocateDecision?: LocateDecision;
+};
 
-const InspectorBody = memo(function InspectorBody({ record, readOnly, onLocateDecision }: InspectorProps) {
+function inspectorEvents(steps: readonly ExperimentStep[]) {
+  const diagnostics: GenerationDiagnostic[] = [];
+  const decisions: RepairDecision[] = [];
+  const repairModels: (string | undefined)[] = [];
+  for (const step of steps) {
+    if (step.kind !== 'stream') continue;
+    const { message } = step;
+    if (message.type === 'diagnostic') diagnostics.push(message);
+    if (message.type === 'repair.decision') decisions.push(message);
+    if (message.type === 'repair.status' && message.status === 'pending') repairModels.push(message.model);
+  }
+  return { diagnostics, decisions, repairModels };
+}
+
+// 终止时不能继续显示「等待修复」。摘要与时序仍按收到的实际事件计量。
+function settledBatches({ repairBatches, phase }: Summary): Summary['repairBatches'] {
+  const last = repairBatches.at(-1);
+  if (phase === 'running' || !last || (last.status !== 'pending' && last.status !== 'candidate')) return repairBatches;
+  const previous = repairBatches.slice(0, -1);
+  return phase === 'cancelled' ? previous : [...previous, { ...last, status: 'failed' }];
+}
+
+const InspectorBody = memo(function InspectorBody({ record, readOnly, rawText, runError, onLocateDecision }: InspectorProps) {
   const heading = useId();
   const summary = useMemo(() => summarizeExperiment(record), [record]);
   const diagnosticCount = Object.values(summary.diagnostics).reduce((total, count) => total + count, 0);
-  const batches = summary.repairBatches;
-  const repairModels = useMemo(() => record.steps.flatMap(step => step.kind === 'stream' &&
-    step.message.type === 'repair.status' && step.message.status === 'pending' ? [step.message.model] : []), [record.steps]);
-  const decisions = useMemo(() => record.steps.flatMap(step =>
-    step.kind === 'stream' && step.message.type === 'repair.decision' ? [step.message] : []), [record.steps]);
+  const batches = settledBatches(summary);
+  const { diagnostics, decisions, repairModels } = useMemo(() => inspectorEvents(record.steps), [record.steps]);
   const version = summary.version > 0 ? `V${summary.version}` : '未就绪';
   return (
     <section aria-labelledby={heading} className="experiment-inspector">
@@ -746,8 +803,8 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly, onLocateDe
           <Timing summary={summary} steps={record.steps} />
           <dl className="experiment-counts">
             <div><dt>运行诊断</dt><dd data-warning={diagnosticCount > 0}>{numberFormat.format(diagnosticCount)}</dd></div>
-            <div><dt>外观恢复</dt><dd>{numberFormat.format(summary.visualRecoveryCount)}</dd></div>
-            <div><dt>模型修复</dt><dd>{batches.length} <small>批</small></dd></div>
+            <div><dt>外观恢复</dt><dd data-testid="model-visual-recovery">{numberFormat.format(summary.visualRecoveryCount)}</dd></div>
+            <div><dt>模型修复</dt><dd>{summary.repairBatches.length} <small>批</small></dd></div>
           </dl>
         </div>
         <Usage summary={summary} />
@@ -762,7 +819,16 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly, onLocateDe
           ]} />
         </div>
       </div>
+      {runError && <p className="experiment-alert" data-testid="model-run-error" role="status">{runError}</p>}
       <div className="experiment-sections">
+        {diagnostics.length > 0 && (
+          <Disclosure label={<span className="experiment-disclosure-pair">
+            <ScanText aria-hidden="true" />生成诊断<span className="experiment-muted">{diagnostics.length} 条</span>
+          </span>}>
+            {() => <GenerationDiagnostics items={diagnostics} readOnly={readOnly}
+              rawText={record.mode === 'live' ? rawText : undefined} onLocate={onLocateDecision} />}
+          </Disclosure>
+        )}
         {batches.length > 0 && (
           <Disclosure label={<span className="experiment-disclosure-pair">
             <Wrench aria-hidden="true" />逐批修复<span className="experiment-muted">{batches.length} 批</span>

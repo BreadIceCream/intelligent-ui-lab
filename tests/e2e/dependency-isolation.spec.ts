@@ -1,3 +1,4 @@
+import { closeRecord, expandRecord, expectChatClean, openModelSource } from './model-inspector-helpers';
 import { respondToSettingsRead } from './settings-read-mock';
 import { expect, test, type Page } from '@playwright/test';
 import { SourceCompiler } from '../../packages/compiler/src';
@@ -107,14 +108,17 @@ for (const width of [1280, 375]) {
     await slider(page).evaluate(el => { (window as any).__isolationSlider = el; });
     await page.evaluate(() => (window as any).__releaseIsolation());
     await expect(page.getByTestId('model-status')).toHaveText('部分完成');
-    await expect(page.getByTestId('model-diagnostic-entry').first()).toBeVisible();
     await expect(preview(page).getByText('后续正文仍然可见。')).toBeVisible();
     await expect(preview(page).getByText(/不应显示/)).toHaveCount(0);
     await expect(slider(page)).toHaveValue('21');
     expect(await slider(page).evaluate(el => el === (window as any).__isolationSlider)).toBe(true);
     await expect(slider(page)).toBeFocused();
     await expect(preview(page).locator('.iui-value')).toHaveText('42 %');
-    await page.getByRole('button', { name: '打开模型响应' }).click();
+    await expectChatClean(page);
+    await expandRecord(page, '生成诊断');
+    await expect(page.getByTestId('model-diagnostic-entry').first()).toBeVisible();
+    await closeRecord(page);
+    await openModelSource(page);
     await expect(page.getByTestId('model-raw')).toHaveText(full);
     await page.getByRole('button', { name: '关闭模型响应' }).click();
     await slider(page).focus();

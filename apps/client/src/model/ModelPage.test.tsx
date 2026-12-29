@@ -85,6 +85,29 @@ function status(label: string) {
   return waitFor(() => expect(screen.getByTestId('model-status').textContent).toBe(label));
 }
 
+function openRunRecord() {
+  const opener = screen.queryByRole('button', { name: /^打开(?:模型响应|运行记录)$/ });
+  if (opener) fireEvent.click(opener);
+  const run = screen.queryByRole('button', { name: '运行记录' });
+  if (run?.getAttribute('aria-pressed') === 'false') fireEvent.click(run);
+  return within(screen.getByRole('region', { name: '运行记录' }));
+}
+
+async function openRunSection(name: string) {
+  const inspector = openRunRecord();
+  const label = await inspector.findByText(name, { exact: true });
+  if (!label.closest('details')?.open) fireEvent.click(label);
+  return inspector;
+}
+
+async function repairBatches(...statuses: string[]) {
+  return waitFor(() => {
+    const rows = screen.queryAllByTestId('model-repair-status');
+    expect(rows.map(row => row.getAttribute('data-status'))).toEqual(statuses);
+    return rows;
+  });
+}
+
 const originalValue = 'background="<img src=x>"';
 const sourcePrefix = '说明\r\n😀 <Box ';
 const repairSource = `${sourcePrefix}${originalValue} />\n`;
@@ -99,6 +122,60 @@ const repairCandidate = { type: 'repair.status', status: 'candidate', count: 1, 
 function retainsDeclarations(message: { type: string; program: object }) {
   return { ...message, program: { ...message.program, states: temperatureReplay[1].states } };
 }
+
+function expectConversationHasNoGenerationDetails() {
+  const chat = document.querySelector('.model-chat');
+  expect(chat).not.toBeNull();
+  expect(chat!.querySelectorAll('[data-testid="model-diagnostic"], [data-testid="model-diagnostic-entry"], ' +
+    '[data-testid="model-repair-status"], [data-testid="model-visual-recovery"], [data-testid="model-run-error"], .model-fix-count')).toHaveLength(0);
+  expect(chat!.textContent).not.toMatch(/生成诊断|修复决策|逐批修复|模型修复(?:已生效|未通过校验|失败|超时)|正在(?:请求|校验)模型修复|已调整 \d+ 项外观设置/);
+}
+
+it('对话只呈现修复后的结果，生成诊断与实际批次由用户打开运行记录查看', async () => {
+  const { connections, fetch } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示控件');
+  click('提交问题');
+  const [connection] = connections;
+  connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2));
+  const slider = await screen.findByRole<HTMLInputElement>('slider');
+  fireEvent.change(slider, { target: { value: '30' } });
+  connection.send({ type: 'diagnostic', stage: 'compile', line: 2, column: visualRepair.column, recoverable: true, message: '存在局部问题。' },
+    repairPending, repairCandidate, { type: 'repair.records', version: 4, repairs: [modelRepair] },
+    retainsDeclarations(connection.snapshot(4)), { type: 'answer.complete' });
+  await status('已完成');
+  expectConversationHasNoGenerationDetails();
+  expect(screen.queryByRole('region', { name: '运行记录' })).toBeNull();
+  expect(screen.getByRole('slider')).toBe(slider);
+  expect(slider.value).toBe('30');
+  expect(screen.getByTestId('model-preview').textContent).toContain('86 °F');
+  click('打开模型响应');
+  expect(screen.getByRole('button', { name: '源码' }).getAttribute('aria-pressed')).toBe('true');
+  click('运行记录');
+  const inspector = within(screen.getByRole('region', { name: '运行记录' }));
+  fireEvent.click(inspector.getByText('生成诊断'));
+  const list = await inspector.findByTestId('model-diagnostic');
+  expect(list.tagName).toBe('UL');
+  const item = within(list).getByTestId('model-diagnostic-entry');
+  expect(item.tagName).toBe('LI');
+  expect(item.getAttribute('data-recoverable')).toBe('true');
+  const entry = within(item);
+  expect(entry.getByText('存在局部问题。')).toBeDefined();
+  fireEvent.click(inspector.getByText('逐批修复'));
+  const batch = await inspector.findByTestId('model-repair-status');
+  expect(batch.tagName).toBe('TR');
+  expect(batch.getAttribute('data-status')).toBe('applied');
+  expect(batch.getAttribute('data-batch')).toBe('1');
+  expect(within(batch).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['20', '8']);
+  const locate = entry.getByRole('button', { name: `定位到第 2 行第 ${visualRepair.column} 列` });
+  fireEvent.click(locate);
+  const raw = screen.getByTestId('model-raw');
+  expect(raw.textContent).toBe(repairSource);
+  expect(document.activeElement).toBe(raw);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expectConversationHasNoGenerationDetails();
+});
 
 afterEach(() => {
   cleanup();
@@ -163,7 +240,9 @@ it('publishes one source update per drawing frame and flushes pending deltas on 
       { type: 'answer.start' }, { type: 'model.delta', delta: '新的原文' },
       { type: 'diagnostic', stage: 'compile', line: 1, column: 2, recoverable: true, message: '局部诊断' },
     ));
-    click('定位到第 1 行第 2 列');
+    vi.useRealTimers();
+    const inspector = await openRunSection('生成诊断');
+    fireEvent.click(await inspector.findByRole('button', { name: '定位到第 1 行第 2 列' }));
     const nextRaw = screen.getByTestId('model-raw');
     expect(nextRaw.textContent).toBe('新的原文');
     expect(document.activeElement).toBe(nextRaw);
@@ -224,7 +303,12 @@ it('shows local appearance recovery and rejection while the preview retains the 
   slider.focus();
 
   fireEvent.change(slider, { target: { value: '6' } });
-  expect((await screen.findByTestId('model-visual-recovery')).textContent).toBe('已调整 1 项外观设置。');
+  await waitFor(() => expect(reading.textContent).toBe('6 天'));
+  expect(document.activeElement).toBe(slider);
+  expectConversationHasNoGenerationDetails();
+  const inspector = openRunRecord();
+  expect((await inspector.findByTestId('model-visual-recovery')).textContent).toBe('1');
+  slider.focus();
   expect(screen.queryByTestId('model-interaction-error')).toBeNull();
   expect(reading.textContent).toBe('6 天');
   expect(reading.hasAttribute('data-tone')).toBe(false);
@@ -240,13 +324,13 @@ it('shows local appearance recovery and rejection while the preview retains the 
   expect((await screen.findByTestId('model-interaction-error')).textContent).toBe('操作未应用。计算结果不符合要求。');
   expect(slider.value).toBe('6');
   expect(reading.textContent).toBe('6 天');
-  expect(screen.getByTestId('model-visual-recovery')).toBeDefined();
+  expect(inspector.getByTestId('model-visual-recovery').textContent).toBe('1');
   expect(screen.getByRole('slider', { name: '计划天数' })).toBe(slider);
   expect(document.activeElement).toBe(slider);
   expect(screen.getByTestId('model-status').textContent).toBe('正在生成');
 
   fireEvent.change(slider, { target: { value: '7' } });
-  await waitFor(() => expect(screen.queryByTestId('model-visual-recovery')).toBeNull());
+  await waitFor(() => expect(inspector.getByTestId('model-visual-recovery').textContent).toBe('0'));
   expect(screen.queryByTestId('model-interaction-error')).toBeNull();
   expect(reading.getAttribute('data-tone')).toBe('accent');
   expect(reading.textContent).toBe('7 天');
@@ -587,8 +671,10 @@ it.each([
     { type: 'answer.error', partial: true, message: '部分组件无法显示。' },
   );
   await status('部分完成');
-  const diagnostic = within(screen.getByTestId('model-diagnostic'));
+  const record = await openRunSection('生成诊断');
+  const diagnostic = within(await record.findByTestId('model-diagnostic'));
   expect(diagnostic.getByText('输出协议')).toBeDefined();
+  if (mode === 'live') click('源码');
   expect(screen.queryByTestId('model-raw')?.textContent).toBe(mode === 'live' ? cfg : undefined);
 
   select('输出协议', protocolNames[1]);
@@ -611,6 +697,7 @@ it.each([
   );
   await status('已完成');
   expect(screen.queryByTestId('model-raw')?.textContent).toBe(mode === 'live' ? json : undefined);
+  expect(openRunRecord().queryByText('生成诊断')).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
@@ -630,8 +717,10 @@ it('shows compilation details while keeping the last answer interactive and isol
     { type: 'answer.error', message: '部分组件无法显示。', partial: true },
   );
   await status('部分完成');
-  expect(screen.getByTestId('model-error').textContent).toBe('部分组件无法显示。');
-  const diagnostics = within(screen.getByTestId('model-diagnostic'));
+  expect(screen.queryByTestId('model-error')).toBeNull();
+  const record = await openRunSection('生成诊断');
+  expect(record.getByTestId('model-run-error').textContent).toBe('部分组件无法显示。');
+  const diagnostics = within(await record.findByTestId('model-diagnostic'));
   expect(diagnostics.getByText('第 5 行第 3 列')).toBeDefined();
   expect(diagnostics.getByText('组件编译')).toBeDefined();
   expect(diagnostics.getByText('组件类型未注册。')).toBeDefined();
@@ -652,6 +741,7 @@ it('shows compilation details while keeping the last answer interactive and isol
   next.send({ type: 'answer.start' }, next.snapshot(2), { type: 'answer.complete' });
   await status('已完成');
   expect(preview.getByRole<HTMLInputElement>('slider').value).toBe('20');
+  expect(openRunRecord().queryByText('生成诊断')).toBeNull();
 });
 
 it('locates multiple diagnostics in unmodified live text and continues updating the preview', async () => {
@@ -670,7 +760,7 @@ it('locates multiple diagnostics in unmodified live text and continues updating 
   const column = linePrefix.length + 1;
   first.send({ type: 'answer.start' }, first.snapshot(2), { type: 'model.delta', delta: source });
   const slider = await screen.findByRole<HTMLInputElement>('slider');
-  const raw = await screen.findByTestId('model-raw');
+  expect((await screen.findByTestId('model-raw')).textContent).toBe(source);
   fireEvent.change(slider, { target: { value: '30' } });
   first.send(
     { type: 'diagnostic', stage: 'compile', line: 2, column, recoverable: true, message: '组件类型未注册。' },
@@ -678,8 +768,10 @@ it('locates multiple diagnostics in unmodified live text and continues updating 
     { type: 'diagnostic', stage: 'validate', line: 20, recoverable: true, message: '属性值超过允许范围。' },
   );
 
-  await waitFor(() => expect(screen.getAllByTestId('model-diagnostic-entry')).toHaveLength(3));
-  const entries = screen.getAllByTestId('model-diagnostic-entry');
+  const inspector = await openRunSection('生成诊断');
+  const entries = await inspector.findAllByTestId('model-diagnostic-entry');
+  expect(entries).toHaveLength(3);
+  expect(entries[0].getAttribute('data-recoverable')).toBe('true');
   expect(screen.getByTestId('model-status').textContent).toBe('正在生成');
   expect(screen.queryByTestId('model-error')).toBeNull();
   expect(within(entries[2]).queryByRole('button')).toBeNull();
@@ -687,6 +779,7 @@ it('locates multiple diagnostics in unmodified live text and continues updating 
   const locate = within(entries[0]).getByRole('button', { name: `定位到第 2 行第 ${column} 列` });
   locate.focus();
   fireEvent.click(locate);
+  let raw = screen.getByTestId('model-raw');
   expect(document.activeElement).toBe(raw);
   expect(raw.getAttribute('aria-description')).toBe(`第 2 行第 ${column} 列`);
   expect(raw.querySelector(`.model-raw-highlight[data-line="2"][data-column="${column}"]`)?.textContent).toBe(errorLine);
@@ -694,9 +787,15 @@ it('locates multiple diagnostics in unmodified live text and continues updating 
   expect(raw.querySelector('unsupported')).toBeNull();
   expect(raw.textContent).toBe(source);
 
-  click('定位到第 3 行');
+  const nextInspector = await openRunSection('生成诊断');
+  fireEvent.click(await nextInspector.findByRole('button', { name: '定位到第 3 行' }));
+  raw = screen.getByTestId('model-raw');
   expect(raw.querySelector('.model-raw-highlight')?.textContent).toBe('\t<Text />');
-  expect(locate.hasAttribute('aria-current')).toBe(false);
+  const diagnosticsAgain = await openRunSection('生成诊断');
+  const previous = await diagnosticsAgain.findByRole('button', { name: `定位到第 2 行第 ${column} 列` });
+  expect(previous.hasAttribute('aria-current')).toBe(false);
+  fireEvent.click(diagnosticsAgain.getByRole('button', { name: '定位到第 3 行' }));
+  raw = screen.getByTestId('model-raw');
 
   const tail = '后续文字\n';
   first.send({ type: 'model.delta', delta: tail }, first.snapshot(4),
@@ -715,6 +814,7 @@ it('locates multiple diagnostics in unmodified live text and continues updating 
   expect(screen.queryByTestId('model-diagnostic')).toBeNull();
   expect(screen.queryByTestId('model-raw')).toBeNull();
   expect(screen.getByTestId('model-status').textContent).toBe('正在生成');
+  expect(openRunRecord().queryByText('生成诊断')).toBeNull();
 });
 
 it('compares original text and committed repairs through streaming and partial completion', async () => {
@@ -777,8 +877,9 @@ it('compares original text and committed repairs through streaming and partial c
   connection.send({ type: 'repair.records', version: 4, repairs: [visualRepair, tailRepair] },
     connection.snapshot(4), { type: 'answer.error', message: '部分组件无法显示。', partial: true });
   await status('部分完成');
-  expect(screen.getByTestId('model-error').textContent).toBe('部分组件无法显示。');
+  expect(screen.queryByTestId('model-error')).toBeNull();
   expect(screen.getByTestId('model-effective-source').textContent).toBe(effectiveText + tail.replace('"quiet"', '"secondary"'));
+  expect(openRunRecord().getByTestId('model-run-error').textContent).toBe('部分组件无法显示。');
   expect(screen.getByRole('slider')).toBe(slider);
   expect(screen.getByRole<HTMLInputElement>('slider').value).toBe('30');
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -795,28 +896,36 @@ it('continues generating during model repair and marks only a committed candidat
   const [connection] = connections;
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2),
     { type: 'diagnostic', stage: 'compile', line: 2, recoverable: true, message: '已有生成诊断。' }, repairPending);
-  const progress = await screen.findByTestId('model-repair-status');
-  expect(progress.getAttribute('data-status')).toBe('pending');
+  await openRunSection('逐批修复');
+  const [pending] = await repairBatches('pending');
+  expect(pending.textContent).toContain('等待修复');
+  expect(pending.textContent).toContain('2 个目标');
   const slider = screen.getByRole<HTMLInputElement>('slider');
   fireEvent.change(slider, { target: { value: '30' } });
   const tail = '更多内容\n';
   connection.send({ type: 'model.delta', delta: tail }, connection.snapshot(3));
-  await screen.findByText('V3');
+  await waitFor(() => expect(screen.getByTitle('程序版本').textContent).toBe('V3'));
+  expect(pending.getAttribute('data-status')).toBe('pending');
+  click('源码');
   expect(screen.getByTestId('model-raw').textContent).toBe(repairSource + tail);
-  expect(progress.getAttribute('data-status')).toBe('pending');
 
   connection.send(repairCandidate, { type: 'repair.records', version: 4, repairs: [modelRepair] });
-  await screen.findByText('正在校验模型修复');
-  expect(progress.getAttribute('data-status')).toBe('candidate');
+  await openRunSection('逐批修复');
+  const [progress] = await repairBatches('candidate');
+  expect(progress.textContent).toContain('待校验');
+  expect(progress.textContent).toContain('1 个目标');
   expect(progress.textContent).toContain('耗时 340 ms');
-  expect(progress.textContent).toContain('输入 20 token');
-  expect(progress.textContent).toContain('输出 8 token');
+  expect(within(progress).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['20', '8']);
+  click('源码');
   expect(screen.queryByRole('tablist')).toBeNull();
 
   connection.send(connection.snapshot(4), { type: 'answer.complete' });
   await status('已完成');
-  expect(progress.getAttribute('data-status')).toBe('applied');
-  expect(screen.getByText('已有生成诊断。')).toBeDefined();
+  await openRunSection('逐批修复');
+  await repairBatches('applied');
+  const inspector = await openRunSection('生成诊断');
+  expect(await inspector.findByText('已有生成诊断。')).toBeDefined();
+  click('源码');
   expect(screen.getByRole('slider')).toBe(slider);
   expect(slider.value).toBe('30');
   expect(screen.getByTestId('model-raw').textContent).toBe(repairSource + tail);
@@ -838,34 +947,40 @@ it('tracks three batches and preserves cumulative fixes when the last batch fail
   const slider = await screen.findByRole<HTMLInputElement>('slider');
   fireEvent.change(slider, { target: { value: '32' } });
   connection.send(repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] }, retainsDeclarations(connection.snapshot(3)));
-  await screen.findByText('模型修复已生效');
+  await openRunSection('逐批修复');
+  await repairBatches('applied');
 
   const tail = '尾部生成继续\n';
   connection.send(repairPending, { type: 'model.delta', delta: tail },
     { type: 'repair.records', version: 4, repairs: [modelRepair] }, connection.snapshot(4));
-  await screen.findByText('V4');
-  expect(screen.getAllByTestId('model-repair-status').map(row => row.getAttribute('data-status'))).toEqual(['applied', 'pending']);
+  await waitFor(() => expect(screen.getByTitle('程序版本').textContent).toBe('V4'));
+  await repairBatches('applied', 'pending');
+  click('源码');
   expect(screen.getByTestId('model-raw').textContent).toBe(repairSource + tail);
 
   const earlier: RepairRecord = { ...modelRepair, start: 0, end: 2, line: 1, column: 1, replacement: '导语' };
   const cumulative = [earlier, modelRepair];
   connection.send({ ...repairCandidate, outputTokens: 12 },
     { type: 'repair.records', version: 5, repairs: cumulative }, connection.snapshot(5));
-  await screen.findByText('V5');
-  expect(screen.getAllByTestId('model-repair-status').map(row => row.getAttribute('data-status'))).toEqual(['applied', 'applied']);
-  expect(screen.getAllByTestId('model-repair-status')[1].textContent).toContain('输出 12 token');
+  await waitFor(() => expect(screen.getByTitle('程序版本').textContent).toBe('V5'));
+  await openRunSection('逐批修复');
+  const [, second] = await repairBatches('applied', 'applied');
+  expect(within(second).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['20', '12']);
 
-  connection.send(repairPending, { ...repairCandidate, status: 'timeout' },
+  connection.send(repairPending, { ...repairCandidate, status: 'timeout', elapsedMs: 1234 },
     { type: 'repair.records', version: 6, repairs: cumulative }, connection.snapshot(6),
     { type: 'answer.error', partial: true, message: '部分组件无法显示。' });
   await status('部分完成');
-  const progress = screen.getAllByTestId('model-repair-status');
-  expect(progress.map(row => row.getAttribute('data-status'))).toEqual(['applied', 'applied', 'timeout']);
+  const progress = await repairBatches('applied', 'applied', 'timeout');
   expect(progress.map(row => row.getAttribute('data-batch'))).toEqual(['1', '2', '3']);
   expect(within(progress[2]).getByText('第 3 批')).toBeDefined();
+  expect(progress[2].textContent).toContain('修复超时');
+  expect(progress[2].textContent).toContain('耗时 1,234 ms');
+  const inspector = await openRunSection('生成诊断');
+  expect(await inspector.findByText('已有生成诊断。')).toBeDefined();
+  click('源码');
   fireEvent.click(screen.getByRole('tab', { name: '有效源码' }));
   expect(screen.getByTestId('model-effective-source').textContent).toBe(`导语${repairSource.slice(2).replace(originalValue, '')}${tail}`);
-  expect(screen.getByText('已有生成诊断。')).toBeDefined();
   expect(screen.getByRole('slider')).toBe(slider);
   expect(slider.value).toBe('32');
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -882,15 +997,18 @@ it('lets a later cumulative snapshot apply a previously rejected batch and keeps
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2),
     repairPending, repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] },
     { type: 'program.snapshot', program: { ...connection.snapshot(3).program, outputs: ['invalidName'] } });
-  await screen.findByText('模型修复未通过校验');
+  await openRunSection('逐批修复');
+  await repairBatches('rejected');
+  click('源码');
   expect(screen.queryByRole('tab', { name: '有效源码' })).toBeNull();
 
   connection.send(repairPending, { type: 'repair.records', version: 4, repairs: [modelRepair] }, retainsDeclarations(connection.snapshot(4)));
-  await screen.findByText('模型修复已生效');
-  expect(screen.getAllByTestId('model-repair-status').map(row => row.getAttribute('data-status'))).toEqual(['applied', 'pending']);
+  await openRunSection('逐批修复');
+  await repairBatches('applied', 'pending');
   click('取消');
   await status('已取消');
-  expect(screen.getByTestId('model-repair-status').getAttribute('data-status')).toBe('applied');
+  await repairBatches('applied');
+  click('源码');
   expect(screen.getByRole('tab', { name: '有效源码' })).toBeDefined();
 });
 
@@ -904,15 +1022,14 @@ it('accepts a fourth repair batch when the server continues repair', async () =>
   const rejected = { ...repairCandidate, status: 'rejected' };
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2), repairPending, rejected,
     repairPending, rejected, repairPending, rejected, repairPending);
-  await screen.findByText('第 4 批');
-  expect(screen.getAllByTestId('model-repair-status').map(row => row.getAttribute('data-status'))).toEqual([
-    'rejected', 'rejected', 'rejected', 'pending',
-  ]);
+  await openRunSection('逐批修复');
+  const [, , , fourth] = await repairBatches('rejected', 'rejected', 'rejected', 'pending');
+  expect(fourth.getAttribute('data-batch')).toBe('4');
   const slider = screen.getByRole('slider');
   connection.send(repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] },
     retainsDeclarations(connection.snapshot(3)), { type: 'answer.complete' });
   await status('已完成');
-  expect(screen.getAllByTestId('model-repair-status')[3].getAttribute('data-status')).toBe('applied');
+  await repairBatches('rejected', 'rejected', 'rejected', 'applied');
   expect(screen.getByRole('slider')).toBe(slider);
 });
 
@@ -926,11 +1043,14 @@ it('rejects cumulative records that replace a previously announced model edit', 
   const [connection] = connections;
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, repairPending,
     repairCandidate, { type: 'repair.records', version: 2, repairs: [modelRepair] }, connection.snapshot(2));
-  await screen.findByText('模型修复已生效');
+  await openRunSection('逐批修复');
+  await repairBatches('applied');
   connection.send({ type: 'repair.records', version: 3, repairs: [{ ...modelRepair, replacement: 'background="bad"' }] },
     connection.snapshot(3));
   await status('已中断');
-  expect(screen.getByTestId('model-repair-status').getAttribute('data-status')).toBe('applied');
+  await repairBatches('applied');
+  expect(openRunRecord().getByTestId('model-run-error').textContent).toContain('候选与程序快照不匹配');
+  click('源码');
   fireEvent.click(screen.getByRole('tab', { name: '有效源码' }));
   expect(screen.getByTestId('model-effective-source').textContent).toBe(repairSource.replace(originalValue, ''));
 });
@@ -950,9 +1070,10 @@ it('shows runtime rejection and keeps the previous interactive preview when a re
     { type: 'program.snapshot', program: { ...connection.snapshot(3).program, outputs: ['invalidName'] } },
     { type: 'answer.complete' });
   await status('部分完成');
-  const progress = screen.getByTestId('model-repair-status');
-  expect(progress.getAttribute('data-status')).toBe('rejected');
-  expect(progress.textContent).toContain('模型修复未通过校验');
+  await openRunSection('逐批修复');
+  const [progress] = await repairBatches('rejected');
+  expect(progress.textContent).toContain('未通过校验');
+  click('源码');
   expect(screen.queryByRole('tablist')).toBeNull();
   expect(screen.getByRole('slider')).toBe(slider);
   expect(slider.value).toBe('30');
@@ -1033,14 +1154,14 @@ it('运行时序显示终态独立程序已提交，原界面输入和失败候�
     { type: 'model.delta', delta: '独立后文' }, { ...retainsDeclarations(connection.snapshot(4)), type: 'repair.baseline' },
     { type: 'answer.complete', usage: { inputTokens: 2, outputTokens: 3 } });
   await status('部分完成');
-  expect(screen.getByTestId('model-repair-status').textContent).toContain('模型修复未通过校验');
   expect(screen.getByRole('slider')).toBe(slider);
   expect(slider.value).toBe('30');
   expect(screen.getByTestId('model-preview').textContent).toContain('86');
   expect(screen.queryByRole('tab', { name: '有效源码' })).toBeNull();
 
-  click('运行记录');
-  const inspector = within(screen.getByRole('region', { name: '运行记录' }));
+  const inspector = await openRunSection('逐批修复');
+  const [failed] = await repairBatches('rejected');
+  expect(failed.textContent).toContain('未通过校验');
   expect(inspector.getByText('部分完成')).toBeDefined();
   fireEvent.click(inspector.getByText('运行时序'));
   const timeline = within(await inspector.findByRole('list', { name: '运行时序' }));
@@ -1065,8 +1186,10 @@ it.each(['failed', 'timeout', 'rejected'])('retains the partial preview when the
   connection.send({ ...repairCandidate, status: terminal, inputTokens: 0 },
     { type: 'answer.error', partial: true, message: '部分组件无法显示。' });
   await status('部分完成');
-  expect(screen.getByTestId('model-repair-status').getAttribute('data-status')).toBe(terminal);
-  expect(screen.getByTestId('model-repair-status').textContent).toContain('输入 0 token');
+  await openRunSection('逐批修复');
+  const [row] = await repairBatches(terminal);
+  expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['0', '8']);
+  click('源码');
   expect(screen.getByRole('slider')).toBe(slider);
   expect(screen.queryByRole('tablist')).toBeNull();
 });
@@ -1079,19 +1202,27 @@ it('clears an in-flight model repair on cancel and drops later results after ret
   click('提交问题');
   const [connection] = connections;
   connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2), repairPending);
-  await screen.findByTestId('model-repair-status');
+  await openRunSection('逐批修复');
+  await repairBatches('pending');
   click('取消');
   await status('已取消');
-  expect(screen.queryByTestId('model-repair-status')).toBeNull();
+  await repairBatches();
+  const inspector = await openRunSection('运行时序');
+  const timeline = within(await inspector.findByRole('list', { name: '运行时序' }));
+  select('筛选步骤', '修复与外观恢复');
+  fireEvent.click(timeline.getByText('修复进度'));
+  expect(await timeline.findByText('等待修复')).toBeDefined();
   expect(screen.getByRole('slider')).toBeDefined();
+  click('源码');
   click('提交问题');
-  click('打开模型响应');
+  expect(screen.getByRole('button', { name: '关闭模型响应' }).getAttribute('aria-expanded')).toBe('true');
   await act(async () => connection.send(repairCandidate, { type: 'repair.records', version: 4, repairs: [modelRepair] }, connection.snapshot(4)));
   connections[1].send({ type: 'answer.start' }, { type: 'model.delta', delta: '另一个回答' }, { type: 'answer.complete' });
   await status('已完成');
   expect(screen.queryByTestId('model-repair-status')).toBeNull();
   expect(screen.queryByRole('tablist')).toBeNull();
   expect(screen.getByTestId('model-raw').textContent).toBe('另一个回答');
+  expect(openRunRecord().queryByText('逐批修复')).toBeNull();
 });
 
 it('rejects unexpected upstream usage on a mock stream', async () => {
@@ -1101,7 +1232,8 @@ it('rejects unexpected upstream usage on a mock stream', async () => {
   click('提交问题');
   connections[0].send({ type: 'answer.start' }, { type: 'answer.complete', usage: { inputTokens: 10, outputTokens: 20 } });
   await status('已中断');
-  expect(screen.getByTestId('model-error').textContent).toContain('用量');
+  expect(openRunRecord().getByTestId('model-run-error').textContent).toContain('用量');
+  expect(screen.getByTestId('model-error').textContent).toBe('模型未返回可显示的内容。');
 });
 
 it('rejects model repair status in offline simulation', async () => {
@@ -1111,7 +1243,9 @@ it('rejects model repair status in offline simulation', async () => {
   click('提交问题');
   connections[0].send({ type: 'answer.start' }, repairPending);
   await status('已中断');
-  expect(screen.getByTestId('model-error').textContent).toBe('当前来源不接受模型修复状态。');
+  expect(openRunRecord().getByTestId('model-run-error').textContent).toBe('当前来源不接受模型修复状态。');
+  expect(screen.getByTestId('model-error').textContent).toBe('模型未返回可显示的内容。');
+  expectConversationHasNoGenerationDetails();
   expect(screen.queryByTestId('model-repair-status')).toBeNull();
 });
 
@@ -1124,7 +1258,10 @@ it('rejects model records without an announced candidate', async () => {
   click('打开模型响应');
   connections[0].send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource },
     { type: 'repair.records', version: 2, repairs: [modelRepair] }, connections[0].snapshot(2));
-  expect(await screen.findByText(/模型修复记录缺少对应候选/)).toBeDefined();
+  await status('已中断');
+  expect(openRunRecord().getByTestId('model-run-error').textContent).toContain('模型修复记录缺少对应候选');
+  expect(screen.getByTestId('model-error').textContent).toBe('模型未返回可显示的内容。');
+  click('源码');
   expect(screen.queryByRole('tab', { name: '有效源码' })).toBeNull();
 });
 
@@ -1145,12 +1282,14 @@ it('retains the previous recovery when a newer snapshot is rejected and clears i
   }] },
     { type: 'program.snapshot', program: { ...first.snapshot(3).program, outputs: ['invalidName'] } },
     { type: 'diagnostic', stage: 'compile', line: 2, recoverable: true, message: '新版未通过校验。' });
-  await screen.findByText('新版未通过校验。');
+  const inspector = await openRunSection('生成诊断');
+  expect(await inspector.findByText('新版未通过校验。')).toBeDefined();
+  click('源码');
   expect(screen.getByTestId('model-effective-source').textContent).toBe(repairSource.replace(originalValue, visualRepair.replacement));
 
   click('取消');
   await status('已取消');
-  expect(effective.getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('tab', { name: '有效源码' }).getAttribute('aria-selected')).toBe('true');
   click('提交问题');
   expect(screen.getByRole('button', { name: '关闭模型响应' }).getAttribute('aria-expanded')).toBe('true');
   expect(screen.queryByRole('tablist')).toBeNull();
@@ -1179,7 +1318,9 @@ it.each([
   const slider = await screen.findByRole('slider');
   connection.send({ type: 'repair.records', version, repairs: [{ ...visualRepair, end }] }, connection.snapshot(snapshot));
   await status('已中断');
-  expect(screen.getByTestId('model-error').textContent).toContain(error);
+  expect(openRunRecord().getByTestId('model-run-error').textContent).toContain(error);
+  expect(screen.queryByTestId('model-error')).toBeNull();
+  click('源码');
   expect(screen.queryByRole('tablist')).toBeNull();
   expect(screen.getByRole('slider')).toBe(slider);
 });
@@ -1198,6 +1339,30 @@ it.each([false, true])('fails when a partial terminal message has no usable prev
     { type: 'answer.error', message: '部分组件无法显示。', partial: true });
   await status('生成失败');
   expect(screen.getByTestId('model-error').textContent).toBe('模型未返回可显示的内容。');
+});
+
+it('拒答保留必要的对话提示，技术详情仍不出现在对话中', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('模拟场景', '拒答');
+  enterQuestion('试验拒答');
+  click('提交问题');
+  connections[0].send({ type: 'answer.start' }, { type: 'answer.error', message: '模拟拒答。' });
+  await status('生成失败');
+  expect(screen.getByTestId('model-error').textContent).toBe('模拟拒答。');
+  expectConversationHasNoGenerationDetails();
+});
+
+it('普通连接错误保留必要的对话提示', async () => {
+  const fetch = vi.fn(async () => { throw new Error('transport failure'); });
+  vi.stubGlobal('fetch', fetch);
+  render(<ModelPage />);
+  enterQuestion('试验连接中断');
+  click('提交问题');
+  await status('已中断');
+  expect(screen.getByTestId('model-error').textContent).toBe('连接在生成完成前中断。');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expectConversationHasNoGenerationDetails();
 });
 
 it('cancels the connection, retains the mounted slider, and drops late errors', async () => {
@@ -1283,7 +1448,9 @@ it.each([
 
   await status('生成失败');
   expect(screen.getByRole('slider')).toBe(slider);
-  expect(screen.getByTestId('model-error').textContent).toContain('本地运行校验');
-  expect(screen.getByTestId('model-error').textContent).not.toContain('privateMarker');
+  const error = openRunRecord().getByTestId('model-run-error');
+  expect(error.textContent).toContain('本地运行校验');
+  expect(error.textContent).not.toContain('privateMarker');
+  expect(screen.queryByTestId('model-error')).toBeNull();
   expect(screen.queryByTestId('model-diagnostic')).toBeNull();
 });

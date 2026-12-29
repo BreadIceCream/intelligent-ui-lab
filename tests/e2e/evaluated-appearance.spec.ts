@@ -1,3 +1,4 @@
+import { closeRecord, expectChatClean, openRunRecord } from './model-inspector-helpers';
 import { respondToSettingsRead } from './settings-read-mock';
 import { expect, test, type Page } from '@playwright/test';
 import { SourceCompiler } from '../../packages/compiler/src';
@@ -89,6 +90,13 @@ for (const width of [1280, 375]) for (const end of ['complete', 'cancel'] as con
     const slider = preview(page).getByRole('slider', { name: '天数' });
     const values = preview(page).locator('.iui-value');
     const visual = page.getByTestId('model-visual-recovery');
+    const checkVisual = async (expected: 'positive' | 'zero') => {
+      await expectChatClean(page);
+      await openRunRecord(page);
+      await expect(visual).toHaveText(expected === 'zero' ? '0' : /[1-9]/);
+      await closeRecord(page);
+      await slider.focus();
+    };
     const error = page.getByTestId('model-interaction-error');
     await expect(slider).toHaveValue('7');
     await expect(values).toHaveText(['70 普通', '70 第一项', '70 第二项']);
@@ -101,20 +109,20 @@ for (const width of [1280, 375]) for (const end of ['complete', 'cancel'] as con
     await expect(slider).toHaveValue('6');
     await expect(values).toHaveText(['60 普通', '60 第一项', '60 第二项']);
     for (let i = 0; i < 3; i++) await expect(values.nth(i)).not.toHaveAttribute('data-tone', 'violet');
-    await expect(visual).toBeVisible();
+    await checkVisual('positive');
     await expect(error).toHaveCount(0);
     await page.evaluate(() => (window as any).__releaseAppearance(0));
     await expect(preview(page).getByText('后续段落', { exact: true })).toBeVisible();
     await expect(slider).toHaveValue('6');
     await expect(values).toHaveText(['60 普通', '60 第一项', '60 第二项']);
-    await expect(visual).toBeVisible();
+    await checkVisual('positive');
     expect(await slider.evaluate(el => el === (window as any).__appearanceSlider)).toBe(true);
     await expect(slider).toBeFocused();
     await page.keyboard.press('ArrowRight');
     await expect(slider).toHaveValue('7');
     await expect(values).toHaveText(['70 普通', '70 第一项', '70 第二项']);
     for (let i = 0; i < 3; i++) await expect(values.nth(i)).toHaveAttribute('data-tone', 'accent');
-    await expect(visual).toHaveCount(0);
+    await checkVisual('zero');
     await page.keyboard.press('ArrowRight');
     await expect(error).toBeVisible();
     await expect(error).not.toContainText(/violet|stack|1\s*\/\s*0/i);
@@ -126,7 +134,7 @@ for (const width of [1280, 375]) for (const end of ['complete', 'cancel'] as con
     await expect(slider).toHaveValue('6');
     await expect(values).toHaveText(['60 普通', '60 第一项', '60 第二项']);
     await expect(error).toHaveCount(0);
-    await expect(visual).toBeVisible();
+    await checkVisual('positive');
     await page.screenshot({ path: testInfo.outputPath(`appearance-${width}-${end}.png`), fullPage: true });
     if (end === 'complete') {
       await page.evaluate(() => (window as any).__releaseAppearance(1));
@@ -141,7 +149,7 @@ for (const width of [1280, 375]) for (const end of ['complete', 'cancel'] as con
     await page.keyboard.press('ArrowRight');
     await expect(slider).toHaveValue('7');
     await expect(values).toHaveText(['70 普通', '70 第一项', '70 第二项']);
-    await expect(visual).toHaveCount(0);
+    await checkVisual('zero');
     expect(network.requests).toEqual(['/api/answer']);
     expect(network.blocked).toEqual([]);
     expect(workers.length).toBeGreaterThan(0);

@@ -53,6 +53,7 @@ interface AnswerView {
   controller: RuntimeController | null;
   entries: readonly MessageEntry[];
   error: string | null;
+  diagnosticFailure?: boolean;
 }
 
 type CommittedSource = Pick<AnswerView, 'version' | 'recovery'>;
@@ -150,7 +151,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
 
   useEffect(() => release, []);
 
-  function update(session: Session, entry?: MessageEntry, error: string | null = null,
+  function update(session: Session, entry?: MessageEntry, error: string | StreamReadError | null = null,
     committed?: CommittedSource) {
     const { phase, controller, modelRepairs } = session;
     const source = takeSource(session);
@@ -161,7 +162,8 @@ export function useAnswerStream<Request extends { answerId: string }>({
       ...source,
       modelRepairs,
       entries: entry ? [...current.entries, entry] : current.entries,
-      error,
+      error: error instanceof StreamReadError ? error.message : error,
+      diagnosticFailure: error instanceof StreamReadError && error.kind === 'protocol',
     } : current);
   }
 
@@ -184,7 +186,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
   }
 
   function finish(session: Session, phase: Exclude<AnswerPhase, 'idle' | 'paused' | 'running'>,
-    entry?: MessageEntry, error?: string, committed?: CommittedSource) {
+    entry?: MessageEntry, error?: string | StreamReadError, committed?: CommittedSource) {
     if (!listening(session)) return;
     const modelRepair = session.modelRepairs.at(-1);
     if (modelRepair?.status === 'pending' || modelRepair?.status === 'candidate') {
@@ -383,7 +385,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
             const entry = { type: message.type };
             if (publications.unresolved) {
               const reason = hasPreview ? '模型修复未通过本地校验，已保留可用内容。' : '模型修复未通过本地校验，未生成可显示的内容。';
-              finish(session, hasPreview ? 'partial' : 'failed', entry, reason, committed);
+              finish(session, hasPreview ? 'partial' : 'failed', entry, new StreamReadError(reason), committed);
             } else if (message.type === 'answer.complete') {
               finish(session, 'complete', entry, undefined, committed);
             } else {
@@ -397,7 +399,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
       }
       finish(session, 'interrupted', undefined, interruptedMessage);
     } catch (error) {
-      finish(session, phaseOnError, undefined, error instanceof StreamReadError ? error.message : interruptedMessage);
+      finish(session, phaseOnError, undefined, error instanceof StreamReadError ? error : interruptedMessage);
     }
   }
 

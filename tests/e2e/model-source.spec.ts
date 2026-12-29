@@ -1,3 +1,4 @@
+import { closeRecord, expandRecord, expectChatClean, openRunRecord } from './model-inspector-helpers';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { resolve } from 'node:path';
 import { temperatureReplay } from '../../fixtures/runtime';
@@ -168,9 +169,12 @@ test('末版运行时拒绝不误报完成、不泄露内部标识并保留控�
   await open(page);
   await submit(page);
   await expect(status(page)).toHaveText('生成失败', { timeout: 30_000 });
-  await expect(page.getByTestId('model-error')).toContainText('本地运行校验');
-  await expect(page.getByTestId('model-error')).not.toContainText('privateMarker');
+  await expectChatClean(page);
+  const record = await openRunRecord(page);
+  await expect(record.getByTestId('model-run-error')).toContainText('本地运行校验');
+  await expect(record.getByTestId('model-run-error')).not.toContainText('privateMarker');
   await expect(page.getByTestId('model-diagnostic')).toHaveCount(0);
+  await closeRecord(page);
   await expect(slider(page)).toHaveValue('20');
   await drag(page, 20, 30);
   expect(workers.length).toBeGreaterThan(0);
@@ -186,10 +190,14 @@ for (const scenario of ['interrupt', 'invalid']) {
     await drag(page, 20, 30);
     await slider(page).evaluate(el => { (window as any).__modelSlider = el; });
     await expect(status(page)).toHaveText(scenario === 'interrupt' ? '生成失败' : '部分完成', { timeout: 30_000 });
-    await expect(page.getByTestId('model-error')).toBeVisible();
-    await expect(page.getByTestId('model-error')).toContainText(scenario === 'interrupt' ? '模型流意外断开' : '部分组件无法显示');
-    if (scenario === 'invalid') {
-      await expect(page.getByTestId('model-diagnostic')).toContainText('组件名称未注册');
+    if (scenario === 'interrupt') {
+      await expect(page.getByTestId('model-error')).toContainText('模型流意外断开');
+    } else {
+      await expectChatClean(page);
+      const record = await expandRecord(page, '生成诊断');
+      await expect(record.getByTestId('model-run-error')).toContainText('部分组件无法显示');
+      await expect(record.getByTestId('model-diagnostic')).toContainText('组件名称未注册');
+      await closeRecord(page);
       await expect(result(page)).toHaveText('86 °F');
     }
     expect(await slider(page).evaluate(el => el === (window as any).__modelSlider)).toBe(true);

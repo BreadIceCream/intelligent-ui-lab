@@ -179,6 +179,28 @@ it('pages raw deltas, lets users find local operations, and shows safe diagnosti
   expect(screen.queryByText(privateDiagnostic)).toBeNull();
 });
 
+it('回放中的任意错误正文不会成为诊断文案，行列可定位且按页检查', async () => {
+  const locate = vi.fn();
+  const diagnostics = Array.from({ length: 21 }, (_, index) => stream(index + 1, {
+    type: 'diagnostic', stage: 'compile', line: index + 1, column: 2, recoverable: index === 0, message: privateDiagnostic,
+  }));
+  render(<ExperimentInspector readOnly record={{ ...record, steps: diagnostics }}
+    rawText={'ab\r\n'.repeat(19) + 'ab'} onLocateDecision={locate} />);
+  expect(screen.queryByTestId('model-diagnostic')).toBeNull();
+  fireEvent.click(screen.getByText('生成诊断'));
+  const list = within(await screen.findByTestId('model-diagnostic'));
+  expect(list.getAllByRole('listitem')).toHaveLength(20);
+  expect(list.getByText('生成时已跳过局部内容。')).toBeDefined();
+  expect(screen.queryByText(privateDiagnostic)).toBeNull();
+  fireEvent.click(list.getByRole('button', { name: '定位到第 20 行第 2 列' }));
+  expect(locate).toHaveBeenCalledExactlyOnceWith({ line: 20, column: 2 });
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+  expect(list.getAllByRole('listitem')).toHaveLength(1);
+  expect(list.getByText('第 21 行第 2 列')).toBeDefined();
+  expect(list.queryByRole('button')).toBeNull();
+  expect(screen.queryByText(privateDiagnostic)).toBeNull();
+});
+
 it('only downloads private data after confirmation and hides all exports in read-only mode', async () => {
   vi.stubGlobal('showSaveFilePicker', undefined);
   const downloaded: string[] = [];

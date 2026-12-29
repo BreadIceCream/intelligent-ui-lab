@@ -1,6 +1,7 @@
 import { respondToSettingsRead } from './settings-read-mock';
 import { expect, test, type Page } from '@playwright/test';
 import { SourceCompiler } from '../../packages/compiler/src';
+import { closeRecord, expandRecord, expectChatClean, openRunRecord } from './model-inspector-helpers';
 
 const question = '请展示比较数据。';
 const first = [
@@ -115,7 +116,13 @@ for (const width of [1280, 375]) {
     await expect(slider(page)).toHaveValue('20');
     await page.evaluate(() => (window as any).__releaseRecovery());
     await expect(page.getByTestId('model-status')).toHaveText('部分完成');
+    const chat = page.locator('.model-chat');
+    await expect(chat.locator('.model-diagnostic, .model-diagnostic-entry, [data-testid="model-diagnostic"], [data-testid="model-diagnostic-entry"], [data-testid="model-repair-status"], [data-testid="model-visual-recovery"]')).toHaveCount(0);
+    await expect(chat).not.toContainText('生成诊断');
+    await expect(chat).not.toContainText('模型输出部分内容未通过编译');
     const line = original.slice(0, original.indexOf('<Unsupported />')).split('\n').length;
+    const record = await expandRecord(page, '生成诊断');
+    await expect(record.getByTestId('model-run-error')).toContainText('模型输出部分内容未通过编译');
     await page.getByTestId('model-diagnostic-entry').filter({ hasText: `第 ${line} 行` })
       .getByRole('button', { name: /定位到/ }).click();
     const panel = raw(page);
@@ -170,8 +177,11 @@ for (const width of [1280, 375]) {
     await expect(chart.locator('.iui-chart-data')).toContainText('当前22');
     await expect(table.locator('tbody tr').nth(1)).toHaveText('当前22');
     await expect(preview(page).locator('.iui-value')).toHaveText('22 %');
+    await expectChatClean(page);
+    await expandRecord(page, '生成诊断');
     const entries = page.getByTestId('model-diagnostic-entry');
     await expect(entries).toHaveCount(2);
+    await expect(entries.nth(0)).toHaveAttribute('data-recoverable', 'true');
     for (const bad of ['<Unsupported />', '<Text content="无效属性" unknown />']) {
       const line = full.slice(0, full.indexOf(bad)).split('\n').length;
       const entry = entries.filter({ hasText: `第 ${line} 行` });
@@ -181,6 +191,7 @@ for (const width of [1280, 375]) {
       await expect(raw(page)).toBeFocused();
       await expect(raw(page).locator(`.model-raw-highlight[data-line="${line}"]`)).toContainText(bad);
       await page.getByRole('button', { name: '关闭模型响应' }).click();
+      if (bad === '<Unsupported />') await expandRecord(page, '生成诊断');
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     expect(workers.length).toBeGreaterThan(0);
@@ -190,7 +201,9 @@ for (const width of [1280, 375]) {
 
     await page.getByRole('button', { name: '提交问题', exact: true }).click();
     await checkRaw(page, first);
+    await openRunRecord(page);
     await expect(entries).toHaveCount(0);
+    await closeRecord(page);
     await expect(slider(page)).toHaveValue('20');
     await page.screenshot({ path: testInfo.outputPath(`model-recovery-reset-${width}.png`), fullPage: true, animations: 'disabled' });
     await page.evaluate(() => (window as any).__releaseRecovery());
@@ -201,3 +214,36 @@ for (const width of [1280, 375]) {
     expect(network.forbidden).toEqual([]);
   });
 }
+
+test('无原文时诊断只显示位置文本，不提供定位按钮', async ({ page }) => {
+  const blocked: string[] = [];
+  await page.route('**/*', async route => {
+    if (await respondToSettingsRead(route)) return;
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://127.0.0.1:4173' || url.pathname.startsWith('/api/')) {
+      blocked.push(url.href); await route.abort();
+    } else await route.continue();
+  });
+  await page.route('**/api/answer', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://127.0.0.1:4173' || route.request().method() !== 'POST') return route.abort();
+    const { answerId } = route.request().postDataJSON() as { answerId: string };
+    const messages = [
+      { type: 'answer.start' },
+      { type: 'diagnostic', stage: 'compile', line: 3, column: 5, message: '无法编译', recoverable: false },
+      { type: 'answer.error', message: '生成失败', partial: false },
+    ];
+    const body = messages.map(message => `data: ${JSON.stringify({ schemaVersion: 1, answerId, ...message })}\n\n`).join('');
+    await route.fulfill({ status: 200, contentType: 'text/event-stream', body });
+  });
+  await submit(page);
+  await expect(page.getByTestId('model-status')).toHaveText('生成失败');
+  await expect(page.getByTestId('model-error')).toBeVisible();
+  await expectChatClean(page);
+  const record = await expandRecord(page, '生成诊断');
+  const entry = record.getByTestId('model-diagnostic-entry');
+  await expect(entry).toHaveAttribute('data-recoverable', 'false');
+  await expect(entry).toContainText('第 3 行第 5 列');
+  await expect(entry.getByRole('button', { name: /定位到/ })).toHaveCount(0);
+  expect(blocked).toEqual([]);
+});

@@ -1,3 +1,4 @@
+import { closeRecord, openModelSource, expandRecord, expectChatClean, expectRepair } from './model-inspector-helpers';
 import { respondToSettingsRead } from './settings-read-mock';
 import { expect, test, type Page } from '@playwright/test';
 import { SourceCompiler } from '../../packages/compiler/src';
@@ -115,7 +116,7 @@ async function release(page: Page, index: number) {
   await page.evaluate(index => (window as any).__releaseModelRepair(index), index);
 }
 async function checkRaw(page: Page, expected: string) {
-  await page.getByRole('button', { name: '打开模型响应' }).click();
+  await openModelSource(page);
   await expect(raw(page)).toHaveText(expected);
   await page.getByRole('button', { name: '关闭模型响应' }).click();
 }
@@ -126,7 +127,8 @@ for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 900 });
     await submit(page);
     await checkRaw(page, prefix);
-    await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'pending');
+    await expectRepair(page, 'pending');
+    await closeRecord(page);
     await expect(slider(page)).toHaveValue('20');
     await slider(page).focus();
     for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
@@ -138,15 +140,20 @@ for (const width of [1280, 375]) {
     await expect(preview(page).getByText('修复等待期间到达的独立正文。')).toBeVisible();
     await expect(preview(page).locator('.iui-value')).toHaveCount(0);
     await release(page, 1);
-    await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'candidate');
+    await expectRepair(page, 'candidate');
+    await closeRecord(page);
+    await slider(page).focus();
     await release(page, 2);
     await expect(page.getByTestId('model-status')).toHaveText('已完成');
-    await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'applied');
     await expect(slider(page)).toHaveValue('30');
     expect(await slider(page).evaluate(el => el === (window as any).__modelRepairSlider)).toBe(true);
     await expect(slider(page)).toBeFocused();
     await expect(preview(page).locator('.iui-value')).toHaveText('86 °F');
-    await page.getByRole('button', { name: '打开模型响应' }).click();
+    const applied = await expectRepair(page, 'applied');
+    await expect(applied.selected.getByRole('cell')).toHaveText(['120', '25']);
+    await expect(applied.selected).toContainText('1,234 ms');
+    await closeRecord(page);
+    await openModelSource(page);
     await expect(raw(page)).toHaveText(original);
     await page.getByRole('tab', { name: '有效源码' }).click();
     await expect(page.getByTestId('model-effective-source')).toHaveText(effective);
@@ -171,7 +178,8 @@ test('修复失败时保留独立交互和部分结果', async ({ page }) => {
   await release(page, 0);
   await expect(preview(page).getByText('修复等待期间到达的独立正文。')).toBeVisible();
   await release(page, 1);
-  await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'failed');
+  await expectRepair(page, 'failed');
+  await closeRecord(page);
   await release(page, 2);
   await expect(page.getByTestId('model-status')).toHaveText('部分完成');
   await expect(slider(page)).toHaveValue('21');
@@ -198,10 +206,15 @@ test('取消后迟到的候选不提交，新会话清除旧状态', async ({ pa
   await expect(page.getByTestId('model-status')).toHaveText('已取消');
   await expect(preview(page).locator('.iui-value')).toHaveCount(0);
   await expect(page.getByTestId('model-repair-entry')).toHaveCount(0);
+  await expectChatClean(page);
+  await expandRecord(page, '运行时序');
+  await expect(page.getByTestId('model-repair-status')).toHaveCount(0);
+  await closeRecord(page);
   await page.getByRole('button', { name: '提交问题', exact: true }).click();
   await expect(slider(page)).toHaveValue('20');
   await checkRaw(page, prefix);
-  await expect(page.getByTestId('model-repair-status')).toHaveAttribute('data-status', 'pending');
+  await expectRepair(page, 'pending');
+  await closeRecord(page);
   await expect(page.getByTestId('model-repair-entry')).toHaveCount(0);
   expect(network.requests).toHaveLength(2);
   expect(network.requests[0].answerId).not.toBe(network.requests[1].answerId);
@@ -305,27 +318,27 @@ test('三批模型修复累计生效并保留原有交互', async ({ page }, tes
     await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: chunks.join('<!--BATCH-GATE-->') });
   });
   await submit(page);
-  const statuses = page.getByTestId('model-repair-status');
-  await expect(statuses).toHaveCount(1);
-  await expect(statuses.nth(0)).toHaveAttribute('data-status', 'pending');
+  await expectRepair(page, 'pending');
+  await closeRecord(page);
   await slider(page).focus();
   for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
   await expect(slider(page)).toHaveValue('30');
   await slider(page).evaluate(el => { (window as any).__batchSlider = el; });
   for (let i = 0; i < 3; i++) {
     await page.evaluate(index => (window as any).__releaseBatch(index), i);
-    await expect(statuses.nth(i)).toHaveAttribute('data-batch', String(i + 1));
-    await expect(statuses.nth(i)).toHaveAttribute('data-status', 'applied');
     await expect(preview(page).locator('.iui-value')).toHaveCount(i + 1);
     await expect(slider(page)).toHaveValue('30');
     expect(await slider(page).evaluate(el => el === (window as any).__batchSlider)).toBe(true);
     await expect(slider(page)).toBeFocused();
-    if (i < 2) await expect(statuses.nth(i + 1)).toHaveAttribute('data-status', 'pending');
+    await expectRepair(page, 'applied', i + 1);
+    if (i < 2) await expectRepair(page, 'pending', i + 2);
+    await closeRecord(page);
+    await slider(page).focus();
   }
   await expect(page.getByTestId('model-status')).toHaveText('已完成');
   await expect(preview(page).locator('.iui-value')).toHaveText(['86 °F', '60 双倍', '31 加一']);
   await expect(preview(page).getByText('独立正文保留。')).toBeVisible();
-  await page.getByRole('button', { name: '打开模型响应' }).click();
+  await openModelSource(page);
   await expect(raw(page)).toHaveText(source);
   await page.getByRole('tab', { name: '有效源码' }).click();
   await expect(page.getByTestId('model-effective-source')).toHaveText(broken.reduce((text, value, i) => text.replace(value, fixed[i]), source));

@@ -1,11 +1,12 @@
-import type { ModelRequest, RepairStatus } from '@iui/protocol';
+import type { ModelRequest } from '@iui/protocol';
 import { Activity, ArrowDown, Braces, PanelRight } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ExperimentInspector } from '../experiment/ExperimentInspector';
 import { ExperimentJournal } from '../experiment/journal';
 import { ReplayAnswer, useLocalReplay } from '../experiment/LocalReplay';
-import { sourceLineRanges, sourcePosition, type SourceLocation } from '../stream/source-location';
+import { hasVisibleAnswer } from '../stream/repair-publications';
+import { sourceLineRanges, type SourceLocation } from '../stream/source-location';
 import { ModelComposer, modelRequest, type Submission } from './ModelComposer';
 import { StreamPreview } from './StreamPreview';
 import { useReadingPosition } from './use-reading-position';
@@ -26,23 +27,6 @@ const statuses: Record<AnswerPhase, string> = {
   failed: '生成失败',
 };
 
-const repairStatuses: Record<RepairStatus | 'applied', string> = {
-  pending: '正在请求模型修复',
-  candidate: '正在校验模型修复',
-  applied: '模型修复已生效',
-  failed: '模型修复失败',
-  timeout: '模型修复超时',
-  rejected: '模型修复未通过校验',
-};
-
-const diagnosticStages: Readonly<Record<string, string>> = {
-  input: '输入检查',
-  protocol: '输出协议',
-  parse: '语法解析',
-  compile: '组件编译',
-  validate: '程序校验',
-};
-
 // Chromium 在模态边界可能把焦点移到 dialog 自身。让两端直接落到可操作项。
 function wrapSheetFocus(event: ReactKeyboardEvent<HTMLDialogElement>) {
   if (event.key !== 'Tab' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -61,18 +45,19 @@ function wrapSheetFocus(event: ReactKeyboardEvent<HTMLDialogElement>) {
 
 const noSubscription = () => () => {};
 
-const LiveInspector = memo(function LiveInspector({ journal, visible, onLocateDecision }: {
-  journal: ExperimentJournal; visible: boolean; onLocateDecision: (position: SourceLocation) => void;
+const LiveInspector = memo(function LiveInspector({ journal, visible, rawText, runError, onLocate }: {
+  journal: ExperimentJournal; visible: boolean; rawText: string; runError: string | null;
+  onLocate: (position: SourceLocation) => void;
 }) {
   // 收起时保留最后一帧供退场动画使用，停止订阅后续增量。
   const record = useSyncExternalStore(visible ? journal.subscribe : noSubscription, journal.getSnapshot, journal.getSnapshot);
-  return <ExperimentInspector record={record} onLocateDecision={onLocateDecision} />;
+  return <ExperimentInspector record={record} rawText={rawText} runError={runError} onLocateDecision={onLocate} />;
 });
 
 export function ModelPage() {
   const [answerSettings, setAnswerSettings] = useState<Submission | null>(null);
   const [sourceView, setSourceView] = useState<ModelSourceView>('raw');
-  const [selected, setSelected] = useState<(SourceLocation & { diagnosticIndex?: number }) | null>(null);
+  const [selected, setSelected] = useState<SourceLocation | null>(null);
   const answer = useAnswerStream<ModelRequest>({
     url: '/api/answer',
     createJournal: ({ mode, protocol }, answerId) => new ExperimentJournal({ answerId, mode, protocol }),
@@ -106,11 +91,14 @@ export function ModelPage() {
   const unresolvedRepair = modelRepairs.some(batch => batch.status === 'rejected' && batch.candidateVersion !== undefined);
   const finalRuntimeError = finished && !unresolvedRepair ? runtimeError : null;
   const displayPhase = finalRuntimeError ? 'failed' : phase;
-  const displayError = finalRuntimeError ?? error;
-  const diagnostics = useMemo(() => entries.flatMap(({ diagnostic }) => diagnostic ? [diagnostic] : []), [entries]);
-  const hasDiagnostics = !active && diagnostics.length > 0;
-  const canLocate = hasDiagnostics || selected !== null;
-  const lines = useMemo(() => canLocate ? sourceLineRanges(rawText) : [], [rawText, canLocate]);
+  // 连接、拒答和设置问题需要用户处理。生成和试算细节只进入运行记录。
+  const technical = answer.diagnosticFailure || phase === 'partial' || !!finalRuntimeError ||
+    entries.some(entry => entry.diagnostic && !entry.diagnostic.recoverable);
+  const runError = finalRuntimeError ?? (technical ? error : null) ?? (!finished ? runtimeError : null);
+  const displayError = technical && (error || finalRuntimeError)
+    ? (hasVisibleAnswer(controller?.getSnapshot().tree ?? null) ? null : '模型未返回可显示的内容。')
+    : error;
+  const lines = useMemo(() => selected ? sourceLineRanges(rawText) : [], [rawText, selected]);
 
   useLayoutEffect(() => {
     const root = page.current;
@@ -164,7 +152,7 @@ export function ModelPage() {
     return () => document.removeEventListener('keydown', escape);
   }, [inspecting, selected, overlay]);
 
-  const locate = useCallback((position: SourceLocation & { diagnosticIndex?: number }) => {
+  const locate = useCallback((position: SourceLocation) => {
     setInspecting(true);
     setShowRun(false);
     setSourceView('raw');
@@ -196,7 +184,6 @@ export function ModelPage() {
         else setInspecting(true);
       }}>
       <PanelRight size={18} strokeWidth={1.75} aria-hidden="true" />
-      {!!recovery?.repairs.length && <span className="model-fix-count">{recovery.repairs.length}</span>}
     </button>
   );
 
@@ -216,8 +203,9 @@ export function ModelPage() {
         {version > 0 && <span className="stream-version" title="程序版本">V{version}</span>}
       </div>
       {showRun ? (active
-        ? <ExperimentInspector key={active.id} record={active.record} readOnly onLocateDecision={locate} />
-        : answer.journal && <LiveInspector journal={answer.journal} visible={inspecting} onLocateDecision={locate} />
+        ? <ExperimentInspector key={active.id} record={active.record} readOnly rawText={rawText} onLocateDecision={locate} />
+        : answer.journal && <LiveInspector journal={answer.journal} visible={inspecting} rawText={inspecting ? rawText : ''}
+            runError={runError} onLocate={locate} />
       ) : (
         <ModelSource key={active ? 'replay-' + active.id : controller?.answerId} text={rawText} visible={inspecting} running={running}
           lines={lines} selected={selected} recovery={recovery} version={version}
@@ -257,50 +245,7 @@ export function ModelPage() {
                     running={running} preview={answer.markdownPreview} error={displayError} />}
                 </div>
                 {controller && <ModelRuntimeFeedback controller={controller} />}
-                {modelRepairs.length > 0 && (
-                  <div role="status" aria-label="模型修复进度" aria-atomic="false">
-                    <ol className="model-repair-batches">
-                      {modelRepairs.map(({ status, count, elapsedMs, inputTokens, outputTokens }, index) => (
-                        <li key={index} className="model-repair-progress" data-testid="model-repair-status"
-                          data-batch={index + 1} data-status={status}>
-                          <span>第 {index + 1} 批</span>
-                          <strong>{repairStatuses[status]}</strong>
-                          <span>{count} 个目标</span>
-                          {status !== 'pending' && elapsedMs !== undefined && <span>耗时 {elapsedMs} ms</span>}
-                          {inputTokens !== undefined && <span>输入 {inputTokens} token</span>}
-                          {outputTokens !== undefined && <span>输出 {outputTokens} token</span>}
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                )}
-                {displayError && (
-                  <p className="stream-error" data-testid="model-error" data-partial={displayPhase === 'partial'}
-                    role={displayPhase === 'partial' ? undefined : 'alert'}>{displayError}</p>
-                )}
-                {hasDiagnostics ? (
-                  <section className="model-diagnostics" data-testid="model-diagnostic" aria-labelledby="model-diagnostic-heading">
-                    <h3 id="model-diagnostic-heading">生成诊断</h3>
-                    <ul>
-                      {diagnostics.map(({ stage, line, column, message, recoverable }, index) => {
-                        const position = sourcePosition({ line, column });
-                        return (
-                          <li key={index} data-testid="model-diagnostic-entry" data-recoverable={recoverable === true}>
-                            <div className="model-diagnostic-meta">
-                              <span>{Object.hasOwn(diagnosticStages, stage) ? diagnosticStages[stage] : '生成检查'}</span>
-                              {recoverable && <span className="model-diagnostic-skipped">已跳过</span>}
-                              {compare && lines[line - 1] ? (
-                                <button type="button" aria-controls="model-raw" aria-current={selected?.diagnosticIndex === index ? 'location' : undefined}
-                                  onClick={() => locate({ diagnosticIndex: index, line, column })}>定位到{position}</button>
-                              ) : <span>{position}</span>}
-                            </div>
-                            <p>{message}</p>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </section>
-                ) : !finished && runtimeError && <p className="stream-error" data-testid="model-diagnostic">{runtimeError}</p>}
+                {displayError && <p className="stream-error" data-testid="model-error" role="alert">{displayError}</p>}
               </div>
             </div>
           </div>
