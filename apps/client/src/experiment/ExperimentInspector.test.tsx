@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ExperimentInspector } from './ExperimentInspector';
 import { experimentFormat, type ExperimentRecord, type ExperimentStep, type OperationResult, type RecordedStreamMessage } from './types';
@@ -87,6 +87,7 @@ it('separates measured zero, missing batch usage, partial totals and mock runs',
   expect(screen.getByText('Token 用量').closest('details')).toBeNull();
   expect(screen.queryByText('逐批修复')).toBeNull();
   expect(screen.queryByText('已知用量（部分）')).toBeNull();
+  expect(screen.queryByText('记录信息')).toBeNull();
 });
 
 it('pages raw deltas, lets users find local operations, and shows safe diagnostics with before and after state', async () => {
@@ -108,9 +109,9 @@ it('pages raw deltas, lets users find local operations, and shows safe diagnosti
   expect(within(inspector).getByText('外观恢复').nextElementSibling?.textContent).toBe('0');
   expect(within(inspector).getByText('本地操作').nextElementSibling?.textContent).toBe('已提交 1 · 已拒绝 1');
   expect(within(inspector).getByText('界面更新').nextElementSibling?.textContent).toBe('已提交 1 · 已拒绝 0');
+  expect(within(inspector).queryByText('记录信息')).toBeNull();
   expect(within(inspector).queryByText('消息格式版本')).toBeNull();
-  fireEvent.click(within(inspector).getByText('记录信息'));
-  expect((await within(inspector).findByText('消息格式版本')).nextElementSibling?.textContent).toBe('1');
+  expect(within(inspector).queryByText('回放格式')).toBeNull();
   expect(screen.queryByRole('list', { name: '运行时序' })).toBeNull();
   fireEvent.click(screen.getByText('运行时序'));
   const timeline = await screen.findByRole('list', { name: '运行时序' });
@@ -157,6 +158,7 @@ it('pages raw deltas, lets users find local operations, and shows safe diagnosti
 });
 
 it('only downloads private data after confirmation and hides all exports in read-only mode', async () => {
+  vi.stubGlobal('showSaveFilePicker', undefined);
   const downloaded: string[] = [];
   const createObjectURL = vi.fn((_blob: Blob) => 'blob:download');
   vi.stubGlobal('URL', class extends URL {
@@ -167,6 +169,7 @@ it('only downloads private data after confirmation and hides all exports in read
     downloaded.push(this.download);
   });
   const { rerender } = render(<ExperimentInspector record={record} />);
+  expect(screen.getByText('下载位置由浏览器设置决定。')).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: '导出脱敏摘要' }));
   expect(downloaded).toEqual(['iui-experiment-summary.json']);
   const summary = await readJson(createObjectURL.mock.calls[0][0]);
@@ -174,13 +177,14 @@ it('only downloads private data after confirmation and hides all exports in read
   for (const secret of [input, raw, privateDiagnostic, 'note-change', base.answerId]) expect(summary).not.toContain(secret);
 
   const local = screen.getByRole('button', { name: '导出本地回放' });
+  local.focus();
   fireEvent.click(local);
-  const confirmation = screen.getByRole('group', { name: '本地回放导出确认' });
+  const confirmation = screen.getByRole('dialog', { name: '本地回放导出确认' });
   expect(confirmation.textContent).toContain('操作输入');
   expect(confirmation.textContent).toContain('勿公开分享');
   expect(createObjectURL).toHaveBeenCalledTimes(1);
   const cancel = within(confirmation).getByRole('button', { name: '取消导出' });
-  expect(document.activeElement).toBe(cancel);
+  expect(document.activeElement).toBe(local);
   fireEvent.click(cancel);
   expect(document.activeElement).toBe(local);
   expect(createObjectURL).toHaveBeenCalledTimes(1);
@@ -190,12 +194,117 @@ it('only downloads private data after confirmation and hides all exports in read
   expect(downloaded).toEqual(['iui-experiment-summary.json', 'iui-experiment-replay.json']);
   expect(document.activeElement).toBe(local);
   const replay = JSON.parse(await readJson(createObjectURL.mock.calls[1][0]));
+  expect(replay.format).toBe('iui-experiment-v1');
+  expect(replay.steps[1].message.schemaVersion).toBe(1);
   expect(replay.steps[1].message.delta).toBe(raw);
   expect(replay.steps[3].event.value).toBe(input);
 
   rerender(<ExperimentInspector record={record} readOnly />);
   expect(screen.queryByRole('button', { name: /^导出/ })).toBeNull();
+  expect(screen.queryByText('记录信息')).toBeNull();
   expect(screen.getByRole('region', { name: '运行记录' })).toBeDefined();
+});
+
+it('导出确认不抢焦点，Escape 只关确认卡，外部操作不被截断', () => {
+  const picker = vi.fn();
+  vi.stubGlobal('showSaveFilePicker', picker);
+  const outsideKey = vi.fn();
+  const externalAction = vi.fn();
+  document.addEventListener('keydown', outsideKey);
+  try {
+    render(<><ExperimentInspector record={record} /><button onClick={externalAction}>外部操作</button></>);
+    const local = screen.getByRole('button', { name: '导出本地回放' });
+    const outside = screen.getByRole('button', { name: '外部操作' });
+    local.focus();
+    fireEvent.click(local);
+    const card = screen.getByRole('dialog', { name: '本地回放导出确认' });
+    expect(card.getAttribute('aria-modal')).not.toBe('true');
+    expect(document.activeElement).toBe(local);
+    const cancel = within(card).getByRole('button', { name: '取消导出' });
+    cancel.focus();
+    expect(fireEvent.keyDown(cancel, { key: 'Tab', shiftKey: true })).toBe(true);
+    fireEvent.keyDown(cancel, { key: 'Escape' });
+    expect(outsideKey.mock.calls.map(([event]) => event.key)).toEqual(['Tab']);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(local);
+
+    fireEvent.click(local);
+    fireEvent.pointerDown(outside);
+    fireEvent.click(outside);
+    expect(externalAction).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(local);
+    fireEvent.focusIn(outside);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('region', { name: '运行记录' })).toBeDefined();
+    expect(picker).not.toHaveBeenCalled();
+  } finally {
+    document.removeEventListener('keydown', outsideKey);
+  }
+});
+
+it('在操作中打开两个保存选择器，只向用户选中的文件写入相应 JSON', async () => {
+  const write = vi.fn(async (_data: Blob) => {});
+  const close = vi.fn(async () => {});
+  const createWritable = vi.fn(async () => ({ write, close }));
+  let choose!: (target: { createWritable: typeof createWritable }) => void;
+  const picker = vi.fn(() => new Promise<{ createWritable: typeof createWritable }>(resolve => { choose = resolve; }));
+  vi.stubGlobal('showSaveFilePicker', picker);
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  render(<ExperimentInspector record={record} />);
+  expect(screen.queryByText('下载位置由浏览器设置决定。')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: '导出脱敏摘要' }));
+  expect(picker).toHaveBeenNthCalledWith(1, { suggestedName: 'iui-experiment-summary.json', types: [
+    { description: 'JSON 文件', accept: { 'application/json': ['.json'] } },
+  ] });
+  expect(createWritable).not.toHaveBeenCalled();
+  choose({ createWritable });
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  const summary = await readJson(write.mock.calls[0][0]);
+  expect(JSON.parse(summary)).toMatchObject({ format: 'iui-experiment-summary-v1', schemaVersion: 1 });
+  for (const secret of [input, raw, privateDiagnostic, 'note-change', base.answerId]) expect(summary).not.toContain(secret);
+
+  fireEvent.click(screen.getByRole('button', { name: '导出本地回放' }));
+  expect(picker).toHaveBeenCalledTimes(1);
+  const confirmation = screen.getByRole('dialog', { name: '本地回放导出确认' });
+  fireEvent.click(within(confirmation).getByRole('button', { name: '确认导出' }));
+  expect(picker).toHaveBeenNthCalledWith(2, expect.objectContaining({ suggestedName: 'iui-experiment-replay.json' }));
+  expect(createWritable).toHaveBeenCalledTimes(1);
+  choose({ createWritable });
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(2));
+  const replay = JSON.parse(await readJson(write.mock.calls[1][0]));
+  expect(replay.format).toBe('iui-experiment-v1');
+  expect(replay.steps[1].message.delta).toBe(raw);
+  expect(replay.steps[3].event.value).toBe(input);
+  expect(download).not.toHaveBeenCalled();
+});
+
+it('系统取消、拒绝或写入失败时没有兼容下载，错误细节不暴露路径', async () => {
+  const abort = vi.fn(async () => {});
+  const write = vi.fn(async () => { throw new DOMException('private-file-path', 'AbortError'); });
+  const close = vi.fn(async () => {});
+  const createWritable = vi.fn(async () => ({ write, close, abort }));
+  const picker = vi.fn().mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'))
+    .mockRejectedValueOnce(new DOMException('private-file-path', 'SecurityError')).mockResolvedValueOnce({ createWritable });
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  vi.stubGlobal('showSaveFilePicker', picker);
+  render(<ExperimentInspector record={record} />);
+  const summary = screen.getByRole('button', { name: '导出脱敏摘要' });
+  fireEvent.click(summary);
+  await waitFor(() => expect(summary.hasAttribute('aria-disabled')).toBe(false));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(createWritable).not.toHaveBeenCalled();
+  fireEvent.click(summary);
+  expect((await screen.findByRole('alert')).textContent).toBe('无法保存脱敏摘要，请重试。');
+  expect(createWritable).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '导出本地回放' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: '本地回放导出确认' })).getByRole('button', { name: '确认导出' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('无法保存本地回放，请重试。');
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(abort).toHaveBeenCalledTimes(1);
+  expect(close).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
 });
 
 it('flags truncated records and disables only the private replay download', () => {

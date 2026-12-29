@@ -95,6 +95,7 @@ async function installStream(page: Page) {
 for (const width of [1280, 375]) {
   test(`运行记录导出与隔离回放 ${width}px`, async ({ page }, testInfo) => {
     const network = await installStream(page);
+    await page.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined }));
     const workers: string[] = [];
     page.on('worker', worker => workers.push(worker.url()));
     await page.setViewportSize({ width, height: 900 });
@@ -124,6 +125,8 @@ for (const width of [1280, 375]) {
     await page.getByRole('button', { name: '运行记录', exact: true }).click();
     const record = page.getByRole('region', { name: '运行记录' });
     await expect(record).toBeVisible();
+    await expect(record.getByText('记录信息', { exact: true })).toHaveCount(0);
+    await expect(record.getByText('下载位置由浏览器设置决定。')).toBeVisible();
     const overview = record.locator('.experiment-overview');
     await expect(overview.locator('.experiment-token-total')).toHaveText('313');
     await overview.screenshot({ path: testInfo.outputPath(`overview-${width}.png`), animations: 'disabled' });
@@ -182,12 +185,65 @@ for (const width of [1280, 375]) {
       mainUsage: { inputTokens: 123, outputTokens: 45 }, totalUsage: { inputTokens: 243, outputTokens: 70 },
     });
     for (const privateText of ['PRIVATE_QUESTION_MARKER', 'PRIVATE_SOURCE_MARKER', 'setCelsius', 'celsius', 'fahrenheit']) expect(summaryText).not.toContain(privateText);
-    await page.getByRole('button', { name: '导出本地回放', exact: true }).click();
-    const confirmation = page.getByRole('group', { name: '本地回放导出确认' });
+    const exportReplay = page.getByRole('button', { name: '导出本地回放', exact: true });
+    const summaryButton = record.getByRole('button', { name: '导出脱敏摘要' });
+    await exportReplay.scrollIntoViewIfNeeded();
+    const original = await exportReplay.boundingBox();
+    await exportReplay.click();
+    const confirmation = page.getByRole('dialog', { name: '本地回放导出确认' });
     await expect(confirmation).toBeVisible();
     await expect(confirmation).toContainText(/原文|敏感/);
+    const cancel = confirmation.getByRole('button', { name: '取消导出', exact: true });
+    const confirm = confirmation.getByRole('button', { name: '确认导出', exact: true });
+    await expect(exportReplay).toBeFocused();
+    await expect(exportReplay).toHaveAttribute('aria-expanded', 'true');
+    await expect(confirmation).toBeInViewport({ ratio: 1 });
+    expect(await exportReplay.boundingBox()).toEqual(original);
+    const anchor = original!;
+    await confirmation.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    const panel = (await confirmation.boundingBox())!;
+    expect(Math.abs(panel.x + panel.width - anchor.x - anchor.width)).toBeLessThan(2);
+    expect(anchor.y - panel.y - panel.height).toBeGreaterThan(0);
+    expect(anchor.y - panel.y - panel.height).toBeLessThanOrEqual(16);
+    await page.keyboard.press('Tab');
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(confirmation).toBeHidden();
+    await expect(exportReplay).toBeFocused();
+    await expect(record).toBeVisible();
+
+    await exportReplay.click();
+    await expect(confirmation).toBeVisible();
+    await page.keyboard.press('Shift+Tab');
+    await expect(summaryButton).toBeFocused();
+    await expect(confirmation).toBeHidden();
+    await exportReplay.click();
+    const secondSummary = page.waitForEvent('download');
+    await summaryButton.click();
+    expect((await secondSummary).suggestedFilename()).toBe('iui-experiment-summary.json');
+    await expect(confirmation).toBeHidden();
+    await expect(record).toBeVisible();
+    if (width === 1280) {
+      await exportReplay.click();
+      const questionBox = page.getByRole('textbox', { name: '问题' });
+      await questionBox.click();
+      await expect(questionBox).toBeFocused();
+      await expect(confirmation).toBeHidden();
+      await expect(record).toBeVisible();
+    }
+
+    await exportReplay.click();
+    await expect(confirmation).toBeInViewport({ ratio: 1 });
+    if (width === 375) {
+      await page.screenshot({ path: testInfo.outputPath('export-confirm-light.png'), animations: 'disabled' });
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.screenshot({ path: testInfo.outputPath('export-confirm-dark.png'), animations: 'disabled' });
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
     const replayPromise = page.waitForEvent('download');
-    await confirmation.getByRole('button', { name: '确认导出', exact: true }).click();
+    await confirm.click();
     const replayFile = await replayPromise;
     const replayPath = testInfo.outputPath('replay.json');
     await replayFile.saveAs(replayPath);
@@ -220,6 +276,7 @@ for (const width of [1280, 375]) {
     await expect(page.getByTestId('replay-error')).toHaveCount(0);
     if (width === 375) await page.getByRole('button', { name: '打开模型响应' }).click();
     await expect(record.getByRole('button', { name: '导出本地回放' })).toHaveCount(0);
+    await expect(record.getByText('记录信息', { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: '源码', exact: true }).click();
     await expect(page.getByTestId('model-raw')).toContainText('PRIVATE_SOURCE_MARKER');
     await page.getByRole('tab', { name: '有效源码' }).click();
@@ -286,6 +343,95 @@ for (const width of [1280, 375]) {
   });
 }
 
+type PickerTestState = {
+  next: 'save' | 'cancel' | 'fail';
+  attempts: Array<{ name: string; active: boolean }>;
+  saved: Record<string, string>;
+};
+type PickerTestWindow = typeof window & { experimentPicker: PickerTestState };
+
+test('从用户操作选择两个文件的保存位置，取消和失败不下载，保存的回放可导入', async ({ page }) => {
+  const network = await installStream(page);
+  const downloads: string[] = [];
+  page.on('download', download => downloads.push(download.suggestedFilename()));
+  await page.addInitScript(() => {
+    const state: PickerTestState = { next: 'save', attempts: [], saved: {} };
+    (window as PickerTestWindow).experimentPicker = state;
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: async ({ suggestedName }: { suggestedName: string }) => {
+      state.attempts.push({ name: suggestedName, active: navigator.userActivation.isActive });
+      const outcome = state.next;
+      state.next = 'save';
+      if (outcome === 'cancel') throw new DOMException('用户关闭选择器', 'AbortError');
+      if (outcome === 'fail') throw new DOMException('PRIVATE_FILE_NAME', 'SecurityError');
+      return {
+        async createWritable() {
+          let contents: string;
+          return { async write(blob: Blob) { contents = await blob.text(); }, async close() { state.saved[suggestedName] = contents; } };
+        },
+      };
+    } });
+  });
+  const picker = () => page.evaluate(() => (window as PickerTestWindow).experimentPicker);
+  const selectOutcome = (outcome: PickerTestState['next']) => page.evaluate(next => {
+    (window as PickerTestWindow).experimentPicker.next = next;
+  }, outcome);
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/#model');
+  await page.getByRole('combobox', { name: '回答来源' }).click();
+  await page.getByRole('option', { name: '真实模式', exact: true }).click();
+  await page.getByRole('textbox', { name: '问题' }).fill(question);
+  await page.getByRole('button', { name: '提交问题', exact: true }).click();
+  await expect(slider(page)).toHaveValue('20');
+  await page.evaluate(() => (window as any).__releaseExperiment());
+  await expect(page.getByTestId('model-status')).toHaveText('已完成');
+  await slider(page).press('ArrowRight');
+  await expect(preview(page).locator('.iui-value')).toHaveText('69.80 °F');
+  await page.getByRole('button', { name: '打开模型响应' }).click();
+  await page.getByRole('button', { name: '运行记录', exact: true }).click();
+  const record = page.getByRole('region', { name: '运行记录' });
+  await expect(record.getByText('下载位置由浏览器设置决定。')).toHaveCount(0);
+  const exportSummary = record.getByRole('button', { name: '导出脱敏摘要' });
+  const exportReplay = record.getByRole('button', { name: '导出本地回放' });
+
+  await selectOutcome('cancel');
+  await exportSummary.click();
+  await expect.poll(async () => (await picker()).attempts.length).toBe(1);
+  await expect(exportSummary).toBeEnabled();
+  await expect(record.getByRole('alert')).toHaveCount(0);
+  expect((await picker()).saved).toEqual({});
+
+  await selectOutcome('fail');
+  await exportSummary.click();
+  await expect(record.getByRole('alert')).toHaveText('无法保存脱敏摘要，请重试。');
+  expect((await picker()).saved).toEqual({});
+
+  const summaryName = 'iui-experiment-summary.json';
+  const replayName = 'iui-experiment-replay.json';
+  await exportSummary.click();
+  await expect.poll(async () => Boolean((await picker()).saved[summaryName])).toBe(true);
+  const summary = (await picker()).saved[summaryName];
+  expect(JSON.parse(summary)).toMatchObject({ format: 'iui-experiment-summary-v1', schemaVersion: 1 });
+  for (const privateText of ['PRIVATE_QUESTION_MARKER', 'PRIVATE_SOURCE_MARKER', 'setCelsius', 'celsius', 'fahrenheit']) expect(summary).not.toContain(privateText);
+
+  await exportReplay.click();
+  const confirmation = page.getByRole('dialog', { name: '本地回放导出确认' });
+  expect((await picker()).attempts).toHaveLength(3);
+  await confirmation.getByRole('button', { name: '确认导出' }).click();
+  await expect.poll(async () => Boolean((await picker()).saved[replayName])).toBe(true);
+  const saved = await picker();
+  expect(saved.attempts).toEqual([summaryName, summaryName, summaryName, replayName].map(name => ({ name, active: true })));
+  expect(saved.saved[replayName]).toContain('PRIVATE_SOURCE_MARKER');
+  expect(downloads).toEqual([]);
+
+  const file = page.locator('input[type="file"][aria-label="导入本地回放"]');
+  await file.setInputFiles({ name: replayName, mimeType: 'application/json', buffer: Buffer.from(saved.saved[replayName]) });
+  await expect(page.getByTestId('experiment-replay')).toContainText('回放完成', { timeout: 30000 });
+  await expect(page.getByTestId('replay-preview').locator('.iui-value')).toHaveText('69.80 °F');
+  expect(network.requests).toEqual(['/api/answer']);
+  expect(network.blocked).toEqual([]);
+});
+
 test('切换到离线模拟后运行记录不混入真实用量和操作', async ({ page }, testInfo) => {
   const requests: string[] = [];
   const blocked: string[] = [];
@@ -347,7 +493,8 @@ test('切换到离线模拟后运行记录不混入真实用量和操作', async
   await expect(record.locator('.experiment-token-total')).toHaveText('—');
   await expect(record.locator('.experiment-timing dd').first()).toHaveText('—');
   await expect(record.getByRole('table', { name: '逐批修复 token 用量' })).toHaveCount(0);
-  await expect(record).toContainText('离线模拟');
+  await expect(page.getByRole('complementary', { name: '回答检查器' }).getByText('离线模拟', { exact: true })).toBeVisible();
+  await expect(record.getByText('记录信息', { exact: true })).toHaveCount(0);
   await expect(record.getByText('离线不计费')).toBeVisible();
   await expect(record.locator('.experiment-overview details')).toHaveCount(0);
   await expect(record.locator('dl.experiment-facts > div').filter({ hasText: '本地操作' })).toContainText('已提交 0');
@@ -371,6 +518,18 @@ test('切换到离线模拟后运行记录不混入真实用量和操作', async
   expect(await readings.last().evaluate(fontSize)).toBeGreaterThan(await counters.last().evaluate(fontSize));
   await page.emulateMedia({ colorScheme: 'dark' });
   await record.locator('.experiment-overview').screenshot({ path: testInfo.outputPath('overview-dark-375.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 320, height: 480 });
+  const replayButton = record.getByRole('button', { name: '导出本地回放' });
+  const summaryButton = record.getByRole('button', { name: '导出脱敏摘要' });
+  await replayButton.click();
+  const card = record.getByRole('dialog', { name: '本地回放导出确认' });
+  await expect(card).toBeInViewport({ ratio: 1 });
+  const replayBox = (await replayButton.boundingBox())!;
+  expect((await summaryButton.boundingBox())!.y).toBeCloseTo(replayBox.y, 0);
+  const cardBox = (await card.boundingBox())!;
+  expect(replayBox.y - cardBox.y - cardBox.height).toBeLessThanOrEqual(16);
+  await card.getByRole('button', { name: '取消导出' }).click();
+  await expect(replayButton).toBeFocused();
   expect(requests).toEqual(['live', 'mock', 'mock', 'mock']);
   expect(blocked).toEqual([]);
 });

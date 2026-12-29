@@ -116,6 +116,7 @@ for (const width of [1280, 375]) {
   for (const decision of decisionCases) {
   test(`${decision.reason} 决策可解释、脱敏并可回放 ${width}px`, async ({ page }, info) => {
     const network = await installStream(page, decision);
+    await page.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined }));
     await page.setViewportSize({ width, height: 900 });
     await submit(page);
     await expect(page.getByTestId('model-preview').getByRole('switch', { name: '接收提醒' })).toBeVisible();
@@ -136,7 +137,7 @@ for (const width of [1280, 375]) {
     for (const privateText of ['PRIVATE_QUESTION', 'PRIVATE_SOURCE', 'enabled', 'setEnabled', '提醒']) expect(summary).not.toContain(privateText);
     await record.getByRole('button', { name: '导出本地回放' }).click();
     const replayDownload = page.waitForEvent('download');
-    await record.getByRole('group', { name: '本地回放导出确认' }).getByRole('button', { name: '确认导出' }).click();
+    await page.getByRole('dialog', { name: '本地回放导出确认' }).getByRole('button', { name: '确认导出' }).click();
     const replayPath = info.outputPath('replay.json');
     await (await replayDownload).saveAs(replayPath);
     const replay = JSON.parse(await readFile(replayPath, 'utf8'));
@@ -202,6 +203,7 @@ test('候选试算失败后独立终态保留输入、后文和本地回放', as
   const requests: string[] = [];
   const forbidden: string[] = [];
   await page.addInitScript(() => {
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined });
     const nativeFetch = window.fetch.bind(window);
     const releases: Array<(() => void) | undefined> = [];
     (window as any).__releaseBaselineTest = (index: number) => releases[index]?.();
@@ -313,7 +315,7 @@ test('候选试算失败后独立终态保留输入、后文和本地回放', as
     mainUsage: { inputTokens: 20, outputTokens: 5 } });
   await record.getByRole('button', { name: '导出本地回放' }).click();
   const replayDownload = page.waitForEvent('download');
-  await record.getByRole('group', { name: '本地回放导出确认' }).getByRole('button', { name: '确认导出' }).click();
+  await page.getByRole('dialog', { name: '本地回放导出确认' }).getByRole('button', { name: '确认导出' }).click();
   const replayPath = info.outputPath('baseline-replay.json');
   await (await replayDownload).saveAs(replayPath);
   const replay = JSON.parse(await readFile(replayPath, 'utf8'));

@@ -56,8 +56,7 @@
 .experiment-phase[data-phase='failed'] { background: var(--iui-danger-soft); }
 
 .experiment-timing,
-.experiment-usage-section,
-.experiment-record-facts {
+.experiment-usage-section {
   display: grid;
   min-inline-size: 0;
   gap: var(--iui-space-sm);
@@ -125,21 +124,14 @@
   grid-template-columns: minmax(0, 1fr);
   gap: .5rem;
 }
-.experiment-record-facts .experiment-facts {
-  grid-template-columns: minmax(0, 1fr);
-  padding: .875rem 1rem;
-  border-radius: var(--iui-radius-md);
-  background: var(--iui-subtle-surface);
-  gap: .625rem;
-}
-:is(.experiment-record-facts, .experiment-run-facts) .experiment-facts > div {
+.experiment-run-facts .experiment-facts > div {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: .75rem;
 }
-:is(.experiment-record-facts, .experiment-run-facts) dt { flex-shrink: 0; }
-:is(.experiment-record-facts, .experiment-run-facts) dd { text-align: end; font-weight: 500; }
+.experiment-run-facts dt { flex-shrink: 0; }
+.experiment-run-facts dd { text-align: end; font-weight: 500; }
 
 .experiment-facts {
   display: grid;
@@ -198,8 +190,8 @@
 @container record (width < 16rem) {
   .experiment-counts { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
   .experiment-counts > div { display: flex; align-items: baseline; justify-content: space-between; }
-  :is(.experiment-record-facts, .experiment-run-facts) .experiment-facts > div { flex-direction: column; gap: 0; }
-  :is(.experiment-record-facts, .experiment-run-facts) dd { text-align: start; }
+  .experiment-run-facts .experiment-facts > div { flex-direction: column; gap: 0; }
+  .experiment-run-facts dd { text-align: start; }
 }
 .experiment-timing-track {
   position: relative;
@@ -477,8 +469,15 @@
   background: var(--iui-accent-soft);
   color: var(--iui-info);
 }
-.experiment-downloads { display: grid; gap: var(--iui-space-sm); padding-block-start: .25rem; }
-.experiment-downloads > .experiment-download-actions > button { flex: 1 1 9rem; }
+.experiment-downloads { position: relative; display: grid; gap: var(--iui-space-sm); padding-block-start: .25rem; }
+.experiment-downloads > .experiment-download-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+@container record (width < 17rem) {
+  .experiment-downloads > .experiment-download-actions svg { display: none; }
+}
 
 .experiment-inspector button:not(.iui-select-trigger) {
   box-sizing: border-box;
@@ -505,7 +504,13 @@
 .experiment-download-actions svg { flex: none; }
 .experiment-inspector button:not(:disabled) { cursor: pointer; }
 .experiment-inspector button:disabled { color: var(--iui-secondary); opacity: 0.65; }
-.experiment-inspector .experiment-export-summary { border-color: transparent; background: var(--iui-accent-soft); color: var(--iui-info); font-weight: 600; }
+.experiment-downloads > .experiment-download-actions > button[aria-disabled='true'] { cursor: progress; }
+.experiment-inspector button.experiment-export-summary:not(.iui-select-trigger) {
+  border-color: transparent;
+  background: var(--iui-accent-soft);
+  color: var(--iui-info);
+  font-weight: 600;
+}
 
 .experiment-timeline:focus-visible { outline: var(--iui-focus-outline); outline-offset: -2px; border-radius: .5rem; }
 .experiment-inspector :is(button, input, summary, pre):focus-visible {
@@ -513,7 +518,7 @@
   outline-offset: 2px;
 }
 
-.experiment-confirm, .experiment-alert {
+.experiment-alert {
   display: grid;
   gap: var(--iui-space-sm);
   padding: 0.75rem;
@@ -522,10 +527,56 @@
   color: var(--iui-warning);
 }
 
-.experiment-confirm-warning { display: flex; align-items: flex-start; gap: var(--iui-space-sm); }
-.experiment-confirm-warning svg { flex: none; margin-block-start: 0.125rem; }
+.experiment-confirm {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + .375rem);
+  display: grid;
+  gap: 1rem;
+  box-sizing: border-box;
+  inline-size: min(22rem, 100%);
+  max-block-size: max(6rem, 100dvh - 13rem);
+  overflow: auto;
+  padding: 1rem;
+  border: 1px solid var(--iui-border);
+  border-radius: 1rem;
+  background: var(--iui-popover);
+  color: var(--iui-text);
+  box-shadow: var(--iui-popover-shadow);
+  transform-origin: 75% bottom;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .experiment-confirm { transition: opacity 120ms ease-out, scale 140ms ease-out; }
+  @starting-style {
+    .experiment-confirm { opacity: 0; scale: .98; }
+  }
+  .experiment-confirm-actions button { transition: background-color var(--iui-duration-fast), scale 100ms ease-out; }
+  .experiment-confirm-actions button:active { scale: .97; }
+}
+.experiment-confirm-message { display: flex; align-items: flex-start; gap: .75rem; }
+.experiment-confirm-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border-radius: .75rem;
+  background: var(--iui-warning-soft);
+  color: var(--iui-warning);
+}
+.experiment-confirm h4 { font-size: 1rem; line-height: 1.375; }
+.experiment-confirm p { margin-block-start: .375rem; color: var(--iui-secondary); line-height: 1.5; text-wrap: pretty; }
+.experiment-confirm-actions { justify-content: flex-end; }
+.experiment-confirm .experiment-confirm-actions button:not(.iui-select-trigger) {
+  min-inline-size: min(6rem, 100%);
+  padding-inline: .875rem;
+  border-radius: .625rem;
+  font-weight: 600;
+}
+.experiment-confirm .experiment-confirm-actions button:not(.experiment-confirm-save) { background: var(--iui-subtle-surface); }
 
-.experiment-confirm .experiment-confirm-save {
+.experiment-confirm .experiment-confirm-actions .experiment-confirm-save {
   border-color: transparent;
   background: var(--iui-action);
   color: var(--iui-on-action);
@@ -536,10 +587,14 @@
   .experiment-inspector button:not(:disabled):hover { background: var(--iui-hover); }
   .experiment-inspector button.experiment-decision-location:not(.iui-select-trigger):hover { background: var(--iui-info-soft); }
   .experiment-inspector .experiment-export-summary:not(:disabled):hover { background: var(--iui-info-soft); }
+  .experiment-confirm .experiment-confirm-actions button:not(.experiment-confirm-save):hover { background: var(--iui-hover); }
   .experiment-confirm .experiment-confirm-save:not(:disabled):hover { background: var(--iui-action-hover); }
 }
+.experiment-confirm .experiment-confirm-actions button:not(.experiment-confirm-save):active { background: var(--iui-accent-soft); }
+.experiment-confirm .experiment-confirm-save:not(:disabled):active { background: var(--iui-action-active); }
 
 @media (forced-colors: active) {
   .experiment-timing-track, .experiment-timing-marker { forced-color-adjust: none; background: CanvasText; }
   .experiment-timing-marker { border-color: Canvas; }
+  .experiment-confirm .experiment-confirm-actions .experiment-confirm-save { border-color: Highlight; }
 }

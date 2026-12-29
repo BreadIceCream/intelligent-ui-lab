@@ -1,11 +1,12 @@
 import { Select } from '@iui/components';
 import type { ModelProtocol, RepairDecision, RepairReason, RepairStatus, StateValue, UIEvent } from '@iui/protocol';
-import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, FileDown, Info, Layers, ListChecks, ListTree, ShieldAlert, Wrench } from 'lucide-react';
+import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, FileDown, Layers, ListChecks, ListTree, ShieldAlert, Wrench } from 'lucide-react';
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { repairDecisionKinds } from '../stream/repair-decisions';
 import { isProgramPublication } from '../stream/repair-publications';
 import { sourcePosition, type SourceLocation } from '../stream/source-location';
 import { serializeReplay, serializeSummary, summarizeExperiment } from './journal';
+import { saveExperimentFile, supportsExperimentSavePicker } from './save-experiment-file';
 import type { ExperimentPhase, ExperimentRecord, ExperimentStep, OperationResult, RecordedStreamMessage } from './types';
 import './inspector.css';
 
@@ -116,20 +117,6 @@ const stepsPerPage = 10;
 const repairsPerPage = 20;
 const numberFormat = new Intl.NumberFormat('zh-CN');
 const duration = (value: number) => `${numberFormat.format(Math.round(value))} ms`;
-
-function saveJson(fileName: string, json: string) {
-  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.append(anchor);
-  try {
-    anchor.click();
-  } finally {
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  }
-}
 
 function Disclosure({ label, children }: { label: ReactNode; children: () => ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -556,55 +543,100 @@ function Timeline({ steps, onLocateDecision }: { steps: readonly ExperimentStep[
 
 function Downloads({ record }: { record: ExperimentRecord }) {
   const [confirm, setConfirm] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const pending = useRef(false);
+  const card = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
+  const dialogId = useId();
+  const title = useId();
   const warning = useId();
+  const pickerSupported = supportsExperimentSavePicker();
   const replayUnavailable = record.phase === 'running' || record.truncated;
-  const showConfirmation = confirm && !replayUnavailable;
-
-  useLayoutEffect(() => {
-    if (confirm) cancel.current?.focus({ preventScroll: true });
-  }, [confirm]);
 
   function closeConfirmation() {
     setConfirm(false);
     opener.current?.focus({ preventScroll: true });
   }
 
-  function exportFile(kind: 'summary' | 'replay') {
+  useLayoutEffect(() => {
+    if (!confirm) return;
+    if (replayUnavailable) {
+      setConfirm(false);
+      return;
+    }
+    // 只在主动取消时返回按钮。点按或 Tab 到其他控件时，保留新的焦点和操作。
+    function dismissOutside(event: Event) {
+      const target = event.target;
+      if (target instanceof Node && !opener.current?.contains(target) && !card.current?.contains(target)) {
+        setConfirm(false);
+      }
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeConfirmation();
+    }
+    document.addEventListener('pointerdown', dismissOutside, true);
+    document.addEventListener('focusin', dismissOutside, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside, true);
+      document.removeEventListener('focusin', dismissOutside, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [confirm, replayUnavailable]);
+
+  async function exportFile(kind: 'summary' | 'replay') {
+    if (pending.current || (kind === 'replay' && (!confirm || replayUnavailable))) return;
+    pending.current = true;
+    setSaving(true);
     setError(undefined);
-    if (kind === 'replay') closeConfirmation();
     try {
-      const json = kind === 'summary' ? serializeSummary(record) : serializeReplay(record);
-      // 文件名也保持通用，避免携带回答标识。
-      saveJson(`iui-experiment-${kind}.json`, json);
+      if (kind === 'replay') closeConfirmation();
+      await saveExperimentFile(kind, () => kind === 'summary' ? serializeSummary(record) : serializeReplay(record));
     } catch {
-      setError(kind === 'summary' ? '无法下载脱敏摘要，请重试。' : '无法下载本地回放。请确认记录完整且文件未超限。');
+      const action = pickerSupported ? '保存' : '下载';
+      const name = kind === 'summary' ? '脱敏摘要' : '本地回放';
+      setError(`无法${action}${name}，请重试。`);
+    } finally {
+      pending.current = false;
+      setSaving(false);
     }
   }
 
   return (
     <div className="experiment-downloads">
       <div className="experiment-download-actions">
-        <button type="button" className="experiment-export-summary" onClick={() => exportFile('summary')}>
+        <button type="button" className="experiment-export-summary" aria-disabled={saving || undefined}
+          onClick={() => void exportFile('summary')}>
           <FileDown size={16} aria-hidden="true" />导出脱敏摘要
         </button>
-        <button type="button" ref={opener} disabled={replayUnavailable} aria-expanded={showConfirmation}
-          onClick={() => { setError(undefined); setConfirm(true); }}>
+        <button type="button" ref={opener} disabled={replayUnavailable} aria-disabled={saving || undefined}
+          aria-haspopup="dialog" aria-controls={confirm ? dialogId : undefined} aria-expanded={confirm}
+          onClick={() => {
+            if (pending.current) return;
+            setError(undefined);
+            setConfirm(open => !open);
+          }}>
           <Archive size={16} aria-hidden="true" />导出本地回放
         </button>
       </div>
+      {!pickerSupported && <p className="experiment-muted">下载位置由浏览器设置决定。</p>}
       {record.phase === 'running' && !record.truncated && <p className="experiment-muted">生成结束后可导出本地回放。</p>}
-      {showConfirmation && (
-        <div className="experiment-confirm" role="group" aria-label="本地回放导出确认" aria-describedby={warning}>
-          <p id={warning} className="experiment-confirm-warning">
-            <ShieldAlert size={18} aria-hidden="true" />
-            <span>回放文件可能包含模型原文、程序、状态值和操作输入。请妥善保管，勿公开分享。</span>
-          </p>
-          <div className="experiment-download-actions">
-            <button type="button" ref={cancel} onClick={closeConfirmation}>取消导出</button>
-            <button type="button" className="experiment-confirm-save" onClick={() => exportFile('replay')}>确认导出</button>
+      {confirm && (
+        <div className="experiment-confirm" id={dialogId} ref={card} role="dialog" aria-labelledby={title} aria-describedby={warning}>
+          <div className="experiment-confirm-message">
+            <span className="experiment-confirm-icon"><ShieldAlert size={18} aria-hidden="true" /></span>
+            <div>
+              <h4 id={title}>本地回放导出确认</h4>
+              <p id={warning}>文件可能包含模型原文、程序、状态和操作输入。请勿公开分享。</p>
+            </div>
+          </div>
+          <div className="experiment-download-actions experiment-confirm-actions">
+            <button type="button" onClick={closeConfirmation}>取消导出</button>
+            <button type="button" className="experiment-confirm-save" onClick={() => void exportFile('replay')}>确认导出</button>
           </div>
         </div>
       )}
@@ -666,19 +698,6 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly, onLocateDe
             {() => <RepairDecisionList decisions={decisions} onLocate={onLocateDecision} />}
           </Disclosure>
         )}
-        <Disclosure label={<span className="experiment-disclosure-pair">
-          <Info aria-hidden="true" />记录信息
-          <span className="experiment-muted">{record.mode === 'mock' ? '离线模拟' : '真实模式'}</span>
-        </span>}>
-          {() => (
-            <div className="experiment-record-facts">
-              <Facts entries={[
-                ['消息格式版本', summary.schemaVersion],
-                ['回放格式', record.format],
-              ]} />
-            </div>
-          )}
-        </Disclosure>
         <Disclosure label={<span className="experiment-disclosure-pair">
           <ListTree aria-hidden="true" />运行时序<span className="experiment-muted">{record.steps.length} 步</span>
         </span>}>
