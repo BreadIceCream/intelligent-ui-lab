@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { batchFile, createBatchOutput, readBatch } from '../batch-paths.mjs';
+import { captureModelInspector } from '../model-inspector.mjs';
 import { readResults, recordPreviewErrors, waitForControls } from '../replay-controls.mjs';
 import { generalizationCases } from './cases.mjs';
 import { isProgramFrame, withAnswerId } from '../program-frames.mjs';
@@ -103,18 +104,13 @@ try {
       await page.getByRole('button', { name: '提交问题', exact: true }).click();
       await page.waitForFunction(() => /^(已完成|部分完成|生成失败|已中断|已取消)$/.test(document.querySelector('[data-testid="model-status"]')?.textContent?.trim() ?? ''), null, { timeout: 90_000 });
       result.terminal = (await page.getByTestId('model-status').innerText()).trim();
-      result.observations.modelErrors = await page.getByTestId('model-error').allTextContents();
-      result.observations.diagnostics = await page.getByTestId('model-diagnostic-entry').allTextContents();
       const preview = page.getByTestId('model-preview');
-      const opener = page.getByRole('button', { name: '打开模型响应' });
-      if (await opener.count()) {
-        await opener.click();
-        const raw = page.getByTestId('model-raw');
-        const actual = await raw.count() ? await raw.textContent() : null;
-        result.rawEqualsDeltas = actual !== null && actual === original;
-        result.observations.renderedRawLength = actual?.length ?? null;
-        await page.getByRole('button', { name: '关闭模型响应' }).click();
-      } else result.errors.push('未能打开模型响应以检查原文');
+      const { raw, diagnostics, uiErrors, runErrors } = await captureModelInspector(page).catch(error => {
+        result.errors.push(`检查回答失败：${error.message}`);
+        return { raw: null, diagnostics: null, uiErrors: null, runErrors: null };
+      });
+      result.rawEqualsDeltas = raw !== null && raw === original;
+      Object.assign(result.observations, { renderedRawLength: raw?.length ?? null, modelErrors: uiErrors, diagnostics, runErrors });
       const snapshot = async stage => {
         await waitForControls(preview);
         const info = await preview.evaluate(root => {

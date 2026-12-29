@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { meetsLabTarget, readLabMetrics } from './lab-evidence.mjs';
+import { captureModelInspector } from './model-inspector.mjs';
 import { changeAndMeasure, readNumberTarget, recordPreviewErrors, setNumberTarget, waitForControls } from './replay-controls.mjs';
 import { withAnswerId } from './program-frames.mjs';
 
@@ -31,32 +32,15 @@ async function numberName(preview, page, id) {
 }
 
 async function readTerminalSource(page, caseDir, result) {
-  const opener = page.getByRole('button', { name: '打开模型响应', exact: true });
-  const closer = page.getByRole('button', { name: '关闭模型响应', exact: true });
-  const inspector = page.locator('#model-inspector');
-  const raw = inspector.getByTestId('model-raw');
-  let opened = false;
   try {
-    await opener.click({ timeout: controlTimeout });
-    opened = true;
-    await inspector.waitFor({ state: 'visible', timeout: controlTimeout });
-    result.raw = await raw.isVisible() ? await raw.textContent({ timeout: controlTimeout }) : null;
+    Object.assign(result, await captureModelInspector(page, { timeout: controlTimeout,
+      onSource: () => page.screenshot({ path: resolve(caseDir, 'inspection.png'), fullPage: true, animations: 'disabled' })
+        .catch(error => result.errors.push(`inspection screenshot: ${error.message}`)),
+    }));
     result.sourceRead = result.raw === null ? 'unobserved' : 'observed';
-    result.diagnostics = await page.getByTestId('model-diagnostic-entry').filter({ visible: true }).allTextContents();
-    result.uiErrors = await page.getByTestId('model-error').filter({ visible: true }).allTextContents();
-    await page.screenshot({ path: resolve(caseDir, 'inspection.png'), fullPage: true, animations: 'disabled' });
   } catch (error) {
     result.errors.push(`inspection: ${error.message}`);
-    result.sourceRead ??= 'failed';
-  } finally {
-    if (opened) {
-      try {
-        await closer.click({ timeout: controlTimeout });
-        await inspector.waitFor({ state: 'hidden', timeout: controlTimeout });
-      } catch (error) {
-        result.errors.push(`inspection close: ${error.message}`);
-      }
-    }
+    result.sourceRead = 'failed';
   }
 }
 
@@ -128,7 +112,7 @@ export async function createProtocolBrowser(dir) {
     await mkdir(caseDir);
     const run = active = { url: target.href, body, submit, used: false, started: null, terminalAt: null, closedAt: null, errors: [] };
     const result = { id, protocol, firstInteractionMs: null, interaction: null, status: null, completedMs: null,
-      businessTarget: null, raw: null, diagnostics: [], uiErrors: [], errors: run.errors, blocked: [] };
+      businessTarget: null, raw: null, diagnostics: null, runErrors: null, uiErrors: [], errors: run.errors, blocked: [] };
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN', serviceWorkers: 'block' });
     let page;
     try {

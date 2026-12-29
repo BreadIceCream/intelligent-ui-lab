@@ -4,6 +4,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { batchFile, createBatchOutput, readBatch } from './batch-paths.mjs';
+import { captureModelInspector } from './model-inspector.mjs';
 import { changeAndMeasure, checkOnePreparation, recordPreviewErrors, selectAnalysis, waitForControls } from './replay-controls.mjs';
 import { assessLab } from './lab-evidence.mjs';
 import { withAnswerId } from './program-frames.mjs';
@@ -91,16 +92,12 @@ try {
       await page.waitForFunction(() => /^(已完成|部分完成|生成失败|已中断)$/.test(document.querySelector('[data-testid="model-status"]')?.textContent?.trim() ?? ''), null, { timeout: 90000 });
       const preview = page.getByTestId('model-preview');
       item.observations.pendingAtTerminal = await preview.locator('.iui-control-pending:visible').count();
-      await page.getByRole('button', { name: '打开模型响应' }).click();
-      const raw = page.getByTestId('model-raw');
-      const actual = await raw.count() ? await raw.textContent() : null;
-      await page.getByRole('button', { name: '关闭模型响应' }).click();
-      item.checks.rawEqualsDeltas = actual !== null && actual === original;
-      item.observations.rawLength = actual?.length ?? 0;
+      const { raw, diagnostics, uiErrors, runErrors } = await captureModelInspector(page);
+      item.checks.rawEqualsDeltas = raw !== null && raw === original;
+      item.observations.rawLength = raw?.length ?? 0;
       item.observations.expectedRawLength = original.length;
       item.observations.status = await page.getByTestId('model-status').innerText();
-      item.observations.errors = await page.getByTestId('model-error').allTextContents();
-      item.observations.diagnostics = await page.getByTestId('model-diagnostic-entry').allTextContents();
+      Object.assign(item.observations, { errors: uiErrors, diagnostics, runErrors });
       async function capture(step) {
         // 保持同一轮 DOM 观察，避免在多次异步调用之间混入下一帧的输入值。
         const state = await preview.evaluate((root, step) => ({
