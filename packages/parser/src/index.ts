@@ -11,6 +11,7 @@ export { SourceError, SourceProtocolError } from './source-error';
 // 区间使用原文 UTF-16 偏移，左闭右开。正文已解码，行列从 1 开始。
 export type SourceFault = {
   kind: 'js' | 'jsx';
+  blockStart?: number;
   start: number;
   end: number;
   content: string;
@@ -23,7 +24,7 @@ export type SourceFault = {
 export type SourceItem = { line: number } & (
   | { kind: 'markdown'; content: string; maskedLiveFence?: number }
   | { kind: 'script'; body: Statement[]; fault?: SourceFault; repair?: RepairRecord }
-  | { kind: 'jsx'; node: JSXElement }
+  | { kind: 'jsx'; node: JSXElement; blockStart?: number }
 );
 
 const jsxOptions: ParserOptions = { plugins: ['jsx'], attachComment: false };
@@ -186,14 +187,19 @@ function parseBlock(block: SourceBlock, decoder: BlockDecoder, recover: boolean)
       const repair = repairPosition && templateRepair(position(repairPosition.index), position(repairPosition.index + 1).index);
       return [{ kind: 'script', line, body, ...(repair && { repair }) }];
     }
-    return parseJsxBlock(content, position).map(node => ({ kind: 'jsx', line: node.loc!.start.line, node }));
+    return parseJsxBlock(content, position).map(node => ({
+      kind: 'jsx', line: node.loc!.start.line, node, blockStart: block.blockStart,
+    }));
   } catch (error) {
     if (!(error instanceof SourceError)) throw error;
     const raw = position(error.offset ?? 0);
     if (recover && error instanceof SourceSyntaxError) {
       return [{
         kind: 'script', line, body: [],
-        fault: { kind, start, end, content, line, column: column + 1, errorLine: raw.line, errorColumn: raw.column + 1 },
+        fault: {
+          kind, start, end, content, line, column: column + 1, errorLine: raw.line, errorColumn: raw.column + 1,
+          ...(kind === 'jsx' && { blockStart: block.blockStart }),
+        },
       }];
     }
     throw new SourceError(raw.line, error.message, raw.column + 1, raw.index);
@@ -421,7 +427,8 @@ export function parseSource(source: string, final: boolean, recover = false): So
       const column = text.indexOf('<');
       const jsx = scanJsx(source, start + column, line, column, final);
       if (!jsx) break;
-      items.push({ kind: 'jsx', line, node: jsx.node });
+      // 流中临时补齐的 JSX 只供展示，不能作为持久源码编辑的插入点。
+      items.push({ kind: 'jsx', line, node: jsx.node, ...(jsx.end !== undefined && { blockStart: start }) });
       if (jsx.end === undefined) break;
       while (lines[index].end < jsx.end) index++;
       const last = lines[index];

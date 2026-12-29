@@ -1,9 +1,13 @@
-import { makeModelRecord, type RepairTarget, type SourceCompiler } from '@iui/compiler';
+import { makeModelRecord, reviewUnitRepair, type RepairIdentity, type RepairTarget, type SourceCompiler } from '@iui/compiler';
 import type { ModelProtocol, RepairRecord } from '@iui/protocol';
 import { isDeepStrictEqual } from 'node:util';
 import { originalCoordinates } from './overlay';
 
-export type Replacement = { id: string; replacement: string | null };
+export type Replacement = { id: string; replacement: string | null; setup?: string | null };
+export type ReviewedEdits = {
+  edits: RepairRecord[];
+  unit?: { reserved: RepairIdentity['reserved']; states: string[] };
+};
 export type ReviewFailure = 'declined' | 'invalid-edit' | 'stale' | 'validation';
 
 export function groupTargets(targets: readonly RepairTarget[]) {
@@ -17,21 +21,52 @@ export function groupTargets(targets: readonly RepairTarget[]) {
   return [...grouped.values()];
 }
 
-// 坐标与授权来自最新一次编译。外部响应只携带标识和可选片段。
+function setupBlock(protocol: ModelProtocol, source: string): string {
+  switch (protocol) {
+    case 'legacy': return '```js live\n' + source + '\n```\n';
+    case 'json': return JSON.stringify({ js: source }) + ',';
+    case 'cfg': return '@@js\n' + source + '\n@@end\n';
+  }
+}
+
+// 诊断反馈不能改变最初给出的编辑范围和依赖。
+function matches(target: RepairTarget, previous: RepairTarget) {
+  if (target.group !== previous.group || target.kind !== previous.kind) return false;
+  if (!previous.input.scope?.feedback) return isDeepStrictEqual(target.input, previous.input);
+  const { feedback: _feedback, ...scope } = previous.input.scope;
+  return isDeepStrictEqual(target.input, { ...previous.input, scope });
+}
+
+// 模型只提供代码。区间、插入点、协议外壳和旧节点编号由当前编译结果确定。
 export function reviewGroup(
   sent: readonly RepairTarget[], current: readonly RepairTarget[], repairs: readonly Replacement[],
   protocol: ModelProtocol, coordinates: ReturnType<typeof originalCoordinates>,
-): RepairRecord[] | ReviewFailure {
+): ReviewedEdits | ReviewFailure | { feedback: string } {
   const edits: RepairRecord[] = [];
   const used = new Set<string>();
   for (const previous of sent) {
-    const target = current.find(t => t.group === previous.group && isDeepStrictEqual(t.input, previous.input));
+    const target = current.find(t => matches(t, previous));
     if (!target) return 'stale';
     const answers = repairs.filter(item => item.id === target.input.id);
     if (answers.length !== 1) return 'invalid-edit';
-    const { replacement } = answers[0];
-    if (replacement === null) return 'declined';
+    const { replacement, setup } = answers[0];
+    if (replacement === null) return setup == null ? 'declined' : 'invalid-edit';
     try {
+      if (target.kind === 'unit') {
+        if (repairs.length !== 1 || sent.length !== 1) return 'invalid-edit';
+        const result = reviewUnitRepair(target, replacement, setup, protocol);
+        if (!('repair' in result)) return result.feedback ? { feedback: result.feedback } : 'invalid-edit';
+        const { record, states } = result.repair;
+        const range = coordinates.locate(record);
+        if (!range) return 'stale';
+        if (record.setup) {
+          const at = coordinates.point(record.setup.at);
+          if (at === undefined || at > range.start) return 'stale';
+          record.setup = { at, text: setupBlock(protocol, record.setup.text) };
+        }
+        return { edits: [{ ...record, ...range }], unit: { reserved: target.reserved, states } };
+      }
+      if (setup !== undefined) return 'invalid-edit';
       const edit = makeModelRecord(target, replacement, protocol, used);
       if (!edit) return 'invalid-edit';
       const range = coordinates.locate(edit);
@@ -41,7 +76,7 @@ export function reviewGroup(
       return 'invalid-edit';
     }
   }
-  return edits;
+  return { edits };
 }
 
 // 复编后的根因逐一映回同一份原文。原先隔离的外部写入也必须保持隔离，

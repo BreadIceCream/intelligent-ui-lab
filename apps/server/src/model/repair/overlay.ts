@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { CompileDiagnostic } from '@iui/compiler';
-import { applyRepairRecords, validateProgram, type ProgramSnapshot, type RepairRecord, type UINode } from '@iui/protocol';
+import type { CompileDiagnostic, RepairIdentity } from '@iui/compiler';
+import { applyRepairRecords, repairPieces, validateProgram, type ProgramSnapshot, type RepairRecord, type UINode } from '@iui/protocol';
 
 function lineStarts(source: string): number[] {
   return [0, ...Array.from(source.matchAll(/\r\n|[\r\n\u2028\u2029]/gu), match => match.index + match[0].length)];
@@ -19,12 +19,24 @@ function position(starts: readonly number[], offset: number) {
 
 function replacementSpans(records: readonly RepairRecord[]) {
   let shift = 0;
-  return records.map(record => {
-    const start = record.start + shift;
-    const end = start + record.replacement.length;
-    shift = end - record.end;
-    return { start, end, shift, originalStart: record.start };
+  return repairPieces(records).map(piece => {
+    const start = piece.start + shift;
+    const end = start + piece.replacement.length;
+    shift = end - piece.end;
+    return { start, end, shift, originalStart: piece.start, insertion: piece.insertion, code: piece.owner.code };
   });
+}
+
+/** 以不可变原文为键，复编时按实际生效的所有替换和声明重新计算新位置。 */
+export function repairIdentities(records: readonly RepairRecord[], reserved: ReadonlyMap<number, RepairIdentity['reserved']>): RepairIdentity[] {
+  const ranges: RepairIdentity[] = [];
+  for (const { start, end, originalStart, code, insertion } of replacementSpans(records)) {
+    if (insertion || code !== 'model.jsx') continue;
+    const allocation = reserved.get(originalStart);
+    if (!allocation) throw new Error('缺少原始节点的身份信息');
+    ranges.push({ start, end, originalStart, reserved: allocation });
+  }
+  return ranges;
 }
 
 type Range = Pick<RepairRecord, 'start' | 'end'>;
@@ -52,7 +64,11 @@ export function originalCoordinates(raw: string, model: readonly RepairRecord[])
     const result = offsets(range);
     if (result) return { ...result, ...position(lines ??= lineStarts(raw), result.start) };
   }
-  return { offsets, locate };
+  function point(at: number) {
+    const original = originalOffsets({ start: at, end: at }, spans)?.start;
+    return original !== undefined && original >= 0 && original <= raw.length ? original : undefined;
+  }
+  return { offsets, locate, point };
 }
 
 export function mergeRecords(raw: string, model: readonly RepairRecord[], local: readonly RepairRecord[]): RepairRecord[] {
@@ -147,18 +163,27 @@ function retainsTargets(before: ProgramSnapshot, after: ProgramSnapshot, existin
 
 export function preservesProgram(
   before: ProgramSnapshot | undefined, after: ProgramSnapshot, suspendedStates?: Readonly<ProgramSnapshot['states']>,
-  { allowMarkdownAppend = false } = {},
+  { allowMarkdownAppend = false, addedStates = [] }: { allowMarkdownAppend?: boolean; addedStates?: readonly string[] } = {},
 ): boolean {
   const validated = validateProgram(after);
   if (!validated.ok) return false;
   const candidate = validated.program;
   // 挂起时最后发布的版本可能早于主流新声明。只接受审计过的完整状态集合，并保留全部旧初值。
-  if (suspendedStates && !isDeepStrictEqual(candidate.states, suspendedStates)) return false;
+  // 仅跳过本次由独立声明区授权并实际出现的新状态，既有初值仍逐一比对。
+  let prior = candidate.states;
+  if (addedStates.length) {
+    prior = { ...candidate.states };
+    for (const name of addedStates) {
+      if (!Object.hasOwn(prior, name) || (before && Object.hasOwn(before.states, name))) return false;
+      delete prior[name];
+    }
+  }
+  if (suspendedStates && !isDeepStrictEqual(prior, suspendedStates)) return false;
   if (!before) return true;
   const sameInitials = suspendedStates
     ? Object.keys(before.states).every(key => Object.hasOwn(candidate.states, key) &&
         isDeepStrictEqual(candidate.states[key], before.states[key]))
-    : isDeepStrictEqual(candidate.states, before.states);
+    : isDeepStrictEqual(prior, before.states);
   if (candidate.answerId !== before.answerId || candidate.root.id !== before.root.id ||
       !sameInitials || !retainsTree(before.root, indexNodes(candidate.root), allowMarkdownAppend)) return false;
   const existing = indexNodes(before.root);

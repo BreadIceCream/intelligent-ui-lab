@@ -5,14 +5,15 @@ import { applyRepairRecords, modelProtocols, type ModelProtocol, type ProgramSna
 import { repairAttributes } from './attributes-recovery';
 import { isolateDependencies, type DependencyIssue } from './dependencies';
 export type { DependencyIssue } from './dependencies';
-import { createIdentityPlan } from './identity';
+import { createIdentityPlan, type RepairIdentity } from './identity';
+export type { RepairIdentity } from './identity';
 import { CompileError, CompileLimitError, DeclarationConflictError, UnresolvedReferenceError, type CompileDiagnostic } from './diagnostic';
 import { checkSourceSize, compileItems, parse } from './program';
-import { findRepairTargets, type RepairSkip, type RepairTarget } from './repair-targets';
+import { findRepairTargets, findUnitTargets, type RepairSkip, type RepairTarget, type UnitFault } from './repair-targets';
 
 export { CompileError, type CompileDiagnostic } from './diagnostic';
 export { nativeGlobals } from './native-policy';
-export { makeModelRecord, type RepairTarget, type RepairTargetInput } from './repair-targets';
+export { makeModelRecord, reviewUnitRepair, type RepairTarget, type RepairTargetInput } from './repair-targets';
 
 function translateSourceError(error: unknown): never {
   if (error instanceof SourceError) {
@@ -125,6 +126,8 @@ export class SourceCompiler {
   #repairItems: SourceItem[] = [];
   #plan?: RepairPlan;
   readonly #componentFaults = new Map<number, JSXElement>();
+  readonly #unitFaults = new Map<number, UnitFault>();
+  #originalItems: SourceItem[] = [];
 
   /** 挂起期间原文中已经过权限审计的声明初值。无需从客户端回传交互状态。 */
   get suspendedStates(): Readonly<ProgramSnapshot['states']> | undefined {
@@ -143,7 +146,9 @@ export class SourceCompiler {
     return this.#skipped.size + this.#issues.length;
   }
 
-  constructor(private readonly answerId: string, private readonly options: { recover?: boolean; protocol: ModelProtocol }) {
+  constructor(private readonly answerId: string, private readonly options: {
+    recover?: boolean; protocol: ModelProtocol; repairIdentities?: readonly RepairIdentity[];
+  }) {
     requireProtocol(options?.protocol);
     this.#protocol = options.protocol;
   }
@@ -163,6 +168,19 @@ export class SourceCompiler {
     const targets = this.options.recover && this.hasUnresolvedErrors && this.#repairItems.length
       ? findRepairTargets(this.#repairItems, this.#issues, this.#componentFaults.values(),
         this.#source, this.#protocol, final, entry => skipped.push(entry)) : [];
+    // 保留精确目标的窄权限。仅将尚无修法且边界完整的单元提供给通用复核。
+    if (this.#repairItems.length && (this.#issues.length || this.#unitFaults.size)) {
+      const units = findUnitTargets(this.#originalItems, this.#issues, this.#unitFaults.values(),
+        this.#source, this.#protocol, final, targets, skipped);
+      if (units.length) {
+        for (let i = skipped.length - 1; i >= 0; i--) {
+          const item = skipped[i];
+          if (item.reason === 'no-safe-edit' && units.some(u => u.start <= item.start && item.end <= u.end)) skipped.splice(i, 1);
+        }
+        targets.push(...units);
+        targets.sort((a, b) => a.start - b.start);
+      }
+    }
     for (const start of this.#skipped) {
       if (this.#blockedViews.has(start)) continue;
       if (!targets.some(t => t.jsxOffset === start) && !skipped.some(s => s.start === start)) {
@@ -197,6 +215,8 @@ export class SourceCompiler {
         this.#suspendedStates = undefined;
         this.#repairItems = [];
         this.#componentFaults.clear();
+        this.#unitFaults.clear();
+        this.#originalItems = [];
         this.#lastFenceHint = undefined;
         this.#blockParser = undefined;
         this.#lastCompiledBlockCount = undefined;
@@ -212,7 +232,7 @@ export class SourceCompiler {
       const blockCount = this.#blockParser && items.length;
       if (!final && blockCount !== undefined && blockCount === this.#lastCompiledBlockCount) return {};
       // Reserve identities before filtering. Keep both the raw stream and parser cache immutable.
-      const identities = this.options.recover ? createIdentityPlan(items) : undefined;
+      const identities = this.options.recover ? createIdentityPlan(items, this.options.repairIdentities) : undefined;
       let reservedChecks = 0;
       if (this.options.recover) {
         const repaired = repairAttributes(items, fullText, protocol);
@@ -227,6 +247,7 @@ export class SourceCompiler {
         }
         const isolated = isolateDependencies(repaired.items, fullText, protocol);
         items = isolated.items;
+        this.#originalItems = repaired.items;
         this.#repairItems = isolated.conflict ? repaired.items : items;
         this.#plan = undefined;
         reservedChecks = isolated.discardedChecks;
@@ -295,6 +316,9 @@ export class SourceCompiler {
                 stage: 'compile', line: fence, message: '普通代码围栏内的 js live 不会执行，请检查围栏配对',
               });
             }
+          }
+          if (error.viewOffset === undefined && error.element && !this.#blockedViews.has(offset)) {
+            this.#unitFaults.set(offset, { node: error.element, diagnostic: describe(error), attribute: error.attribute });
           }
           (result.diagnostics ??= []).push(describe(error));
           items = omitElements(items, this.#skipped);

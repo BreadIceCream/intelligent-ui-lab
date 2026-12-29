@@ -4,7 +4,7 @@ import { SourceProtocolError } from './source-error';
 export type BlockProtocol = Exclude<ModelProtocol, 'legacy'>;
 type BlockKind = 'md' | 'js' | 'jsx';
 type BlockBody = { content: string; start: number; end: number; offsets?: number[] };
-export type SourceBlock = BlockBody & { kind: BlockKind };
+export type SourceBlock = BlockBody & { kind: BlockKind; blockStart: number };
 export type MarkdownCursor = { block: number; length: number };
 
 type Wait = { type: 'wait'; message?: string };
@@ -110,6 +110,7 @@ export class BlockDecoder {
       while (this.#offset === this.#source.length) {
         yield { type: 'wait', message: seenBlock ? undefined : 'CFG 输出至少需要一个内容块' };
       }
+      const blockStart = this.#offset;
       yield* this.#expect('@@', cfgOpening);
       let tag = '';
       while (!cfgTags.some(candidate => candidate === tag)) {
@@ -138,7 +139,7 @@ export class BlockDecoder {
         yield* this.#expect('@end\n', cfgClosing);
         this.#markdown = undefined;
         seenBlock = true;
-        yield { type: 'block', block: { kind, content: this.#source.slice(start, end), start, end } };
+        yield { type: 'block', block: { kind, blockStart, content: this.#source.slice(start, end), start, end } };
         break;
       }
     }
@@ -209,6 +210,7 @@ export class BlockDecoder {
     yield* this.#expectJson('[', jsonRoot);
     for (;;) {
       yield* this.#expectJson('{', 'JSON blocks 数组需要非空的内容块，块之间用逗号分隔');
+      const blockStart = this.#offset - 1;
       const key = yield* this.#readJsonString(jsonBlock);
       const kind = key.content;
       if (kind !== 'md' && kind !== 'js' && kind !== 'jsx') this.#fail(jsonBlock, key.start);
@@ -217,7 +219,7 @@ export class BlockDecoder {
       if (!body.content) this.#fail(emptyBody, body.start);
       yield* this.#expectJson('}', jsonBlock);
       this.#markdown = undefined;
-      yield { type: 'block', block: { ...body, kind } };
+      yield { type: 'block', block: { ...body, kind, blockStart } };
       if ((yield* this.#jsonToken(jsonRoot)) === ']') {
         this.#offset++;
         break;

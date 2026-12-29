@@ -8,7 +8,8 @@ export { isCalendarDate } from './calendar-date';
 export { effectiveSliderStep, sliderStepAlignment } from './slider-step';
 export { maxModelSourceBytes, modelScenarios, modelProtocols, parseModelRequest, Utf8ByteCounter, utf8ByteLength } from './stream';
 export type { AnswerUsage, ModelRequest, ModelProtocol, RepairDecision, RepairReason, RepairRecord, RepairStatus, RepairTargetInput } from './stream';
-export { applyRepairRecords, isOptionRepairInput, maxRepairDecisions, optionRepairProblem } from './stream';
+export { applyRepairRecords, repairPieces, isRepairUnitNodeId, maxUnitSourceLength, maxUnitSetupLength,
+  isOptionRepairInput, maxRepairDecisions, optionRepairProblem } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';
 export type {
   BadgeTone, ChoiceOption, ChoiceOptions, Diagnostic, DynamicView, IconName, ImageAspectRatio, ImageAsset, ImageFit, ProgramSnapshot, Scalar, Spacing,

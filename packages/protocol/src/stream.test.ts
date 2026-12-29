@@ -244,3 +244,41 @@ it.each([
   expect(parse({ ...message, ...usage })).toBeNull();
   expect(parse({ ...base, type: 'answer.start', usage })).toBeNull();
 });
+
+it('关联声明和目标按原文坐标一起重建，不能分割代理对或覆盖其他修复', () => {
+  const source = '😀xx\r\n<View/>';
+  const edit: RepairRecord = {
+    method: 'model', code: 'model.jsx', start: 6, end: 13, line: 2, column: 1,
+    replacement: '<Input/>', setup: { at: 6, text: 'setup\n' },
+  };
+  const earlier: RepairRecord = { method: 'local', code: 'example', start: 2, end: 4, line: 1, column: 3, replacement: 'y' };
+  const msg = { ...base, type: 'repair.records', version: 1, repairs: [earlier, edit] };
+  expect(parseStreamMessage(msg, base.answerId)).toEqual(msg);
+  expect(applyRepairRecords(source, msg.repairs)).toBe('😀y\r\nsetup\n<Input/>');
+  const withSetup = (at: number) => ({ ...edit, setup: { at, text: 'new' } });
+  for (const bad of [withSetup(-1), withSetup(7), withSetup(3), { ...edit, method: 'local' },
+    { ...edit, code: 'model.reference' }, { ...edit, setup: { at: 0, text: '' } },
+    { ...edit, setup: { at: 0, text: 'new', extra: true } }]) {
+    expect(parseStreamMessage({ ...msg, repairs: [earlier, bad] }, base.answerId)).toBeNull();
+  }
+  expect(() => applyRepairRecords(source, [withSetup(1)])).toThrow();
+  expect(() => applyRepairRecords(source, [withSetup(5)])).toThrow();
+  expect(applyRepairRecords(source, [earlier, withSetup(0)])).toBe('new😀y\r\n<Input/>');
+});
+
+it('等待耗时只允许出现在终态，实际修复模型只允许出现在起始回执', () => {
+  const pending = { ...base, type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 };
+  const start = { ...pending, model: 'model-public' };
+  expect(parse(start)).toEqual(start);
+  expect(parse({ ...start, status: 'candidate' })).toBeNull();
+  for (const model of [undefined, null, '', 'sk-do-not-send', '包含空格 ', 'a'.repeat(129)]) {
+    expect(parse({ ...pending, model })).toBeNull();
+  }
+  expect(parse({ ...pending, repairWaitMs: 1 })).toBeNull();
+  for (const terminal of [{ ...base, type: 'answer.complete' }, { ...base, type: 'answer.error', message: '停止' }]) {
+    for (const repairWaitMs of [0, 255]) expect(parse({ ...terminal, repairWaitMs })).toEqual({ ...terminal, repairWaitMs });
+    for (const repairWaitMs of [null, '0', -1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(parse({ ...terminal, repairWaitMs })).toBeNull();
+    }
+  }
+});

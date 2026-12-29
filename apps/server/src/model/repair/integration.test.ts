@@ -98,6 +98,96 @@ it.each(['before', 'pending', 'after'] as const)('retains the last interface and
   }
 });
 
+const incompleteInput = '@@jsx\n<Input label="收件人" value="示例" onChange={() => setCelsius(celsius)}/>\n@@end\n';
+const validInput = {
+  setup: 'const [receiver, setReceiver] = useState("示例");',
+  replacement: '<Input label="收件人" value={receiver} onChange={setReceiver}/>',
+};
+
+it.each(['fixed', 'budget', 'repeated', 'declined', 'untrusted', 'offline'] as const)(
+  '独立单元只有可纠正诊断才带新信息重试，计入每轮预算 %s', async mode => {
+    const out = channel();
+    const maxRequests = mode === 'budget' ? 1 : 5;
+    vi.mocked(readModelConfig).mockResolvedValue({
+      ...settings, repair: mode === 'offline' ? undefined : { ...settings.repair, maxRequests, maxTargets: 1 },
+    });
+    vi.mocked(streamModel).mockImplementation(async function* () {
+      yield prefix + incompleteInput.slice(0, -6);
+      expect(requestRepair).not.toHaveBeenCalled();
+      yield incompleteInput.slice(-6);
+      yield '@@jsx\n<Text content="无需重发的后文"/>\n@@end\n';
+    });
+    vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => {
+      const attempt = vi.mocked(requestRepair).mock.calls.length;
+      const proposal = mode === 'declined' ? { replacement: null, setup: null }
+        : mode === 'untrusted' ? { ...validInput, replacement: '<Text content="仅隐藏故障"/>' }
+          : attempt === 2 && mode === 'fixed' ? validInput : { ...validInput, replacement: '<Input label="错误提案"' };
+      return { repairs: [{ id: target.id, ...proposal }], usage: { input_tokens: 100 + attempt, output_tokens: 40 } };
+    });
+    await runAnswer(live, out);
+    const calls = vi.mocked(requestRepair).mock.calls;
+    const terminal = out.log.at(-1)!;
+    if (terminal.type !== 'answer.complete' && terminal.type !== 'answer.error') throw new Error('缺少终态');
+    if (calls.length) {
+      expect(terminal.repairWaitMs).toBeGreaterThanOrEqual(0);
+      expect(out.log.filter(m => m.type === 'repair.status' && m.status === 'pending'))
+        .toEqual(calls.map(() => expect.objectContaining({ model: settings.repair.model })));
+    } else expect(terminal.repairWaitMs).toBeUndefined();
+    expect(calls).toHaveLength(mode === 'offline' ? 0 : ['fixed', 'repeated'].includes(mode) ? 2 : 1);
+    const receipts = out.log.filter(m => m.type === 'repair.status' && m.status !== 'pending');
+    expect(receipts).toHaveLength(calls.length);
+    for (const [i, call] of calls.entries()) {
+      const [target] = call[3];
+      expect(call[3]).toHaveLength(1);
+      expect(target).toMatchObject({ kind: 'unit', scope: { language: 'jsx', canDeclare: true } });
+      expect(JSON.stringify(call[3])).not.toMatch(/无需重发的后文|错误提案/);
+      if (i === 0) expect(target.scope!.feedback).toBeUndefined();
+      else expect(target.scope!.feedback).toMatch(/JSX/);
+      expect(receipts[i]).toMatchObject({ count: 1, inputTokens: 101 + i, outputTokens: 40,
+        status: mode === 'fixed' && i === 1 ? 'candidate' : 'rejected' });
+    }
+    const records = out.log.filter(m => m.type === 'repair.records');
+    const decisions = out.log.filter(m => m.type === 'repair.decision').map(m => m.reason);
+    if (mode === 'fixed') {
+      expect(records.at(-1)?.repairs).toMatchObject([{ code: 'model.jsx', setup: expect.objectContaining({ text: expect.stringContaining('setReceiver') }) }]);
+      expect(out.log.at(-1)?.type).toBe('answer.complete');
+    } else {
+      expect(records).toHaveLength(0);
+      expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+    }
+    if (mode === 'budget') expect(decisions).toContain('budget');
+    if (mode === 'offline') expect(decisions).toEqual(['disabled']);
+    if (mode === 'declined') expect(decisions).toEqual(['declined']);
+    if (mode === 'untrusted') expect(decisions).toEqual(['invalid-edit']);
+  },
+);
+
+it('独立修复途中先保留后文，同一原文上的新目标先于纠错请求', async () => {
+  const out = channel();
+  const release = latch();
+  const addition = '@@jsx\n<Tooltip label="说明" content="标签"><Icon name="info"/></Tooltip>\n@@end\n';
+  vi.mocked(readModelConfig).mockResolvedValue({ ...settings, repair: { ...settings.repair, maxRequests: 3 } });
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield prefix + incompleteInput;
+    yield addition + '@@md\n后文一直可读\n@@end\n';
+    release.release();
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => {
+    await release.promise;
+    const proposal = target.scope?.feedback ? validInput : target.source.startsWith('<Tooltip')
+      ? { setup: null, replacement: '<Tooltip label="说明" content="标签"/>' }
+      : { ...validInput, replacement: '<Input' };
+    return { repairs: [{ id: target.id, ...proposal }] };
+  });
+  await runAnswer(live, out);
+  const calls = vi.mocked(requestRepair).mock.calls.map(call => call[3][0]);
+  expect(calls.map(t => t.scope?.feedback ? 'retry' : t.scope?.components[0])).toEqual(['Input', 'Tooltip', 'retry']);
+  const records = out.log.filter(m => m.type === 'repair.records').at(-1)!.repairs;
+  expect(records).toHaveLength(2);
+  expect(records[0].setup).toBeDefined();
+  expect(out.log.at(-1)?.type).toBe('answer.complete');
+});
+
 it('settles a superseded request even when the remote transport ignores cancellation', async () => {
   const out = channel();
   const gate = latch();
@@ -286,6 +376,40 @@ it.each(['upstream', 'timeout', 'disconnect'])('retains a received usage receipt
       { status: 'pending' }, { status: 'failed', count: 1, inputTokens: 17, outputTokens: 6 },
     ]);
     expect(out.log.at(-1)?.type).toBe('answer.error');
+  }
+});
+
+it.each(['received', 'in-flight'])('主流中止时独立保留无用量的修复耗时 %s', async phase => {
+  const out = channel();
+  const started = latch();
+  let now = 100;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    vi.mocked(streamModel).mockImplementation(async function* () {
+      yield '@@js\nconst [n,setN]=useState(20); const data={温度};\n@@end\n';
+      await started.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      now += 75;
+      throw new Error('生成中止');
+    });
+    vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => {
+      now += 25;
+      started.release();
+      if (phase === 'in-flight') return new Promise<never>(() => {});
+      return { repairs: [{ id: target.id, replacement: 'n' }] };
+    });
+    await runAnswer(live, out);
+    const status = out.log.filter(m => m.type === 'repair.status');
+    expect(status).toMatchObject([
+      { status: 'pending' }, { status: 'failed', elapsedMs: phase === 'received' ? 25 : 100 },
+    ]);
+    expect(status[1]).not.toHaveProperty('inputTokens');
+    expect(status[1]).not.toHaveProperty('outputTokens');
+    expect(out.log.at(-1)?.type).toBe('answer.error');
+    expect(out.log.at(-1)).not.toHaveProperty('repairWaitMs');
+    expect(out.log.some(m => m.type === 'program.snapshot' || m.type === 'repair.records')).toBe(false);
+  } finally {
+    clock.mockRestore();
   }
 });
 

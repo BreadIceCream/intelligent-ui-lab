@@ -1,5 +1,5 @@
 import type { CompileResult } from '@iui/compiler';
-import type { ModelRequest, ProgramSnapshot, StreamMessage } from '@iui/protocol';
+import { isModelId, type ModelRequest, type ProgramSnapshot, type StreamMessage } from '@iui/protocol';
 import type { ModelConfig } from '../config';
 import type { ModelUsage } from '../provider';
 import { canRequestRepair, RepairProviderError, requestRepair } from './provider';
@@ -21,9 +21,31 @@ async function receiveWhileActive<T>(reply: Promise<T>, signal: AbortSignal): Pr
   finally { signal.removeEventListener('abort', stop); }
 }
 
+/** 一轮最多有一个在途修复。仅计主流收尾后的请求区间，不计编译、候选等待或 SSE 写入。 */
+export class RepairTiming {
+  #mainEnd?: number;
+  #wait?: number;
+
+  endMain(at: number) {
+    this.#mainEnd ??= at;
+  }
+
+  receipt(start: number, end: number) {
+    const elapsed = Math.max(0, Math.round(end - start));
+    const overlap = this.#mainEnd === undefined ? 0 : Math.max(0, end - Math.max(start, this.#mainEnd));
+    this.#wait = (this.#wait ?? 0) + Math.round(overlap);
+    return elapsed;
+  }
+
+  get waitMs() {
+    return this.#mainEnd === undefined ? undefined : this.#wait;
+  }
+}
+
 /** 只有更新编译状态和发送 SSE 需要互斥。两个上游请求可同时推进。 */
 export class RepairCoordinator {
   readonly session: RepairSession;
+  readonly timing = new RepairTiming();
   #tail: Promise<void> = Promise.resolve();
   #job?: Promise<void>;
   #resume?: Write;
@@ -86,7 +108,7 @@ export class RepairCoordinator {
     const count = targets.length;
     const pending = { schemaVersion: 1, type: 'repair.status', answerId: this.request.answerId,
       status: 'pending', count, elapsedMs: 0 } as const;
-    await this.send(pending);
+    await this.send(isModelId(config.model) ? { ...pending, model: config.model } : pending);
     this.signal.throwIfAborted();
     const timeout = config.timeoutMs === undefined ? undefined : AbortSignal.timeout(config.timeoutMs);
     const signals = [this.signal, this.#stopRepairs.signal];
@@ -98,10 +120,11 @@ export class RepairCoordinator {
       // 收到上游回执就固定耗时与用量。等待视图时即使主流失败，仍能归还已知用量。
       const received = (usage?: ModelUsage) => {
         const receipt: Progress = {
-          ...pending, status: 'failed', elapsedMs: Math.round(performance.now() - start),
+          ...pending, status: 'failed', elapsedMs: this.timing.receipt(start, performance.now()),
           ...(usage && { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens }),
         };
-        if (usage && !this.#closed) this.#unreported = receipt;
+        // 请求终止就有耗时，是否收到 Token 用量不影响这份记录。
+        this.#unreported = receipt;
         return async (status: Exclude<Progress['status'], 'pending'>, n = count) => {
           await this.send({ ...receipt, status, count: n });
           this.#unreported = undefined;
@@ -169,6 +192,8 @@ export class RepairCoordinator {
     this.#stopRepairs.abort();
     this.#resume = undefined;
     await this.#tail.catch(() => {});
+    // receiveWhileActive 已被本地取消。等它记下中止时间，不等待上游迟到的响应。
+    await this.#job?.catch(() => {});
     const receipt = this.#unreported;
     this.#unreported = undefined;
     return receipt;

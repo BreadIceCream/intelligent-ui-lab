@@ -16,7 +16,7 @@ const encoder = new TextEncoder();
 type DraftNode = { id: string; type: string; props: Record<string, unknown>; children?: DraftNode[] };
 type DraftProgram = Pick<ProgramSnapshot, 'targets' | 'bindings'>;
 type Position = { line: number; column?: number };
-type NodeSite = Position & { element?: JSXElement; attributes?: ReadonlyMap<string, JSXAttribute> };
+type NodeSite = Position & { element?: JSXElement; attribute?: string; attributes?: ReadonlyMap<string, JSXAttribute> };
 
 export function checkSourceSize(source: string): void {
   if (source.length <= maxSourceBytes && encoder.encode(source).byteLength <= maxSourceBytes) return;
@@ -103,7 +103,10 @@ function validationSite(
       if (path[2]) attribute = site?.attributes?.get(path[2]);
     }
   }
-  if (attribute) return { ...at(attribute), element: site?.element };
+  if (attribute) return {
+    ...at(attribute), element: site?.element,
+    attribute: attribute.name.type === 'JSXIdentifier' ? attribute.name.name : undefined,
+  };
   return site ?? { line: error.path === '$.answerId' ? 1 : lastLine };
 }
 
@@ -278,7 +281,7 @@ export function compileItems(
   if (!result.ok) {
     const view = /^\$\.views\[(\d+)\]/.exec(result.error.path);
     const origin = view ? viewNodes[Number(view[1])] : undefined;
-    const { line, column, element }: NodeSite = origin ? at(origin) :
+    const { line, column, element, attribute }: NodeSite = origin ? at(origin) :
       validationSite(result.error, sites, root, draft, items.at(-1)?.line ?? 1);
     const { message } = result.error;
     if (message === '程序快照超过 256 KiB 的 UTF-8 大小上限' || message.startsWith('程序数据嵌套过深')) {
@@ -286,6 +289,7 @@ export function compileItems(
     }
     const error = new CompileError('validate', line, message, column);
     error.element = element;
+    error.attribute = attribute;
     error.viewOffset = origin?.start ?? undefined;
     throw error;
   }

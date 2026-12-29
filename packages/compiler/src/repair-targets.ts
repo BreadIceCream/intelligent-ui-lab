@@ -8,8 +8,12 @@ import { arithmeticOperators } from './expression-rules';
 import { associateOption, optionReader } from './option-edits';
 import { compileItems } from './program';
 import { referenceEdits, validateProperties, type ReferenceEdit } from './reference-edits';
+import type { UnitContract } from './unit-targets';
+import { rangeAt } from './unit-syntax';
 
 export type { RepairTargetInput } from '@iui/protocol';
+export { maxUnitSetupLength, maxUnitSourceLength } from '@iui/protocol';
+export { findUnitTargets, makeUnitRepair, reviewUnitRepair, type UnitFault } from './unit-targets';
 
 type Range = Pick<RepairRecord, 'start' | 'end' | 'line' | 'column'>;
 type Target = Range & { input: RepairTargetInput; group?: number; jsxOffset?: number };
@@ -17,6 +21,7 @@ export type RepairTarget = Target & (
   | { kind: 'expression'; template: t.Expression; hole: t.Expression }
   | { kind: 'label'; component: string }
   | { kind: 'option' }
+  | { kind: 'unit'; setupAt?: number; reserved: { nodes: number; events: number }; contract: UnitContract }
   | ReferenceEdit
 );
 
@@ -26,16 +31,6 @@ const maxLabelLength = 80;
 const maxRequiredNames = 16;
 const identifier = /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u;
 const declarationStart = /^\s*const\s+[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*\s*=\s*/u;
-
-function rangeAt(source: string, start: number, end: number): Range {
-  let line = 1;
-  let lineStart = 0;
-  for (const match of source.slice(0, start).matchAll(/\r\n|[\r\n\u2028\u2029]/gu)) {
-    line++;
-    lineStart = match.index + match[0].length;
-  }
-  return { start, end, line, column: start - lineStart + 1 };
-}
 
 function rawOffset(source: string, start: number, decoded: number, protocol: ModelProtocol): number {
   if (protocol !== 'json') return start + decoded;
@@ -243,6 +238,7 @@ function matchesExpression(template: t.Expression, candidate: t.Expression, hole
 export function makeModelRecord(
   target: RepairTarget, replacement: string, protocol: ModelProtocol, used = new Set<string>(),
 ): RepairRecord | undefined {
+  if (target.kind === 'unit') return;
   const value = replacement.trim();
   const { start, end, line, column } = target;
   let text: string;

@@ -192,3 +192,18 @@ describe('显式内容块', () => {
     }));
   });
 });
+
+it('读取协议块原始起点，声明可以插在整个视图前，不能插进 JSON 字符串或未闭合的围栏', () => {
+  const a = '一行正文\r\n  <Card><Text>一</Text></Card>\r\n';
+  const b = '{"blocks":[{"md":"😀"} , \n { "jsx" : "<Card><Text>一</Text></Card>" }]}';
+  const c = '@@md\n一行正文\n@@end\n@@jsx\n<Card><Text>一</Text></Card>\n@@end\n';
+  expect(parseSource(a, true, true).at(-1)).toMatchObject({ kind: 'jsx', blockStart: a.indexOf('  <Card>') });
+  for (const [protocol, raw, marker] of [['json', b, '{ "jsx"'], ['cfg', c, '@@jsx']] as const) {
+    const items = new BlockSourceParser(protocol, true).read(raw, true);
+    expect(items.at(-1)).toMatchObject({ kind: 'jsx', blockStart: raw.indexOf(marker) });
+    expect(new BlockSourceParser(protocol, true).read(raw.slice(0, raw.indexOf('一</Text>')), false)).toHaveLength(1);
+    const broken = raw.replace('一</Text>', '一</Whoops>');
+    expect(new BlockSourceParser(protocol, true).read(broken, true).at(-1))
+      .toMatchObject({ kind: 'script', fault: { kind: 'jsx', blockStart: raw.indexOf(marker) } });
+  }
+});

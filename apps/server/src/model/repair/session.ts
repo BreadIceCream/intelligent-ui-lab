@@ -1,20 +1,28 @@
-import { SourceCompiler, type CompileResult, type RepairTarget } from '@iui/compiler';
+import { SourceCompiler, type CompileResult, type RepairIdentity, type RepairTarget } from '@iui/compiler';
 import {
   applyRepairRecords, maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type ProgramSnapshot,
   type RepairDecision, type RepairReason, type RepairRecord,
 } from '@iui/protocol';
 import { isDeepStrictEqual } from 'node:util';
-import { groupTargets, preservesIsolation, reviewGroup, type Replacement } from './review';
-import { mergeRecords, originalCoordinates, originalDiagnostic, preservesProgram } from './overlay';
+import { groupTargets, preservesIsolation, reviewGroup, type Replacement, type ReviewedEdits } from './review';
+import { mergeRecords, originalCoordinates, originalDiagnostic, preservesProgram, repairIdentities } from './overlay';
 
 type Location = Pick<RepairRecord, 'start' | 'end'>;
 type Preflight = (group: readonly RepairTarget[]) => boolean;
+type Correction = { input: RepairTarget['input']; feedback: string };
+
+function rangeKey(range: Location | undefined) {
+  return range ? `${range.start}:${range.end}` : '';
+}
 
 /** 单条回答的三份数据独立保存：上游原文、获准的替换、当前编译器。 */
 export class RepairSession {
   #compiler: SourceCompiler;
   #records: RepairRecord[] = [];
+  #prefix?: { raw: string; effective: string };
   readonly #attempted = new Set<string>();
+  readonly #corrections = new Map<string, Correction>();
+  #reserved = new Map<number, RepairIdentity['reserved']>();
   readonly #reported = new Set<string>();
   readonly #decisions: RepairDecision[] = [];
   #plan?: ReturnType<SourceCompiler['repairPlan']>;
@@ -34,8 +42,10 @@ export class RepairSession {
     this.#compiler = this.fresh();
   }
 
-  private fresh() {
-    return new SourceCompiler(this.request.answerId, { protocol: this.request.protocol, recover: true });
+  private fresh(identities?: RepairIdentity[]) {
+    return new SourceCompiler(this.request.answerId, {
+      protocol: this.request.protocol, recover: true, repairIdentities: identities,
+    });
   }
 
   get length() { return this.#raw.length; }
@@ -73,27 +83,54 @@ export class RepairSession {
     }
     for (const entry of plan.skipped) this.report(entry, entry.reason);
     const selected: RepairTarget[] = [];
+    let retry: { key: string; target: RepairTarget } | undefined;
     for (const group of groupTargets(plan.targets)) {
-      const keys = group.map(target => {
-        const range = this.#coordinates.offsets(target);
-        return range ? `${range.start}:${range.end}` : '';
-      });
-      if (keys.some(key => !key || this.#attempted.has(key))) continue;
+      const keys = group.map(target => rangeKey(this.#coordinates.offsets(target)));
+      if (keys.some(key => !key)) continue;
+      const first = group[0];
+      const unit = first.kind === 'unit';
+      const correction = unit && this.#corrections.get(keys[0]);
+      if (!correction && keys.some(key => this.#attempted.has(key))) continue;
       // 已知该声明会写入保留数据时无需付费。下游在途变化另由候选复核处理。
       const externalWrite = this.#compiler.issues.some(issue => issue.writesExistingData &&
         group.some(target => target.start >= issue.start && target.end <= issue.end));
-      if (externalWrite || (group.length <= limit && canSend && !canSend(group))) {
-        this.report(group[0], 'no-safe-edit');
+      if (externalWrite) {
+        this.report(first, 'no-safe-edit');
+        continue;
+      }
+      let request = group;
+      if (correction) {
+        // key 来自不可变原文。其他修复可以平移有效区间及其临时 id，不能改变目标内容或授权。
+        if (!first.input.scope || !isDeepStrictEqual({ ...correction.input, id: first.input.id }, first.input)) {
+          this.#corrections.delete(keys[0]);
+          this.report(first, 'stale');
+          continue;
+        }
+        request = [{ ...first, input: {
+          ...first.input, scope: { ...first.input.scope, feedback: correction.feedback },
+        } }];
+      }
+      if (group.length <= limit && canSend && !canSend(request)) {
+        this.report(first, 'no-safe-edit');
         continue;
       }
       if (skip || group.length > limit) {
-        this.report(group[0], skip ?? 'budget');
+        this.report(first, skip ?? 'budget');
         continue;
       }
-      if (selected.length + group.length > limit) break;
+      // 单元连同可选的声明只占一个目标，独立成批。未尝试过的目标优先。
+      if (correction) {
+        retry ??= { key: keys[0], target: request[0] };
+        continue;
+      }
+      if ((selected.length && unit) || selected.length + group.length > limit) break;
       for (const key of keys) this.#attempted.add(key);
       selected.push(...group);
-      if (selected.length === limit) break;
+      if (unit || selected.length === limit) break;
+    }
+    if (!selected.length && retry) {
+      this.#corrections.delete(retry.key);
+      return [retry.target];
     }
     return selected;
   }
@@ -110,18 +147,25 @@ export class RepairSession {
   }
 
   compile(raw: string, final = false): CompileResult {
+    const prefix = this.#prefix;
+    if (prefix && !raw.startsWith(prefix.raw)) {
+      return { diagnostic: { stage: 'input', line: 1, message: '原文已变化，不能沿用先前的修复' } };
+    }
     this.#raw = raw;
     this.#final = final;
-    if (!this.#conflict && !this.#records.length) return this.streamUpdate(this.#compiler.replace(raw, final));
+    if (!this.#conflict && !prefix) return this.streamUpdate(this.#compiler.replace(raw, final));
     try {
       if (Buffer.byteLength(raw) > maxModelSourceBytes) throw new RangeError();
-      if (this.#conflict) return {};
-      const effective = applyRepairRecords(raw, this.#records);
+      if (this.#conflict || !prefix) return {};
+      // 已提交的修复整组验过原文位置。追加流只需拼接后文，下一组候选仍按完整原文复核。
+      const effective = prefix.effective + raw.slice(prefix.raw.length);
       const result = this.streamUpdate(this.#compiler.replace(effective, final));
       const original = (d: NonNullable<CompileResult['diagnostic']>) => originalDiagnostic(raw, this.#records, d);
       if (result.diagnostic) result.diagnostic = original(result.diagnostic);
       if (result.diagnostics) result.diagnostics = result.diagnostics.map(original);
-      if (result.snapshot) result.repairs = mergeRecords(raw, this.#records, result.repairs ?? []);
+      if (result.snapshot) {
+        result.repairs = result.repairs?.length ? mergeRecords(raw, this.#records, result.repairs) : [...this.#records];
+      }
       return result;
     } catch {
       return { diagnostic: { stage: 'input', line: 1, message: '修复后原文超限' } };
@@ -163,18 +207,29 @@ export class RepairSession {
     for (const group of groupTargets(targets)) {
       const result = reviewGroup(group, current, repairs, this.request.protocol, coordinates);
       if (typeof result === 'string') this.report(group[0], result);
-      else groups.push({ first: group[0], edits: result });
+      else if ('feedback' in result) {
+        const target = group[0];
+        this.report(target, 'validation');
+        const key = rangeKey(coordinates.offsets(target));
+        // 首次可纠正的局部验证失败才允许一次反馈，越界、过期、放弃和重复提议不重发。
+        if (key && target.kind === 'unit' && target.input.scope && !target.input.scope.feedback) {
+          this.#corrections.set(key, { input: target.input, feedback: result.feedback });
+        }
+      } else groups.push({ first: group[0], ...result });
     }
 
     let records = this.#records;
+    let reserved = this.#reserved;
     let selected: { compiler: SourceCompiler; result: CompileResult } | undefined;
     let remaining = this.#compiler.unresolvedCount;
     const suspendedStates = this.#compiler.suspendedStates;
-    const tryEdits = (additions: RepairRecord[]) => {
+    const tryEdits = (additions: RepairRecord[], unit?: ReviewedEdits['unit']) => {
       try {
         const edits = [...records, ...additions].sort((a, b) => a.start - b.start);
         const effective = applyRepairRecords(this.#raw, edits);
-        const compiler = this.fresh();
+        const nextReserved = unit && additions[0].code === 'model.jsx'
+          ? new Map(reserved).set(additions[0].start, unit.reserved) : reserved;
+        const compiler = this.fresh(repairIdentities(edits, nextReserved));
         const result = compiler.replace(effective, this.#final);
         if (result.diagnostic || compiler.unresolvedCount >= remaining ||
             !preservesIsolation(selected?.compiler ?? this.#compiler, compiler, this.#raw, records, edits)) return;
@@ -182,12 +237,14 @@ export class RepairSession {
           if (!this.#final && !latest?.root.children?.length) this.#deferredPlan = this.#compiler.repairPlan(this.#final);
           return;
         }
-        if (!preservesProgram(selected?.result.snapshot ?? latest, result.snapshot, suspendedStates)) return;
+        if (!preservesProgram(selected?.result.snapshot ?? latest, result.snapshot, suspendedStates,
+          { addedStates: unit?.states })) return;
         result.repairs = mergeRecords(this.#raw, edits, result.repairs ?? []);
         // 已按原文报告过的错误不用重报，挂起期间才首次检查到的界面错误不能丢失。
         if (suspendedStates && result.diagnostics) {
           result.diagnostics = result.diagnostics.map(d => originalDiagnostic(this.#raw, edits, d));
         } else delete result.diagnostics;
+        reserved = nextReserved;
         records = edits;
         remaining = compiler.unresolvedCount;
         selected = { compiler, result };
@@ -199,13 +256,15 @@ export class RepairSession {
     // 同一调用可能依赖多个缺失值，逐个修复仍会阻塞。此时先验证整批候选。
     if (groups.length > 1) tryEdits(groups.flatMap(group => group.edits));
     if (!selected && !this.awaitingView) for (const group of groups) {
-      if (!tryEdits(group.edits) && !this.awaitingView) this.report(group.first, 'validation');
+      if (!tryEdits(group.edits, group.unit) && !this.awaitingView) this.report(group.first, 'validation');
     }
     if (!selected) return;
     const count = records.length - this.#records.length;
     this.#deferredPlan = undefined;
     this.#beforeRepair ??= { length: this.#raw.length, program: latest };
     this.#compiler = selected.compiler;
+    this.#prefix = { raw: this.#raw, effective: selected.compiler.source };
+    this.#reserved = reserved;
     this.#records = records;
     return { result: selected.result, count };
   }

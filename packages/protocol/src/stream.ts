@@ -43,11 +43,30 @@ export type RepairRecord = {
   replacement: string;
   line: number;
   column: number;
+  /** 由 Server 编码的前置声明。与主替换同一事务，at 使用未修改原文的 UTF-16 偏移。 */
+  setup?: { at: number; text: string };
 };
+
+export const maxUnitSourceLength = 6000;
+export const maxUnitSetupLength = 1200;
+
+export function isRepairUnitNodeId(id: string): boolean {
+  return /^ru\d+_\d+$/u.test(id);
+}
+
 // 仅服务端消费。只传受限的模型原文和静态选择，不包含运行时状态、操作或语法树。
 export type RepairTargetInput = {
   id: string;
-  kind: 'expression' | 'label' | 'reference' | 'properties' | 'option';
+  kind: 'expression' | 'label' | 'reference' | 'properties' | 'option' | 'unit';
+  scope?: {
+    language: 'jsx' | 'js';
+    components: string[];
+    /** 仅复杂子树需要，取自同一份候选复核信息。 */
+    requiredLeaves?: Record<string, number>;
+    states: Array<{ name: string; setter: string; type: string }>;
+    canDeclare: boolean;
+    feedback?: string;
+  };
   source: string;
   available: string[];
   required: string[];
@@ -99,14 +118,14 @@ export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'markdown.delta'; offset: number; delta: string }
   | ({ type: 'repair.decision' } & RepairDecision)
   | { type: 'repair.records'; version: number; repairs: RepairRecord[] }
-  | { type: 'repair.status'; status: RepairStatus; count: number; elapsedMs: number; inputTokens?: number; outputTokens?: number }
+  | { type: 'repair.status'; status: RepairStatus; count: number; elapsedMs: number; model?: string; inputTokens?: number; outputTokens?: number }
   | { type: 'program.snapshot'; program: ProgramSnapshot }
   /** 收尾时独立于模型修复的原始分支。可携带该分支自己的本地修正。 */
   | { type: 'repair.baseline'; program: ProgramSnapshot; repairs?: RepairRecord[] }
   | { type: 'diagnostic'; stage: string; line: number; message: string; column?: number; recoverable?: boolean }
   | { type: 'answer.paused' }
-  | { type: 'answer.complete'; usage?: AnswerUsage }
-  | { type: 'answer.error'; message: string; partial?: boolean; usage?: AnswerUsage }
+  | { type: 'answer.complete'; usage?: AnswerUsage; repairWaitMs?: number }
+  | { type: 'answer.error'; message: string; partial?: boolean; usage?: AnswerUsage; repairWaitMs?: number }
 );
 
 export function isAnswerId(value: unknown): value is string {
@@ -164,19 +183,47 @@ function readRepairs(raw: unknown): RepairRecord[] | null {
   const repairs: RepairRecord[] = [];
   for (let i = 0; i < raw.length; i++) {
     const item = Object.getOwnPropertyDescriptor(raw, i)?.value;
-    if (!record(item) || !exact(item, 'method', 'code', 'start', 'end', 'replacement', 'line', 'column')) return null;
+    if (!record(item) || !exact(item, 'method', 'code', 'start', 'end', 'replacement', 'line', 'column',
+      ...(Object.hasOwn(item, 'setup') ? ['setup'] : []))) return null;
     const { method, code, start, end, replacement, line, column } = item;
     if ((method !== 'local' && method !== 'model') || !text(code, 160) ||
         typeof start !== 'number' || !Number.isSafeInteger(start) || start < cursor ||
         !positiveInteger(end) || end <= start || end > maxModelSourceBytes ||
         !positiveInteger(line) || !positiveInteger(column) ||
         typeof replacement !== 'string' || replacement.length > 16384) return null;
+    let setup: RepairRecord['setup'];
+    if (Object.hasOwn(item, 'setup')) {
+      const value = item.setup;
+      if (method !== 'model' || code !== 'model.jsx' || !replacement.trim() ||
+          !record(value) || !exact(value, 'at', 'text')) return null;
+      const { at, text } = value;
+      if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0 || at > start ||
+          typeof text !== 'string' || !text.trim() || text.length > maxUnitSetupLength * 6 + 64 ||
+          repairs.some(edit => edit.start < at && at < edit.end)) return null;
+      setup = { at, text };
+      bytes += utf8ByteLength(setup.text);
+    }
     bytes += utf8ByteLength(replacement);
     if (bytes > maxModelSourceBytes) return null;
-    repairs.push({ method, code, start, end, replacement, line, column });
+    repairs.push({ method, code, start, end, replacement, line, column, ...(setup && { setup }) });
     cursor = end;
   }
   return repairs;
+}
+
+/** 将同一目标的插入和替换投影为原文顺序，供展示和服务端坐标还原共用。 */
+export function repairPieces(records: readonly RepairRecord[]) {
+  const result: Array<{ start: number; end: number; replacement: string; owner: RepairRecord; insertion: boolean }> = [];
+  for (const owner of records) {
+    if (owner.setup) {
+      const { at, text } = owner.setup;
+      result.push({ start: at, end: at, replacement: text, owner, insertion: true });
+    }
+    const { start, end, replacement } = owner;
+    result.push({ start, end, replacement, owner, insertion: false });
+  }
+  // 同一块的多个声明按其控件的原文顺序插入，随后才处理同一位置的替换。
+  return result.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
 /** For inspection only. Display text must never become executable input on the client. */
@@ -190,8 +237,8 @@ export function applyRepairRecords(source: string, repairs: readonly RepairRecor
   let lineStart = 0;
   const insidePair = (at: number) =>
     /[\uD800-\uDBFF]/.test(source[at - 1]) && /[\uDC00-\uDFFF]/.test(source[at]);
-  for (const item of records) {
-    if (item.end > source.length) throw new Error('修复区间超出原文');
+  for (const item of repairPieces(records)) {
+    if (item.start < cursor || item.end > source.length) throw new Error('修复区间超出原文');
     while (index < item.start) {
       const char = source[index++];
       if (char === '\r' && source[index] === '\n') index++;
@@ -200,7 +247,8 @@ export function applyRepairRecords(source: string, repairs: readonly RepairRecor
         lineStart = index;
       }
     }
-    if (line !== item.line || item.start - lineStart + 1 !== item.column ||
+    if ((!item.insertion && (line !== item.owner.line || item.start - lineStart + 1 !== item.owner.column)) ||
+        (item.insertion && source[item.start - 1] === '\r' && source[item.start] === '\n') ||
         insidePair(item.start) || insidePair(item.end)) throw new Error('修复位置与原文不匹配');
     output += source.slice(cursor, item.start) + item.replacement;
     cursor = item.end;
@@ -271,8 +319,9 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
       return repairs && { ...base, type, repairs, version: input.version };
     }
     case 'repair.status': {
-      const { status, count, elapsedMs, inputTokens, outputTokens } = input;
+      const { status, count, elapsedMs, inputTokens, outputTokens, model } = input;
       const usage = {
+        ...(status === 'pending' && isModelId(model) ? { model } : {}),
         ...(nonnegativeInteger(inputTokens) ? { inputTokens } : {}),
         ...(nonnegativeInteger(outputTokens) ? { outputTokens } : {}),
       };
@@ -291,7 +340,10 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
     case 'answer.complete':
     case 'answer.error': {
       const report = Object.hasOwn(input, 'usage') ? readAnswerUsage(input.usage) : undefined;
-      const usage = report ? { usage: report } : {};
+      const usage = {
+        ...(report && { usage: report }),
+        ...(nonnegativeInteger(input.repairWaitMs) ? { repairWaitMs: input.repairWaitMs } : {}),
+      };
       if (type === 'answer.complete') return fields(...Object.keys(usage)) ? { ...base, type, ...usage } : null;
       const { message, partial } = input;
       const completion = typeof partial === 'boolean' ? { partial } : {};

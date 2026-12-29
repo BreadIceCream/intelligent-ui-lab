@@ -108,7 +108,10 @@ export async function runAnswer(
   let markdownCursor: Parameters<RepairCoordinator['session']['markdownDelta']>[0];
   let latest: ProgramSnapshot | undefined;
   let usage: AnswerUsage | undefined;
-  const terminalEnvelope = () => ({ ...envelope, ...(usage && { usage }) });
+  const terminalEnvelope = () => {
+    const repairWaitMs = coordinator?.timing.waitMs;
+    return { ...envelope, ...(usage && { usage }), ...(repairWaitMs !== undefined && { repairWaitMs }) };
+  };
 
   function recordUsage(report: ModelUsage) {
     usage = { inputTokens: report.input_tokens, outputTokens: report.output_tokens };
@@ -207,6 +210,7 @@ export async function runAnswer(
         await compilePrefix();
       });
     }
+    work.timing.endMain(performance.now());
     previewOpen = false;
     clearCompileTimer();
     signal.throwIfAborted();
