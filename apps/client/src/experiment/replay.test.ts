@@ -1,10 +1,10 @@
-import { maxRepairDecisions, type ProgramSnapshot, type RepairReason, type UIEvent } from '@iui/protocol';
+import { maxRepairDecisions, type ProgramSnapshot, type RepairReason, type RepairRecord, type UIEvent } from '@iui/protocol';
 import { RuntimeController } from '@iui/runtime';
 import { expect, it, vi } from 'vitest';
 import { compileSource } from '../../../../packages/compiler/src/index';
 import { createQuickJSEngine } from '../../../../packages/runtime/src/quickjs';
-import { ExperimentJournal, serializeReplay } from './journal';
-import { parseExperiment, replayExperiment } from './replay';
+import { ExperimentJournal, serializeReplay, serializeSummary } from './journal';
+import { parseExperiment, readReplaySource, replayExperiment } from './replay';
 import { experimentFormat, maxExperimentBytes, maxExperimentSteps, type ExperimentStep, type OperationResult, type RecordedStreamMessage } from './types';
 
 const answerId = 'test-replay';
@@ -260,6 +260,21 @@ it('拒绝为离线模拟伪造的主请求用量', () => {
   expect(() => parseExperiment(JSON.stringify(file))).toThrow(/用量/);
 });
 
+it('校验回放的额外等待与已知修复批次，保留实测零和缺失字段', () => {
+  const pending = stream({ ...envelope, type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0, model: 'private-replay-model' });
+  const failed = stream({ ...envelope, type: 'repair.status', status: 'failed', count: 1, elapsedMs: 7, outputTokens: 0 });
+  const file = (steps: ExperimentStep[], repairWaitMs: number, mode: 'live' | 'mock' = 'live') => {
+    const record = completeRecord(steps);
+    return { ...record, mode, steps: [...record.steps.slice(0, -1), stream({ ...envelope, type: 'answer.complete', repairWaitMs })] };
+  };
+  expect(() => parseExperiment(JSON.stringify(file([], 0, 'mock')))).toThrow(/离线模拟.*修复等待/);
+  expect(() => parseExperiment(JSON.stringify(file([], 0)))).toThrow(/等待时间与请求记录不匹配/);
+  expect(() => parseExperiment(JSON.stringify(file([pending, failed], 8)))).toThrow(/等待时间与请求记录不匹配/);
+  expect(parseExperiment(JSON.stringify(file([pending, failed], 0))).steps.at(-1)).toMatchObject({ message: { repairWaitMs: 0 } });
+  expect(parseExperiment(JSON.stringify(file([pending], 9))).steps.at(-1)).toMatchObject({ message: { repairWaitMs: 9 } });
+  expect(parseExperiment(JSON.stringify(completeRecord([pending, failed]))).steps.at(-1)?.kind).toBe('stream');
+});
+
 it('rejects unsupported, incomplete, oversized, reordered and mixed records before execution', () => {
   const good = completeRecord();
   const invalid = [
@@ -299,6 +314,93 @@ it('validates repair locations and requires the cumulative model repair in appen
   };
   expect(parseExperiment(JSON.stringify(completeRecord([...firstSteps, repairFrame(2), next]))).steps).toHaveLength(10);
   expect(() => parseExperiment(JSON.stringify(completeRecord([...firstSteps, next])))).toThrow(/缺少累计修复/);
+});
+
+it.each([
+  { status: 'committed', callback: 'setLead' },
+  { status: 'rejected', callback: 'next => setLead(previous => previous)' },
+] as const)('复算关联修复的真实输入、提交结果和保护标记（$status）', async ({ status, callback }) => {
+  const original = await controller();
+  const replay = await controller();
+  const journal = new ExperimentJournal({ ...meta, protocol: 'cfg' });
+  const view = '<Input label="负责人" value="原始固定值" />';
+  const rawText = `@@md\n😀场景\n@@end\n@@jsx\n${view}\n@@end\n`;
+  const start = rawText.indexOf(view);
+  const setup = { at: rawText.indexOf('@@jsx'), text: '@@js\nconst [lead, setLead] = useState("私有初值");\n@@end\n' };
+  const replacement = `<Input label="负责人" value={lead} onChange={${callback}} />`;
+  const repair: RepairRecord = { method: 'model', code: 'model.jsx', start, end: start + view.length, line: 5, column: 1, replacement, setup };
+  const effectiveText = rawText.slice(0, setup.at) + setup.text + rawText.slice(setup.at).replace(view, replacement);
+  const compiled = compileSource(effectiveText, answerId, 'cfg');
+  if (compiled.root.type !== 'Box') throw new Error('缺少程序根容器');
+  const binding = compiled.bindings[0];
+  const nodeId = `ru${start}_0`;
+  const program: ProgramSnapshot = {
+    ...compiled,
+    root: { ...compiled.root, children: compiled.root.children.map(child => child.id === binding.nodeId ? { ...child, id: nodeId } : child) },
+    targets: compiled.targets.map(target => target.nodeId === binding.nodeId ? { ...target, nodeId } : target),
+    bindings: [{ ...binding, nodeId }],
+  };
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const records = (version: number) => journal.stream({ ...envelope, type: 'repair.records', version, repairs: [repair] });
+    journal.stream({ ...envelope, type: 'answer.start' });
+    journal.stream({ ...envelope, type: 'model.delta', delta: rawText });
+    journal.stream({ ...envelope, type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 });
+    journal.stream({ ...envelope, type: 'repair.status', status: 'candidate', count: 1, elapsedMs: 1, inputTokens: 3, outputTokens: 2 });
+    records(program.version);
+    const result = await original.apply(program, undefined, { preserveVisible: true });
+    expect(result.status).toBe(status);
+    journal.stream({ ...envelope, type: 'program.snapshot', program }, {
+      result, snapshot: original.getSnapshot(), durationMs: 0, preserveVisible: true,
+    });
+    if (status === 'rejected') {
+      expect(result).toMatchObject({ diagnostic: { phase: 'event', nodeId } });
+      journal.stream({ ...envelope, type: 'answer.complete', usage: { inputTokens: 5, outputTokens: 4 } });
+      journal.finish('failed');
+      const record = parseExperiment(serializeReplay(journal.getSnapshot()));
+      expect(readReplaySource(record)).toEqual({ rawText, recovery: null, version: 0 });
+      expect(await replayExperiment(record, replay, new AbortController().signal)).toEqual({ operations: 1, mismatches: 0 });
+      expect(replay.getSnapshot()).toMatchObject({ tree: null, state: {}, stateRevision: 0, eventCount: 0 });
+      expect(JSON.parse(serializeSummary(record))).toMatchObject({ phase: 'failed', repairBatches: [{ status: 'rejected', count: 1 }],
+        totalUsage: { inputTokens: 8, outputTokens: 6 } });
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
+    expect(original.getSnapshot()).toMatchObject({ state: { lead: '私有初值' }, stateRevision: 0, eventCount: 0 });
+    expect(await interact(journal, original, program.version, { type: 'input', nodeId, eventId: binding.eventId, value: '实际用户输入' }))
+      .toEqual({ status: 'committed' });
+    const next = { ...program, version: program.version + 1 };
+    records(next.version);
+    await publish(journal, original, next);
+    journal.stream({ ...envelope, type: 'answer.complete', usage: { inputTokens: 5, outputTokens: 4 } });
+    journal.finish('complete');
+
+    const saved = serializeReplay(journal.getSnapshot());
+    const record = parseExperiment(saved);
+    expect(readReplaySource(record)).toEqual({ rawText, version: next.version, recovery: { effectiveText, repairs: [repair] } });
+    expect(await replayExperiment(record, replay, new AbortController().signal)).toEqual({ operations: 3, mismatches: 0 });
+    expect(replay.getSnapshot()).toMatchObject({ version: next.version, state: { lead: '实际用户输入' }, stateRevision: 1, eventCount: 1 });
+    expect(fetch).not.toHaveBeenCalled();
+    const summary = serializeSummary(record);
+    expect(JSON.parse(summary)).toMatchObject({ inputs: { committed: 1 }, repairBatches: [{ status: 'applied', count: 1 }],
+      totalUsage: { inputTokens: 8, outputTokens: 6 } });
+    for (const secret of ['"setup"', '原始固定值', '私有初值', '实际用户输入', 'setLead']) expect(summary).not.toContain(secret);
+
+    const invalidPosition = JSON.parse(saved);
+    invalidPosition.steps[4].message.repairs[0].setup.at = rawText.indexOf('😀') + 1;
+    expect(() => parseExperiment(JSON.stringify(invalidPosition))).toThrow(/修复区间与模型原文不匹配/);
+    const missingProtection = JSON.parse(saved);
+    delete missingProtection.steps[5].result.preserveVisible;
+    expect(() => parseExperiment(JSON.stringify(missingProtection))).toThrow(/局部程序修复缺少提交保护/);
+    const changedSetup = JSON.parse(saved);
+    changedSetup.steps[7].message.repairs[0].setup.text += '\n';
+    expect(() => parseExperiment(JSON.stringify(changedSetup))).toThrow(/修复候选与历史修复不匹配/);
+  } finally {
+    vi.unstubAllGlobals();
+    original.dispose();
+    replay.dispose();
+  }
 });
 
 it('复算受保护候选和终态独立程序，保留用户输入及旧版回放行为', async () => {

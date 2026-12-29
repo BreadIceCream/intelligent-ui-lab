@@ -1,11 +1,12 @@
 import { applyRepairRecords, maxModelSourceBytes, Utf8ByteCounter, utf8ByteLength, type RepairRecord, type RepairStatus, type StreamMessage } from '@iui/protocol';
 import type { RuntimeResult } from '@iui/runtime';
 import type { ExperimentJournal } from '../experiment/journal';
+import { completedRepairDuration, isRepairWaitConsistent } from '../experiment/summary';
 import { useEffect, useRef, useState } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
 import { readStreamMessages, StreamReadError } from './read-stream';
 import { RepairDecisions } from './repair-decisions';
-import { hasVisibleAnswer, isAnswerTerminal, isProgramPublication, RepairPublications } from './repair-publications';
+import { hasVisibleAnswer, isAnswerTerminal, isProgramPublication, RepairPublications, sameRepairRecord } from './repair-publications';
 
 export type AnswerPhase = 'idle' | 'running' | 'paused' | 'complete' | 'partial' | 'cancelled' | 'interrupted' | 'failed';
 
@@ -88,11 +89,6 @@ function recoverSource(rawText: string, repairs: readonly RepairRecord[]): Answe
   } catch {
     throw new StreamReadError('修复记录中的原文区间无效。');
   }
-}
-
-function sameRepair(a: RepairRecord, b: RepairRecord) {
-  return a.start === b.start && a.end === b.end && a.replacement === b.replacement &&
-    a.code === b.code && a.line === b.line && a.column === b.column;
 }
 
 function post(url: string, payload: object, signal: AbortSignal) {
@@ -229,8 +225,13 @@ export function useAnswerStream<Request extends { answerId: string }>({
         if (!listening(session)) return;
         if (baseline && !isAnswerTerminal(message)) throw new StreamReadError('独立程序后应紧接生成终态。');
         if (message.type === 'answer.start' ? started : !started) throw new StreamReadError('流消息顺序无效。');
-        if (!live && (message.type === 'answer.complete' || message.type === 'answer.error') && message.usage) {
-          throw new StreamReadError('当前来源不接受模型用量。');
+        if (isAnswerTerminal(message)) {
+          if (!live && (message.usage || message.repairWaitMs !== undefined)) {
+            throw new StreamReadError('当前来源不接受模型用量或修复等待时间。');
+          }
+          if (message.repairWaitMs !== undefined && !isRepairWaitConsistent(
+            message.repairWaitMs, session.modelRepairs.length, completedRepairDuration(session.modelRepairs),
+          )) throw new StreamReadError('修复等待时间与请求记录不匹配。');
         }
         if (pending && (message.type !== 'program.snapshot' || message.program.version !== pending.version)) {
           throw new StreamReadError('修复记录与程序快照不匹配。');
@@ -276,7 +277,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
               throw new StreamReadError('模型修复记录缺少对应候选。');
             }
             if (modelRecords.length !== acceptedRecords.length + (candidate?.count ?? 0) ||
-                !acceptedRecords.every((record) => modelRecords.some((next) => sameRepair(record, next)))) {
+                !acceptedRecords.every((record) => modelRecords.some((next) => sameRepairRecord(record, next)))) {
               throw new StreamReadError('模型修复候选与程序快照不匹配。');
             }
             pending = { version, recovery: recoverSource(session.rawText, repairs), modelRecords };

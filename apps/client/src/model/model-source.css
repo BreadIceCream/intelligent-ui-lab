@@ -190,6 +190,9 @@
   gap: var(--iui-space-unit);
 }
 
+.model-repair-values .model-repair-setup { grid-column: 1 / -1; }
+.model-repair-setup .model-diagnostic-meta { justify-content: space-between; }
+
 .model-repair-values dt {
   color: var(--iui-secondary);
   font: 0.8125rem/1.125rem var(--iui-font-sans);

@@ -5,8 +5,9 @@ import {
 } from '@iui/protocol';
 import { readControlEvent, type RuntimeController, type RuntimeSnapshot, type VisualRecovery } from '@iui/runtime';
 import { RepairDecisions } from '../stream/repair-decisions';
-import { hasVisibleAnswer, isAnswerTerminal, isProgramPublication, RepairPublications } from '../stream/repair-publications';
+import { hasVisibleAnswer, isAnswerTerminal, isProgramPublication, RepairPublications, sameRepairRecord } from '../stream/repair-publications';
 import { stateDifference } from './journal';
+import { isRepairWaitConsistent } from './summary';
 import {
   experimentFormat, maxExperimentBytes, maxExperimentOperations, maxExperimentSteps,
   type ExperimentMeta, type ExperimentRecord, type ExperimentStep, type OperationResult, type RecordedStreamMessage,
@@ -119,11 +120,6 @@ function sameData(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && sameData(a[key], b[key]));
 }
 
-function sameRepair(a: RepairRecord, b: RepairRecord): boolean {
-  return a.start === b.start && a.end === b.end && a.replacement === b.replacement &&
-    a.code === b.code && a.line === b.line && a.column === b.column;
-}
-
 class StreamOrder {
   started = false;
   terminal: Extract<RecordedStreamMessage, { type: 'answer.complete' | 'answer.error' }> | undefined;
@@ -134,6 +130,8 @@ class StreamOrder {
   private pending?: { version: number; modelRecords: RepairRecord[] };
   private accepted: RepairRecord[] = [];
   private batch?: { candidate: boolean; count: number };
+  private repairRequests = 0;
+  private repairElapsedMs = 0;
   private baseline = false;
   private protectedRejection = false;
 
@@ -161,10 +159,12 @@ class StreamOrder {
         break;
       }
       case 'repair.status': {
-        const { status, count } = message;
+        const { status, count, elapsedMs } = message;
         if (this.mode !== 'live' || (status === 'pending' ? this.batch !== undefined : !this.batch || count > this.batch.count)) {
           reject('记录中的修复批次顺序无效。');
         }
+        if (status === 'pending') this.repairRequests++;
+        else this.repairElapsedMs += elapsedMs;
         this.batch = status === 'pending' || status === 'candidate' ? { candidate: status === 'candidate', count } : undefined;
         break;
       }
@@ -178,7 +178,7 @@ class StreamOrder {
         const modelRecords = message.repairs.filter(record => record.method === 'model');
         const additions = this.batch?.candidate ? this.batch.count : 0;
         if (modelRecords.length !== this.accepted.length + additions ||
-            !this.accepted.every(record => modelRecords.some(next => sameRepair(record, next)))) {
+            !this.accepted.every(record => modelRecords.some(next => sameRepairRecord(record, next)))) {
           reject('记录中的修复候选与历史修复不匹配。');
         }
         try {
@@ -193,9 +193,14 @@ class StreamOrder {
         if (!this.pending && this.accepted.length && message.program.version > version) {
           reject('程序快照缺少累计修复记录。');
         }
-        const modelCount = this.pending?.modelRecords.length ?? 0;
-        if (result?.preserveVisible && !this.publications.shouldProtect(modelCount)) {
+        const modelRecords = this.pending?.modelRecords;
+        const modelCount = modelRecords?.length ?? 0;
+        const needsProtection = this.publications.shouldProtect(modelCount);
+        if (result?.preserveVisible && !needsProtection) {
           reject('程序快照的可见保护与修复记录不匹配。');
+        }
+        if (needsProtection && !result?.preserveVisible && modelRecords?.some(({ code }) => code === 'model.jsx' || code === 'model.js')) {
+          reject('记录中的局部程序修复缺少提交保护。');
         }
         if (result) {
           this.publications.observe(message.program.version, modelCount, result.status);
@@ -222,7 +227,12 @@ class StreamOrder {
         break;
       case 'answer.complete':
       case 'answer.error':
-        if (this.mode !== 'live' && message.usage) reject('离线模拟记录不能包含模型用量。');
+        if (this.mode !== 'live' && (message.usage || message.repairWaitMs !== undefined)) {
+          reject('离线模拟记录不能包含模型用量或修复等待时间。');
+        }
+        if (message.repairWaitMs !== undefined && !isRepairWaitConsistent(
+          message.repairWaitMs, this.repairRequests, this.batch?.candidate === false ? null : this.repairElapsedMs,
+        )) reject('记录中的修复等待时间与请求记录不匹配。');
         this.terminal = message;
         break;
     }

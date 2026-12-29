@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { ComponentProps } from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState, type ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { sourceLineRanges } from '../stream/source-location';
-import { ModelSource } from './ModelSource';
+import { sourceLineRanges, type SourceLocation } from '../stream/source-location';
+import { ModelSource, type ModelSourceView } from './ModelSource';
 
 function source(text: string, options: Partial<ComponentProps<typeof ModelSource>> = {}) {
   return <ModelSource text={text} lines={sourceLineRanges(text)} visible running={false} selected={null}
@@ -149,4 +149,42 @@ it('用局部字段修复标记实际应用的属性片段', () => {
   const record = screen.getByTestId('model-repair-entry');
   expect(record.textContent).toContain('局部字段修复');
   expect(record.textContent).toContain('开关: enabled');
+});
+
+it('一项界面修复显示附带声明和主替换，并分别定位原文', () => {
+  const before = '场景 😀\r\n@@jsx\r\n<Slider value={20} />\r\n@@end\r\n';
+  const original = '<Slider value={20} />';
+  const replacement = '<Slider value={amount} onChange={setAmount} />';
+  const setup = { at: before.indexOf('@@jsx'), text: '@@js\r\nconst [amount, setAmount] = useState(20);\r\n@@end\r\n' };
+  const start = before.indexOf(original);
+  const effectiveText = before.slice(0, setup.at) + setup.text + before.slice(setup.at).replace(original, replacement);
+  const recovery = { effectiveText, repairs: [{ method: 'model' as const, code: 'model.jsx', start, end: start + original.length,
+    line: 3, column: 1, replacement, setup }] };
+  function Compare() {
+    const [view, setView] = useState<ModelSourceView>('repairs');
+    const [selected, setSelected] = useState<SourceLocation | null>(null);
+    return source(before, { view, selected, recovery, onViewChange: setView, onLocateRepair: position => {
+      setSelected(position);
+      setView('raw');
+    } });
+  }
+
+  render(<Compare />);
+  expect(screen.getByText('V0 · 已应用 1 项修复')).toBeDefined();
+  const entry = within(screen.getByTestId('model-repair-entry'));
+  expect(entry.getByText('局部界面修复')).toBeDefined();
+  expect(entry.getByText('附带声明').closest('div')?.querySelector('code')?.textContent).toBe(setup.text);
+  expect(entry.getByText(replacement).textContent).toBe(replacement);
+  fireEvent.click(entry.getByRole('button', { name: '定位到附带声明插入点，第 2 行第 1 列' }));
+  const raw = screen.getByTestId('model-raw');
+  expect(document.activeElement).toBe(raw);
+  expect(raw.querySelector('.model-raw-highlight')?.getAttribute('data-line')).toBe('2');
+  expect(raw.querySelector('.model-raw-column')?.textContent).toBe('@');
+  fireEvent.click(screen.getByRole('tab', { name: '修复记录' }));
+  fireEvent.click(entry.getByRole('button', { name: '定位到第 3 行第 1 列' }));
+  expect(raw.querySelector('.model-raw-highlight')?.getAttribute('data-line')).toBe('3');
+  expect(raw.querySelector('.model-raw-column')?.textContent).toBe('<');
+  expect(raw.textContent).toBe(before);
+  fireEvent.click(screen.getByRole('tab', { name: '有效源码' }));
+  expect(screen.getByTestId('model-effective-source').textContent).toBe(effectiveText);
 });

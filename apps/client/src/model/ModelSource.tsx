@@ -1,7 +1,7 @@
 import { CopyButton } from '@iui/components';
 import { WrapText } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { sourceLineRanges, sourcePosition, type SourceLocation } from '../stream/source-location';
+import { sourceLineRanges, sourceLocationAt, sourcePosition, type SourceLocation } from '../stream/source-location';
 import type { AnswerRecovery } from '../stream/use-answer-stream';
 import './model-source.css';
 
@@ -19,6 +19,8 @@ const repairReasons: Readonly<Record<string, string>> = {
   'model.reference': '用已声明的数据补全引用',
   'model.properties': '局部字段修复',
   'model.option': '关联选项名称与原有标识',
+  'model.jsx': '局部界面修复',
+  'model.js': '局部计算修复',
   'model.replace': '应用模型修复',
 };
 
@@ -94,6 +96,8 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
   }
 
   const range = selected && lines[selected.line - 1];
+  const insertionLines = activeView === 'repairs' && recovery?.repairs.some(({ setup }) => setup)
+    ? (lines.length ? lines : sourceLineRanges(text)) : [];
   let source = <SourceText text={text} />;
   if (range && selected) {
     const line = text.slice(range.start, range.end);
@@ -153,8 +157,9 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
           hidden={activeView !== 'repairs'}>
           <p className="model-repair-summary">V{version} · 已应用 {recovery.repairs.length} 项修复</p>
           <ul className="model-repair-records" data-testid="model-repair-records">
-            {recovery.repairs.map(({ method, code, start, end, line, column, replacement }) => {
+            {recovery.repairs.map(({ method, code, start, end, line, column, replacement, setup }) => {
               const position = { line, column };
+              const insertion = setup && sourceLocationAt(insertionLines, setup.at);
               return (
                 <li key={`${start}:${end}`} data-testid="model-repair-entry">
                   <div className="model-diagnostic-meta">
@@ -167,6 +172,15 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
                   <dl className="model-repair-values">
                     <div><dt>修复前</dt><dd><code>{text.slice(start, end) || '（空）'}</code></dd></div>
                     <div><dt>修复后</dt><dd><code>{replacement || '（空）'}</code></dd></div>
+                    {setup && <div className="model-repair-setup">
+                      <dt className="model-diagnostic-meta">
+                        <span>附带声明</span>
+                        {insertion && <button type="button" aria-controls="model-raw"
+                          aria-label={`定位到附带声明插入点，${sourcePosition(insertion)}`}
+                          onClick={() => onLocateRepair(insertion)}>插入于{sourcePosition(insertion)}</button>}
+                      </dt>
+                      <dd><code>{setup.text}</code></dd>
+                    </div>}
                   </dl>
                 </li>
               );

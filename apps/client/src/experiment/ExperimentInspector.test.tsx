@@ -32,7 +32,7 @@ const steps: ExperimentStep[] = [
     result: { ...commit, stateRevision: 2, eventCount: 1, changes: { note: input } },
   },
   stream(14, { type: 'diagnostic', stage: 'compile', line: 2, message: privateDiagnostic }),
-  stream(16, { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 }),
+  stream(16, { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0, model: 'private-repair-model' }),
   stream(20, { type: 'repair.status', status: 'timeout', count: 1, elapsedMs: 4, inputTokens: 9 }),
   stream(25, { type: 'answer.error', partial: true, message: privateDiagnostic, usage: { inputTokens: 0, outputTokens: 0 } }),
   {
@@ -70,19 +70,20 @@ it('separates measured zero, missing batch usage, partial totals and mock runs',
   const { rerender } = render(<ExperimentInspector record={record} />);
   const mainTable = screen.getByRole('table', { name: '主生成与合计 token 用量' });
   expect(cells(mainTable, /^主生成/)).toEqual(['0', '0']);
-  expect(cells(mainTable, /^总量/)).toEqual(['未能确认', '未能确认']);
-  expect(cells(mainTable, /^已知用量/)).toEqual(['9', '0']);
+  expect(cells(mainTable, /^模型修复/)).toEqual(['9', '未返回']);
+  expect(cells(mainTable, /^总量/)).toEqual(['9', '0部分']);
   fireEvent.click(screen.getByText('逐批修复'));
   const repairs = await screen.findByRole('table', { name: '逐批修复 token 用量' });
   expect(cells(repairs, /^第 1 批/)).toEqual(['9', '未返回']);
   expect(within(repairs).getByText('修复超时 · 1 个目标')).toBeDefined();
   expect(within(repairs).getByText('耗时 4 ms')).toBeDefined();
+  expect(within(repairs).getByText('private-repair-model')).toBeDefined();
 
   rerender(<ExperimentInspector record={{ ...record, answerId: 'other', mode: 'mock', steps: [] }} />);
   const offline = screen.getByRole('table', { name: '主生成与合计 token 用量' });
   expect(cells(offline, /^主生成/)).toEqual(['—', '—']);
   expect(within(offline).getAllByRole('row')).toHaveLength(2);
-  expect(screen.getByText('Token 用量').querySelector('.experiment-token-total')?.textContent).toBe('—');
+  expect(screen.getByText('Token 用量').closest('h4')?.querySelector('.experiment-token-total')?.textContent).toBe('—');
   expect(screen.getByText('离线不计费')).toBeDefined();
   expect(screen.getByText('Token 用量').closest('details')).toBeNull();
   expect(screen.queryByText('逐批修复')).toBeNull();
@@ -90,20 +91,41 @@ it('separates measured zero, missing batch usage, partial totals and mock runs',
   expect(screen.queryByText('记录信息')).toBeNull();
 });
 
+it('汇总失败和拒绝的回执，仅将缺数的列标为部分', async () => {
+  render(<ExperimentInspector record={{ ...record, steps: [
+    ...steps.slice(0, 5),
+    stream(16, { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0, model: 'repair-model-one' }),
+    stream(18, { type: 'repair.status', status: 'rejected', count: 1, elapsedMs: 2, inputTokens: 3, outputTokens: 5 }),
+    stream(19, { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0, model: 'repair-model-two' }),
+    stream(23, { type: 'repair.status', status: 'failed', count: 1, elapsedMs: 4, outputTokens: 0 }),
+    stream(25, { type: 'answer.error', partial: true, message: '已保留结果', usage: { inputTokens: 2, outputTokens: 4 }, repairWaitMs: 1 }),
+  ] }} />);
+  const mainTable = screen.getByRole('table', { name: '主生成与合计 token 用量' });
+  expect(cells(mainTable, /^主生成/)).toEqual(['2', '4']);
+  expect(cells(mainTable, /^模型修复/)).toEqual(['3部分', '5']);
+  expect(cells(mainTable, /^总量/)).toEqual(['5部分', '9']);
+  fireEvent.click(screen.getByText('逐批修复'));
+  const repairs = await screen.findByRole('table', { name: '逐批修复 token 用量' });
+  expect(cells(repairs, /^第 1 批/)).toEqual(['3', '5']);
+  expect(cells(repairs, /^第 2 批/)).toEqual(['未返回', '0']);
+  expect(within(repairs).getByText('repair-model-two')).toBeDefined();
+});
+
 it('pages raw deltas, lets users find local operations, and shows safe diagnostics with before and after state', async () => {
   const many = [steps[0], ...Array.from({ length: 1_000 }, () => steps[1]), ...steps.slice(2)];
   render(<ExperimentInspector record={{ ...record, steps: many }} />);
   const inspector = screen.getByRole('region', { name: '运行记录' });
   const overview = inspector.querySelector('.experiment-overview')!;
-  expect(overview.querySelector('details, button, select')).toBeNull();
+  expect(overview.querySelector('details, select')).toBeNull();
+  expect(overview.querySelectorAll('button.experiment-metric-trigger')).toHaveLength(6);
   expect(overview.children).toHaveLength(3);
   const [metrics, usage, facts] = Array.from(overview.children);
-  expect(metrics.textContent).toMatch(/首段响应耗时.*运行诊断.*外观恢复.*模型修复/);
+  expect(metrics.textContent).toMatch(/首段响应.*运行诊断.*外观恢复.*模型修复/);
   expect(usage.textContent).toContain('Token 用量');
   expect(facts.textContent).toMatch(/输出协议.*界面版本.*本地操作/);
   expect(within(inspector).getByText('运行诊断').nextElementSibling?.textContent).toBe('2');
-  expect(within(inspector).getByText('首段响应耗时').nextElementSibling?.textContent).toBe('2 ms');
-  expect(within(inspector).getByText('模型修复').nextElementSibling?.textContent).toBe('1 批');
+  expect(within(inspector).getByText('首段响应').closest('dt')?.nextElementSibling?.textContent).toBe('2 ms');
+  expect(within(metrics as HTMLElement).getByText('模型修复').nextElementSibling?.textContent).toBe('1 批');
   expect(within(inspector).getByText('界面版本').nextElementSibling?.textContent).toBe('V1');
   expect(within(inspector).getByText('状态版本').nextElementSibling?.textContent).toBe('2');
   expect(within(inspector).getByText('外观恢复').nextElementSibling?.textContent).toBe('0');
@@ -174,7 +196,7 @@ it('only downloads private data after confirmation and hides all exports in read
   expect(downloaded).toEqual(['iui-experiment-summary.json']);
   const summary = await readJson(createObjectURL.mock.calls[0][0]);
   expect(summary).toContain('iui-experiment-summary-v1');
-  for (const secret of [input, raw, privateDiagnostic, 'note-change', base.answerId]) expect(summary).not.toContain(secret);
+  for (const secret of [input, raw, privateDiagnostic, 'note-change', base.answerId, 'private-repair-model']) expect(summary).not.toContain(secret);
 
   const local = screen.getByRole('button', { name: '导出本地回放' });
   local.focus();
@@ -198,6 +220,7 @@ it('only downloads private data after confirmation and hides all exports in read
   expect(replay.steps[1].message.schemaVersion).toBe(1);
   expect(replay.steps[1].message.delta).toBe(raw);
   expect(replay.steps[3].event.value).toBe(input);
+  expect(replay.steps[5].message.model).toBe('private-repair-model');
 
   rerender(<ExperimentInspector record={record} readOnly />);
   expect(screen.queryByRole('button', { name: /^导出/ })).toBeNull();

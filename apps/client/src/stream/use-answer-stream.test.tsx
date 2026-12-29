@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type ReplayRequest, type Scalar } from '@iui/protocol';
+import { maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type RepairRecord, type ReplayRequest, type Scalar } from '@iui/protocol';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { temperatureReplay } from '../../../../fixtures/runtime';
@@ -151,6 +151,76 @@ const baselineRepairs = [
   { method: 'local', code: 'visual.literal', start: 2, end: 3, replacement: '保密替换', line: 1, column: 3 },
 ] as const;
 const usage = { inputTokens: 7, outputTokens: 11 };
+
+it.each([
+  { mode: 'mock', measured: false, wait: 0, error: /不接受模型用量或修复等待/ },
+  { mode: 'live', measured: false, wait: 0, error: /等待时间与请求记录不匹配/ },
+  { mode: 'live', measured: true, wait: 6, error: /等待时间与请求记录不匹配/ },
+] as const)('拒绝不符合来源或请求的修复等待时间（$mode，$wait ms）', async ({ mode, measured, wait, error }) => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(mode === 'live' ? request : { ...request, mode, scenario: 'temperature' }); });
+  const [stream] = streams;
+  const batches = measured ? [pendingRepair, { ...pendingRepair, status: 'failed', elapsedMs: 5 }] : [];
+  await act(async () => stream.send(begin, stream.snapshot(2), ...batches, { ...complete, repairWaitMs: wait }));
+  expect(result.current).toMatchObject({ phase: 'interrupted', error: expect.stringMatching(error), version: 2 });
+});
+
+const scopedSource = '@@md\r\n😀场景\r\n@@end\r\n@@jsx\r\n<Slider value={20} />\r\n@@end\r\n';
+const scopedOriginal = '<Slider value={20} />';
+const scopedStart = scopedSource.indexOf(scopedOriginal);
+const scopedSetup = { at: scopedSource.indexOf('@@jsx'), text: '@@js\r\nconst [s1, setS1] = useState(20);\r\n@@end\r\n' };
+const scopedRepair: RepairRecord = { method: 'model', code: 'model.jsx', start: scopedStart, end: scopedStart + scopedOriginal.length,
+  line: 5, column: 1, replacement: '<Slider value={s1} onChange={setS1} />', setup: scopedSetup };
+const scopedEffective = scopedSource.slice(0, scopedSetup.at) + scopedSetup.text +
+  scopedSource.slice(scopedSetup.at).replace(scopedOriginal, scopedRepair.replacement);
+
+it.each(['committed', 'rejected'] as const)('首个关联修复快照启用试算保护，只有成功才发布对照（%s）', async status => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  const runtime = result.current.controller!;
+  const apply = vi.spyOn(runtime, 'apply');
+  const snapshot = stream.snapshot(2);
+  const publication = status === 'committed' ? snapshot : { ...snapshot, program: { ...snapshot.program, outputs: ['unknown'] } };
+  await act(async () => stream.send(begin, source(scopedSource), { ...pendingRepair, count: 1 }, candidateRepair,
+    { type: 'repair.records', version: 2, repairs: [scopedRepair] }));
+  expect(result.current.recovery).toBeNull();
+  expect(apply).not.toHaveBeenCalled();
+  await act(async () => stream.send(publication, { ...complete, usage }));
+
+  expect(apply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    answerId: runtime.answerId, version: 2, outputs: publication.program.outputs,
+  }), stream.signal, { preserveVisible: true });
+  const applied = status === 'committed';
+  const recovery = applied ? { effectiveText: scopedEffective, repairs: [scopedRepair] } : null;
+  const phase = applied ? 'complete' : 'failed';
+  expect(result.current).toMatchObject({ phase, rawText: scopedSource, recovery,
+    modelRepairs: [{ status: applied ? 'applied' : 'rejected', count: 1 }] });
+  const record = result.current.journal!.getSnapshot();
+  expect(readReplaySource(parseExperiment(serializeReplay(record)))).toMatchObject({ rawText: scopedSource, recovery });
+  expect(summarizeExperiment(record)).toMatchObject({ phase, inputs: { committed: 0 },
+    repairBatches: [{ status: applied ? 'applied' : 'rejected', count: 1 }], totalUsage: { inputTokens: 9, outputTokens: 14 } });
+  const summary = serializeSummary(record);
+  for (const secret of ['"setup"', 'setS1', scopedOriginal, scopedRepair.replacement]) expect(summary).not.toContain(secret);
+});
+
+it.each([
+  { change: '删除附带声明', setup: undefined },
+  { change: '移动声明插入点', setup: { ...scopedSetup, at: 0 } },
+  { change: '替换声明内容', setup: { ...scopedSetup, text: scopedSetup.text.replace('20', '21') } },
+])('累计修复禁止$change，保留已提交的整组结果', async ({ setup }) => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  await act(async () => stream.send(begin, source(scopedSource), pendingRepair, candidateRepair,
+    { type: 'repair.records', version: 2, repairs: [scopedRepair] }, stream.snapshot(2)));
+  await act(async () => stream.send({ type: 'repair.records', version: 3, repairs: [{ ...scopedRepair, setup }] }, stream.snapshot(3), complete));
+  expect(result.current).toMatchObject({ phase: 'interrupted', version: 2, rawText: scopedSource,
+    error: '模型修复候选与程序快照不匹配。', recovery: { effectiveText: scopedEffective, repairs: [scopedRepair] } });
+});
 
 it('将未调用、拒绝和同批候选按线上顺序写入可回放记录，用量只来自请求回执', async () => {
   const streams = transport();

@@ -85,6 +85,58 @@
 }
 .experiment-metrics dl > div:first-child { text-align: start; }
 .experiment-metrics dl > div:last-child { text-align: end; }
+.experiment-timing .experiment-facts {
+  position: relative;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  row-gap: .625rem;
+}
+.experiment-timing .experiment-facts > div { grid-column: span 2; }
+.experiment-timing .experiment-facts > div:nth-child(3) { text-align: end; }
+.experiment-timing .experiment-facts > div:nth-child(n + 4) {
+  grid-column: span 3;
+  padding-block-start: .5rem;
+  border-block-start: 1px solid var(--iui-border);
+}
+.experiment-timing .experiment-facts > div:nth-child(4) { text-align: start; }
+.experiment-usage-section { position: relative; }
+.experiment-inspector button.experiment-metric-trigger:not(.iui-select-trigger) {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-block-size: 1.625rem;
+  padding: .125rem .25rem;
+  border: 0;
+  border-radius: .375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.experiment-metric-trigger svg { flex: none; inline-size: .75rem; block-size: .75rem; color: var(--iui-secondary); }
+.experiment-metric-tooltip {
+  position: absolute;
+  z-index: 5;
+  inset-inline: 0;
+  box-sizing: border-box;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  margin: 0 auto;
+  padding: .5rem .75rem;
+  border: 1px solid var(--iui-border);
+  border-radius: .625rem;
+  background: var(--iui-popover);
+  color: var(--iui-text);
+  box-shadow: var(--iui-popover-shadow);
+  font: var(--experiment-support-font);
+  text-align: start;
+}
+.experiment-inspector button.experiment-metric-trigger:not(.iui-select-trigger):active { background: var(--iui-info-soft); }
+@media (hover: hover) {
+  .experiment-inspector button.experiment-metric-trigger:not(.iui-select-trigger):hover { background: var(--iui-hover); }
+}
+@media (pointer: coarse) {
+  .experiment-inspector button.experiment-metric-trigger:not(.iui-select-trigger) { min-block-size: 2.25rem; }
+}
 .experiment-counts dd, .experiment-token-total {
   font: 600 1.125rem/1.5rem var(--iui-font-sans);
   font-variant-numeric: tabular-nums;
@@ -115,10 +167,10 @@
   padding-block: .3125rem;
   border-block-end: 0;
 }
-.experiment-overview .experiment-usage tr[data-total] { border-block-start: 1px solid var(--iui-border); }
 .experiment-overview .experiment-usage tr > :first-child { padding-inline-start: 0; }
 .experiment-overview .experiment-usage tr > :last-child { padding-inline-end: 0; }
 .experiment-usage .experiment-offline-value { font-size: 1rem; }
+.experiment-repair-model { overflow-wrap: anywhere; }
 .experiment-run-facts .experiment-facts {
   margin-block-start: .75rem;
   grid-template-columns: minmax(0, 1fr);
@@ -143,7 +195,7 @@
 .experiment-facts > div { display: grid; align-content: start; min-inline-size: 0; gap: 0.125rem; }
 
 .experiment-facts dt, .experiment-usage small, .experiment-change dt,
-.experiment-muted, .experiment-step-time, .experiment-step-result, .experiment-timing-labels {
+.experiment-muted, .experiment-step-time, .experiment-step-result {
   color: var(--iui-secondary);
   font: var(--experiment-support-font);
 }
@@ -153,7 +205,6 @@
   font: 500 .875rem/1.25rem var(--iui-font-sans);
 }
 .experiment-run-facts dd { font-size: .9375rem; }
-.experiment-timing-labels { font-size: .75rem; letter-spacing: .015em; }
 .experiment-timing .experiment-facts dd {
   margin-block-start: .25rem;
   font: 600 clamp(1.3125rem, 5.6cqi, 1.625rem) / 1.2 var(--iui-font-sans);
@@ -162,16 +213,6 @@
 }
 .experiment-timing dd .experiment-missing { color: var(--iui-secondary); font: var(--iui-font-small); letter-spacing: normal; }
 .experiment-metrics dd small { font: 500 .8125rem/1 var(--iui-font-sans); letter-spacing: 0; color: var(--iui-secondary); }
-.experiment-timing:has(.experiment-timing-marker) .experiment-first-commit dt::before {
-  content: '';
-  display: inline-block;
-  width: .45rem;
-  height: .45rem;
-  border-radius: 50%;
-  margin-inline-end: .375rem;
-  vertical-align: .12em;
-  background: var(--iui-accent);
-}
 @container record (width < 25rem) {
   .experiment-overview { padding: 1rem; }
   .experiment-metrics dt { font-size: .8125rem; }
@@ -179,7 +220,11 @@
 }
 @container record (width < 21rem) {
   .experiment-timing .experiment-facts { grid-template-columns: minmax(0, 1fr); }
-  .experiment-timing .experiment-facts > div {
+  .experiment-timing .experiment-facts > div,
+  .experiment-timing .experiment-facts > div:nth-child(n + 4) {
+    grid-column: auto;
+    padding-block-start: 0;
+    border-block-start: 0;
     display: flex;
     align-items: baseline;
     justify-content: space-between;
@@ -193,24 +238,6 @@
   .experiment-run-facts .experiment-facts > div { flex-direction: column; gap: 0; }
   .experiment-run-facts dd { text-align: start; }
 }
-.experiment-timing-track {
-  position: relative;
-  block-size: 0.125rem;
-  margin: 0.375rem 0.25rem;
-  border-radius: 999px;
-  background: var(--iui-track);
-}
-.experiment-timing-marker {
-  position: absolute;
-  inset-block-start: 50%;
-  inline-size: .875rem;
-  block-size: .875rem;
-  translate: -50% -50%;
-  border: 2px solid var(--iui-subtle-surface);
-  border-radius: 50%;
-  background: var(--iui-accent);
-}
-.experiment-timing-labels { display: flex; justify-content: space-between; gap: var(--iui-space-sm); }
 
 .experiment-usage {
   inline-size: 100%;
@@ -231,7 +258,7 @@
 .experiment-usage thead { color: var(--iui-secondary); font: var(--experiment-support-font); }
 .experiment-usage small { display: block; }
 .experiment-usage :is(th, td):not(:first-child) { text-align: end; }
-.experiment-usage tr[data-total='true'] { background: var(--iui-subtle-surface); font-weight: 600; }
+.experiment-usage tr[data-total='true'] { font-weight: 600; }
 .experiment-usage tr[data-total='true'] th { font-weight: inherit; }
 .experiment-usage td[data-missing='true'] { color: var(--iui-secondary); font: var(--experiment-support-font); }
 
@@ -594,7 +621,5 @@
 .experiment-confirm .experiment-confirm-save:not(:disabled):active { background: var(--iui-action-active); }
 
 @media (forced-colors: active) {
-  .experiment-timing-track, .experiment-timing-marker { forced-color-adjust: none; background: CanvasText; }
-  .experiment-timing-marker { border-color: Canvas; }
   .experiment-confirm .experiment-confirm-actions .experiment-confirm-save { border-color: Highlight; }
 }

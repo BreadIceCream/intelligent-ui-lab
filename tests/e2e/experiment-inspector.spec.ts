@@ -76,7 +76,7 @@ async function installStream(page: Page) {
       { type: 'answer.start' }, { type: 'model.delta', delta: prefix },
       ...initial.diagnostics!.map(diagnostic => ({ type: 'diagnostic', ...diagnostic, recoverable: true })),
       { type: 'program.snapshot', program: initial.snapshot },
-      { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 },
+      { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0, model: 'private-repair-model' },
     ].map(event).join('');
     const last = [
       { type: 'model.delta', delta: suffix },
@@ -85,7 +85,7 @@ async function installStream(page: Page) {
       { type: 'repair.status', status: 'candidate', count: 1, elapsedMs: 1234, inputTokens: 120, outputTokens: 25 },
       { type: 'repair.records', version: repaired.snapshot!.version, repairs: [repair] },
       { type: 'program.snapshot', program: repaired.snapshot },
-      { type: 'answer.complete', usage: { inputTokens: 123, outputTokens: 45 } },
+      { type: 'answer.complete', usage: { inputTokens: 123, outputTokens: 45 }, repairWaitMs: 0 },
     ].map(event).join('');
     await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: `${first}<!--EXPERIMENT-GATE-->${last}` });
   });
@@ -130,16 +130,66 @@ for (const width of [1280, 375]) {
     const overview = record.locator('.experiment-overview');
     await expect(overview.locator('.experiment-token-total')).toHaveText('313');
     await overview.screenshot({ path: testInfo.outputPath(`overview-${width}.png`), animations: 'disabled' });
-    await expect(overview.locator('details, button, select')).toHaveCount(0);
-    for (const field of ['界面更新', '界面版本', '状态版本', '首段响应耗时', '首个界面就绪', '模型修复', '外观恢复']) {
+    await expect(overview.locator('details, select')).toHaveCount(0);
+    await expect(overview.locator(':scope > *')).toHaveCount(3);
+    for (const field of ['界面更新', '界面版本', '状态版本', '首段响应', '界面就绪', '总耗时', '修复耗时', '额外等待', '外观恢复']) {
       await expect(overview.getByText(field, { exact: true })).toBeVisible();
     }
+    await expect(overview.locator('.experiment-counts').getByText('模型修复', { exact: true })).toBeVisible();
+    const timings = overview.locator('.experiment-timing .experiment-facts > div');
+    await expect(timings.filter({ hasText: '修复耗时' }).locator('dd')).toHaveText('1,234 ms');
+    await expect(timings.filter({ hasText: '额外等待' }).locator('dd')).toHaveText('0 ms');
+    const waitHelp = overview.getByRole('button', { name: '说明：额外等待' });
+    const tooltip = record.getByRole('tooltip');
+    if (width === 1280) await waitHelp.hover();
+    else await waitHelp.click();
+    await expect(tooltip).toContainText('主生成结束后');
+    const timingHint = (await tooltip.boundingBox())!;
+    const value = (await timings.filter({ hasText: '额外等待' }).locator('dd').boundingBox())!;
+    expect(timingHint.y + timingHint.height <= value.y || timingHint.y >= value.y + value.height).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(tooltip).toHaveCount(0);
+    await expect(record).toBeVisible();
+    await expect(overview.locator('.experiment-timing-track')).toHaveCount(0);
+    const readyHelp = overview.getByRole('button', { name: '说明：界面就绪' });
+    await readyHelp.focus();
+    await expect(tooltip).toContainText('%');
+    await expect(tooltip).toBeInViewport({ ratio: 1 });
+    const readyHint = (await tooltip.boundingBox())!;
+    const ready = (await timings.filter({ hasText: '界面就绪' }).locator('dd').boundingBox())!;
+    expect(readyHint.y + readyHint.height <= ready.y || readyHint.y >= ready.y + ready.height).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`readiness-hint-${width}.png`), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    const tokenHelp = overview.getByRole('button', { name: '说明：Token 用量' });
+    await tokenHelp.focus();
+    await expect(tooltip).toContainText('实际金额以服务商账单为准');
+    await expect(tooltip).toContainText('已拒绝');
+    const tokenHint = (await tooltip.boundingBox())!;
+    const tokenTable = (await overview.getByRole('table', { name: '主生成与合计 token 用量' }).boundingBox())!;
+    expect(tokenHint.y + tokenHint.height).toBeLessThanOrEqual(tokenTable.y);
+    if (width === 375) {
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await expect(tooltip).toBeInViewport();
+      await page.screenshot({ path: testInfo.outputPath('overview-hint-dark-375.png'), animations: 'disabled' });
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    await page.keyboard.press('Escape');
+    await expect(tooltip).toHaveCount(0);
+    await expect(tokenHelp).toBeFocused();
+    await expect(record).toBeVisible();
     const usage = overview.getByRole('table', { name: '主生成与合计 token 用量' });
+    await expect(usage).not.toContainText(/[$¥￥]/);
     await expect(usage.getByRole('row', { name: /^主生成/ }).getByRole('cell')).toHaveText(['123', '45']);
-    await expect(usage.getByRole('row', { name: /^总量/ }).getByRole('cell')).toHaveText(['243', '70']);
+    await expect(usage.getByRole('row', { name: /^模型修复/ }).getByRole('cell')).toHaveText(['120', '25']);
+    const totalRow = usage.getByRole('row', { name: /^总量/ });
+    await expect(totalRow.getByRole('cell')).toHaveText(['243', '70']);
+    await expect(totalRow).toHaveCSS('border-top-width', '0px');
+    await expect(totalRow.getByRole('cell').first()).toHaveCSS('border-top-width', '0px');
+    await expect(usage.getByRole('row', { name: /^模型修复/ }).getByRole('cell').first()).toHaveCSS('border-bottom-width', '0px');
     await record.locator('summary').filter({ hasText: '逐批修复' }).click();
     const batch = record.getByRole('table', { name: '逐批修复 token 用量' }).getByRole('row', { name: /^第 1 批/ });
     await expect(batch.getByRole('cell')).toHaveText(['120', '25']);
+    await expect(batch).toContainText('private-repair-model');
     await record.locator('summary').filter({ hasText: '运行时序' }).click();
     const history = record.locator('.experiment-history');
     const initialHeight = await history.evaluate(el => el.clientHeight);
@@ -183,8 +233,9 @@ for (const width of [1280, 375]) {
       format: 'iui-experiment-summary-v1', mode: 'live', protocol: 'cfg',
       inputs: { committed: 15, rejected: 1 },
       mainUsage: { inputTokens: 123, outputTokens: 45 }, totalUsage: { inputTokens: 243, outputTokens: 70 },
+      repairElapsedMs: 1234, repairWaitMs: 0,
     });
-    for (const privateText of ['PRIVATE_QUESTION_MARKER', 'PRIVATE_SOURCE_MARKER', 'setCelsius', 'celsius', 'fahrenheit']) expect(summaryText).not.toContain(privateText);
+    for (const privateText of ['PRIVATE_QUESTION_MARKER', 'PRIVATE_SOURCE_MARKER', 'setCelsius', 'celsius', 'fahrenheit', 'private-repair-model']) expect(summaryText).not.toContain(privateText);
     const exportReplay = page.getByRole('button', { name: '导出本地回放', exact: true });
     const summaryButton = record.getByRole('button', { name: '导出脱敏摘要' });
     await exportReplay.scrollIntoViewIfNeeded();
@@ -250,6 +301,7 @@ for (const width of [1280, 375]) {
     const replayText = await readFile(replayPath, 'utf8');
     expect(replayText).toContain('PRIVATE_SOURCE_MARKER');
     expect(replayText).toContain('setCelsius');
+    expect(replayText).toContain('private-repair-model');
     const file = page.locator('input[type="file"][aria-label="导入本地回放"]');
     if (width === 375) await page.getByRole('button', { name: '关闭模型响应' }).click();
     await file.setInputFiles(replayPath);
@@ -515,7 +567,7 @@ test('切换到离线模拟后运行记录不混入真实用量和操作', async
   const readings = record.locator('.experiment-timing dd');
   const counters = record.locator('.experiment-counts dd');
   const fontSize = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
-  expect(await readings.last().evaluate(fontSize)).toBeGreaterThan(await counters.last().evaluate(fontSize));
+  expect(await readings.nth(2).evaluate(fontSize)).toBeGreaterThan(await counters.last().evaluate(fontSize));
   await page.emulateMedia({ colorScheme: 'dark' });
   await record.locator('.experiment-overview').screenshot({ path: testInfo.outputPath('overview-dark-375.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 320, height: 480 });

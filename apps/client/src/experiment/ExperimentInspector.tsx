@@ -1,7 +1,7 @@
 import { Select } from '@iui/components';
 import type { ModelProtocol, RepairDecision, RepairReason, RepairStatus, StateValue, UIEvent } from '@iui/protocol';
-import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, FileDown, Layers, ListChecks, ListTree, ShieldAlert, Wrench } from 'lucide-react';
-import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, FileDown, Info, Layers, ListChecks, ListTree, ShieldAlert, Wrench } from 'lucide-react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { repairDecisionKinds } from '../stream/repair-decisions';
 import { isProgramPublication } from '../stream/repair-publications';
 import { sourcePosition, type SourceLocation } from '../stream/source-location';
@@ -110,12 +110,15 @@ const filters = {
 } as const;
 type Filter = keyof typeof filters;
 type TokenUsage = { inputTokens?: number | bigint; outputTokens?: number | bigint };
+type TokenCompleteness = Record<keyof TokenUsage, boolean>;
+const tokenColumns = ['inputTokens', 'outputTokens'] as const;
 type LocateDecision = (position: SourceLocation) => void;
 
 const filterOptions = Object.entries(filters).map(([value, label]) => ({ value, label }));
 const stepsPerPage = 10;
 const repairsPerPage = 20;
 const numberFormat = new Intl.NumberFormat('zh-CN');
+const percentFormat = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
 const duration = (value: number) => `${numberFormat.format(Math.round(value))} ms`;
 
 function Disclosure({ label, children }: { label: ReactNode; children: () => ReactNode }) {
@@ -183,13 +186,80 @@ function Facts({ entries }: { entries: Array<[string, ReactNode]> }) {
 }
 
 const offlineValue = <span className="experiment-offline-value" role="img" aria-label="离线不适用">—</span>;
+const unavailableValue = <span className="experiment-missing" aria-label="未取得">—</span>;
 
-function UsageRow({ name, usage, missing, total }: { name: ReactNode; usage?: TokenUsage | null; missing: ReactNode; total?: boolean }) {
+function MetricHint({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+  const popup = useRef<HTMLSpanElement>(null);
+  const id = useId();
+  useLayoutEffect(() => {
+    const tip = popup.current;
+    const anchor = root.current?.closest('dt, h4');
+    const container = tip?.offsetParent;
+    if (!open || !tip || !anchor || !container) return;
+    const rail = anchor.closest('.model-inspector');
+    const bar = rail?.querySelector('.model-inspector-bar');
+    const value = anchor.nextElementSibling;
+    // 优先放在标签上方。接近吸顶栏时越过整项读数，避免挡住正在解释的数字。
+    const position = () => {
+      const start = anchor.getBoundingClientRect().top;
+      const above = start - tip.offsetHeight - 4;
+      const below = (value?.matches('dd, table') ? value : anchor).getBoundingClientRect().bottom + 4;
+      const top = above >= (bar?.getBoundingClientRect().bottom ?? 0) ? above : below;
+      tip.style.top = `${top - container.getBoundingClientRect().top}px`;
+    };
+    position();
+    rail?.addEventListener('scroll', position, { passive: true });
+    window.addEventListener('resize', position);
+    return () => {
+      rail?.removeEventListener('scroll', position);
+      window.removeEventListener('resize', position);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!open || !root.current) return;
+    const document = root.current.ownerDocument;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    }
+    function closeOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener('keydown', closeOnEscape, true);
+    document.addEventListener('pointerdown', closeOutside, true);
+    return () => {
+      document.removeEventListener('keydown', closeOnEscape, true);
+      document.removeEventListener('pointerdown', closeOutside, true);
+    };
+  }, [open]);
+  return (
+    <span className="experiment-metric-hint" ref={root}
+      onPointerEnter={event => { if (event.pointerType !== 'touch') setOpen(true); }}
+      onPointerLeave={event => { if (event.pointerType !== 'touch') setOpen(false); }}>
+      <button type="button" className="experiment-metric-trigger" aria-label={`说明：${label}`}
+        aria-describedby={open ? id : undefined} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+        onClick={() => setOpen(true)}>{label}<Info aria-hidden="true" /></button>
+      {open && <span ref={popup} id={id} role="tooltip" className="experiment-metric-tooltip">{children}</span>}
+    </span>
+  );
+}
+
+function UsageRow({ name, usage, missing, total, complete }: {
+  name: ReactNode; usage?: TokenUsage | null; missing: ReactNode; total?: boolean; complete?: TokenCompleteness;
+}) {
   return (
     <tr data-total={total || undefined}>
       <th scope="row">{name}</th>
-      <td data-missing={usage?.inputTokens === undefined || undefined}>{usage?.inputTokens === undefined ? missing : numberFormat.format(usage.inputTokens)}</td>
-      <td data-missing={usage?.outputTokens === undefined || undefined}>{usage?.outputTokens === undefined ? missing : numberFormat.format(usage.outputTokens)}</td>
+      {tokenColumns.map(column => {
+        const value = usage?.[column];
+        return <td key={column} data-missing={value === undefined || undefined}>
+          {value === undefined ? missing : <>{numberFormat.format(value)}{complete?.[column] === false && <small>部分</small>}</>}
+        </td>;
+      })}
     </tr>
   );
 }
@@ -216,7 +286,7 @@ function Timing({ summary, steps }: { summary: Summary; steps: readonly Experime
     ? steps.find(step => step.kind === 'stream' && step.message.type === 'model.delta' && step.message.delta.length > 0)
     : undefined;
   const heading = useId();
-  const { elapsedMs, firstCommitMs, phase, truncated } = summary;
+  const { elapsedMs, firstCommitMs, phase, repairElapsedMs, repairWaitMs, truncated } = summary;
   const running = phase === 'running';
   const comparable = phase === 'complete' && !truncated && elapsedMs > 0 &&
     firstCommitMs !== null && firstCommitMs >= 0 && firstCommitMs <= elapsedMs;
@@ -226,34 +296,33 @@ function Timing({ summary, steps }: { summary: Summary; steps: readonly Experime
       <h4 className="experiment-sr" id={heading}>生成时间</h4>
       <dl className="experiment-facts">
         <div>
-          <dt title="从提交问题到客户端收到第一段模型原文">首段响应耗时</dt>
+          <dt><MetricHint label="首段响应">从提交到收到第一段模型原文，包含传输时间。离线模拟无此读数。</MetricHint></dt>
           <dd>{summary.mode === 'mock' ? offlineValue : firstResponse ? timeReading(firstResponse.atMs) :
             <span className="experiment-missing">{running ? '等待响应' : '未收到'}</span>}</dd>
         </div>
-        <div className="experiment-first-commit">
-          <dt title="首次成功应用界面快照，可能仅有文字">首个界面就绪</dt>
+        <div>
+          <dt><MetricHint label="界面就绪">
+            从提交到首次成功应用快照，内容可能只有文字。
+            {comparable && `就绪时已用总耗时的 ${percentFormat.format(firstCommitMs / elapsedMs)}。`}
+          </MetricHint></dt>
           <dd>{firstCommitMs === null ? <span className="experiment-missing">{running ? '等待界面' : '未就绪'}</span> : timeReading(firstCommitMs)}</dd>
         </div>
         <div>
-          <dt>生成耗时</dt>
+          <dt><MetricHint label="总耗时">从提交到本轮生成结束，包含额外等待。运行中读数截至最近一条记录。</MetricHint></dt>
           <dd>{hasElapsed ? timeReading(elapsedMs) : <span className="experiment-missing">待记录</span>}</dd>
         </div>
-      </dl>
-      {comparable ? (
-        <div className="experiment-timing-scale" aria-hidden="true">
-          <div className="experiment-timing-track">
-            <span className="experiment-timing-marker" style={{ insetInlineStart: `${firstCommitMs / elapsedMs * 100}%` }} />
-          </div>
-          <div className="experiment-timing-labels"><span>提交问题</span><span>生成完成</span></div>
+        <div>
+          <dt><MetricHint label="修复耗时">各批模型修复请求的累计耗时，含未生效批次。请求可与主生成重叠。</MetricHint></dt>
+          <dd>{repairElapsedMs === null ? unavailableValue : timeReading(repairElapsedMs)}</dd>
         </div>
-      ) : (
-        <p className="experiment-muted">
-          {running ? hasSteps ? '正在生成，耗时截至最近一条记录。' : '正在等待首条记录。'
-            : phase !== 'complete' ? '耗时截至生成停止。'
-              : truncated ? '记录不完整，无法比较两个时间点。'
-                : firstCommitMs === null ? '本轮没有可用界面。' : '本轮没有可比较的时间区间。'}
-        </p>
-      )}
+        <div>
+          <dt><MetricHint label="额外等待">只计主生成结束后实际等待修复请求的时间。收到实测结果后显示。</MetricHint></dt>
+          <dd>{repairWaitMs === null ? unavailableValue : timeReading(repairWaitMs)}</dd>
+        </div>
+      </dl>
+      {phase !== 'complete' && <p className="experiment-muted">
+        {running ? hasSteps ? '正在生成，耗时截至最近一条记录。' : '正在等待首条记录。' : '耗时截至生成停止。'}
+      </p>}
     </section>
   );
 }
@@ -262,7 +331,7 @@ function operationCounts({ committed, rejected, ignored }: Summary['inputs']) {
   return `已提交 ${committed} · 已拒绝 ${rejected}${ignored ? ` · 已忽略 ${ignored}` : ''}`;
 }
 
-function RepairBatches({ batches }: { batches: Summary['repairBatches'] }) {
+function RepairBatches({ batches, models }: { batches: Summary['repairBatches']; models: readonly (string | undefined)[] }) {
   const [page, setPage] = useState(0);
   const first = page * repairsPerPage;
   return (
@@ -273,6 +342,7 @@ function RepairBatches({ batches }: { batches: Summary['repairBatches'] }) {
             第 {first + index + 1} 批
             <small>{repairs[batch.status]} · {batch.count} 个目标</small>
             {batch.elapsedMs !== undefined && <small>耗时 {duration(batch.elapsedMs)}</small>}
+            {models[first + index] && <small className="experiment-repair-model">{models[first + index]}</small>}
           </>} usage={batch} missing={batch.status === 'pending' ? '待返回' : '未返回'} />
         ))}
       </UsageTable>
@@ -313,32 +383,38 @@ function RepairDecisionList({ decisions, onLocate }: { decisions: readonly Repai
   );
 }
 
+function addUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
+  const sum = (key: keyof TokenUsage) => a[key] === undefined && b[key] === undefined
+    ? undefined : BigInt(a[key] ?? 0) + BigInt(b[key] ?? 0);
+  return { inputTokens: sum('inputTokens'), outputTokens: sum('outputTokens') };
+}
+
 function Usage({ summary }: { summary: Summary }) {
   const heading = useId();
   const offline = summary.mode === 'mock';
   const running = summary.phase === 'running';
   const batches = summary.repairBatches;
-  // 各字段独立统计。使用 bigint 保留各批有效计数之和的精度。
-  const knownUsage = batches.reduce<TokenUsage>((known, batch) => ({
-    inputTokens: batch.inputTokens === undefined ? known.inputTokens : BigInt(known.inputTokens ?? 0) + BigInt(batch.inputTokens),
-    outputTokens: batch.outputTokens === undefined ? known.outputTokens : BigInt(known.outputTokens ?? 0) + BigInt(batch.outputTokens),
-  }), { ...summary.mainUsage });
-  const partial = knownUsage.inputTokens !== undefined || knownUsage.outputTokens !== undefined;
-  const showPartial = !offline && !summary.totalUsage && partial;
+  const repairUsage = batches.reduce<TokenUsage>(addUsage, {});
+  const complete = (key: keyof TokenUsage) => !summary.repairBatchesTruncated && batches.every(batch => batch[key] !== undefined);
+  const repairComplete = { inputTokens: complete('inputTokens'), outputTokens: complete('outputTokens') };
+  const total = addUsage(summary.mainUsage ?? {}, repairUsage);
+  const hasMain = !running && summary.mainUsage !== null;
+  const totalComplete = { inputTokens: hasMain && repairComplete.inputTokens, outputTokens: hasMain && repairComplete.outputTokens };
   return (
     <section className="experiment-usage-section" aria-labelledby={heading}>
       <h4 id={heading}>
-        <Coins size={16} aria-hidden="true" />Token 用量
+        <Coins size={16} aria-hidden="true" /><MetricHint label="Token 用量">按回执统计输入和输出，含已拒绝的修复请求。实际金额以服务商账单为准。</MetricHint>
         {offline && <span className="experiment-offline-note">离线不计费</span>}
-        <span className="experiment-token-total">{offline ? offlineValue : summary.totalUsage
-          ? numberFormat.format(BigInt(summary.totalUsage.inputTokens) + BigInt(summary.totalUsage.outputTokens))
+        <span className="experiment-token-total">{offline ? offlineValue : totalComplete.inputTokens && totalComplete.outputTokens
+          ? numberFormat.format(BigInt(total.inputTokens ?? 0) + BigInt(total.outputTokens ?? 0))
           : running ? '待返回' : '总量未确认'}</span>
       </h4>
       <UsageTable label="主生成与合计 token 用量">
         <UsageRow name="主生成" usage={summary.mainUsage} missing={offline ? offlineValue : running ? '待返回' : '未返回'} />
+        {!offline && batches.length > 0 && <UsageRow name="模型修复" usage={repairUsage} complete={repairComplete}
+          missing={running ? '待返回' : '未返回'} />}
         {!offline && (batches.length > 0 || !summary.totalUsage) &&
-          <UsageRow name="总量" usage={summary.totalUsage} missing="未能确认" total />}
-        {showPartial && <UsageRow name="已知用量（部分）" usage={knownUsage} missing="未返回" />}
+          <UsageRow name="总量" usage={total} complete={totalComplete} missing="未能确认" total />}
       </UsageTable>
     </section>
   );
@@ -422,6 +498,7 @@ function MessageDetail({ message, onLocateDecision }: { message: RecordedStreamM
         ['耗时', message.status === 'pending' ? '等待结果' : duration(message.elapsedMs)],
         ['输入 token', message.inputTokens ?? '未返回'],
         ['输出 token', message.outputTokens ?? '未返回'],
+        ...(message.model ? [['修复模型', message.model] as [string, ReactNode]] : []),
       ]} />;
     case 'diagnostic':
       return <Facts entries={[
@@ -652,6 +729,8 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly, onLocateDe
   const summary = useMemo(() => summarizeExperiment(record), [record]);
   const diagnosticCount = Object.values(summary.diagnostics).reduce((total, count) => total + count, 0);
   const batches = summary.repairBatches;
+  const repairModels = useMemo(() => record.steps.flatMap(step => step.kind === 'stream' &&
+    step.message.type === 'repair.status' && step.message.status === 'pending' ? [step.message.model] : []), [record.steps]);
   const decisions = useMemo(() => record.steps.flatMap(step =>
     step.kind === 'stream' && step.message.type === 'repair.decision' ? [step.message] : []), [record.steps]);
   const version = summary.version > 0 ? `V${summary.version}` : '未就绪';
@@ -688,7 +767,7 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly, onLocateDe
           <Disclosure label={<span className="experiment-disclosure-pair">
             <Wrench aria-hidden="true" />逐批修复<span className="experiment-muted">{batches.length} 批</span>
           </span>}>
-            {() => <RepairBatches batches={batches} />}
+            {() => <RepairBatches batches={batches} models={repairModels} />}
           </Disclosure>
         )}
         {decisions.length > 0 && (

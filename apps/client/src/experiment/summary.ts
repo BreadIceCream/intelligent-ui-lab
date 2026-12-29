@@ -22,6 +22,9 @@ export type ExperimentSummary = Readonly<SummaryContext & {
   visualRecoveryCount: number;
   mainUsage: Usage | null;
   repairBatches: readonly RepairBatch[];
+  repairBatchesTruncated: boolean;
+  repairElapsedMs: number | null;
+  repairWaitMs: number | null;
   repairDecisions: Readonly<Partial<Record<RepairReason, number>>>;
   totalUsage: Usage | null;
 }>;
@@ -30,6 +33,20 @@ const summaries = new WeakMap<ExperimentRecord, ExperimentSummary>();
 
 function counter(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function completedRepairDuration(batches: readonly { status: string; elapsedMs?: number }[]): number | null {
+  if (!batches.length) return null;
+  let total = 0;
+  for (const { status, elapsedMs } of batches) {
+    if (status === 'pending' || !counter(elapsedMs)) return null;
+    total += elapsedMs;
+  }
+  return counter(total) ? total : null;
+}
+
+export function isRepairWaitConsistent(waitMs: number, requests: number, completedMs: number | null): boolean {
+  return requests > 0 && (completedMs === null || waitMs <= completedMs);
 }
 
 function readUsage(value: unknown): Usage | null {
@@ -45,6 +62,7 @@ export class ExperimentStatistics {
   private eventCount = 0;
   private visualRecoveryCount = 0;
   private mainUsage: Usage | null = null;
+  private repairWaitMs: number | null = null;
   private readonly programs = { committed: 0, ignored: 0, rejected: 0 };
   private readonly inputs = { committed: 0, ignored: 0, rejected: 0 };
   private readonly diagnostics = { stream: 0, program: 0, state: 0, event: 0, evaluation: 0, output: 0, tree: 0 };
@@ -71,6 +89,7 @@ export class ExperimentStatistics {
     }
     if (message.type === 'answer.complete' || message.type === 'answer.error') {
       this.mainUsage = readUsage(message.usage);
+      this.repairWaitMs = message.repairWaitMs ?? null;
     }
     if (message.type === 'repair.status') {
       const { count, status, elapsedMs, inputTokens, outputTokens } = message;
@@ -126,6 +145,9 @@ export class ExperimentStatistics {
       firstCommitMs: this.firstCommitMs, version: this.version, stateRevision: this.stateRevision, eventCount: this.eventCount,
       programs: Object.freeze({ ...this.programs }), inputs: Object.freeze({ ...this.inputs }),
       diagnostics: Object.freeze({ ...this.diagnostics }), visualRecoveryCount: this.visualRecoveryCount,
+      repairElapsedMs: mode === 'live' && !this.repairLimitReached ? completedRepairDuration(repairBatches) : null,
+      repairWaitMs: mode === 'live' ? this.repairWaitMs : null,
+      repairBatchesTruncated: this.repairLimitReached,
       mainUsage, repairBatches: Object.freeze(repairBatches), repairDecisions: Object.freeze({ ...this.repairDecisions }), totalUsage,
     });
   }
