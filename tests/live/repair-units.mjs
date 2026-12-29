@@ -16,7 +16,7 @@ const activeNote = '合成等待备注🧪';
 const mockUsage = { input_tokens: 110, output_tokens: 36, total_tokens: 146 };
 const suspicious = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,})|-----BEGIN [A-Z ]*PRIVATE KEY-----|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/iu;
 const computerPath = /(?:^|[\s"'`=])(?:[A-Za-z]:[\\/]|\/(?:Users|home)\/)[^\s"'<>]+/u;
-const usage = '用法：node tests/live/repair-units.mjs --offline|--live <独立批次名> [TOOLTIP OWNER STEPPER TOOLTIP_UNLABELED CHECKBOX PACKING]';
+const usage = '用法：node tests/live/repair-units.mjs --offline|--live <独立批次名> [TOOLTIP OWNER STEPPER TOOLTIP_UNLABELED CHECKBOX PACKING SCALE SWITCH_INVERSE SELECT_DERIVED SIZE_MODE]';
 
 function check(condition, message) {
   if (!condition) throw new EvaluationFailure(message);
@@ -33,6 +33,13 @@ const tooltipBase = {
   originalError: /子内容/u,
   components: ['Tooltip', 'Icon'], states: [],
   before: [['Slider', '报名场次', 'change', 3]], during: [['Slider', '报名场次', 'change', 5]],
+};
+
+const projectionNote = {
+  declaration: 'const [note, setNote] = useState("合成初始备注🧪");',
+  view: '<Textarea label="巡查备注" value={note} onChange={setNote} />',
+  before: ['Textarea', '巡查备注', 'input', '合成预先备注'],
+  during: ['Textarea', '巡查备注', 'input', activeNote],
 };
 
 const fixtures = {
@@ -79,6 +86,7 @@ const fixtures = {
     prior: ['<Textarea label="采购备注" value={note} onChange={setNote} />', '<Value value={amount * 7} unit="件" />'],
     unit: '<Stepper label="数量" value={amount} min={0} max={true} onChange={setAmount} />',
     originalError: /有限数值/u,
+    fixedProps: [{ type: 'Stepper', props: ['value', 'onChange'] }],
     components: ['Stepper', 'NumberInput', 'Slider'], states: [{ name: 'amount', setter: 'setAmount', type: 'number' }],
     before: [['Textarea', '采购备注', 'input', '合成预先备注']], during: [['Textarea', '采购备注', 'input', activeNote]],
     proposal: { replacement: '<Stepper label="数量" value={amount} min={0} max={100} onChange={setAmount} />', setup: null },
@@ -147,6 +155,112 @@ const fixtures = {
       return { first, second };
     },
   },
+  SCALE: {
+    question: '为露营补给称重。基础份数和总重量可分别编辑同一批数据，每份 2 千克。总重量输入范围 20 至 80 千克，步长 2；改变总重量时按换算更新基础份数。巡查备注独立保存。',
+    declarations: 'const [n, setN] = useState(12); ' + projectionNote.declaration,
+    prior: [projectionNote.view, '<Slider label="基础份数" value={n} min={10} max={40} onChange={setN} />'],
+    unit: '<NumberInput label="总重量" value={n * 2} min={20} max={80} step={2} onChange={(v, extra) => setN(v / 2)} />',
+    components: ['NumberInput'], states: [{ name: 'n', setter: 'setN', type: 'number' }],
+    available: ['n'], required: ['n'], fixedProps: [{ type: 'NumberInput', props: ['value'] }],
+    before: [projectionNote.before, ['Slider', '基础份数', 'change', 14]],
+    during: [projectionNote.during, ['Slider', '基础份数', 'change', 17]],
+    proposal: { replacement: '<NumberInput label="总重量" value={n * 2} min={20} max={80} step={2} onChange={v => setN(v / 2)} />', setup: null },
+    async verify(runtime, dispatch) {
+      const { value, min, max, step } = find(runtime, 'NumberInput', '总重量')?.props ?? {};
+      check(value === 34 && min === 20 && max === 80 && step === 2, '重量读值未反映当前份数，或范围和步长改变。');
+      for (const total of [44, 62]) {
+        await dispatch(['NumberInput', '总重量', 'change', total]);
+        check(runtime.getSnapshot().state.n === total / 2 &&
+          find(runtime, 'Slider', '基础份数')?.props.value === total / 2, '重量输入未按单位换算写回份数。');
+      }
+      await dispatch(['Slider', '基础份数', 'change', 19]);
+      const total = find(runtime, 'NumberInput', '总重量')?.props.value;
+      const { n, note } = runtime.getSnapshot().state;
+      check(total === 38 && n === 19 && note === activeNote, '原份数或备注丢失，或重量未反向联动。');
+      return { total, n, note };
+    },
+  },
+  SWITCH_INVERSE: {
+    question: '制作观测舱的声音设置。「设备静音」和「允许播报」互为相反的布尔值，任何一个开关改变后另一项同步；巡查备注独立保存。',
+    declarations: 'const [muted, setMuted] = useState(false); ' + projectionNote.declaration,
+    prior: [projectionNote.view, '<Switch label="设备静音" checked={muted} onChange={setMuted} />'],
+    unit: '<Switch label="允许播报" checked={!muted} onChange={(v, unused) => setMuted(!v)} wirelessProfile="local" />',
+    components: ['Switch'], states: [{ name: 'muted', setter: 'setMuted', type: 'boolean' }],
+    available: ['muted'], required: ['muted'], fixedProps: [{ type: 'Switch', props: ['checked'] }],
+    before: [projectionNote.before], during: [projectionNote.during, ['Switch', '设备静音', 'check', true]],
+    proposal: { replacement: '<Switch label="允许播报" checked={!muted} onChange={v => setMuted(!v)} />', setup: null },
+    async verify(runtime, dispatch) {
+      const allowed = () => find(runtime, 'Switch', '允许播报')?.props.checked;
+      check(allowed() === false, '播报开关未反映输入后的静音状态。');
+      for (const checked of [true, false]) {
+        await dispatch(['Switch', '允许播报', 'check', checked]);
+        check(runtime.getSnapshot().state.muted === !checked && find(runtime, 'Switch', '设备静音')?.props.checked === !checked,
+          '播报开关未以相反的状态写回原静音设置。');
+      }
+      await dispatch(['Switch', '设备静音', 'check', false]);
+      const { muted, note } = runtime.getSnapshot().state;
+      check(allowed() === true && muted === false && note === activeNote, '原静音或备注丢失，或播报未反向联动。');
+      return { allowed: allowed(), muted, note };
+    },
+  },
+  SELECT_DERIVED: {
+    question: '做一份地质夜巡的标本登记。湿地可选苔纹片和泥岩片，山脊可选花岗片和石英片。切换路线导致标本失效时显示新路线首项，用户仍能选择其它标本。摘要显示实际选中的标本，独立保留巡查备注。',
+    declarations: [projectionNote.declaration, 'const [route, setRoute] = useState("湿地");',
+      'const [slot, setSlot] = useState("泥岩片");',
+      'const choices = route === "湿地" ? ["苔纹片", "泥岩片"] : ["花岗片", "石英片"];',
+      'const display = choices.includes(slot) ? slot : choices[0];'].join('\n'),
+    prior: [projectionNote.view, '<RadioGroup label="巡查路线" options={["湿地", "山脊"]} value={route} onChange={setRoute} />',
+      '<Text content={"标本摘要：" + display} />'],
+    unit: '<Select label="夜巡标本" value={display} options={choices} onChange={setSlot} storageHint="local" />',
+    components: ['Select'], states: [{ name: 'slot', setter: 'setSlot', type: 'string' }],
+    available: ['choices', 'display'], required: ['choices', 'display'],
+    fixedProps: [{ type: 'Select', props: ['value', 'onChange', 'options'] }],
+    before: [projectionNote.before], during: [projectionNote.during],
+    proposal: { replacement: '<Select label="夜巡标本" value={display} options={choices} onChange={setSlot} />', setup: null },
+    async verify(runtime, dispatch) {
+      const selector = () => find(runtime, 'Select', '夜巡标本');
+      const summary = () => find(runtime, 'Text')?.props.content;
+      const observed = (value, options) => {
+        const props = selector()?.props;
+        return props?.value === value && summary() === `标本摘要：${value}` &&
+          isDeepStrictEqual(props.options?.map(option => typeof option === 'string' ? option : option.value), options);
+      };
+      check(observed('泥岩片', ['苔纹片', '泥岩片']), '初始路线的选项、当前选择或摘要不符。');
+      await dispatch(['RadioGroup', '巡查路线', 'select', '山脊']);
+      check(observed('花岗片', ['花岗片', '石英片']) && runtime.getSnapshot().state.slot === '泥岩片',
+        '路线切换后没有显示有效回退，或回退立即覆盖了原选择。');
+      await dispatch(['Select', '夜巡标本', 'select', '石英片']);
+      const { route, slot, note } = runtime.getSnapshot().state;
+      check(observed('石英片', ['花岗片', '石英片']) && route === '山脊' && slot === '石英片' && note === activeNote,
+        '选择未写回原标本设置，或影响路线和备注。');
+      return { current: selector().props.value, summary: summary(), route, slot, note };
+    },
+  },
+  SIZE_MODE: {
+    question: '做一个阅读偏好设置。正文字号只有 16 和 22 两档，默认 16。大字模式打开时设成 22，关闭时恢复 16。修改字号也同步改变开关。另有一条独立的阅读备注。',
+    declarations: 'const [fontSize, setFontSize] = useState(16); ' + projectionNote.declaration,
+    prior: [projectionNote.view, '<Slider label="正文字号" value={fontSize} min={16} max={22} step={6} onChange={setFontSize} />'],
+    unit: '<Switch stylePreset="paper" label="大字模式" checked={fontSize} onChange={setFontSize} />',
+    components: ['Switch'], states: [{ name: 'fontSize', setter: 'setFontSize', type: 'number' }],
+    available: ['fontSize'], required: ['fontSize'],
+    before: [projectionNote.before],
+    during: [projectionNote.during, ['Slider', '正文字号', 'change', 22]],
+    proposal: { replacement: '<Switch label="大字模式" checked={fontSize === 22} onChange={v => setFontSize(v ? 22 : 16)} />', setup: null },
+    async verify(runtime, dispatch) {
+      const large = () => find(runtime, 'Switch', '大字模式')?.props.checked;
+      check(large() === true, '大字模式未反映等待期间的字号。');
+      for (const enabled of [false, true]) {
+        await dispatch(['Switch', '大字模式', 'check', enabled]);
+        const size = enabled ? 22 : 16;
+        check(runtime.getSnapshot().state.fontSize === size && find(runtime, 'Slider', '正文字号')?.props.value === size,
+          '开关未写回对应字号。');
+      }
+      await dispatch(['Slider', '正文字号', 'change', 16]);
+      const { fontSize, note } = runtime.getSnapshot().state;
+      check(large() === false && fontSize === 16 && note === activeNote, '字号没有反向更新开关，或阅读备注丢失。');
+      return { large: large(), fontSize, note };
+    },
+  },
 };
 
 function encode(protocol, blocks, final = false) {
@@ -207,19 +321,25 @@ function requestProjection(url, init, config, fixture, source, [replacementLimit
   '出站请求未严格限制在公开题和预期单元。');
   const { id, scope } = target;
   check(id === 'unit' && scope?.language === (fixture.language ?? 'jsx') &&
-    Object.keys(scope).every(key => ['language', 'components', 'states', 'canDeclare', 'requiredLeaves'].includes(key)) &&
+    Object.keys(scope).every(key => ['language', 'components', 'states', 'canDeclare', 'requiredLeaves', 'fixedProps'].includes(key)) &&
+    isDeepStrictEqual(scope.fixedProps, fixture.fixedProps) &&
     isDeepStrictEqual(scope.requiredLeaves, fixture.requiredLeaves) &&
     scope.canDeclare === !!fixture.declares && Array.isArray(scope.components) &&
     (scope.language === 'js' ? scope.components.length === 0 : scope.components.some(name => fixture.components.includes(name)) &&
       scope.components.every(name => name === 'Box' || fixture.components.includes(name))) &&
-    Array.isArray(scope.states) && scope.states.every(state => fixture.states.some(expected => isDeepStrictEqual(state, expected))),
+    (fixture.available ? isDeepStrictEqual(scope.states, fixture.states) :
+      Array.isArray(scope.states) && scope.states.every(state => fixture.states.some(expected => isDeepStrictEqual(state, expected)))),
   '出站请求含额外范围或无关状态。');
   const catalog = [...body.instructions.matchAll(/^(\w+) \[(?:容器|叶节点)\]/gmu)].map(match => match[1]);
   check(isDeepStrictEqual(catalog.sort(), [...scope.components].sort()), '修复指令目录与授权集合不同。');
   const names = fixture.states.flatMap(({ name, setter }) => [name, setter]);
-  check([target.available, target.required].every(values => Array.isArray(values) && values.every(name => names.includes(name))) &&
-    (!fixture.required || isDeepStrictEqual(target.required, fixture.required)) &&
-    typeof target.problem === 'string' && target.problem.length <= 200 && typeof body.instructions === 'string', '修复依赖或诊断超出允许范围。');
+  const reads = (actual, expected) => Array.isArray(actual) && isDeepStrictEqual([...actual].sort(), [...expected].sort());
+  const matchesProjection = fixture.available
+    ? reads(target.available, fixture.available) && reads(target.required, fixture.required)
+    : [target.available, target.required].every(values => Array.isArray(values) && values.every(name => names.includes(name))) &&
+      (!fixture.required || isDeepStrictEqual(target.required, fixture.required));
+  check(matchesProjection && typeof target.problem === 'string' && target.problem.length <= 200 && typeof body.instructions === 'string',
+    '修复依赖或诊断超出允许范围。');
   const strict = body.text?.format;
   const list = strict?.schema?.properties?.repairs;
   const item = list?.items;
@@ -237,7 +357,7 @@ function requestProjection(url, init, config, fixture, source, [replacementLimit
   '单元响应 schema 没有约束目标、替换和关联声明。');
   const serialized = JSON.stringify(body);
   const excluded = [fixture.declarations, ...fixture.prior, tail, activeNote, '合成预先备注', '合成初始备注',
-    '活动备注', '采购备注', '访客', '志愿者', '报名场次'];
+    '活动备注', '采购备注', '巡查备注', '访客', '志愿者', '报名场次'];
   check(!suspicious.test(serialized) && !computerPath.test(serialized) && !serialized.includes(config.apiKey) &&
     !excluded.some(text => JSON.stringify(target).includes(text) || body.instructions.includes(text)), '请求含非授权原文、实际输入或凭据。');
   return { target, format: strict, instructionsHash: createHash('sha256').update(body.instructions).digest('hex') };
@@ -340,7 +460,9 @@ async function capture(letter, protocol, id, settings, directory, tools) {
         original = { kind: 'behavior', result: observed };
       } finally { initial.dispose(); }
     }
-    check(original && (original.kind === 'behavior' || fixture.originalError.test(original.message)), '固定原始错误未复现。');
+    check(original && (original.kind === 'behavior' || (fixture.originalError ? fixture.originalError.test(original.message)
+      : original.line === range.line && original.column >= range.column && original.column < range.column + (range.end - range.start))),
+    '固定原始错误未复现。');
     record('original', { ...original, durationMs: Math.round(performance.now() - strictStart) });
 
     globalThis.fetch = async (url, init) => {

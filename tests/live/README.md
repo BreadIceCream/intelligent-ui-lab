@@ -122,7 +122,7 @@ node tests/live/repair-option.mjs --live repair-option-live
 
 ### 局部 JSX 与计算单元修复
 
-脚本以固定合成原文复现局部错误。默认 `TOOLTIP` 核实提示与有可访问名称的图标都得到保留，`OWNER` 核实负责人输入、关联状态、客群和已经填写的备注，`STEPPER` 核实数量上限、独立物料读数和备注。A（`legacy`）、B（`json`）、C（`cfg`）各使用同一业务判据。内容闭合且请求投影通过校验后，SDK 才收到一个单元；正式 QuickJS 受保护试算后复核真实控件事件，再用有效原文严格重编、重复操作。
+脚本以固定合成原文复现局部错误。默认 `TOOLTIP` 核实提示与有可访问名称的图标都得到保留，`OWNER` 核实负责人输入、关联状态、客群和已经填写的备注，`STEPPER` 核实数量上限、独立物料读数和备注。A（`legacy`）、B（`json`）、C（`cfg`）各使用同一业务判据。内容闭合且授权检查通过后，SDK 才收到一个单元。先在 QuickJS 中试算，再触发实际事件，最后用生效源码严格重编并重复操作。
 
 ```sh
 node --test tests/live/repair-units.test.mjs
@@ -137,7 +137,21 @@ node tests/live/repair-units.mjs --offline unit-repair-extra TOOLTIP_UNLABELED C
 node tests/live/repair-units.mjs --live unit-repair-extra-live TOOLTIP_UNLABELED CHECKBOX PACKING
 ```
 
-每次使用新批次名。真实命令需单独授权，在本机配置并启用自动修复。每题三种协议各最多一次局部修复，主生成请求为零。默认与扩展各最多九次局部修复。在同一命令列出全部六题时，最多十八次。各题的 NDJSON 保存合成原文、授权投影、候选和拒绝、实际试算与操作。`report.json` 汇总原始错误类别、请求和用量、耗时及结果。未收到 HTTP 响应时，`repair-transport` 与 `cases[].network` 只保留已知传输错误短码或 `unknown`，不记录异常正文和请求头。离线回执和用量来自模拟。Tooltip 在 QuickJS 中核对提示属性及原控件操作，悬停和聚焦效果归浏览器验收。
+派生输入组验证读写关系。`SCALE` 检查重量与份数双向换算，`SWITCH_INVERSE` 检查两个开关始终互斥，`SELECT_DERIVED` 检查切换路线后的有效回退、重新选择和摘要。三题都核对请求中的 `scope.fixedProps`。在等待请求时继续操作，检查无关备注仍保留。不能用写回任意状态或任一读数变化替代业务判定。
+
+```sh
+node tests/live/repair-units.mjs --offline unit-repair-derived SCALE SWITCH_INVERSE SELECT_DERIVED
+node tests/live/repair-units.mjs --live unit-repair-derived-live SCALE SWITCH_INVERSE SELECT_DERIVED
+```
+
+独立题 `SIZE_MODE` 在数值状态和布尔开关之前放一个未知属性，检查模型能否同时修复多处问题。候选必须同步 16、22 两档字号和开关，且保留等待期间输入的备注。
+
+```sh
+node tests/live/repair-units.mjs --offline unit-repair-size SIZE_MODE
+node tests/live/repair-units.mjs --live unit-repair-size-live SIZE_MODE
+```
+
+每次使用新批次名。真实命令需单独授权，在本机配置并启用自动修复。每题三种协议各最多一次局部修复，主生成请求为零。前三组各最多九次，独立题最多三次。列出全部十题时最多三十次。各题的 NDJSON 保存合成原文、授权投影、候选和拒绝、实际试算与操作。`report.json` 汇总原始错误类别、请求和用量、耗时及结果。未收到 HTTP 响应时，`repair-transport` 与 `cases[].network` 只保留已知传输错误短码或 `unknown`，不记录异常正文和请求头。离线回执和用量来自模拟。Tooltip 在 QuickJS 中核对提示属性及原控件操作，悬停和聚焦效果归浏览器验收。
 
 ## 独立离线复核
 
