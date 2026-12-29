@@ -99,3 +99,32 @@ it('目录链接和浏览器往返共享检查器开关，分别保留草稿', a
   openInspector();
   expect(editor('节点树 JSON').value).toBe(componentDraft);
 }, 30000);
+
+it('从组合目录打开咖啡节并保留检查器、独立运行状态和返回路径', async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  window.history.replaceState(null, '', '/#lab');
+  render(<Playground />);
+  await taskSlider();
+  openInspector();
+  fireEvent.click(screen.getByRole('button', { name: '打开组件目录' }));
+  const link = screen.getByRole('link', { name: '山野咖啡节运营工作台' });
+  expect(link.getAttribute('href')).toBe('#coffee-festival');
+  fireEvent.click(link);
+
+  const slider = await screen.findByRole<HTMLInputElement>('slider', { name: '报名人数' }, { timeout: 10000 });
+  const preview = within(screen.getByTestId('tree-preview'));
+  expect(slider.value).toBe('68');
+  expect(link.getAttribute('aria-current')).toBe('page');
+  expect(screen.getByRole('button', { name: '收起检查器' }).getAttribute('aria-expanded')).toBe('true');
+  expect(JSON.parse(editor('程序快照 JSON').value).answerId).toBe('coffee-festival');
+  fireEvent.click(preview.getByRole('button', { name: '增加 5 位报名' }));
+  expect((await preview.findByText('2,774', { exact: true })).textContent).toBe('2,774 元');
+  expect(slider.value).toBe('73');
+  expect(JSON.parse(screen.getByTestId('latest-event').textContent ?? '{}')).toMatchObject({ type: 'click' });
+
+  act(() => { window.history.back(); });
+  expect((await taskSlider()).value).toBe('100');
+  act(() => { window.history.forward(); });
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('slider', { name: '报名人数' }).value).toBe('73'));
+  expect(JSON.parse(editor('程序快照 JSON').value).answerId).toBe('coffee-festival');
+}, 30000);

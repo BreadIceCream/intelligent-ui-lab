@@ -14,6 +14,7 @@ import {
   ChevronDown,
   CircleDot,
   CircleUserRound,
+  Coffee,
   Columns2,
   Copy,
   ExternalLink,
@@ -64,6 +65,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { brewExperiment } from '../../../../fixtures/brew-experiment';
+import coffeeFestival from '../../../../fixtures/coffee-festival.json';
 import evaluation from '../../../../fixtures/evaluation.json';
 import { customPrimitive, primitives } from '../../../../fixtures/primitives';
 import recipe from '../../../../fixtures/recipe.json';
@@ -78,6 +80,7 @@ export type Sample = {
   label: string;
   category: string;
   icon: LucideIcon;
+  link?: `#${string}`;
   intro?: { title: string; description: string };
 } & (
   | { tree: unknown; customTree?: unknown; program?: never }
@@ -97,7 +100,17 @@ export const evaluationSample: Sample = {
   label: '实验评估',
   category: exampleGroup,
   icon: FlaskConical,
+  link: '#lab',
   program: evaluation,
+};
+
+export const coffeeFestivalSample: Sample = {
+  id: 'coffee-festival',
+  label: '山野咖啡节运营工作台',
+  category: exampleGroup,
+  icon: Coffee,
+  link: '#coffee-festival',
+  program: coffeeFestival,
 };
 
 const examples: Sample[] = [
@@ -105,6 +118,8 @@ const examples: Sample[] = [
   { id: 'temperature', label: '温度调节', category: exampleGroup, icon: Thermometer, tree: temperature },
   { id: 'trip', label: '出行预算', category: exampleGroup, icon: Plane, tree: trip },
   { id: 'brew-experiment', label: '手冲实验筛选', category: exampleGroup, icon: FlaskConical, program: brewExperiment },
+  coffeeFestivalSample,
+  evaluationSample,
 ];
 
 const componentDetails = {
@@ -223,12 +238,11 @@ export function SampleDirectory({ sample, route, open, themeToggle, onSelect, on
   const showRuntime = ['程序回放', 'runtime'].some((name) => name.includes(text));
   const showStream = ['流式回放', 'stream', 'sse'].some((name) => name.includes(text));
   const showModel = ['模型实验', 'model'].some((name) => name.includes(text));
-  const showLab = [evaluationSample.label, 'lab'].some((name) => name.includes(text));
   const matches = groups.map((group) => ({
     ...group,
-    samples: group.samples.filter((item) => [item.label, item.intro?.title]
+    samples: group.samples.filter((item) => [item.label, item.intro?.title, item.link?.slice(1)]
       .some((name) => name?.toLowerCase().includes(text))),
-  })).filter((group) => group.samples.length > 0 || (showLab && group.label === exampleGroup));
+  })).filter((group) => group.samples.length > 0);
 
   function clearSearch() {
     setQuery('');
@@ -295,26 +309,21 @@ export function SampleDirectory({ sample, route, open, themeToggle, onSelect, on
                 const Icon = item.icon;
                 return (
                   <li key={item.id}>
-                    <button
-                      className="catalog__entry"
-                      type="button"
-                      aria-pressed={route === '#components' && sample.id === item.id}
-                      onClick={() => onSelect(item)}
-                    >
-                      <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
-                      {item.label}
-                    </button>
+                    {item.link ? (
+                      <a className="catalog__entry" href={item.link} aria-current={route === item.link ? 'page' : undefined} onClick={onNavigate}>
+                        <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                        {item.label}
+                      </a>
+                    ) : (
+                      <button className="catalog__entry" type="button" aria-pressed={route === '#components' && sample.id === item.id}
+                        onClick={() => onSelect(item)}>
+                        <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                        {item.label}
+                      </button>
+                    )}
                   </li>
                 );
               })}
-              {showLab && group.label === exampleGroup && (
-                <li>
-                  <a className="catalog__entry" href="#lab" aria-current={route === '#lab' ? 'page' : undefined} onClick={onNavigate}>
-                    <FlaskConical size={16} strokeWidth={1.75} aria-hidden="true" />
-                    {evaluationSample.label}
-                  </a>
-                </li>
-              )}
             </ul>
           </section>
         ))}

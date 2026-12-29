@@ -16,13 +16,14 @@ import {
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { RuntimeTree } from '../runtime/RuntimeTree';
 import { useSettings } from '../settings/context';
-import { defaultSample, evaluationSample, SampleDirectory, type Sample } from './SampleDirectory';
+import { coffeeFestivalSample, defaultSample, evaluationSample, SampleDirectory, type Sample } from './SampleDirectory';
 import { JsonText, SourceEditor } from './SourceEditor';
 import { useProgramPreview } from './useProgramPreview';
 import './preview-examples.css';
 
 const defaultSource = JSON.stringify(defaultSample.tree, null, 2);
 const evaluationSource = JSON.stringify(evaluationSample.program, null, 2);
+const coffeeFestivalSource = JSON.stringify(coffeeFestivalSample.program, null, 2);
 const ReplayPage = lazy(async () => ({ default: (await import('../runtime/ReplayPage')).ReplayPage }));
 const StreamReplayPage = lazy(async () => ({ default: (await import('../stream/StreamReplayPage')).StreamReplayPage }));
 const ModelPage = lazy(async () => ({ default: (await import('../model/ModelPage')).ModelPage }));
@@ -31,12 +32,12 @@ const labPages = {
   '#stream': StreamReplayPage,
   '#model': ModelPage,
 };
-type Route = keyof typeof labPages | '#components' | '#lab';
+type Route = keyof typeof labPages | '#components' | '#lab' | '#coffee-festival';
 const drawerQuery = '(width < 48rem)';
 
 function readRoute(hash = window.location.hash): Route {
   if (!hash) return '#model';
-  if (hash === '#lab') return '#lab';
+  if (hash === '#lab' || hash === '#coffee-festival') return hash;
   return Object.hasOwn(labPages, hash) ? hash as keyof typeof labPages : '#components';
 }
 type Theme = 'light' | 'dark';
@@ -297,11 +298,13 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
     return () => query?.removeEventListener('change', update);
   }, []);
 
-  const visualLab = route === '#lab';
+  const visualLab = route === '#lab' || route === '#coffee-festival';
   const components = useSampleWorkspace(defaultSample, initialSource);
-  const evaluation = useSampleWorkspace(evaluationSample, evaluationSource, visualLab);
+  const evaluation = useSampleWorkspace(evaluationSample, evaluationSource, route === '#lab');
+  const coffeeFestival = useSampleWorkspace(coffeeFestivalSample, coffeeFestivalSource, route === '#coffee-festival');
   const { selection, pending, setPending, draft, revision, setEditor, session, programPreview,
-    hasDraft, applySource, loadPreset, requestPreset, receiveEvent } = visualLab ? evaluation : components;
+    hasDraft, applySource, loadPreset, requestPreset, receiveEvent } = route === '#coffee-festival' ? coffeeFestival
+      : route === '#lab' ? evaluation : components;
   const catalogToggle = useRef<HTMLButtonElement>(null);
   const inspectorToggle = useRef<HTMLButtonElement>(null);
   const focusAfterNavigation = useRef(false);
@@ -381,7 +384,7 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   const scrim = drawer && (
     <div className="catalog-scrim" aria-hidden="true" onClick={closeCatalog} />
   );
-  const LabPage = route === '#components' || route === '#lab' ? undefined : labPages[route];
+  const LabPage = route === '#components' || visualLab ? undefined : labPages[route];
   const pendingAction = pending?.action === 'restore' ? '还原' : '切换';
   const inspectorCoversPreview = narrow && inspecting;
   const notice = pending && (
