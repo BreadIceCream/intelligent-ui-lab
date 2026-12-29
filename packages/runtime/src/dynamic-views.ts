@@ -11,6 +11,12 @@ function record(value: StateValue): value is Record<string, StateValue> {
 
 export class ViewError extends Error {}
 
+export function bindingViewId(binding: ViewBinding): string {
+  // 仅供宿主读取 viewBuilder 生成的实例标识。
+  const [viewId] = JSON.parse(binding.nodeId) as [string, Path];
+  return viewId;
+}
+
 // 快照只保存静态位置。执行结果仅能提供模板编号、稳定键、绑定值和子项。
 export function viewBuilder(
   root: Draft, prior: ReadonlyMap<string, ViewBinding>, nextEvent: () => string,

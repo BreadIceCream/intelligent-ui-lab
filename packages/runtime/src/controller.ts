@@ -1,9 +1,11 @@
 import { validateProgram, type Diagnostic, type ProgramSnapshot, type StateValue, isStateValue, sameStateKind, type UIEvent, type UINode } from '@iui/protocol';
 import { readControlEvent, resolveControlEvent, type EventInput } from './control-events';
 import type { ExecutionEngine, OutputValues, Values } from './engine';
-import { evaluateOutputs, materialize, type MaterializedTree, type VisualRecovery } from './materialize';
+import { evaluateActionWrite, prepareStateWrite, stateBudgetError, type WriteDiagnostic } from './event-writes';
+import { materialize, type MaterializedTree, type VisualRecovery } from './materialize';
 import type { ViewBinding } from './dynamic-views';
 import { preservesVisible } from './preserve-visible';
+import { probeRepairInteractions, repairProbeBudget } from './repair-interactions';
 import { reuseTree, sameData } from './reuse-tree';
 
 export type RuntimeDiagnostic = Readonly<Diagnostic & {
@@ -39,7 +41,6 @@ export type RuntimeOptions = Readonly<{
   onInteraction?: (event: UIEvent, version: number, result: RuntimeResult, snapshot: RuntimeSnapshot, durationMs: number) => void;
 }>;
 
-type StateDiagnostic = Diagnostic & { stateId?: string };
 type EventAction = NonNullable<ProgramSnapshot['bindings'][number]['action']>;
 
 function ownValue(input: object, key: string): unknown {
@@ -132,6 +133,7 @@ export class RuntimeController {
     if (!validated.ok) return this.reject('program', envelope.version, validated.error);
     const { program } = validated;
     if (program.answerId !== this.answerId) return this.rejectAnswer(program.version);
+    const probeBudget = preserveVisible ? repairProbeBudget() : undefined;
 
     for (;;) {
       // 用户输入先于候选发布。期间发生的写入会使试算基线失效。
@@ -150,7 +152,10 @@ export class RuntimeController {
         });
       }
 
-      const trial = await this.runEvaluation(() => this.materialize(program, merged.state), signal);
+      // 受保护候选的动态事件标识也只在提交后生效。
+      let candidateEventSerial = this.eventSerial;
+      const nextEvent = preserveVisible ? () => 'dynamic_' + ++candidateEventSerial : this.nextEvent;
+      const trial = await this.runEvaluation(() => this.materialize(program, merged.state, nextEvent), signal);
       if (this.disposed || signal?.aborted || program.version <= this.snapshot.version || trial === undefined) return { status: 'ignored' };
       if (this.writeTail !== writes || !this.isCurrent(baseline)) continue;
       if (!trial.ok) return this.reject(trial.phase, program.version, trial.diagnostic);
@@ -167,6 +172,18 @@ export class RuntimeController {
         }
       }
 
+      if (probeBudget) {
+        const active = () => !this.disposed && !signal?.aborted &&
+          this.writeTail === writes && this.isCurrent(baseline) && program.version > this.snapshot.version;
+        const failure = await this.runEvaluation(() => probeRepairInteractions(
+          this.engine, program, merged.state, trial, baseline.program, this.recoverAppearance, active, probeBudget,
+        ), signal);
+        if (this.disposed || signal?.aborted || program.version <= this.snapshot.version) return { status: 'ignored' };
+        if (!active()) continue;
+        if (failure) return this.reject(failure.phase, program.version, failure.diagnostic);
+      }
+
+      if (preserveVisible) this.eventSerial = Math.max(this.eventSerial, candidateEventSerial);
       return this.commit(program, merged.state, baseline.stateRevision, trial);
     }
   }
@@ -236,25 +253,10 @@ export class RuntimeController {
 
   private async writeAction(baseline: RuntimeSnapshot, action: EventAction, stateId: string, event: UIEvent, target?: string): Promise<RuntimeResult> {
     const { state, version } = baseline;
-    const input = { ...state, ...(event.type === 'click' ? {} : { $event: event.value }), ...(target ? { $target: target } : {}) };
-    const kinds: Record<string, 'data'> = Object.create(null);
-    for (const id of action.writes) if (typeof state[id] === 'object') kinds[id] = 'data';
-    const result = await this.runEvaluation(() => evaluateOutputs(this.engine, action.source, input, action.writes, kinds));
+    const result = await this.runEvaluation(() => evaluateActionWrite(this.engine, state, action, stateId, event, target));
     if (this.disposed || !this.isCurrent(baseline) || result === undefined) return { status: 'ignored' };
-
-    const site = { path: '$.event.action', nodeId: event.nodeId, stateId };
-    if (!result.ok) return this.reject(result.phase, version, { ...site, message: result.diagnostic.message });
-
-    for (const [id, value] of Object.entries(result.outputs)) {
-      if (id === '$event' || !Object.hasOwn(state, id)) {
-        return this.reject('state', version, { ...site, message: '动作只能写入已声明的状态' });
-      }
-      if (!sameStateKind(value, state[id])) {
-        return this.reject('state', version, { ...site, stateId: id, message: '写入值必须符合声明的状态类型' });
-      }
-    }
-
-    return this.commitWrite(baseline, { ...state, ...result.outputs }, stateId, event);
+    if (!result.ok) return this.reject(result.phase, version, result.diagnostic);
+    return this.commitWrite(baseline, result.nextState, stateId, event);
   }
 
   private async writeState(stateId: string, value: StateValue | undefined, event?: UIEvent): Promise<RuntimeResult> {
@@ -264,23 +266,16 @@ export class RuntimeController {
     if (program === null || typeof stateId !== 'string') {
       return this.reject('state', program?.version ?? null, { path: '$.states', message: '状态未声明' });
     }
-    const site = { path: `$.states[${JSON.stringify(stateId)}]`, stateId };
-    if (!Object.hasOwn(state, stateId)) {
-      return this.reject('state', version, { ...site, message: '状态未声明' });
-    }
-    if (value === undefined || !sameStateKind(value, state[stateId])) {
-      return this.reject('state', version, {
-        ...site, message: '写入值必须符合声明的状态类型',
-      });
-    }
-
-    return this.commitWrite(baseline, { ...state, [stateId]: value }, stateId, event);
+    const result = prepareStateWrite(state, stateId, value);
+    if (!result.ok) return this.reject(result.phase, version, result.diagnostic);
+    return this.commitWrite(baseline, result.nextState, stateId, event);
   }
 
   private async commitWrite(baseline: RuntimeSnapshot, nextState: Values, stateId: string, event?: UIEvent): Promise<RuntimeResult> {
     const { program, version, stateRevision } = baseline;
     if (program === null) return { status: 'ignored' };
-    if (!isStateValue(nextState)) return this.reject('state', version, { path: '$.states', stateId, message: '状态超出数据预算' });
+    const budgetError = stateBudgetError(nextState, stateId);
+    if (budgetError) return this.reject('state', version, budgetError);
     const trial = await this.runEvaluation(() => this.materialize(program, nextState));
     if (this.disposed || !this.isCurrent(baseline) || trial === undefined) return { status: 'ignored' };
     if (!trial.ok) {
@@ -296,8 +291,8 @@ export class RuntimeController {
     return baseline.version === this.snapshot.version && baseline.stateRevision === this.snapshot.stateRevision;
   }
 
-  private materialize(program: ProgramSnapshot, state: Readonly<Values>) {
-    return materialize(this.engine, program, state, this.viewBindings, this.nextEvent, this.recoverAppearance);
+  private materialize(program: ProgramSnapshot, state: Readonly<Values>, nextEvent = this.nextEvent) {
+    return materialize(this.engine, program, state, this.viewBindings, nextEvent, this.recoverAppearance);
   }
 
   private async runEvaluation<Result>(evaluate: () => Promise<Result>, signal?: AbortSignal): Promise<Result | undefined> {
@@ -338,7 +333,7 @@ export class RuntimeController {
     return this.reject('program', version, { path: '$.answerId', message: '程序不属于当前回答' });
   }
 
-  private reject(phase: RuntimeDiagnostic['phase'], version: number | null, error: StateDiagnostic): RuntimeResult {
+  private reject(phase: RuntimeDiagnostic['phase'], version: number | null, error: WriteDiagnostic): RuntimeResult {
     const diagnostic = Object.freeze({ ...error, answerId: this.answerId, version, phase });
     this.publish(Object.freeze({ ...this.snapshot, diagnostic }));
     return { status: 'rejected', diagnostic };

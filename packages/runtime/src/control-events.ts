@@ -76,15 +76,15 @@ export function readControlEvent(input: unknown): EventInput {
   }
 }
 
-function findNode(node: UINode, id: string): UINode | undefined {
+export function findActiveNode(node: UINode, id: string): UINode | undefined {
   if (node.id === id) return node;
   if (node.type === 'Tabs') {
     const index = choiceOptions(node.props.options).findIndex(option => option.value === node.props.value);
     const selected = node.children[index];
-    return selected === undefined ? undefined : findNode(selected, id);
+    return selected === undefined ? undefined : findActiveNode(selected, id);
   }
   for (const child of node.children ?? []) {
-    const match = findNode(child, id);
+    const match = findActiveNode(child, id);
     if (match !== undefined) return match;
   }
 }
@@ -98,10 +98,110 @@ function numericViolation(node: Extract<UINode, { type: 'Slider' | 'Stepper' | '
   return candidate.ok ? undefined : candidate.error.message;
 }
 
+type ValueEvent = Exclude<UIEvent, { type: 'click' }>;
+
+function textSamples(value: string): string[] {
+  if (value === '') return ['a', '1', '字'];
+  // 改动最靠后的字母或数字，保留大小写、长度和其余分隔符。
+  const last = /[A-Za-z0-9][^A-Za-z0-9]*$/.exec(value);
+  if (last) {
+    const char = last[0][0];
+    const digits = '0123456789';
+    const letters = 'abcdefghijklmnopqrstuvwxyz';
+    const alphabet = digits.includes(char) ? digits : char === char.toLowerCase() ? letters : letters.toUpperCase();
+    const index = alphabet.indexOf(char);
+    const head = value.slice(0, last.index);
+    const tail = value.slice(last.index + 1);
+    return [1, -1].map(offset => head + alphabet[(index + offset + alphabet.length) % alphabet.length] + tail);
+  }
+  const [first, second] = value;
+  const samples = [value + first];
+  if (second !== undefined) {
+    samples.unshift(second + first + value.slice(first.length + second.length));
+    samples.push(value.slice(first.length));
+  }
+  return samples.filter(sample => sample !== value);
+}
+
+/** 每个控件最多提供三个不同的合法试探值，优先保持当前值的形态。 */
+export function* differentControlEvents(node: UINode): Iterable<ValueEvent> {
+  const seen = new Set<string | number | boolean>();
+  for (const event of controlSamples(node)) {
+    const key = Array.isArray(event.value) ? JSON.stringify(event.value) : event.value;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    yield event;
+    if (seen.size === 3) return;
+  }
+}
+
+function* controlSamples(node: UINode): Iterable<ValueEvent> {
+  const { type, props } = node;
+  if (!('onChange' in props) || props.disabled) return;
+  const identity = { nodeId: node.id, eventId: props.onChange };
+  switch (type) {
+    case 'Input':
+    case 'Textarea':
+      for (const value of textSamples(props.value)) yield { ...identity, type: 'input', value };
+      return;
+    case 'DatePicker': {
+      const { value, min = '0001-01-01', max = '9999-12-31' } = props;
+      for (const direction of [1, -1]) {
+        if (direction > 0 ? value >= max : value <= min) continue;
+        const date = new Date(Date.parse(`${value}T00:00:00Z`) + direction * 86_400_000);
+        yield { ...identity, type: 'input', value: date.toISOString().slice(0, 10) };
+      }
+      return;
+    }
+    case 'Checkbox':
+    case 'Switch':
+      yield { ...identity, type: 'check', value: !props.checked };
+      return;
+    case 'Slider':
+    case 'Stepper':
+    case 'NumberInput': {
+      const { min, max, value } = props;
+      const step = type === 'Stepper' ? 1 : type === 'Slider' ? effectiveSliderStep(min, max, value, props.step) : props.step;
+      const edges = value === max ? [min, max] : [max, min];
+      const adjacent = edges.map(edge => step === undefined ? value / 2 + edge / 2 : value + (edge > value ? step : -step));
+      for (const next of [...adjacent, ...edges]) {
+        if (next !== value && numericViolation(node, next) === undefined) yield { ...identity, type: 'change', value: next };
+      }
+      return;
+    }
+    case 'RangeSlider': {
+      const { min, max, value: [lower, upper] } = props;
+      for (const value of [[min, upper], [lower, max], [upper, upper], [lower, lower]]) {
+        if (value[0] !== lower || value[1] !== upper) yield { ...identity, type: 'range', value };
+      }
+      return;
+    }
+    case 'Select':
+    case 'RadioGroup':
+    case 'SegmentedControl':
+    case 'Combobox':
+    case 'Tabs': {
+      for (const { value } of choiceOptions(props.options)) {
+        if (value !== props.value) yield { ...identity, type: 'select', value };
+      }
+      return;
+    }
+    case 'MultiSelect': {
+      if (props.value.length) yield { ...identity, type: 'multiSelect', value: props.value.slice(1) };
+      if (props.value.length > 1) yield { ...identity, type: 'multiSelect', value: props.value.slice(0, -1) };
+      const selected = new Set(props.value);
+      for (const { value } of choiceOptions(props.options)) {
+        if (!selected.has(value)) yield { ...identity, type: 'multiSelect', value: [...props.value, value] };
+      }
+      return;
+    }
+  }
+}
+
 export function resolveControlEvent(program: ProgramSnapshot, tree: UINode, event: UIEvent,
   dynamic?: ProgramSnapshot['bindings'][number]): EventWrite {
   const { nodeId, eventId, type } = event;
-  const node = findNode(tree, nodeId);
+  const node = findActiveNode(tree, nodeId);
   if (node === undefined) return invalid('$.event.nodeId', '节点不在当前结果树中', nodeId);
   const binding = dynamic
     ? (dynamic.nodeId === nodeId && dynamic.eventId === eventId ? dynamic : undefined)

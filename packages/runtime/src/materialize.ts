@@ -141,7 +141,10 @@ export async function materialize(
   prior: ReadonlyMap<string, ViewBinding>,
   nextEvent: () => string,
   recoverAppearance: boolean,
+  beforeEvaluate?: () => Diagnostic | undefined,
 ): Promise<Materialization> {
+  const blocked = beforeEvaluate?.();
+  if (blocked) return { ok: false, phase: 'evaluation', diagnostic: blocked };
   const result = await evaluateOutputs(engine, program.source, state, program.outputs, collectionOutputKinds(program));
   if (!result.ok) return result;
 
@@ -153,6 +156,8 @@ export async function materialize(
   const builder = program.views?.length ? viewBuilder(root, prior, nextEvent, trackProps) : undefined;
   for (const view of program.views ?? []) {
     if (!builder?.visible(view)) continue;
+    const blocked = beforeEvaluate?.();
+    if (blocked) return { ok: false, phase: 'evaluation', diagnostic: blocked };
     const value = await evaluateOutputs(engine, view.source, state, ['view'], { view: 'data' });
     if (!value.ok) return value;
     try {
