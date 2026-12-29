@@ -1,17 +1,20 @@
 import { generate } from '@babel/generator';
+import type { Binding, NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import {
   isReservedStateName, isStateValue, maxStateBytes, maxStateDepth, maxStateEntries, reservedStateNames,
   type DynamicView, type StateValue,
 } from '@iui/protocol';
+import { controlReader, resolveControlEvent, type ControlKind } from './control-binding';
 import { CompileLimitError, DeclarationConflictError } from './diagnostic';
 import { compileDynamicView } from './dynamic-view';
-import { checkEventCallback, checkExpressionBudget, fail, stateLiteral } from './expression-rules';
-import { auditNative } from './native-policy';
+import { checkExpressionBudget, fail, stateLiteral } from './expression-rules';
+import { auditNative, inspectExpressionPath, type NativeEvent } from './native-policy';
 
 type ScriptOptions = { auditMissing?: ReadonlySet<t.Identifier>; reservedChecks?: number };
 type EventBinding = { state: string; action?: { source: string; writes: string[] } };
 type Hook = { name: string; setter: string; initial: StateValue };
+type Projection = { expression: t.Expression; kind: ControlKind };
 
 function emit(node: t.Node): string {
   return generate(node, { comments: false, concise: true, jsescOption: { minimal: true } }).code;
@@ -89,6 +92,8 @@ export class ScriptScope {
   readonly states = new Map<string, StateValue>();
   readonly #names = new Set<string>();
   readonly #setters = new Map<string, string>();
+  readonly #definitions = new Map<string, Binding>();
+  readonly #readControl = controlReader(this.#definitions, this.states);
   readonly #blocks: string[] = [];
   #visited: number;
 
@@ -105,8 +110,8 @@ export class ScriptScope {
     writes?: Set<string>;
     declared?: Set<string>;
     setters?: ReadonlyMap<string, string>;
-    view?: (node: t.JSXElement) => void;
-    events?: ReadonlyMap<t.Expression, { writes: Set<string>; directState?: string }>;
+    view?: (node: t.JSXElement, path: NodePath<t.JSXElement>) => void;
+    events?: ReadonlyMap<t.Expression, NativeEvent>;
   } = {}) {
     return auditNative(body, {
       names: this.#names, setters: this.#setters, ...options,
@@ -151,6 +156,7 @@ export class ScriptScope {
       this.#setters.set(hook.setter, hook.name);
     }
     for (const name of bindings) if (!this.#setters.has(name)) this.#names.add(name);
+    for (const [name, binding] of Object.entries(declarations ?? {})) this.#definitions.set(name, binding);
     this.#blocks.push(emit(t.program(program)));
   }
 
@@ -173,10 +179,11 @@ export class ScriptScope {
     return scalarSetterBridge;
   }
 
-  view(node: t.Expression, id: string, parentId: string, index: number): DynamicView {
+  view(node: t.Expression, id: string, parentId: string, index: number, paths?: NodePath<t.JSXElement>[]): DynamicView {
     const view = compileDynamicView(node, (onElement, events) => {
       this.#audit([t.expressionStatement(node)], { view: onElement, events });
-    });
+    }, this.#readControl);
+    paths?.push(...view.paths);
     const bridge = [...this.#setters].filter(([, state]) => view.writes.has(state)).map(([setter, state]) =>
       `const ${setter} = change => $iuiWrite(${JSON.stringify(state)}, change);`);
     const source = [bridge.length ? this.#setterBridge(view.writes) : '', ...view.setup,
@@ -185,19 +192,16 @@ export class ScriptScope {
     return { id, parentId, index, source, templates: view.templates };
   }
 
-  action(node: t.Expression, controlState?: string): EventBinding {
-    if (t.isIdentifier(node)) {
-      const state = this.#setters.get(node.name);
-      if (!state || state !== controlState) fail(node, '直接 setter 必须对应控件绑定的状态');
-      return { state };
-    }
-    checkEventCallback(node, controlState !== undefined);
-    const allowed = new Set<string>();
-    this.#audit([t.expressionStatement(node)], { writes: allowed });
+  action(node: t.Expression, controlState?: string, projection?: Projection): EventBinding {
+    const read = projection
+      ? inspectExpressionPath(projection.expression, path => this.#readControl(path, projection.kind))
+      : controlState ? { directState: controlState } : undefined;
+    const allowed = resolveControlEvent(node, read, this.#setters, (callback, writes) => {
+      this.#audit([t.expressionStatement(callback)], { writes });
+    });
     const writes = [...allowed];
-    if (!writes.length) fail(node, '事件回调必须调用至少一个已声明的 setter');
     const state = controlState ?? writes[0];
-    if (!allowed.has(state)) fail(node, '事件回调必须写入控件绑定的状态');
+    if (t.isIdentifier(node) && controlState) return { state };
 
     const drafts = new Map<string, string>();
     const bridge: string[] = [];
@@ -208,7 +212,7 @@ export class ScriptScope {
       bridge.push(`let ${draft} = $iuiState[${JSON.stringify(key)}];`,
         `const ${setter} = change => { ${draft} = $iuiUpdate(${draft}, change); };`);
     }
-    const invoke = `(${emit(node)})(${controlState ? '$iuiState.$event' : ''});`;
+    const invoke = `(${emit(node)})(${read ? '$iuiState.$event' : ''});`;
     const source = [this.#setterBridge(allowed), 'return (($iuiState) => {', ...this.#blocks, ...bridge,
       invoke, returnValues(drafts), '})(state);'].join('\n');
     return { state, action: { source, writes } };

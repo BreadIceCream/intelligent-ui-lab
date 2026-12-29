@@ -65,6 +65,23 @@ function numericConstant(node: t.Expression, audit?: (node: t.Expression) => voi
   return value;
 }
 
+export function attributeValue(attribute: t.JSXAttribute): t.Expression | undefined {
+  const value = attribute.value;
+  if (t.isStringLiteral(value)) return value;
+  if (t.isJSXExpressionContainer(value) && t.isExpression(value.expression)) return value.expression;
+}
+
+// 只有唯一的同名属性才能提供明确的原始绑定。
+export function attributeExpression(node: t.JSXElement, name: string): t.Expression | undefined {
+  let match: t.JSXAttribute | undefined;
+  for (const attribute of node.openingElement.attributes) {
+    if (!t.isJSXAttribute(attribute) || !t.isJSXIdentifier(attribute.name, { name })) continue;
+    if (match) return;
+    match = attribute;
+  }
+  return match && attributeValue(match);
+}
+
 export function literalAttribute(node: t.Expression, field: ComponentField, auditConstant?: (node: t.Expression) => void): unknown {
   if (field.kind !== 'option[]' || !t.isArrayExpression(node)) {
     const value = literal(node);

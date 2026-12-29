@@ -35,7 +35,7 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
     const plan = compiler.repairPlan(true);
     expect(plan.targets.map(target => target.kind)).toEqual(['properties']);
     const unrelated = raw.indexOf('<Text content={unrelated}');
-    expect(plan.skipped).toEqual([{ start: unrelated, end: unrelated + 1, reason: 'no-safe-edit' }]);
+    expect(plan.skipped).toEqual([{ start: unrelated, end: unrelated + 1, reason: 'no-safe-edit', blocker: 'boundary' }]);
   });
 
   it('跟踪顶层状态、同一 const 中的独立声明以及跨块自由引用', async () => {

@@ -19,14 +19,14 @@ const before = {
   bindings: [{ nodeId: 'previous', eventId: 'e1', state: 'previous' }],
 } satisfies ProgramSnapshot;
 
-function proposal(action?: Action, lead = initialLead): ProgramSnapshot {
+function proposal(action?: Action, lead = initialLead, recoveredId = nodeId): ProgramSnapshot {
   return {
     ...before, version: 2, states: { ...before.states, lead },
     root: { ...before.root, children: [...before.root.children,
-      { id: nodeId, type: 'Input', props: { label: '负责人', value: lead, onChange: 'e2', disabled: false } },
+      { id: recoveredId, type: 'Input', props: { label: '负责人', value: lead, onChange: 'e2', disabled: false } },
     ] },
-    targets: [...before.targets, { nodeId, prop: 'value', state: 'lead' }],
-    bindings: [...before.bindings, { nodeId, eventId: 'e2', state: 'lead', ...(action && { action }) }],
+    targets: [...before.targets, { nodeId: recoveredId, prop: 'value', state: 'lead' }],
+    bindings: [...before.bindings, { nodeId: recoveredId, eventId: 'e2', state: 'lead', ...(action && { action }) }],
   };
 }
 
@@ -37,6 +37,164 @@ function deferred() {
 }
 
 const oldEvent: UIEvent = { type: 'input', nodeId: 'previous', eventId: 'e1', value: '用户输入' };
+
+it.each([true, false])('保护候选首次发布=%s 时拒绝普通编号控件的无效交互', async first => {
+  const recoveredId = 'n4';
+  const after = proposal({ source: 'return { lead: state.lead };', writes: ['lead'] }, initialLead, recoveredId);
+  const runtime = new RuntimeController(answerId, await createQuickJSEngine());
+  try {
+    if (!first) {
+      expect(await runtime.apply(before)).toEqual({ status: 'committed' });
+      expect(await runtime.dispatch(oldEvent, 1)).toEqual({ status: 'committed' });
+    }
+    const original = runtime.getSnapshot();
+    expect(await runtime.apply(after, undefined, protect)).toMatchObject({ status: 'rejected', diagnostic: { phase: 'event', nodeId: recoveredId } });
+    expect(runtime.getSnapshot()).toMatchObject({ version: original.version, stateRevision: original.stateRevision, eventCount: original.eventCount });
+    expect(runtime.getSnapshot().tree).toBe(original.tree);
+    expect(runtime.getSnapshot().state).toBe(original.state);
+  } finally { runtime.dispose(); }
+});
+
+it.each(['可读写', '读数固定', '越过写权限'])('试算经计算恢复的派生选择器（%s）', async mode => {
+  const id = 'n4';
+  const action = { source: mode === '越过写权限'
+    ? 'return { lead: state.lead, selection: state.$event, previous: state.$event };'
+    : 'return { lead: state.lead, selection: state.$event };', writes: ['lead', 'selection'] };
+  const candidate = proposal(action, initialLead, id);
+  const after: ProgramSnapshot = {
+    ...candidate, states: { ...candidate.states, selection: '旧选项' },
+    source: mode === '读数固定' ? 'return { shown: "甲" };'
+      : 'return { shown: ["甲", "乙"].includes(state.selection) ? state.selection : "甲" };',
+    outputs: ['shown'],
+    root: { ...before.root, children: [...before.root.children,
+      { type: 'Select', id, props: { value: '示例', options: ['甲', '乙'], label: '选择', onChange: 'e2', disabled: false } },
+    ] },
+    targets: [...before.targets, { nodeId: id, prop: 'value', output: 'shown' }],
+  };
+  const events: UIEvent[] = [];
+  const runtime = new RuntimeController(answerId, await createQuickJSEngine(), { onInteraction: event => { events.push(event); } });
+  try {
+    expect(await runtime.apply(before)).toEqual({ status: 'committed' });
+    expect(await runtime.dispatch(oldEvent, 1)).toEqual({ status: 'committed' });
+    const original = runtime.getSnapshot();
+    const result = await runtime.apply(after, undefined, protect);
+    expect(events).toEqual([oldEvent]);
+    if (mode !== '可读写') {
+      expect(result).toMatchObject({ status: 'rejected', diagnostic: { phase: mode === '越过写权限' ? 'output' : 'event', nodeId: id } });
+      expect(runtime.getSnapshot().tree).toBe(original.tree);
+      expect(runtime.getSnapshot().state).toBe(original.state);
+      return;
+    }
+    expect(result).toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot()).toMatchObject({ version: 2, eventCount: 1, state: { previous: oldEvent.value, selection: '旧选项' } });
+    expect(runtime.getSnapshot().tree?.children?.[0]).toBe(original.tree?.children?.[0]);
+    expect(runtime.getSnapshot().tree?.children?.[1]?.props).toMatchObject({ value: '甲' });
+    const actual: UIEvent = { type: 'select', nodeId: id, eventId: 'e2', value: '乙' };
+    expect(await runtime.dispatch(actual, 2)).toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot().tree?.children?.[1]?.props).toMatchObject({ value: '乙' });
+    expect(runtime.getSnapshot().state.selection).toBe('乙');
+    expect(events).toEqual([oldEvent, actual]);
+  } finally { runtime.dispose(); }
+});
+
+it.each([true, false])('普通父元素的原动态视图新增有效行=%s 时，只试算新行', async writable => {
+  const parentId = 'n4';
+  const viewId = `${parentId}_v0`;
+  const oldRows = '{ site: 0, key: "旧行", props: { value: state.previous }, children: [] }';
+  const current: ProgramSnapshot = {
+    ...before, states: { ...before.states, lead: initialLead },
+    root: { ...before.root, children: [...before.root.children, { id: parentId, type: 'Box', props: {}, children: [] }] },
+    views: [{ id: viewId, parentId, index: 0,
+      source: `return state.$target ? { previous: state.$event, lead: state.lead } : { view: [${oldRows}] };`,
+      templates: [{ type: 'Input', props: { label: '记录' }, dynamic: ['value'], writes: ['previous', 'lead'] }] }],
+  };
+  const oldView = current.views![0];
+  const newReadout = writable ? 'state.lead' : JSON.stringify(initialLead);
+  const viewSource = `
+    if (state.$target) return state.$target.includes('旧行') ? { previous: state.$event, lead: state.lead }
+      : { previous: state.previous, lead: state.$event };
+    return { view: [${oldRows}, { site: 0, key: '动态私密键', props: { value: ${newReadout} }, children: [] }] };
+  `;
+  const after: ProgramSnapshot = {
+    ...current, version: 2, views: [{ ...oldView, source: viewSource }],
+  };
+  const engine = await createQuickJSEngine();
+  const attempted: unknown[] = [];
+  const runtime = new RuntimeController(answerId, {
+    evaluate(source, state, outputs, collections) {
+      if (source === viewSource && typeof state.$target === 'string') attempted.push(JSON.parse(state.$target));
+      return engine.evaluate(source, state, outputs, collections);
+    },
+    dispose: () => engine.dispose(),
+  });
+  try {
+    expect(await runtime.apply(current)).toEqual({ status: 'committed' });
+    const original = runtime.getSnapshot();
+    const existing = original.tree?.children?.[1]?.children?.[0];
+    const result = await runtime.apply(after, undefined, protect);
+    expect(attempted).toEqual([[[0, '动态私密键']]]);
+    expect(runtime.getSnapshot().tree?.children?.[1]?.children?.[0]).toBe(existing);
+    expect(runtime.getSnapshot()).toMatchObject({ state: original.state, stateRevision: 0, eventCount: 0 });
+    if (!writable) {
+      expect(result).toMatchObject({ status: 'rejected', diagnostic: { phase: 'event', nodeId: viewId } });
+      expect(runtime.getSnapshot().tree).toBe(original.tree);
+      expect(runtime.getSnapshot().state).toBe(original.state);
+      return;
+    }
+    expect(result).toEqual({ status: 'committed' });
+    const added = runtime.getSnapshot().tree?.children?.[1]?.children?.[1];
+    if (added?.type !== 'Input') throw Error('缺少新行控件');
+    expect(added.props.value).toBe(initialLead);
+    expect(await runtime.dispatch({ type: 'input', nodeId: added.id, eventId: added.props.onChange, value: '新输入' }, 2))
+      .toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot().state.lead).toBe('新输入');
+    expect(runtime.getSnapshot().tree?.children?.[1]?.children?.[1]?.props).toMatchObject({ value: '新输入' });
+  } finally { runtime.dispose(); }
+});
+
+it.each(['取消', '真实输入', '更高版本'])('受保护候选首轮求值遇到%s时不启动旧基线的动态视图', async operation => {
+  const viewSource = 'return { view: [] };';
+  const after: ProgramSnapshot = {
+    ...before, version: 2, source: 'return {}; // 候选首轮求值',
+    views: [{ id: 'root_v0', parentId: 'root', index: 1, source: viewSource, templates: [] }],
+  };
+  const started = deferred();
+  const release = deferred();
+  const returned = deferred();
+  const engine = await createQuickJSEngine();
+  const views: StateValue[] = [];
+  let blocked = false;
+  const runtime = new RuntimeController(answerId, {
+    async evaluate(source, state, outputs, collections) {
+      if (source === viewSource) views.push(state.previous);
+      if (source !== after.source || blocked) return engine.evaluate(source, state, outputs, collections);
+      blocked = true;
+      started.resolve();
+      await release.promise;
+      try { return await engine.evaluate(source, state, outputs, collections); }
+      finally { returned.resolve(); }
+    },
+    dispose: () => engine.dispose(),
+  });
+  try {
+    expect(await runtime.apply(before)).toEqual({ status: 'committed' });
+    const abort = new AbortController();
+    const candidate = runtime.apply(after, abort.signal, protect);
+    await started.promise;
+    if (operation === '取消') abort.abort();
+    if (operation === '真实输入') expect(await runtime.dispatch(oldEvent, 1)).toEqual({ status: 'committed' });
+    if (operation === '更高版本') expect(await runtime.apply({ ...before, version: 3 })).toEqual({ status: 'committed' });
+    const latest = runtime.getSnapshot();
+    release.resolve();
+
+    expect(await candidate).toEqual({ status: operation === '真实输入' ? 'committed' : 'ignored' });
+    await returned.promise;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(views).toEqual(operation === '真实输入' ? [oldEvent.value] : []);
+    if (operation === '真实输入') expect(runtime.getSnapshot()).toMatchObject({ version: 2, state: { previous: oldEvent.value }, eventCount: 1 });
+    else expect(runtime.getSnapshot()).toBe(latest);
+  } finally { release.resolve(); runtime.dispose(); }
+});
 
 it.each([
   ['数字文本', '/^[0-9]*$/.test(state.$event)', ['43'], '43'],
@@ -320,6 +478,7 @@ it('普通提交、已通过的修复控件和无替代值的控件只运行常�
     await apply(runtime, after, 3, true);
     await apply(runtime, { ...after, version: 3 }, 1, true);
     await apply(ordinary, after, 1);
+    await apply(singleChoice, before, 1);
     await apply(singleChoice, selectCandidate, 1, true);
   } finally { runtime.dispose(); ordinary.dispose(); singleChoice.dispose(); engine.dispose(); }
 });

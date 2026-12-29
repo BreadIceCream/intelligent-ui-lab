@@ -1,7 +1,7 @@
 import traverse, { type Binding, type NodePath, type Scope } from '@babel/traverse';
 import * as t from '@babel/types';
 import { componentMetadata, nativeGlobalNames, type UINode } from '@iui/protocol';
-import { CompileLimitError, UnresolvedReferenceError } from './diagnostic';
+import { CompileError, CompileLimitError, UnresolvedReferenceError } from './diagnostic';
 import { fail } from './expression-rules';
 
 // Babel 7 的 CommonJS 入口在原生 ESM 与 Vite 中展开方式不同。
@@ -31,11 +31,97 @@ type NativeContext = {
   declared?: Set<string>;
   hooks?: ReadonlySet<t.CallExpression>;
   writes?: Set<string>;
-  view?: (node: t.JSXElement) => void;
-  events?: ReadonlyMap<t.Expression, { writes: Set<string>; directState?: string }>;
+  view?: (node: t.JSXElement, path: NodePath<t.JSXElement>) => void;
+  events?: ReadonlyMap<t.Expression, NativeEvent>;
   auditMissing?: ReadonlySet<t.Identifier>;
   check: (node: t.Node, depth: number) => void;
 };
+
+export type NativeEvent = {
+  writes: Set<string>;
+  acceptsSetter?: (state: string) => boolean;
+};
+
+type ReadSite = { name: string; binding: Binding | undefined };
+
+/** 只跟踪词法读取和声明的引用边。调用结果仍由客体按原生 JS 求值。 */
+export function nativeStateReader(definitions: ReadonlyMap<string, Binding>, states: ReadonlyMap<string, unknown>) {
+  const edges = new WeakMap<Binding, ReadSite[]>();
+  function references(path: NodePath) {
+    const sites: ReadSite[] = [];
+    function add(reference: NodePath) {
+      if (!reference.isIdentifier()) return;
+      const { name } = reference.node;
+      sites.push({ name, binding: reference.scope.getBinding(name) });
+    }
+    if (path.isReferencedIdentifier()) add(path);
+    path.traverse({ ReferencedIdentifier: add });
+    return sites;
+  }
+
+  return (path: NodePath) => {
+    const pending = references(path);
+    const reads = new Set<string>();
+    const visited = new Set<Binding>();
+    const containingScopes = new Set(path.getAncestry().map(site => site.scope));
+    let localInput = false;
+    for (let index = 0; index < pending.length; index++) {
+      const { name, binding } = pending[index];
+      const global = definitions.get(name);
+      if (states.has(name) && (!binding || binding === global)) {
+        reads.add(name);
+        continue;
+      }
+      const owner = binding ?? global;
+      if (!owner || visited.has(owner)) continue;
+      visited.add(owner);
+      if (owner.kind === 'param') {
+        if (containingScopes.has(owner.scope)) localInput = true;
+        continue;
+      }
+      let next = edges.get(owner);
+      if (!next) {
+        next = references(owner.path);
+        edges.set(owner, next);
+      }
+      pending.push(...next);
+    }
+    return { reads, localInput };
+  };
+}
+
+export function inspectExpressionPath<T>(node: t.Expression, inspect: (path: NodePath<t.Expression>) => T): T {
+  let result!: T;
+  visit(t.file(t.program([t.expressionStatement(node)])), {
+    ExpressionStatement(path) {
+      result = inspect(path.get('expression'));
+      path.stop();
+    },
+  });
+  return result;
+}
+
+export function identifyViewFault(error: unknown, path: NodePath, attribute?: string) {
+  if (!(error instanceof CompileError) || error instanceof CompileLimitError || error.viewSite) return;
+  const host = path.isJSXElement() ? path : path.findParent(parent => parent.isJSXElement());
+  if (!host?.isJSXElement()) return;
+  const { node } = host;
+  if (node.start == null || node.end == null || (!node.openingElement.selfClosing && !node.closingElement)) return;
+  const locals = new Set<string>();
+  for (let scope: Scope | undefined = host.scope; scope && !scope.path.isProgram(); scope = scope.parent ?? undefined) {
+    for (const name of Object.keys(scope.bindings)) locals.add(name);
+  }
+  error.viewSite = { node, locals };
+  if (attribute !== undefined) {
+    error.attribute = attribute;
+  } else {
+    const ancestor = path.isJSXAttribute() ? path : path.findParent(parent => parent.isJSXAttribute());
+    const direct = ancestor?.isJSXAttribute() && ancestor.parentPath?.parentPath?.node === node ? ancestor.node : undefined;
+    const atPosition = direct ?? node.openingElement.attributes.find(attr =>
+      attr.loc?.start.line === error.line && attr.loc.start.column + 1 === error.column);
+    if (t.isJSXAttribute(atPosition) && t.isJSXIdentifier(atPosition.name)) error.attribute ??= atPosition.name.name;
+  }
+}
 
 function internalName(name: string): boolean {
   return name === '$event' || name === '$target' || name.startsWith('$iui');
@@ -130,8 +216,7 @@ function checkReference(path: NodePath<t.Identifier>, context: NativeContext, wr
   const state = context.setters.get(name);
   const event = context.events?.get(path.node);
   if (event) {
-    const expected = event.directState;
-    if (!expected || state !== expected || binding || path.scope.getBinding(expected)) {
+    if (binding || state === undefined || !event.acceptsSetter?.(state)) {
       fail(path.node, '直接 setter 必须对应控件绑定的状态');
     }
     event.writes.add(state);
@@ -175,9 +260,9 @@ function checkSyntax(path: NodePath<t.Node>, context: NativeContext): void {
       t.isDebuggerStatement(node) || (t.isJSXElement(node) && !context.view) || t.isJSXFragment(node)) {
     fail(node, '不允许模块、宿主或动态界面语法');
   }
-  if (t.isJSXElement(node) && context.view) {
+  if (path.isJSXElement() && context.view) {
     if (path.findParent(parent => parent.isJSXAttribute())) fail(node, '属性和事件中不能嵌套 JSX');
-    context.view(node);
+    context.view(path.node, path);
   }
   if (t.isAwaitExpression(node) || t.isYieldExpression(node) || (t.isFunction(node) && (node.async || node.generator)) ||
       (t.isForOfStatement(node) && node.await) || (t.isVariableDeclaration(node) && node.kind === 'await using')) {
@@ -257,19 +342,38 @@ export function auditNative(body: t.Statement[], context: NativeContext) {
   if (!body.length) return;
   const written = new Set<string>();
   let declared: Readonly<Record<string, Binding>> | undefined;
+  function rethrow(error: unknown, path: NodePath): never {
+    if (context.view) identifyViewFault(error, path);
+    throw error;
+  }
   try {
     visit(t.file(t.program(body, [], 'module')), {
-      enter(path) { checkSyntax(path, context); },
+      enter(path) {
+        try {
+          checkSyntax(path, context);
+        } catch (error) {
+          rethrow(error, path);
+        }
+      },
       Program(path) {
         if (context.declared) declared = path.scope.bindings;
       },
       Identifier(path) {
         if (path.isBindingIdentifier() && (internalName(path.node.name) || path.node.name === 'useState')) {
-          fail(path.node, '不能声明保留的变量名');
+          try {
+            fail(path.node, '不能声明保留的变量名');
+          } catch (error) {
+            rethrow(error, path);
+          }
         }
       },
       ReferencedIdentifier(path) {
-        if (path.isIdentifier()) checkReference(path, context, written);
+        if (!path.isIdentifier()) return;
+        try {
+          checkReference(path, context, written);
+        } catch (error) {
+          rethrow(error, path);
+        }
       },
     });
   } catch (error) {

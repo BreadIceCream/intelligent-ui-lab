@@ -23,6 +23,7 @@ type TreeContext = {
   ids: Set<string>;
   numericRanges: Map<string, NumericRange>;
   valueSources: ValueSource[];
+  projectedControls?: ReadonlyMap<string, ReadonlySet<string>>;
 };
 
 function readOptionalString(props: DataObject, key: string, site: Site): string | undefined {
@@ -111,11 +112,11 @@ function readStep(value: unknown, site: Site): number {
   return step;
 }
 
-function readSingleChoice(props: DataObject, site: Site) {
+function readSingleChoice(props: DataObject, site: Site, projected: boolean) {
   const valueSite = atField(site, 'value');
   const value = readString(props.value, valueSite);
   const options = readChoiceOptions(props.options, atField(site, 'options'));
-  if (!choiceOptions(options).some(option => option.value === value)) {
+  if (!projected && !choiceOptions(options).some(option => option.value === value)) {
     fail(valueSite, '当前值必须与一个选项匹配');
   }
   return { value, options };
@@ -129,10 +130,10 @@ function checkInRange(value: number, min: number, max: number, site: Site): void
   if (value < min || value > max) fail(site, `当前值必须在 ${min} 到 ${max} 之间`);
 }
 
-function checkStepAlignment(min: number, max: number, value: number, step: number, site: Site, valueSite: Site): void {
+function checkStepAlignment(min: number, max: number, value: number, step: number, site: Site, valueSite: Site, projected: boolean): void {
   const aligned = sliderStepAlignment(min, max, value, step);
   if (!aligned.max) fail(atField(site, 'max'), '最大值必须能从最小值按步长到达');
-  if (!aligned.value) fail(valueSite, '当前值必须能从最小值按步长到达');
+  if (!projected && !aligned.value) fail(valueSite, '当前值必须能从最小值按步长到达');
 }
 
 function checkValueResult(value: number, scale: number, offset: number, site: Site): void {
@@ -266,7 +267,8 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
   const propSite = atField(site, 'props');
   const props = readObject(data.props, propSite);
   const hasExplicitMax = Object.hasOwn(props, 'max');
-  const { fields } = componentMetadata[type];
+  const { fields, control } = componentMetadata[type];
+  const projected = control?.event === 'onChange' && context.projectedControls?.get(id)?.has(control.prop) === true;
   checkFields(props, Object.keys(fields), propSite);
   for (const [key, field] of Object.entries(fields)) {
     if (!Object.hasOwn(props, key) && field.defaultValue !== undefined) props[key] = field.defaultValue;
@@ -390,9 +392,9 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       const max = readRangeNumber(props, 'max', propSite);
       checkNumericBounds(min, max, hasExplicitMax, propSite);
       const valueSite = atField(propSite, 'value');
-      checkInRange(value, min, max, valueSite);
+      if (!projected) checkInRange(value, min, max, valueSite);
       if ('step' in extras && typeof extras.step === 'number') {
-        checkStepAlignment(min, max, value, extras.step, propSite, valueSite);
+        checkStepAlignment(min, max, value, extras.step, propSite, valueSite, projected);
       }
       const disabled = readBoolean(props.disabled, atField(propSite, 'disabled'));
       const onChange = readEventId(props.onChange, atField(propSite, 'onChange'));
@@ -411,11 +413,11 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       const value = items.map((item, index) => {
         const itemSite = atIndex(valueSite, index);
         const endpoint = readFiniteNumber(item, itemSite);
-        checkInRange(endpoint, min, max, itemSite);
-        if (extras.step !== undefined) checkStepAlignment(min, max, endpoint, extras.step, propSite, itemSite);
+        if (!projected) checkInRange(endpoint, min, max, itemSite);
+        if (extras.step !== undefined) checkStepAlignment(min, max, endpoint, extras.step, propSite, itemSite, projected);
         return endpoint;
       });
-      if (value[0] > value[1]) fail(valueSite, '区间端点须按从小到大排列');
+      if (!projected && value[0] > value[1]) fail(valueSite, '区间端点须按从小到大排列');
       return { id, type, props: { ...common, min, max, value, ...extras } };
     }
     case 'Button': {
@@ -484,7 +486,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
             ? readOptionalProps(props, propSite, { size, placeholder: readString })
             : readOptionalProps(props, propSite, { size });
       const common = readChangeProps(props, propSite);
-      return { id, type, props: { ...common, ...readSingleChoice(props, propSite), ...style } };
+      return { id, type, props: { ...common, ...readSingleChoice(props, propSite, projected), ...style } };
     }
     case 'MultiSelect': {
       const common = readChangeProps(props, propSite);
@@ -496,8 +498,8 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       const value = readArray(props.value, valueSite).map((item, index) => {
         const itemSite = atIndex(valueSite, index);
         const entry = readString(item, itemSite);
-        if (!allowed.has(entry)) fail(itemSite, '当前值必须与一个选项匹配');
-        if (selected.has(entry)) fail(itemSite, '已选值不能重复');
+        if (!projected && !allowed.has(entry)) fail(itemSite, '当前值必须与一个选项匹配');
+        if (!projected && selected.has(entry)) fail(itemSite, '已选值不能重复');
         selected.add(entry);
         return entry;
       });
@@ -506,7 +508,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
     case 'Tabs': {
       const common = readChangeProps(props, propSite);
       const style = readOptionalProps(props, propSite, { size, variant: choice(tabVariants) });
-      const selection = readSingleChoice(props, propSite);
+      const selection = readSingleChoice(props, propSite, projected);
       const children = readChildren(data.children, site, context, depth);
       if (children.length !== selection.options.length) fail(atField(site, 'children'), '面板数必须与选项数一致');
       return { id, type, props: { ...common, ...selection, ...style }, children };
@@ -520,8 +522,8 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
       if (min !== undefined && max !== undefined && min > max) {
         fail(atField(propSite, 'max'), '最大日期不能早于最小日期');
       }
-      if (min !== undefined && value < min) fail(valueSite, `当前日期不能早于最小日期 ${min}`);
-      if (max !== undefined && value > max) fail(valueSite, `当前日期不能晚于最大日期 ${max}`);
+      if (!projected && min !== undefined && value < min) fail(valueSite, `当前日期不能早于最小日期 ${min}`);
+      if (!projected && max !== undefined && value > max) fail(valueSite, `当前日期不能晚于最大日期 ${max}`);
       return { id, type, props: { ...common, value, ...style } };
     }
     case 'Image': {
@@ -666,9 +668,11 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
   }
 }
 
-export function validateTree(input: unknown): ValidationResult {
+export function validateTemplateTree(
+  input: unknown, projectedControls?: ReadonlyMap<string, ReadonlySet<string>>,
+): ValidationResult {
   try {
-    const context: TreeContext = { ids: new Set(), numericRanges: new Map(), valueSources: [] };
+    const context: TreeContext = { ids: new Set(), numericRanges: new Map(), valueSources: [], projectedControls };
     const tree = readNode(input, '$', context, 1);
     checkValueSources(context);
     return { ok: true, tree };
@@ -678,4 +682,8 @@ export function validateTree(input: unknown): ValidationResult {
     }
     throw error;
   }
+}
+
+export function validateTree(input: unknown): ValidationResult {
+  return validateTemplateTree(input);
 }

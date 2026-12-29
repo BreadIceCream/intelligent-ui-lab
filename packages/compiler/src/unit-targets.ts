@@ -1,20 +1,22 @@
 import * as t from '@babel/types';
 import type { SourceFault, SourceItem } from '@iui/parser';
 import {
-  componentMetadata, maxUnitSetupLength, maxUnitSourceLength,
-  type ModelProtocol, type RepairRecord, type RepairTargetInput, type UINode,
+  maxUnitSetupLength, maxUnitSourceLength,
+  type ModelProtocol, type RepairBlocker, type RepairRecord, type RepairTargetInput,
 } from '@iui/protocol';
 import type { DependencyIssue } from './dependencies';
 import { CompileError, type CompileDiagnostic } from './diagnostic';
 import { compileItems } from './program';
 import type { RepairSkip, RepairTarget } from './repair-targets';
 import { staticKey } from './reference-sites';
-import { inspectUnit, preservesUnit, unitNames, type UnitEnvironment } from './unit-contract';
+import { repairScope, unitNames } from './repair-scope';
+import { inspectUnit, preservesUnit, type UnitEnvironment } from './unit-contract';
+import { viewCandidate, type ViewContext } from './view-recovery';
 import {
-  allowedName, decodeUnit, rangeAt, readUnitDeclaration, readUnitJsx, readUnitSetup, readUnitState, unitText, type UnitState,
+  decodeUnit, rangeAt, readUnitDeclaration, readUnitJsx, readUnitSetup, unitText, type UnitState,
 } from './unit-syntax';
 
-export type UnitFault = { node: t.JSXElement; diagnostic: CompileDiagnostic; attribute?: string };
+export type UnitFault = { node: t.JSXElement; diagnostic: CompileDiagnostic; locals?: ReadonlySet<string>; view?: ViewContext };
 type UnitTarget = Extract<RepairTarget, { kind: 'unit' }>;
 type Inspection = NonNullable<ReturnType<typeof inspectUnit>>;
 type UnitScope = NonNullable<RepairTargetInput['scope']>;
@@ -23,56 +25,13 @@ export type UnitContract = {
   environment: UnitEnvironment;
   occupied: ReadonlySet<string>;
   original: Inspection;
+  scripts: readonly SourceItem[];
+  view?: { context: ViewContext; node: t.JSXElement };
   declaration?: { name: string; initializer: t.Expression };
 };
 
-type IndexedBinding = { name: string; end: number; scalar?: boolean; state?: UnitState };
-
 function scalarState(state: UnitState): boolean {
   return typeof state.initial !== 'object';
-}
-
-function indexBindings(items: SourceItem[], issues: readonly DependencyIssue[]) {
-  const bindings = new Map<string, IndexedBinding>();
-  const occupied = new Set<string>();
-  const unavailable = new Set(issues.flatMap(issue => issue.provides));
-  for (const item of items) {
-    if (item.kind !== 'script' || !item.body.length) continue;
-    for (const name of unitNames(item.body).declared) occupied.add(name);
-    for (const statement of item.body) {
-      if (!t.isVariableDeclaration(statement, { kind: 'const' })) continue;
-      for (const declaration of statement.declarations) {
-        const end = declaration.end;
-        if (end == null) continue;
-        const state = readUnitState(declaration);
-        if (state && !unavailable.has(state.name) && !unavailable.has(state.setter)) {
-          bindings.set(state.name, { name: state.name, end, state, scalar: scalarState(state) });
-        } else if (t.isIdentifier(declaration.id) && allowedName(declaration.id.name) &&
-            !unavailable.has(declaration.id.name)) {
-          const name = declaration.id.name;
-          const { init } = declaration;
-          const scalar = t.isStringLiteral(init) || t.isNumericLiteral(init) || t.isBooleanLiteral(init) ||
-            t.isNullLiteral(init) || t.isUnaryExpression(init) || t.isBinaryExpression(init) || t.isTemplateLiteral(init);
-          bindings.set(name, { name, end, scalar });
-        }
-      }
-    }
-  }
-  for (const issue of issues) for (const name of issue.provides) occupied.add(name);
-  return { bindings, occupied };
-}
-
-function environmentAt(index: ReturnType<typeof indexBindings>, start: number): UnitEnvironment {
-  const names = new Set<string>();
-  const states = new Map<string, UnitState>();
-  const scalars = new Set<string>();
-  for (const { name, end, state, scalar } of index.bindings.values()) {
-    if (end > start) continue;
-    names.add(name);
-    if (state) states.set(name, state);
-    if (scalar) scalars.add(name);
-  }
-  return { names, states, scalars };
 }
 
 function overlaps(left: Range, right: Range): boolean {
@@ -101,11 +60,13 @@ function scopeFor(language: UnitScope['language'], original: Inspection, states:
   const components: string[] = [...original.components];
   if (language === 'jsx' && (original.unnamedRoot || original.reserved.nodes > 1) && !components.includes('Box')) components.push('Box');
   if (original.unnamedRoot && !components.includes('Text')) components.push('Text');
-  const involvedStates = [...states.values()].filter(state =>
-    original.mentioned.has(state.name) || original.mentioned.has(state.setter));
+  const involvedStates = [...states.values()];
   if (involvedStates.length > 24) return;
   return {
     language, components, canDeclare,
+    ...(original.controls.some(control => control.bindings.size) && {
+      fixedProps: original.controls.map(({ type, bindings }) => ({ type, props: [...bindings.keys()] })),
+    }),
     ...(language === 'jsx' && original.reserved.nodes > 1 && original.preserved.size > 0 &&
       { requiredLeaves: Object.fromEntries(original.preserved) }),
     states: involvedStates.map(state => ({ name: state.name, setter: state.setter, type: stateType(state) })),
@@ -117,116 +78,120 @@ function setupPosition(item: Pick<SourceFault, 'blockStart'>, start: number): nu
   if (at !== undefined && Number.isInteger(at) && at >= 0 && at <= start) return at;
 }
 
-function protectedOptionFault({ node, diagnostic, attribute }: UnitFault): boolean {
-  const { name } = node.openingElement;
-  if (diagnostic.stage !== 'validate' || !t.isJSXIdentifier(name) || !Object.hasOwn(componentMetadata, name.name)) return false;
-  const { control, jsxFields: fields } = componentMetadata[name.name as UINode['type']];
-  return control?.event === 'onChange' && fields.value?.kind === 'string' && fields.options?.kind === 'option[]' &&
-    (attribute === control.prop || attribute === 'options');
-}
-
-/** 已有精确目标和等待声明的范围优先。通用授权只从隔离根因重新建立。 */
+/** 模型没有获得执行权限。先界定可提出修改的单元，候选的正确性在返回后复核。 */
 export function findUnitTargets(
   items: SourceItem[], issues: readonly DependencyIssue[], faults: Iterable<UnitFault>, source: string,
-  protocol: ModelProtocol, final: boolean, precise: readonly RepairTarget[], skipped: readonly RepairSkip[],
+  protocol: ModelProtocol, final: boolean, precise: readonly RepairTarget[], skipped: RepairSkip[],
+  isolated: SourceItem[] = items, index = repairScope(items, issues),
 ): RepairTarget[] {
   const candidates: UnitTarget[] = [];
-  const index = indexBindings(items, issues);
+  const { scriptFaults, recoverableDeclarations, conflictingDeclarations } = index;
   const occupied = new Set(index.occupied);
+  const scripts = isolated.filter(item => item.kind === 'script' && item.body.length);
   const waiting = skipped.filter(entry => entry.reason === 'waiting');
-  const scriptFaults = items.flatMap(item => item.kind === 'script' && item.fault ? [item.fault] : []);
-  const recoverableDeclarations = new Map<SourceFault, NonNullable<ReturnType<typeof readUnitDeclaration>>['declarations'][0]>();
-  const conflictingDeclarations = new Set<string>();
-  for (const fault of scriptFaults) {
-    if (fault.kind !== 'js') continue;
-    const declaration = readUnitDeclaration(fault.content, true)?.declarations[0];
-    if (!declaration) continue;
-    recoverableDeclarations.set(fault, declaration);
-    const { name } = declaration.id;
-    if (occupied.has(name)) conflictingDeclarations.add(name);
-    occupied.add(name);
+  // 更小的授权或尚在等待的同一根因已有负责人。其余路径必须返回单元或明确的排除依据。
+  function decide(range: Range, location: Range, inspect: () => UnitTarget | RepairBlocker | 'waiting') {
+    if (precise.some(target => overlaps(target, range)) || waiting.some(target => overlaps(target, range))) return;
+    const result = inspect();
+    if (typeof result !== 'string') candidates.push(result);
+    else if (result === 'waiting') skipped.push({ start: location.start, end: location.end, reason: 'waiting' });
+    else skipped.push({ start: location.start, end: location.end, reason: 'no-safe-edit', blocker: result });
   }
 
-  function add(
+  function authorize(
     range: Range, body: string, language: UnitScope['language'], expression: t.Expression, problem: string,
-    options: { declaration?: string; missing?: string[]; setupAt?: number; jsxOffset?: number; rawJsx?: boolean } = {},
-  ) {
-    if ([...precise, ...waiting].some(reserved => overlaps(reserved, range))) return;
-    if (language === 'js' && t.isFunction(expression)) return;
-    if (!unitText(body)) return;
-    // 视图使用所有已闭合声明，独立 JS 初始化仍按源码顺序。两者都排除已被隔离的绑定。
-    const env = environmentAt(index, language === 'jsx' ? Infinity : range.start);
-    const original = inspectUnit(expression, { ...env, missing: new Set(options.missing) }, true);
-    if (!original || original.reads.size > 16) return;
+    options: { declaration?: string; missing?: string[]; setupAt?: number; jsxOffset?: number;
+      rawJsx?: boolean; fault?: UnitFault } = {},
+  ): UnitTarget | RepairBlocker {
+    if (body.length > maxUnitSourceLength) return 'limit';
+    if (!unitText(body) || (language === 'js' && t.isFunction(expression))) return 'boundary';
+    const locals = options.fault?.locals;
+    const env = index.at(language === 'jsx' ? Infinity : range.start, locals, options.fault?.view);
+    let blocker: RepairBlocker = 'authority';
+    const original = inspectUnit(expression, { ...env, missing: new Set(options.missing) },
+      true, reason => { blocker = reason; });
+    if (!original) return blocker;
+    if (original.reads.size > 16) return 'limit';
     const required = [...original.reads];
-    const available = new Set(required);
-    for (const name of env.names) {
-      if (available.size >= 32) break;
-      if (language === 'js' || original.mentioned.has(name)) available.add(name);
-    }
-    const states = new Map([...env.states].filter(([name, state]) =>
-      available.has(name) || original.mentioned.has(state.setter)));
+    const available = original.available;
+    if (available.size > 32) return 'limit';
+    const written = new Set(original.controls.flatMap(control => [...control.writes]));
+    const states = new Map([...env.states].filter(([name]) => written.has(name)));
     const needsSetup = original.controls.some(control => control.setup);
+    // 原来的读取、事件语法和写入目标可以不匹配。不能凭空增加旧状态的写权限。
     if ((needsSetup && options.setupAt === undefined) ||
-        original.controls.some(control => !control.setup &&
-          (control.event === 'onChange' ? !control.state || !control.writes.has(control.state) : !control.writes.size))) return;
+        original.controls.some(control => control.event === 'onClick' && !control.writes.size)) return 'authority';
     const scope = scopeFor(language, original, states, needsSetup);
-    if (!scope || scope.components.length > 16) return;
+    if (!scope || scope.components.length > 16) return 'limit';
     const { declaration, jsxOffset } = options;
-    candidates.push({
+    return {
       ...rangeAt(source, range.start, range.end), kind: 'unit', jsxOffset,
       ...(needsSetup && { setupAt: options.setupAt }),
-      reserved: options.rawJsx ? { nodes: 0, events: 0 } : original.reserved,
+      reserved: options.rawJsx || locals ? { nodes: 0, events: 0 } : original.reserved,
       contract: {
-        environment: { names: available, states, scalars: env.scalars }, occupied, original,
+        environment: { names: available, states, scalars: env.scalars }, occupied, original, scripts,
+        ...(options.fault?.view && { view: { context: options.fault.view, node: options.fault.node } }),
         declaration: declaration === undefined ? undefined : { name: declaration, initializer: expression },
       },
       input: {
         id: `unit-${range.start}-${range.end}`, kind: 'unit', source: body, available: [...available], required, scope,
-        problem: problem.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 200),
+        problem: problem.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, 200) || '原单元未通过校验，请核对源码和契约。',
       },
-    });
+    };
   }
 
   for (const fault of faults) {
     const { node, diagnostic } = fault;
-    const { start, end } = node;
-    if (start == null || end == null || (!node.openingElement.selfClosing && !node.closingElement)) continue;
-    // 单选标识的归属已有更精确的授权。失败或等待时不退到整棵子树。
-    if (protectedOptionFault(fault)) continue;
-    const host = items.find(item => item.kind === 'jsx' && item.node.start != null && item.node.end != null &&
-      item.node.start <= start && end <= item.node.end);
-    if (host?.kind !== 'jsx' || host.blockStart === undefined) continue;
-    const body = decodeUnit(source, start, end, protocol);
-    if (body && readUnitJsx(body)) add({ start, end }, body, 'jsx', node, diagnostic.message,
-      { setupAt: setupPosition(host, start), jsxOffset: start });
+    const start = node.start;
+    const end = node.end;
+    // 来自已定位的 JSX 节点。没有有效源码边界时不得猜测位置。
+    if (start == null || end == null) continue;
+    decide({ start, end }, { start, end: start + 1 }, () => {
+      const host = items.find(item => item.kind === 'jsx' && item.node.start != null && item.node.end != null &&
+        item.node.start <= start && end <= item.node.end);
+      // 渐进预览可以暂时补全外层标签，修复只允许修改已经到达的原文。
+      if (host?.kind !== 'jsx' || host.blockStart === undefined ||
+          (!node.openingElement.selfClosing && !node.closingElement)) return final ? 'boundary' : 'waiting';
+      // 动态单元必须保留真实的外层作用域，不能用同名的虚拟参数代替。
+      if (fault.locals && !fault.view) return 'boundary';
+      if (end - start > maxUnitSourceLength * (protocol === 'json' ? 6 : 1)) return 'limit';
+      const body = decodeUnit(source, start, end, protocol);
+      if (body && body.length > maxUnitSourceLength) return 'limit';
+      if (!body) return 'boundary';
+      return authorize({ start, end }, body, 'jsx', node, diagnostic.message, {
+        setupAt: fault.locals ? undefined : setupPosition(host, start),
+        jsxOffset: start, fault,
+      });
+    });
   }
   for (const issue of issues) {
-    if (issue.kind === 'blocked' || hasAffectedWrite(issue, issues)) continue;
-    if (issue.kind === 'missing') {
-      // 已登记的字段消歧和能力位置有自己的授权，不重写其外层计算。
-      if (!final || !issue.initializer || issue.provides.length !== 1 || !issue.sites?.length ||
-          issue.sites.some(site => site.role !== 'read' || site.deferred) ||
-          issue.missing.some(name => !issue.sites!.some(site => site.name === name))) continue;
-      const declaration = readUnitDeclaration(issue.source);
-      if (declaration?.declarations[0].id.name !== issue.provides[0]) continue;
-      add(issue, issue.source, 'js', declaration.declarations[0].init, '独立 const 计算读取了未声明名称。',
-        { declaration: issue.provides[0], missing: issue.missing });
-      continue;
-    }
-    const fault = scriptFaults.find(entry => entry.start === issue.start && entry.end === issue.end);
-    if (!fault) continue;
-    if (fault.kind === 'js') {
-      const declaration = recoverableDeclarations.get(fault);
-      if (declaration && !conflictingDeclarations.has(declaration.id.name)) {
-        add(fault, fault.content, 'js', declaration.init, '已闭合代码块中的独立 const 有语法错误。',
+    if (issue.kind === 'blocked') continue;
+    decide(issue, issue.sites?.[0] ?? issue, () => {
+      if (hasAffectedWrite(issue, issues)) return 'effects';
+      if (issue.source.length > maxUnitSourceLength) return 'limit';
+      if (issue.kind === 'missing') {
+        // 无法界定单一声明或静态字段所有权时，不授权扩大为整段脚本。
+        if (!issue.initializer || issue.provides.length !== 1 || !issue.sites?.length ||
+            issue.sites.some(site => site.role !== 'read' || site.deferred) ||
+            issue.missing.some(name => !issue.sites!.some(site => site.name === name))) return 'boundary';
+        if (!final) return 'waiting';
+        const declaration = readUnitDeclaration(issue.source);
+        if (declaration?.declarations[0].id.name !== issue.provides[0]) return 'boundary';
+        return authorize(issue, issue.source, 'js', issue.initializer, '独立 const 计算读取了未声明名称。',
+          { declaration: issue.provides[0], missing: issue.missing });
+      }
+      const fault = scriptFaults.find(entry => entry.start === issue.start && entry.end === issue.end);
+      if (!fault) return 'boundary';
+      if (fault.kind === 'js') {
+        const declaration = recoverableDeclarations.get(fault);
+        if (!declaration || conflictingDeclarations.has(declaration.id.name)) return 'boundary';
+        return authorize(fault, fault.content, 'js', declaration.init, '已闭合代码块中的独立 const 有语法错误。',
           { declaration: declaration.id.name });
       }
-    } else if (fault.blockStart !== undefined) {
       const expression = readUnitJsx(fault.content, true);
-      if (expression) add(fault, fault.content, 'jsx', expression, '已闭合的独立 JSX 块有语法错误。',
-        { setupAt: setupPosition(fault, fault.start), jsxOffset: fault.start, rawJsx: true });
-    }
+      return expression ? authorize(fault, fault.content, 'jsx', expression, '已闭合的独立 JSX 块有语法错误。',
+        { setupAt: setupPosition(fault, fault.start), jsxOffset: fault.start, rawJsx: true }) : 'boundary';
+    });
   }
 
   const result: UnitTarget[] = [];
@@ -234,24 +199,13 @@ export function findUnitTargets(
   for (const candidate of candidates) {
     if (!result.some(target => overlaps(target, candidate))) result.push(candidate);
   }
-  // 只有允许插入声明的单元需要这次检查。新名字不可悄悄绑定其它语句或视图中的自由引用。
-  // 这些名字只用于本地授权，不扩大修复模型看到的上下文。JS 重用已隔离依赖，JSX 由 Babel 处理局部作用域。
+  // 仅在可能新增状态时收集原文中的自由引用，防止新增名字捕获其他单元的引用。
   if (result.some(target => target.setupAt !== undefined)) {
     for (const issue of issues) for (const name of issue.missing) occupied.add(name);
     const views = items.flatMap(item => item.kind === 'jsx' ? [t.expressionStatement(item.node)] : []);
     for (const name of unitNames(views).free) occupied.add(name);
   }
   return result.sort((left, right) => left.start - right.start);
-}
-
-function testScript(environment: UnitEnvironment): t.Statement[] {
-  const readings = [...environment.names].filter(name => !environment.states.has(name));
-  const constants = readings.map(name => t.variableDeclaration('const', [t.variableDeclarator(t.identifier(name), t.nullLiteral())]));
-  const states = [...environment.states.values()].map(({ name, setter, initial }) => t.variableDeclaration('const', [
-    t.variableDeclarator(t.arrayPattern([t.identifier(name), t.identifier(setter)]),
-      t.callExpression(t.identifier('useState'), [t.valueToNode(initial)])),
-  ]));
-  return [...constants, ...states];
 }
 
 function sameDeclarationShape(original: t.Expression, candidate: t.Expression): boolean {
@@ -281,10 +235,11 @@ export function reviewUnitRepair(
   const value = replacement.trim();
   const environment = {
     names: new Set(contract.environment.names), states: new Map(contract.environment.states),
-    scalars: new Set(contract.environment.scalars),
+    scalars: new Set(contract.environment.scalars), originalControls: contract.original.controls,
   };
   const added = new Set<string>();
   let insert: RepairRecord['setup'];
+  const scripts = [...contract.scripts];
   if (setup != null) {
     if (setupAt === undefined || !unitText(setup, maxUnitSetupLength)) return {};
     const declarations = readUnitSetup(setup);
@@ -300,6 +255,7 @@ export function reviewUnitRepair(
       environment.states.set(state.name, state);
       if (scalarState(state)) environment.scalars.add(state.name);
     }
+    scripts.push({ kind: 'script', body: declarations.body, line: 1 });
     insert = { at: setupAt, text: setup.trim() };
   }
 
@@ -316,14 +272,15 @@ export function reviewUnitRepair(
     const node = readUnitJsx(value);
     if (!node) return { feedback: '替换必须是一个完整、独立的 JSX 元素。' };
     expression = node;
-    candidate = { kind: 'jsx', node, line: 1 };
+    candidate = { kind: 'jsx', node: contract.view ? viewCandidate(contract.view.context, contract.view.node, node) : node, line: 1 };
   }
   const inspected = inspectUnit(expression, environment, false);
   const { scope } = input;
   if (!inspected || !scope || [...inspected.components].some(type => !scope.components.includes(type)) ||
       !preservesUnit(contract.original, inspected, added)) return {};
   try {
-    compileItems([{ kind: 'script', body: testScript(environment), line: 1 }, candidate], 'unit-review');
+    // 只用实际已通过审计的脚本。用假常量代替派生读取会抹掉它与写状态间的关系。
+    compileItems([...scripts, candidate], 'unit-review');
   } catch (error) {
     if (!(error instanceof CompileError)) throw error;
     return { feedback: '候选未满足组件属性、结构或状态契约。只调整目标内的代码。' };

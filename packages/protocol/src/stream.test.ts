@@ -113,6 +113,23 @@ it('keeps repair decisions bounded and free of arbitrary diagnostic payloads', (
   ]) expect(parse({ ...message, ...invalid })).toBeNull();
 });
 
+it('retains a bounded reason for unavailable repair scope and accepts historical decisions', () => {
+  const message = { ...base, type: 'repair.decision', reason: 'no-safe-edit', line: 2, column: 17 };
+  expect(parse(message)).toEqual(message);
+  for (const blocker of ['boundary', 'authority', 'effects', 'context', 'limit']) {
+    expect(parse({ ...message, blocker })).toEqual({ ...message, blocker });
+  }
+
+  for (const blocker of ['private', '', { source: 'private' }, null, undefined]) {
+    expect(parse({ ...message, blocker })).toBeNull();
+  }
+  for (const reason of ['waiting', 'disabled', 'unavailable', 'budget', 'declined', 'invalid-edit', 'stale', 'validation']) {
+    expect(parse({ ...message, reason })).toEqual({ ...message, reason });
+    expect(parse({ ...message, reason, blocker: 'authority' })).toBeNull();
+  }
+  expect(parse({ ...message, blocker: 'context', source: 'private' })).toBeNull();
+});
+
 it('limits model repair status to a bounded count, duration and aggregate usage', () => {
   const message = { ...base, type: 'repair.status', status: 'pending', count: 3, elapsedMs: 0 };
   expect(parse(message)).toEqual(message);

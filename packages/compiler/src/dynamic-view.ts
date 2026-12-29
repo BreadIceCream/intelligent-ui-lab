@@ -1,12 +1,20 @@
+import type { NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import { componentMetadata, type UINode, type ViewTemplate } from '@iui/protocol';
 import { CompileLimitError } from './diagnostic';
 import { checkEventCallback, fail, literalAttribute } from './expression-rules';
 import { maxTemplateDepth, maxTemplateNodes } from './identity';
+import { acceptsSetter, checkControlWrites, type ControlRead, type ReadControl } from './control-binding';
+import { identifyViewFault, type NativeEvent } from './native-policy';
 
-type ViewEvent = { expression: t.Expression; writes: Set<string>; change: boolean; directState?: string };
+type ViewEvent = NativeEvent & {
+  expression: t.Expression;
+  change: boolean;
+  read?: ControlRead;
+};
 type ViewSite = {
   site: number;
+  path: NodePath<t.JSXElement>;
   template: ViewTemplate;
   key?: t.Expression;
   props: t.ObjectProperty[];
@@ -14,7 +22,7 @@ type ViewSite = {
   event?: ViewEvent;
 };
 
-function readElement(node: t.JSXElement, site: number): ViewSite {
+function readElement(node: t.JSXElement, path: NodePath<t.JSXElement>, site: number, readControl: ReadControl): ViewSite {
   const opening = node.openingElement;
   if (!t.isJSXIdentifier(opening.name)) fail(opening.name, '只能使用注册的组件名');
   const type = opening.name.name as UINode['type'];
@@ -25,8 +33,9 @@ function readElement(node: t.JSXElement, site: number): ViewSite {
   const attributes = new Map<string, t.Expression>();
   const children: t.Expression[] = [];
   const change = control?.event === 'onChange';
+  let readAttribute: number | undefined;
 
-  for (const attribute of opening.attributes) {
+  for (const [index, attribute] of opening.attributes.entries()) {
     if (!t.isJSXAttribute(attribute) || !t.isJSXIdentifier(attribute.name)) fail(attribute, '不支持展开或命名空间属性');
     const name = attribute.name.name;
     if (attributes.has(name)) fail(attribute, `重复属性 ${name}`);
@@ -36,6 +45,7 @@ function readElement(node: t.JSXElement, site: number): ViewSite {
     const expression = t.isJSXExpressionContainer(value) ? value.expression : value ?? t.booleanLiteral(true);
     if (t.isJSXEmptyExpression(expression)) fail(attribute, '属性表达式不能为空');
     attributes.set(name, expression);
+    if (control?.event === 'onChange' && name === control.prop) readAttribute = index;
     if (name === 'key' || name === control?.event) continue;
     const constant = literalAttribute(expression, fields[name]);
     if (constant !== undefined) props[name] = constant;
@@ -75,14 +85,31 @@ function readElement(node: t.JSXElement, site: number): ViewSite {
   let event: ViewEvent | undefined;
   if (control) {
     const expression = attributes.get(control.event);
-    if (!expression) fail(opening, `缺少 ${control.event}`);
-    const value = change ? attributes.get(control.prop) : undefined;
-    const directState = t.isIdentifier(value) ? value.name : undefined;
-    if (!t.isIdentifier(expression)) checkEventCallback(expression, change);
-    event = { expression, writes: new Set(), change, directState };
+    try {
+      if (!expression) fail(opening, `缺少 ${control.event}`);
+      if (!t.isIdentifier(expression)) checkEventCallback(expression, change);
+    } catch (error) {
+      identifyViewFault(error, path, control.event);
+      throw error;
+    }
+    event = { expression, writes: new Set(), change };
+    if (control.event === 'onChange' && readAttribute !== undefined && dynamic.has(control.prop)) {
+      const attr = path.get('openingElement').get('attributes')[readAttribute];
+      if (attr.isJSXAttribute()) {
+        const value = attr.get('value');
+        if (value.isJSXExpressionContainer()) {
+          const read = value.get('expression');
+          if (read.isExpression()) {
+            const binding = readControl(read, control.kind);
+            event.read = binding;
+            event.acceptsSetter = state => acceptsSetter(binding, state);
+          }
+        }
+      }
+    }
   }
   return {
-    site, template: { type, props, dynamic: [...dynamic.keys()] }, key: attributes.get('key'),
+    site, path, template: { type, props, dynamic: [...dynamic.keys()] }, key: attributes.get('key'),
     props: [...dynamic].map(([name, value]) => t.objectProperty(t.stringLiteral(name), value)), children, event,
   };
 }
@@ -164,24 +191,30 @@ const guestView = `const [$iuiElement, $iuiResolve, $iuiWrite] = (() => {
 })();`;
 
 type AuditView = (
-  element: (node: t.JSXElement) => void,
+  element: (node: t.JSXElement, path: NodePath<t.JSXElement>) => void,
   events: ReadonlyMap<t.Expression, ViewEvent>,
 ) => void;
 
-export function compileDynamicView(node: t.Expression, audit: AuditView) {
+export function compileDynamicView(node: t.Expression, audit: AuditView, readControl: ReadControl) {
   const sites = new Map<t.JSXElement, ViewSite>();
   const events = new Map<t.Expression, ViewEvent>();
-  audit(jsx => {
+  audit((jsx, path) => {
     if (sites.size >= maxTemplateNodes) fail(jsx, `动态模板最多 ${maxTemplateNodes} 个节点`, CompileLimitError);
-    const site = readElement(jsx, sites.size);
+    const site = readElement(jsx, path, sites.size, readControl);
     sites.set(jsx, site);
     if (site.event) events.set(site.event.expression, site.event);
   }, events);
 
   const writes = new Set<string>();
-  const templates = [...sites.values()].map(({ template, event }) => {
+  const orderedSites = [...sites.values()];
+  const templates = orderedSites.map(({ template, event, path }) => {
     if (!event) return template;
-    if (!event.writes.size) fail(event.expression, '事件回调必须调用至少一个已声明的 setter');
+    try {
+      checkControlWrites(event.expression, event.read, event.writes);
+    } catch (error) {
+      identifyViewFault(error, path, event.change ? 'onChange' : 'onClick');
+      throw error;
+    }
     for (const state of event.writes) writes.add(state);
     return { ...template, writes: [...event.writes] };
   });
@@ -217,5 +250,5 @@ export function compileDynamicView(node: t.Expression, audit: AuditView) {
   }
 
   const setup = [`const $iuiEvents = ${JSON.stringify(templates.map(template => template.writes ?? []))};`, guestView];
-  return { node: lower(node), setup, templates, writes };
+  return { node: lower(node), setup, templates, writes, paths: orderedSites.map(({ path }) => path) };
 }

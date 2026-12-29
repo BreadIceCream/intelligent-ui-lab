@@ -22,6 +22,10 @@ export type MaterializedTree = VisualRecoveries & {
   ok: true; outputs: OutputValues; tree: UINode; bindings: Map<string, ViewBinding>;
 };
 export type Materialization = MaterializedTree | MaterializationError;
+type EvaluationGuard = { active: () => boolean; beforeEvaluate?: () => Diagnostic | undefined };
+const inactiveEvaluation: MaterializationError = {
+  ok: false, phase: 'evaluation', diagnostic: { path: '$.source', message: '程序试算已失效' },
+};
 const maxVisualRecoveries = 64;
 const maxRecoveryNodeIdLength = 128;
 const noVisualRecoveries: VisualRecoveries = { visualRecoveries: Object.freeze([]), visualRecoveryCount: 0 };
@@ -141,11 +145,13 @@ export async function materialize(
   prior: ReadonlyMap<string, ViewBinding>,
   nextEvent: () => string,
   recoverAppearance: boolean,
-  beforeEvaluate?: () => Diagnostic | undefined,
+  guard?: EvaluationGuard,
 ): Promise<Materialization> {
-  const blocked = beforeEvaluate?.();
+  if (guard?.active() === false) return inactiveEvaluation;
+  const blocked = guard?.beforeEvaluate?.();
   if (blocked) return { ok: false, phase: 'evaluation', diagnostic: blocked };
   const result = await evaluateOutputs(engine, program.source, state, program.outputs, collectionOutputKinds(program));
+  if (guard?.active() === false) return inactiveEvaluation;
   if (!result.ok) return result;
 
   const evaluated: EvaluatedProps | undefined = recoverAppearance ? new Map() : undefined;
@@ -156,9 +162,10 @@ export async function materialize(
   const builder = program.views?.length ? viewBuilder(root, prior, nextEvent, trackProps) : undefined;
   for (const view of program.views ?? []) {
     if (!builder?.visible(view)) continue;
-    const blocked = beforeEvaluate?.();
+    const blocked = guard?.beforeEvaluate?.();
     if (blocked) return { ok: false, phase: 'evaluation', diagnostic: blocked };
     const value = await evaluateOutputs(engine, view.source, state, ['view'], { view: 'data' });
+    if (guard?.active() === false) return inactiveEvaluation;
     if (!value.ok) return value;
     try {
       builder.add(view, value.outputs.view);

@@ -1,42 +1,35 @@
 import traverse, { type NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
-import { isDeepStrictEqual } from 'node:util';
-import { componentMetadata, type UINode } from '@iui/protocol';
-import { CompileError } from './diagnostic';
-import { checkEventCallback, checkExpressionBudget, literal } from './expression-rules';
+import { componentMetadata, type RepairBlocker, type UINode } from '@iui/protocol';
+import { controlBindings } from './binding-evidence';
+import type { ControlKind, ControlRead } from './control-binding';
+import { CompileError, CompileLimitError } from './diagnostic';
+import { hasProtectedChoiceConflict } from './option-edits';
+import { attributeValue, checkExpressionBudget, literal } from './expression-rules';
 import { auditNative, deniedNativeReferences, nativeGlobals } from './native-policy';
 import { allowedName, type UnitState } from './unit-syntax';
 
 const visit = typeof traverse === 'function' ? traverse : (traverse as { default: typeof traverse }).default;
-
-export function unitNames(body: t.Statement[]) {
-  const declared: string[] = [];
-  const free: string[] = [];
-  visit(t.file(t.program(body)), {
-    Program(path) {
-      declared.push(...Object.keys(path.scope.bindings));
-      free.push(...Object.keys(path.scope.globals));
-      path.stop();
-    },
-  });
-  return { declared, free };
-}
 
 export type UnitEnvironment = {
   names: ReadonlySet<string>;
   states: ReadonlyMap<string, UnitState>;
   scalars: ReadonlySet<string>;
   missing?: ReadonlySet<string>;
+  readControl?: (expression: t.Expression, kind: ControlKind) => ControlRead | undefined;
+  originalControls?: readonly UnitControl[];
 };
 
 type UnitControl = {
   type: UINode['type'];
   event: 'onChange' | 'onClick';
   state?: string;
+  projection?: t.Expression;
   setup: boolean;
+  missingRead: boolean;
   writes: Set<string>;
-  handler?: t.Expression;
-  establishedHandler: boolean;
+  // 原单元只保留受保护的绑定，候选保存对应表达式供审核。
+  bindings: Map<string, t.Expression>;
   gates: t.JSXAttribute[];
 };
 
@@ -45,9 +38,10 @@ type Inspection = {
   preserved: Map<UINode['type'], number>;
   text: Set<string>;
   reads: Set<string>;
-  mentioned: Set<string>;
+  available: Set<string>;
   hostActions: Array<{ type: 'Link' | 'CopyButton'; value?: t.Expression }>;
   controls: UnitControl[];
+  keys: t.Expression[];
   reserved: { nodes: number; events: number };
   unnamedRoot: boolean;
   meaningful: boolean;
@@ -58,32 +52,10 @@ function component(node: t.JSXElement): UINode['type'] | undefined {
   if (t.isJSXIdentifier(name) && Object.hasOwn(componentMetadata, name.name)) return name.name as UINode['type'];
 }
 
-function attributeValue(attribute: t.JSXAttribute): t.Expression | undefined {
-  const value = attribute.value;
-  if (t.isStringLiteral(value)) return value;
-  if (t.isJSXExpressionContainer(value) && t.isExpression(value.expression)) return value.expression;
-}
-
-function inspectControl(path: NodePath<t.JSXElement>, type: UINode['type'], env: UnitEnvironment, original: boolean) {
-  const node = path.node;
-  const control = componentMetadata[type].control;
+function inspectControl(path: NodePath<t.JSXElement>, type: UINode['type'], env: UnitEnvironment, original: boolean,
+  setters: ReadonlyMap<string, string>) {
+  const control = controlBindings(path.node, type, env, setters, original);
   if (!control) return;
-  const prop = control.event === 'onChange'
-    ? node.openingElement.attributes.find(attr => t.isJSXAttribute(attr) && t.isJSXIdentifier(attr.name, { name: control.prop }))
-    : undefined;
-  const value = t.isJSXAttribute(prop) ? attributeValue(prop) : undefined;
-  let state = t.isIdentifier(value) && env.states.has(value.name) ? value.name : undefined;
-  const attribute = node.openingElement.attributes.find(attr =>
-    t.isJSXAttribute(attr) && t.isJSXIdentifier(attr.name, { name: control.event }));
-  const handler = t.isJSXAttribute(attribute) ? attributeValue(attribute) : undefined;
-  const initial = value && !state ? literal(value) : undefined;
-  // 直接 setter 和原常量都指向同一个状态时，可以恢复已有读写对。任意回调不构成这项授权。
-  if (original && control.event === 'onChange' && !state && initial !== undefined && t.isIdentifier(handler)) {
-    const bound = [...env.states.values()].find(entry =>
-      entry.setter === handler.name && isDeepStrictEqual(entry.initial, initial));
-    state = bound?.name;
-  }
-  const setup = original && control.event === 'onChange' && !state && (!value || initial !== undefined);
   // 不能让修复把原控件藏进新条件或改成禁用，从而略过交互复核。
   const gates: t.JSXAttribute[] = [];
   for (const parent of path.getAncestry()) {
@@ -94,18 +66,7 @@ function inspectControl(path: NodePath<t.JSXElement>, type: UINode['type'], env:
           !t.isBooleanLiteral(attributeValue(attr) ?? null, { value: false }))) gates.push(attr);
     }
   }
-  let establishedHandler = false;
-  if (t.isIdentifier(handler)) {
-    establishedHandler = !!state && env.states.get(state)?.setter === handler.name;
-  } else if (handler) {
-    try {
-      checkEventCallback(handler, control.event === 'onChange');
-      establishedHandler = true;
-    } catch (error) {
-      if (!(error instanceof CompileError)) throw error;
-    }
-  }
-  return { type, event: control.event, state, setup, writes: new Set<string>(), handler, establishedHandler, gates } satisfies UnitControl;
+  return { type, ...control, writes: new Set<string>(), gates } satisfies UnitControl;
 }
 
 function staticDecoration(node: t.JSXElement, type: UINode['type']): boolean {
@@ -243,17 +204,20 @@ function safeLink(value: t.Expression | undefined) {
 }
 
 /** Babel 负责词法绑定。修复授权只允许可确定的读、纯操作和目标内显式事件写。 */
-export function inspectUnit(node: t.JSXElement | t.Expression, env: UnitEnvironment, original: boolean): Inspection | undefined {
+export function inspectUnit(
+  node: t.JSXElement | t.Expression, env: UnitEnvironment, original: boolean,
+  deny?: (reason: RepairBlocker) => void,
+): Inspection | undefined {
   const result: Inspection = {
-    components: new Set(), preserved: new Map(), text: new Set(), reads: new Set(), mentioned: new Set(),
-    hostActions: [], controls: [], reserved: { nodes: 0, events: 0 },
+    components: new Set(), preserved: new Map(), text: new Set(), reads: new Set(), available: new Set(),
+    hostActions: [], controls: [], keys: [], reserved: { nodes: 0, events: 0 },
     unnamedRoot: t.isJSXElement(node) && !component(node), meaningful: false,
   };
   const hosts = new Map<t.JSXElement, UnitControl>();
   const setters = new Map([...env.states.values()].map(state => [state.setter, state.name]));
-  const events = new Map<t.Expression, { writes: Set<string>; directState?: string }>();
   const missing = new Set<t.Identifier>();
   const permitsEffects = effectBoundary(env, setters);
+  const fixedReads = new Set<t.Expression>();
   const body = [t.expressionStatement(node)];
   let allowed = true;
   let checked = 0;
@@ -268,7 +232,14 @@ export function inspectUnit(node: t.JSXElement | t.Expression, env: UnitEnvironm
     visit(t.file(t.program(body)), {
       enter(path) {
         checkExpressionBudget(path.node, path.getAncestry().length, ++checked);
-        if (!permitsEffects(path)) allowed = false;
+        // 锁定的读值只可原样保留。已有集合调用的业务语义交给 QuickJS。
+        // 仍逐节点检查自由引用、写入、权限和预算，新增或改写调用必须通过独立的副作用检查。
+        const lockedCall = invocation(path) && (fixedReads.has(path.node) ||
+          path.findParent(parent => parent.isExpression() && fixedReads.has(parent.node)));
+        if (!lockedCall && !permitsEffects(path)) {
+          allowed = false;
+          deny?.('effects');
+        }
         if (!allowed) path.stop();
       },
       JSXElement(path) {
@@ -277,6 +248,7 @@ export function inspectUnit(node: t.JSXElement | t.Expression, env: UnitEnvironm
         const { name, attributes } = current.openingElement;
         if (!t.isJSXIdentifier(name) || (current !== node && !path.parentPath?.isJSXElement())) {
           allowed = false;
+          deny?.('boundary');
           path.stop();
           return;
         }
@@ -289,8 +261,19 @@ export function inspectUnit(node: t.JSXElement | t.Expression, env: UnitEnvironm
           if ((!container && current === node) || meaningful) {
             result.preserved.set(type, (result.preserved.get(type) ?? 0) + 1);
           }
-          const control = inspectControl(path, type, env, original);
+          if (original && hasProtectedChoiceConflict(current, env.states)) {
+            allowed = false;
+            deny?.('boundary');
+            path.stop();
+            return;
+          }
+          const control = inspectControl(path, type, env, original, setters);
           if (control) {
+            const previous = env.originalControls?.[result.controls.length];
+            if (control.projection && !control.setup && (original ||
+                (previous?.projection && !previous.setup && t.isNodesEquivalent(previous.projection, control.projection)))) {
+              fixedReads.add(control.projection);
+            }
             hosts.set(current, control);
             result.controls.push(control);
             result.reserved.events++;
@@ -298,19 +281,20 @@ export function inspectUnit(node: t.JSXElement | t.Expression, env: UnitEnvironm
         }
         const seen = new Set<string>();
         for (const attr of attributes) {
-          if (!t.isJSXAttribute(attr) || !t.isJSXIdentifier(attr.name) || seen.has(attr.name.name) ||
-              (type === 'Link' && attr.name.name === 'href' && !safeLink(attributeValue(attr)))) {
+          const control = hosts.get(current);
+          const key = t.isJSXAttribute(attr) && t.isJSXIdentifier(attr.name) ? attr.name.name : undefined;
+          // 仅影响展示的错误由候选校验处理。身份、事件和外部动作必须能唯一归属。
+          if (!key || !t.isJSXAttribute(attr) || !t.isJSXIdentifier(attr.name) ||
+              (seen.has(key) && (!original || key === 'key' || key === control?.event ||
+                (type === 'Link' && key === 'href') || (type === 'CopyButton' && key === 'text'))) ||
+              (type === 'Link' && key === 'href' && !safeLink(attributeValue(attr)))) {
             allowed = false;
             path.stop();
             return;
           }
           seen.add(attr.name.name);
           const value = attributeValue(attr);
-          const control = hosts.get(current);
-          if (value && control?.event === attr.name.name) {
-            const directState = original && t.isIdentifier(value) ? setters.get(value.name) : control.state;
-            events.set(value, { writes: control.writes, directState });
-          }
+          if (value && attr.name.name === 'key') result.keys.push(value);
           if (t.isStringLiteral(value) && (!type || componentMetadata[type].jsxFields[attr.name.name]?.preserveText)) {
             addText(value.value);
           }
@@ -335,37 +319,61 @@ export function inspectUnit(node: t.JSXElement | t.Expression, env: UnitEnvironm
         if (setter !== undefined) {
           const parent = path.parentPath;
           const direct = parent.isJSXExpressionContainer();
-          const call = parent.isCallExpression() && path.key === 'callee' && parent.node.arguments.length === 1;
+          const call = parent.isCallExpression() && path.key === 'callee';
           if (control && (direct || call)) {
             control.writes.add(setter);
-            result.mentioned.add(setter);
+            // 事件使用的 setter 属于写集合，不能由此额外开放对底层状态的读取。
+            if (control.state === setter || control.missingRead) {
+              result.available.add(setter);
+            }
             return;
           }
         } else if (!deniedNativeReferences.has(name) && !name.startsWith('$iui')) {
           if (nativeGlobals.has(name)) return;
-          if (env.missing?.has(name)) {
+          if (env.missing?.has(name) || (original && t.isJSXElement(node) && !control &&
+              allowedName(name) && !env.names.has(name))) {
             missing.add(path.node);
             return;
           }
           if (allowedName(name) && env.names.has(name)) {
-            result.mentioned.add(name);
+            result.available.add(name);
             if (!(original && control?.setup)) result.reads.add(name);
             return;
           }
         }
         allowed = false;
+        if (allowedName(name) && !env.names.has(name) && !setter && !control) deny?.('boundary');
+        else deny?.('authority');
         path.stop();
       },
     });
     if (!allowed) return;
+    // 声明外的读取必须有可供核对的既有依赖或事件归属，不能猜测整段数据的来源。
+    if (original && t.isJSXElement(node) && missing.size && !result.available.size && !result.controls.some(control => control.writes.size)) {
+      deny?.('boundary');
+      return;
+    }
     checked = 0;
+    // 此处只核对引用归属与权限。事件形状和读写配对由正常编译器在真实上下文中验证。
     auditNative(body, {
-      names: env.names, setters, events, view: () => {}, auditMissing: missing,
+      names: new Set([...env.names, ...setters.keys()]), setters: new Map(), view: () => {}, auditMissing: missing,
       check: (current, depth) => checkExpressionBudget(current, depth, ++checked),
     });
   } catch (error) {
     if (!(error instanceof CompileError || error instanceof RangeError)) throw error;
+    if (error instanceof CompileLimitError || error instanceof RangeError) deny?.('limit');
     return;
+  }
+  if (original) {
+    for (const control of result.controls) {
+      // 只读引用不能自动授予相应 setter。没有已授权的事件写入时只能引入隔离的局部状态。
+      if (control.event === 'onChange' && !control.writes.size) control.setup = true;
+      if (control.setup) {
+        control.bindings.delete(control.event);
+        const field = componentMetadata[control.type].control;
+        if (field?.event === 'onChange') control.bindings.delete(field.prop);
+      }
+    }
   }
   return result;
 }
@@ -379,6 +387,8 @@ export function preservesUnit(original: Inspection, candidate: Inspection, added
   function sameExpression(left?: t.Expression, right?: t.Expression) {
     return left && right ? t.isNodesEquivalent(left, right) : left === right;
   }
+  if (original.keys.length !== candidate.keys.length ||
+      original.keys.some((key, i) => !sameExpression(key, candidate.keys[i]))) return false;
   if (original.hostActions.some(({ type, value }, index) => {
     const next = candidate.hostActions[index];
     return type !== next.type || !sameExpression(value, next.value);
@@ -391,11 +401,14 @@ export function preservesUnit(original: Inspection, candidate: Inspection, added
     const next = candidate.controls[index];
     if (control.type !== next.type || control.gates.length !== next.gates.length ||
         control.gates.some((gate, i) => !t.isNodesEquivalent(gate, next.gates[i]))) return false;
+    if ([...control.bindings].some(([key, value]) => !sameExpression(value, next.bindings.get(key)))) return false;
     if (control.setup) {
-      if (!next.state || !added.has(next.state) || used.has(next.state) ||
-          !next.writes.has(next.state) || next.writes.size !== 1) return false;
-      used.add(next.state);
-    } else if (control.state !== next.state || (control.establishedHandler && !sameExpression(control.handler, next.handler)) ||
+      const [local] = next.writes;
+      if (next.writes.size !== 1 || !added.has(local) || used.has(local) ||
+          (next.state !== local && !(next.projection && candidate.reads.has(local)))) return false;
+      used.add(local);
+    } else if ((control.state && control.state !== next.state) ||
+        (control.projection && !next.projection) ||
         control.writes.size !== next.writes.size ||
         [...next.writes].some(name => !control.writes.has(name))) return false;
   }

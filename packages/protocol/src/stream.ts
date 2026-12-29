@@ -63,6 +63,8 @@ export type RepairTargetInput = {
     components: string[];
     /** 仅复杂子树需要，取自同一份候选复核信息。 */
     requiredLeaves?: Record<string, number>;
+    /** 按原始控件顺序列出不可改写的绑定，不含值和源码。 */
+    fixedProps?: Array<{ type: string; props: string[] }>;
     states: Array<{ name: string; setter: string; type: string }>;
     canDeclare: boolean;
     feedback?: string;
@@ -94,7 +96,9 @@ const repairReasons = [
   'declined', 'invalid-edit', 'stale', 'validation',
 ] as const;
 export type RepairReason = typeof repairReasons[number];
-export type RepairDecision = { reason: RepairReason; line: number; column: number };
+const repairBlockers = ['boundary', 'authority', 'effects', 'context', 'limit'] as const;
+export type RepairBlocker = typeof repairBlockers[number];
+export type RepairDecision = { reason: RepairReason; line: number; column: number; blocker?: RepairBlocker };
 
 const repairStatuses = ['pending', 'candidate', 'failed', 'timeout', 'rejected'] as const;
 export type RepairStatus = typeof repairStatuses[number];
@@ -308,10 +312,11 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
         ? { ...base, type, program: result.program, repairs } : null;
     }
     case 'repair.decision': {
-      const { reason, line, column } = input;
-      return fields('reason', 'line', 'column') && member(repairReasons, reason) &&
+      const { reason, line, column, blocker } = input;
+      const details = reason === 'no-safe-edit' && member(repairBlockers, blocker) ? { blocker } : {};
+      return fields('reason', 'line', 'column', ...Object.keys(details)) && member(repairReasons, reason) &&
         positiveInteger(line) && line <= maxModelSourceBytes && positiveInteger(column) && column <= maxModelSourceBytes
-        ? { ...base, type, reason, line, column } : null;
+        ? { ...base, type, reason, line, column, ...details } : null;
     }
     case 'repair.records': {
       if (!fields('version', 'repairs') || !positiveInteger(input.version)) return null;

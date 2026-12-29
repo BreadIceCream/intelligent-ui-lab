@@ -65,7 +65,7 @@ describe.each(modelProtocols)('%s 修复会话', protocol => {
     expect(held.snapshot).toBeUndefined();
     expect(session.incomplete).toBe(true);
     expect(session.targets(1)).toEqual([]);
-    expect(session.takeDecisions()).toEqual([{ ...at, reason: 'no-safe-edit' }]);
+    expect(session.takeDecisions()).toEqual([{ ...at, reason: 'no-safe-edit', blocker: 'boundary' }]);
 
     const remainder = source(protocol, [...blocks, ...baseline.slice(2)], true);
     expect(session.compile(remainder, true)).toEqual({});
@@ -89,7 +89,7 @@ describe.each(modelProtocols)('%s 修复会话', protocol => {
     const at = { line: lines.length, column: lines.at(-1)!.length + 1 };
     expect(session.compile(raw, true).diagnostics).toMatchObject([at]);
     expect(session.targets(2)).toEqual([]);
-    expect(session.takeDecisions()).toEqual([{ ...at, reason: 'no-safe-edit' }]);
+    expect(session.takeDecisions()).toEqual([{ ...at, reason: 'no-safe-edit', blocker: 'boundary' }]);
     expect(session.terminalBaseline(accepted!.result.snapshot!)).toBeUndefined();
   });
 
@@ -109,7 +109,7 @@ describe.each(modelProtocols)('%s 修复会话', protocol => {
     const first = session.compile(raw, true).snapshot!;
     const [target] = session.targets(1);
     expect(target.input.source).toBe('数字');
-    expect(session.takeDecisions()).toMatchObject([{ reason: 'no-safe-edit' }]);
+    expect(session.takeDecisions()).toMatchObject([{ reason: 'no-safe-edit', blocker: 'effects' }]);
     const result = session.accept([target], [{ id: target.input.id, replacement: 'count' }], first);
     expect(result?.count).toBe(1);
     const safe = { ...result!.result.snapshot!, version: first.version + 1 };

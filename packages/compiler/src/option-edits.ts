@@ -2,34 +2,42 @@ import traverse, { type Scope } from '@babel/traverse';
 import * as t from '@babel/types';
 import type { SourceItem } from '@iui/parser';
 import {
-  componentMetadata, isOptionRepairInput, optionRepairProblem,
-  type ModelProtocol, type RepairTargetInput, type UINode,
+  choiceOptions, componentMetadata, isChoiceOptions, isOptionRepairInput, optionRepairProblem,
+  type ModelProtocol, type RepairTargetInput, type StateValue, type UINode,
 } from '@iui/protocol';
 import type { DependencyIssue } from './dependencies';
+import { CompileError } from './diagnostic';
+import { attributeExpression, literalAttribute } from './expression-rules';
 
 const visit = typeof traverse === 'function' ? traverse : (traverse as { default: typeof traverse }).default;
 
-function controlFields(node: t.JSXElement) {
+function choiceControl(node: t.JSXElement) {
   const opening = node.openingElement;
   if ((!opening.selfClosing && !node.closingElement) || !t.isJSXIdentifier(opening.name) ||
       !Object.hasOwn(componentMetadata, opening.name.name)) return;
   const { control, jsxFields: fields } = componentMetadata[opening.name.name as UINode['type']];
   if (control?.event !== 'onChange' || control.prop !== 'value' ||
       fields.value?.kind !== 'string' || fields.options?.kind !== 'option[]') return;
-  const expressions = new Map<string, t.Expression>();
-  for (const attribute of opening.attributes) {
-    if (!t.isJSXAttribute(attribute) || !t.isJSXIdentifier(attribute.name)) return;
-    const value = attribute.value;
-    if (t.isJSXExpressionContainer(value) && t.isExpression(value.expression)) {
-      expressions.set(attribute.name.name, value.expression);
-    }
+  return { control, optionsField: fields.options };
+}
+
+/** 原文已给出的单选标识不能随其它属性的故障扩大修复授权。 */
+export function hasProtectedChoiceConflict(node: t.JSXElement, states: ReadonlyMap<string, { initial: StateValue }>): boolean {
+  const choice = choiceControl(node);
+  if (!choice) return false;
+  const value = attributeExpression(node, choice.control.prop);
+  const selected = t.isIdentifier(value) ? states.get(value.name)?.initial : t.isStringLiteral(value) ? value.value : undefined;
+  const expression = attributeExpression(node, 'options');
+  if (typeof selected !== 'string' || !expression) return false;
+  try {
+    const options = literalAttribute(expression, choice.optionsField);
+    if (isChoiceOptions(options)) return !choiceOptions(options).some(option => option.value === selected);
+    // 每项都有明确标识时，不能替原文决定保留哪个重复值或怎样统一映射。
+    return Array.isArray(options) && options.length > 0 && options.every(option => isChoiceOptions([option]));
+  } catch (error) {
+    if (!(error instanceof CompileError)) throw error;
+    return false;
   }
-  const state = expressions.get(control.prop);
-  const setter = expressions.get(control.event);
-  const options = expressions.get('options');
-  if (!t.isIdentifier(state) || !t.isIdentifier(setter) || !t.isArrayExpression(options) ||
-      !options.elements.every(element => t.isStringLiteral(element))) return;
-  return { state, setter, options, available: options.elements.map(element => element.value) };
 }
 
 function programScope(items: SourceItem[]) {
@@ -38,7 +46,7 @@ function programScope(items: SourceItem[]) {
     if (item.kind === 'script') statements.push(...item.body);
     if (item.kind === 'jsx') statements.push(t.expressionStatement(item.node));
   }
-  // 仅在收尾存在可疑的单选项时建立一次整份回答的词法索引。
+  // 只在发现符合窄编辑形状的单选项时建立一次当前回答的词法索引。
   let scope: Scope | undefined;
   visit(t.file(t.program(statements)), {
     Program(path) { scope = path.scope; path.stop(); },
@@ -52,9 +60,11 @@ function isolatedSelection(scope: Scope, state: t.Identifier, setter: t.Identifi
   const write = scope.getBinding(setter.name);
   if (!value?.constant || !write?.constant || value.path !== write.path || !value.path.isVariableDeclarator()) return;
   const { id, init } = value.path.node;
-  if (!t.isArrayPattern(id) || !t.isIdentifier(id.elements[0], { name: state.name }) ||
+  if (!value.path.parentPath.isVariableDeclaration({ kind: 'const' }) || !t.isArrayPattern(id) || id.elements.length !== 2 ||
+      !t.isIdentifier(id.elements[0], { name: state.name }) ||
       !t.isIdentifier(id.elements[1], { name: setter.name }) || !t.isCallExpression(init) ||
-      !t.isIdentifier(init.callee, { name: 'useState' }) || !t.isStringLiteral(init.arguments[0])) return;
+      !t.isIdentifier(init.callee, { name: 'useState' }) || init.arguments.length !== 1 ||
+      !t.isStringLiteral(init.arguments[0])) return;
   const token = init.arguments[0].value;
   if (value.referencePaths.length !== 1 || value.referencePaths[0].node.start !== state.start ||
       !write.referencePaths.some(path => path.node.start === setter.start)) return;
@@ -70,10 +80,15 @@ function isolatedSelection(scope: Scope, state: t.Identifier, setter: t.Identifi
 export function optionReader(items: SourceItem[], issues: readonly DependencyIssue[], raw: string, protocol: ModelProtocol) {
   let scope: Scope | undefined;
   return (node: t.JSXElement, final: boolean) => {
-    const control = controlFields(node);
-    if (!control) return;
-    const { state, setter, options, available } = control;
-    if (!final) return 'waiting' as const;
+    const choice = choiceControl(node);
+    if (!choice || node.openingElement.attributes.some(attribute =>
+      !t.isJSXAttribute(attribute) || !t.isJSXIdentifier(attribute.name))) return;
+    const state = attributeExpression(node, choice.control.prop);
+    const setter = attributeExpression(node, choice.control.event);
+    const options = attributeExpression(node, 'options');
+    if (!t.isIdentifier(state) || !t.isIdentifier(setter) || !t.isArrayExpression(options) ||
+        !options.elements.every(element => t.isStringLiteral(element))) return;
+    const available = options.elements.map(element => element.value);
     const { start, end, loc } = options;
     if (start == null || end == null || !loc || issues.some(issue => issue.kind === 'syntax' ||
         issue.reads.includes(state.name) || issue.reads.includes(setter.name))) return;
@@ -86,6 +101,7 @@ export function optionReader(items: SourceItem[], issues: readonly DependencyIss
       id: `option-${start}-${end}`, kind: 'option', source, available, required: [], problem: optionRepairProblem,
     };
     if (!isOptionRepairInput(input)) return;
+    if (!final) return 'waiting' as const;
     return { start, end, line: loc.start.line, column: loc.start.column + 1, kind: 'option' as const, input };
   };
 }

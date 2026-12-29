@@ -76,14 +76,21 @@ export function readControlEvent(input: unknown): EventInput {
   }
 }
 
+function activeChildren(node: UINode): readonly UINode[] {
+  if (node.type !== 'Tabs') return node.children ?? [];
+  const index = choiceOptions(node.props.options).findIndex(option => option.value === node.props.value);
+  const selected = node.children[index];
+  return selected === undefined ? [] : [selected];
+}
+
+export function* activeNodes(node: UINode): Iterable<UINode> {
+  yield node;
+  for (const child of activeChildren(node)) yield* activeNodes(child);
+}
+
 export function findActiveNode(node: UINode, id: string): UINode | undefined {
   if (node.id === id) return node;
-  if (node.type === 'Tabs') {
-    const index = choiceOptions(node.props.options).findIndex(option => option.value === node.props.value);
-    const selected = node.children[index];
-    return selected === undefined ? undefined : findActiveNode(selected, id);
-  }
-  for (const child of node.children ?? []) {
+  for (const child of activeChildren(node)) {
     const match = findActiveNode(child, id);
     if (match !== undefined) return match;
   }

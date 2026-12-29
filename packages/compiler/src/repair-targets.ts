@@ -1,7 +1,7 @@
 import { parseExpression } from '@babel/parser';
 import * as t from '@babel/types';
 import type { SourceFault, SourceItem } from '@iui/parser';
-import { componentMetadata, type RepairTargetInput, type ModelProtocol, type RepairRecord, type UINode } from '@iui/protocol';
+import { componentMetadata, type RepairBlocker, type RepairTargetInput, type ModelProtocol, type RepairRecord, type UINode } from '@iui/protocol';
 import type { DependencyIssue } from './dependencies';
 import { CompileError } from './diagnostic';
 import { arithmeticOperators } from './expression-rules';
@@ -166,7 +166,10 @@ function labelTarget(node: t.JSXElement, items: SourceItem[], source: string): R
       available, required: [], problem: '缺少必要的静态 label。返回简短的单行标签文字。' } };
 }
 
-export type RepairSkip = { start: number; end: number; reason: 'waiting' | 'no-safe-edit' };
+export type RepairSkip = { start: number; end: number } & (
+  | { reason: 'waiting' }
+  | { reason: 'no-safe-edit'; blocker: RepairBlocker }
+);
 
 export function findRepairTargets(
   items: SourceItem[], issues: readonly DependencyIssue[], jsxFaults: Iterable<t.JSXElement>, source: string,
@@ -182,12 +185,7 @@ export function findRepairTargets(
     if (issue.kind === 'blocked') continue;
     const sites = issue.sites ?? [];
     const location = sites[0] ?? issue;
-    if (issue.kind === 'syntax') {
-      if (!targets.some(t => t.start >= issue.start && t.end <= issue.end)) {
-        skipped?.({ start: issue.start, end: issue.end, reason: 'no-safe-edit' });
-      }
-      continue;
-    }
+    if (issue.kind === 'syntax') continue;
     // 延迟执行的词法引用和普通计算在收尾后才可判定，静态字段可在块闭合时处理。
     if (!final && sites.some(site => site.deferred || site.role === 'read')) {
       skipped?.({ start: location.start, end: location.end, reason: 'waiting' });
@@ -197,7 +195,6 @@ export function findRepairTargets(
       ? missingTarget(issue, items, source, protocol) : undefined;
     const group = numeric ? [numeric] : issue.provides.length === 1 ? referenceEdits(sites, source, protocol) : undefined;
     if (group) targets.push(...group);
-    else skipped?.({ start: location.start, end: location.end, reason: 'no-safe-edit' });
   }
   const readOption = optionReader(items, issues, source, protocol);
   for (const node of jsxFaults) {

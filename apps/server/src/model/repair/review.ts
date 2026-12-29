@@ -85,11 +85,22 @@ export function preservesIsolation(
   before: SourceCompiler, after: SourceCompiler, raw: string,
   previous: readonly RepairRecord[], next: readonly RepairRecord[],
 ): boolean {
-  if (!after.issues.length) return !before.issues.some(issue => issue.writesExistingData);
   const existing = new Set<string>();
   const isolatedWrites = new Set<string>();
   function check(compiler: SourceCompiler, records: readonly RepairRecord[], collect: boolean) {
     const { offsets } = originalCoordinates(raw, records);
+    // 只比较不可变原文中的独立站点。移走错误或在修改区产生新错误都不是有效进展。
+    function account(key: string) {
+      if (collect) existing.add(key);
+      else if (!existing.delete(key)) return false;
+      return true;
+    }
+    for (const at of compiler.viewFaultOffsets) {
+      const span = offsets({ start: at, end: at + 1 });
+      if (!span) return false;
+      // 脚本冲突挂起的前缀此前没有进行视图检查，不能把首次检查当作既有故障已恢复。
+      if (!account('jsx:' + span.start) && !before.suspendedStates) return false;
+    }
     for (const issue of compiler.issues) {
       if (issue.writesExistingData) {
         const range = offsets(issue);
@@ -104,11 +115,10 @@ export function preservesIsolation(
         const span = offsets(site);
         if (!span) return false;
         const key = `${issue.kind}:${span.start}:${span.end}`;
-        if (collect) existing.add(key);
-        else if (!existing.has(key)) return false;
+        if (!account(key)) return false;
       }
     }
     return true;
   }
-  return check(before, previous, true) && check(after, next, false) && isolatedWrites.size === 0;
+  return check(before, previous, true) && check(after, next, false) && existing.size > 0 && isolatedWrites.size === 0;
 }

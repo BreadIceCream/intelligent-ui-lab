@@ -155,28 +155,28 @@ export class RuntimeController {
       // 受保护候选的动态事件标识也只在提交后生效。
       let candidateEventSerial = this.eventSerial;
       const nextEvent = preserveVisible ? () => 'dynamic_' + ++candidateEventSerial : this.nextEvent;
-      const trial = await this.runEvaluation(() => this.materialize(program, merged.state, nextEvent), signal);
+      const active = probeBudget && (() => !this.disposed && !signal?.aborted &&
+        this.writeTail === writes && this.isCurrent(baseline) && program.version > this.snapshot.version);
+      const trial = await this.runEvaluation(() => this.materialize(program, merged.state, nextEvent, active), signal);
       if (this.disposed || signal?.aborted || program.version <= this.snapshot.version || trial === undefined) return { status: 'ignored' };
       if (this.writeTail !== writes || !this.isCurrent(baseline)) continue;
       if (!trial.ok) return this.reject(trial.phase, program.version, trial.diagnostic);
-      if (preserveVisible && baseline.program && baseline.tree) {
-        if (!Object.entries(baseline.program.states).every(([id, initial]) =>
+      const published = preserveVisible && baseline.program && baseline.tree ? {
+        program: baseline.program, tree: baseline.tree, dynamicBindings: this.viewBindings,
+      } : null;
+      if (published) {
+        if (!Object.entries(published.program.states).every(([id, initial]) =>
           Object.hasOwn(program.states, id) && sameData(initial, program.states[id]))) {
           return this.reject('state', program.version, { path: '$.states', message: '修复改变了已有状态声明' });
         }
-        if (!preservesVisible(
-          { program: baseline.program, tree: baseline.tree, dynamicBindings: this.viewBindings },
-          { program, tree: trial.tree, dynamicBindings: trial.bindings },
-        )) {
+        if (!preservesVisible(published, { program, tree: trial.tree, dynamicBindings: trial.bindings })) {
           return this.reject('tree', program.version, { path: '$.root', message: '修复改变了已显示的内容或交互绑定' });
         }
       }
 
-      if (probeBudget) {
-        const active = () => !this.disposed && !signal?.aborted &&
-          this.writeTail === writes && this.isCurrent(baseline) && program.version > this.snapshot.version;
+      if (probeBudget && active) {
         const failure = await this.runEvaluation(() => probeRepairInteractions(
-          this.engine, program, merged.state, trial, baseline.program, this.recoverAppearance, active, probeBudget,
+          this.engine, program, merged.state, trial, published, this.recoverAppearance, active, probeBudget,
         ), signal);
         if (this.disposed || signal?.aborted || program.version <= this.snapshot.version) return { status: 'ignored' };
         if (!active()) continue;
@@ -291,8 +291,8 @@ export class RuntimeController {
     return baseline.version === this.snapshot.version && baseline.stateRevision === this.snapshot.stateRevision;
   }
 
-  private materialize(program: ProgramSnapshot, state: Readonly<Values>, nextEvent = this.nextEvent) {
-    return materialize(this.engine, program, state, this.viewBindings, nextEvent, this.recoverAppearance);
+  private materialize(program: ProgramSnapshot, state: Readonly<Values>, nextEvent = this.nextEvent, active?: () => boolean) {
+    return materialize(this.engine, program, state, this.viewBindings, nextEvent, this.recoverAppearance, active && { active });
   }
 
   private async runEvaluation<Result>(evaluate: () => Promise<Result>, signal?: AbortSignal): Promise<Result | undefined> {

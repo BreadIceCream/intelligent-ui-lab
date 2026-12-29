@@ -2,7 +2,7 @@ import { componentMetadata, type ProgramSnapshot, type UINode } from '@iui/proto
 import type { ViewBinding } from './dynamic-views';
 import { sameData } from './reuse-tree';
 
-type VisibleProgram = {
+export type VisibleProgram = {
   program: ProgramSnapshot;
   tree: UINode;
   dynamicBindings: ReadonlyMap<string, ViewBinding>;

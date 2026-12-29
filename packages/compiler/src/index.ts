@@ -3,6 +3,8 @@ import type { JSXElement, JSXExpressionContainer } from '@babel/types';
 import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type MarkdownCursor, type SourceItem } from '@iui/parser';
 import { applyRepairRecords, modelProtocols, type ModelProtocol, type ProgramSnapshot, type RepairRecord } from '@iui/protocol';
 import { repairAttributes } from './attributes-recovery';
+import { repairScope } from './repair-scope';
+import { collectViewFaults } from './view-recovery';
 import { isolateDependencies, type DependencyIssue } from './dependencies';
 export type { DependencyIssue } from './dependencies';
 import { createIdentityPlan, type RepairIdentity } from './identity';
@@ -102,6 +104,7 @@ function sameLegacyItems(previous: SourceItem[], current: SourceItem[]): boolean
 }
 
 const maxSkippedElements = 16;
+type ViewFailure = { kind: 'boundary' } | { kind: 'located'; fault: UnitFault };
 
 type RepairPlan = {
   final: boolean;
@@ -119,14 +122,13 @@ export class SourceCompiler {
 
   readonly #protocol: ModelProtocol;
   readonly #skipped = new Set<number>();
-  readonly #blockedViews = new Set<number>();
+  // 渲染一次隔离整个表达式，修复与进度按其中不相交的源码站点计算。
+  readonly #viewSites = new Map<number, ViewFailure>();
   #lastFenceHint?: number;
   #issues: DependencyIssue[] = [];
   #suspendedStates?: ProgramSnapshot['states'];
   #repairItems: SourceItem[] = [];
   #plan?: RepairPlan;
-  readonly #componentFaults = new Map<number, JSXElement>();
-  readonly #unitFaults = new Map<number, UnitFault>();
   #originalItems: SourceItem[] = [];
 
   /** 挂起期间原文中已经过权限审计的声明初值。无需从客户端回传交互状态。 */
@@ -143,7 +145,12 @@ export class SourceCompiler {
   }
 
   get unresolvedCount(): number {
-    return this.#skipped.size + this.#issues.length;
+    return this.#viewSites.size + this.#issues.length;
+  }
+
+  /** 每个原始 JSX 元素的起点单独标识故障。返回位置，不向会话暴露语法树。 */
+  get viewFaultOffsets(): Iterable<number> {
+    return this.#viewSites.keys();
   }
 
   constructor(private readonly answerId: string, private readonly options: {
@@ -165,28 +172,23 @@ export class SourceCompiler {
   repairPlan(final: boolean): Readonly<RepairPlan> {
     if (this.#plan?.final === final) return this.#plan;
     const skipped: RepairSkip[] = [];
-    const targets = this.options.recover && this.hasUnresolvedErrors && this.#repairItems.length
-      ? findRepairTargets(this.#repairItems, this.#issues, this.#componentFaults.values(),
-        this.#source, this.#protocol, final, entry => skipped.push(entry)) : [];
-    // 保留精确目标的窄权限。仅将尚无修法且边界完整的单元提供给通用复核。
-    if (this.#repairItems.length && (this.#issues.length || this.#unitFaults.size)) {
-      const units = findUnitTargets(this.#originalItems, this.#issues, this.#unitFaults.values(),
-        this.#source, this.#protocol, final, targets, skipped);
-      if (units.length) {
-        for (let i = skipped.length - 1; i >= 0; i--) {
-          const item = skipped[i];
-          if (item.reason === 'no-safe-edit' && units.some(u => u.start <= item.start && item.end <= u.end)) skipped.splice(i, 1);
-        }
-        targets.push(...units);
-        targets.sort((a, b) => a.start - b.start);
-      }
+    if (!this.options.recover || !this.hasUnresolvedErrors || !this.#repairItems.length) {
+      return this.#plan = { final, targets: [], skipped };
     }
-    for (const start of this.#skipped) {
-      if (this.#blockedViews.has(start)) continue;
-      if (!targets.some(t => t.jsxOffset === start) && !skipped.some(s => s.start === start)) {
-        skipped.push({ start, end: start + 1, reason: 'no-safe-edit' });
-      }
+    const scope = repairScope(this.#originalItems, this.#issues);
+    const faults: UnitFault[] = [];
+    for (const [start, site] of this.#viewSites) {
+      if (site.kind === 'located' && !scope.awaitsDeclaration(site.fault)) faults.push(site.fault);
+      if (site.kind === 'boundary') skipped.push({ start, end: start + 1, reason: 'no-safe-edit', blocker: 'boundary' });
     }
+    const staticElements = faults.filter(fault => !fault.locals).map(fault => fault.node);
+    // 精确目标只缩小授权，不判定整个根因是否可修。每个其余根因都要经过同一单元策略。
+    const targets = findRepairTargets(this.#repairItems, this.#issues, staticElements, this.#source, this.#protocol,
+      final, entry => skipped.push(entry));
+    const units = findUnitTargets(this.#originalItems, this.#issues, faults, this.#source, this.#protocol,
+      final, targets, skipped, this.#repairItems, scope);
+    targets.push(...units);
+    targets.sort((a, b) => a.start - b.start);
     return this.#plan = { final, targets, skipped };
   }
 
@@ -209,13 +211,11 @@ export class SourceCompiler {
       checkSourceSize(fullText);
       if (!fullText.startsWith(this.#source)) {
         this.#skipped.clear();
-        this.#blockedViews.clear();
+        this.#viewSites.clear();
         this.#issues = [];
         this.#plan = undefined;
         this.#suspendedStates = undefined;
         this.#repairItems = [];
-        this.#componentFaults.clear();
-        this.#unitFaults.clear();
         this.#originalItems = [];
         this.#lastFenceHint = undefined;
         this.#blockParser = undefined;
@@ -293,17 +293,11 @@ export class SourceCompiler {
               error instanceof CompileLimitError || error.stage === 'input') throw error;
           const offset = error.viewOffset ?? error.element?.start;
           if (offset == null || this.#skipped.has(offset)) throw error;
-          if (this.#skipped.size >= maxSkippedElements) {
+          if (this.#viewSites.size >= maxSkippedElements) {
             throw new CompileLimitError('compile', error.line, '局部组件错误超过恢复上限', error.column);
           }
           this.#skipped.add(offset);
-          if (error.viewOffset === undefined && error.stage === 'validate' && error.element) {
-            this.#componentFaults.set(offset, error.element);
-          }
           if (error instanceof UnresolvedReferenceError) {
-            if (this.#issues.some(issue => issue.provides.includes(error.reference))) {
-              this.#blockedViews.add(offset);
-            }
             let fence: number | undefined;
             for (const item of items) {
               if (item.kind === 'markdown' && item.maskedLiveFence && item.maskedLiveFence < error.line) {
@@ -317,10 +311,15 @@ export class SourceCompiler {
               });
             }
           }
-          if (error.viewOffset === undefined && error.element && !this.#blockedViews.has(offset)) {
-            this.#unitFaults.set(offset, { node: error.element, diagnostic: describe(error), attribute: error.attribute });
+          const { errors, context } = collectViewFaults(items, error, maxSkippedElements - this.#viewSites.size);
+          for (const issue of errors) {
+            const diagnostic = describe(issue);
+            (result.diagnostics ??= []).push(diagnostic);
+            const site = issue.viewOffset !== undefined ? issue.viewSite : issue.element && { node: issue.element, locals: undefined };
+            const start = site?.node.start ?? offset;
+            if (!site) this.#viewSites.set(start, { kind: 'boundary' });
+            else this.#viewSites.set(start, { kind: 'located', fault: { ...site, diagnostic, view: context } });
           }
-          (result.diagnostics ??= []).push(describe(error));
           items = omitElements(items, this.#skipped);
         }
       }

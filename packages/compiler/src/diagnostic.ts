@@ -11,6 +11,7 @@ export class CompileError extends Error implements CompileDiagnostic {
   // 仅编译器内部使用该节点恢复，绝不将 AST 序列化到诊断消息。
   element?: JSXElement;
   viewOffset?: number;
+  viewSite?: { node: JSXElement; locals: ReadonlySet<string> };
   /** 内部校验路径对应的字段，授权判断不依赖对用户展示的诊断措辞。 */
   attribute?: string;
 

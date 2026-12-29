@@ -1,7 +1,7 @@
 import { SourceCompiler, type CompileResult, type RepairIdentity, type RepairTarget } from '@iui/compiler';
 import {
   applyRepairRecords, maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type ProgramSnapshot,
-  type RepairDecision, type RepairReason, type RepairRecord,
+  type RepairBlocker, type RepairDecision, type RepairReason, type RepairRecord,
 } from '@iui/protocol';
 import { isDeepStrictEqual } from 'node:util';
 import { groupTargets, preservesIsolation, reviewGroup, type Replacement, type ReviewedEdits } from './review';
@@ -56,14 +56,14 @@ export class RepairSession {
     if (!this.#conflict) return this.#compiler.markdownDelta(cursor);
   }
 
-  report(location: Location, reason: RepairReason) {
+  report(location: Location, reason: RepairReason, blocker?: RepairBlocker) {
     if (this.#reported.size >= maxRepairDecisions) return;
     const range = this.#coordinates.locate(location);
     if (!range || /[\r\n\u2028\u2029]/u.test(this.#raw[range.start])) return;
     const key = `${range.start}:${reason}`;
     if (this.#reported.has(key)) return;
     this.#reported.add(key);
-    this.#decisions.push({ reason, line: range.line, column: range.column });
+    this.#decisions.push({ reason, line: range.line, column: range.column, ...(blocker && { blocker }) });
   }
 
   takeDecisions() {
@@ -73,7 +73,7 @@ export class RepairSession {
   targets(limit: number, skip?: 'disabled' | 'unavailable' | 'budget', canSend?: Preflight) {
     if (!this.incomplete || !Number.isSafeInteger(limit) || limit <= 0) return [];
     if (this.#conflict) {
-      this.report(this.#conflict, 'no-safe-edit');
+      this.report(this.#conflict, 'no-safe-edit', 'boundary');
       return [];
     }
     const plan = this.#compiler.repairPlan(this.#final);
@@ -81,7 +81,9 @@ export class RepairSession {
       this.#coordinates = originalCoordinates(this.#raw, this.#records);
       this.#plan = plan;
     }
-    for (const entry of plan.skipped) this.report(entry, entry.reason);
+    for (const entry of plan.skipped) {
+      this.report(entry, entry.reason, entry.reason === 'no-safe-edit' ? entry.blocker : undefined);
+    }
     const selected: RepairTarget[] = [];
     let retry: { key: string; target: RepairTarget } | undefined;
     for (const group of groupTargets(plan.targets)) {
@@ -95,7 +97,7 @@ export class RepairSession {
       const externalWrite = this.#compiler.issues.some(issue => issue.writesExistingData &&
         group.some(target => target.start >= issue.start && target.end <= issue.end));
       if (externalWrite) {
-        this.report(first, 'no-safe-edit');
+        this.report(first, 'no-safe-edit', 'effects');
         continue;
       }
       let request = group;
@@ -111,7 +113,7 @@ export class RepairSession {
         } }];
       }
       if (group.length <= limit && canSend && !canSend(request)) {
-        this.report(first, 'no-safe-edit');
+        this.report(first, 'no-safe-edit', 'context');
         continue;
       }
       if (skip || group.length > limit) {
@@ -221,7 +223,6 @@ export class RepairSession {
     let records = this.#records;
     let reserved = this.#reserved;
     let selected: { compiler: SourceCompiler; result: CompileResult } | undefined;
-    let remaining = this.#compiler.unresolvedCount;
     const suspendedStates = this.#compiler.suspendedStates;
     const tryEdits = (additions: RepairRecord[], unit?: ReviewedEdits['unit']) => {
       try {
@@ -231,7 +232,7 @@ export class RepairSession {
           ? new Map(reserved).set(additions[0].start, unit.reserved) : reserved;
         const compiler = this.fresh(repairIdentities(edits, nextReserved));
         const result = compiler.replace(effective, this.#final);
-        if (result.diagnostic || compiler.unresolvedCount >= remaining ||
+        if (result.diagnostic ||
             !preservesIsolation(selected?.compiler ?? this.#compiler, compiler, this.#raw, records, edits)) return;
         if (!result.snapshot?.root.children?.length) {
           if (!this.#final && !latest?.root.children?.length) this.#deferredPlan = this.#compiler.repairPlan(this.#final);
@@ -246,7 +247,6 @@ export class RepairSession {
         } else delete result.diagnostics;
         reserved = nextReserved;
         records = edits;
-        remaining = compiler.unresolvedCount;
         selected = { compiler, result };
         return true;
       } catch {

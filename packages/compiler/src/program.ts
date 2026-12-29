@@ -1,3 +1,4 @@
+import type { NodePath } from '@babel/traverse';
 import type { Expression, JSXAttribute, JSXElement, JSXExpressionContainer, Node } from '@babel/types';
 import { parseSource, SourceError, type SourceItem } from '@iui/parser';
 import {
@@ -5,9 +6,10 @@ import {
   type Diagnostic, type ProgramSnapshot, type UINode,
 } from '@iui/protocol';
 import { CompileError, CompileLimitError, UnresolvedReferenceError } from './diagnostic';
+import { directControlRead } from './control-binding';
 import { literalAttribute } from './expression-rules';
 import { ScriptScope } from './expression';
-import { pendingViews } from './native-policy';
+import { identifyViewFault, pendingViews } from './native-policy';
 import { maxTemplateDepth, maxTemplateNodes, type IdentityPlan } from './identity';
 
 const maxSourceBytes = 64 * 1024;
@@ -47,8 +49,10 @@ function at(node: Node): Position {
   return { line: start?.line ?? 1, column: start && start.column + 1 };
 }
 
-function fail({ line, column }: Position, message: string): never {
-  throw new CompileError('compile', line, message, column);
+function fail({ line, column }: Position, message: string, attribute?: string): never {
+  const error = new CompileError('compile', line, message, column);
+  error.attribute = attribute;
+  throw error;
 }
 
 function limit({ line, column }: Position, message: string): never {
@@ -60,11 +64,14 @@ function compileAttribute<T>(attribute: JSXAttribute, compile: () => T): T {
     return compile();
   } catch (error) {
     // 属性诊断仍指向属性起点。内部保留未解析名称，用于关联被隔离的上游声明。
+    const name = attribute.name.type === 'JSXIdentifier' ? attribute.name.name : undefined;
     if (error instanceof UnresolvedReferenceError) {
       const { line, column } = at(attribute);
-      throw new UnresolvedReferenceError(error.reference, line, column);
+      const unresolved = new UnresolvedReferenceError(error.reference, line, column);
+      unresolved.attribute = name;
+      throw unresolved;
     }
-    if (error instanceof CompileError && !(error instanceof CompileLimitError)) fail(at(attribute), error.message);
+    if (error instanceof CompileError && !(error instanceof CompileLimitError)) fail(at(attribute), error.message, name);
     throw error;
   }
 }
@@ -120,7 +127,7 @@ export function compileItems(
   const draft: DraftProgram = { targets: [], bindings: [] };
   const outputs = new Map<string, string>();
   const views: NonNullable<ProgramSnapshot['views']> = [];
-  const viewNodes: JSXExpressionContainer[] = [];
+  const viewNodes: { outer: JSXExpressionContainer; paths: NodePath<JSXElement>[] }[] = [];
 
   function makeNode(type: string, site: NodeSite, id = `n${sites.size}`): DraftNode {
     if (sites.size >= maxTemplateNodes) limit(site, `模板最多 ${maxTemplateNodes} 个节点`);
@@ -160,23 +167,24 @@ export function compileItems(
     const { props, id: nodeId } = node;
     let handler: { expression: Expression; attribute: JSXAttribute } | undefined;
     let controlState: string | undefined;
+    let controlProjection: Expression | undefined;
     const dynamic = new Set<string>();
     for (const attribute of start.attributes) {
       if (attribute.type !== 'JSXAttribute' || attribute.name.type !== 'JSXIdentifier') {
         fail(at(attribute), '不支持展开或命名空间属性');
       }
       const key = attribute.name.name;
-      if (attributes.has(key)) fail(at(attribute), `重复属性 ${key}`);
+      if (attributes.has(key)) fail(at(attribute), `重复属性 ${key}`, key);
       attributes.set(key, attribute);
-      if (!Object.hasOwn(fields, key)) fail(at(attribute), `不支持的属性 ${key}`);
+      if (!Object.hasOwn(fields, key)) fail(at(attribute), `不支持的属性 ${key}`, key);
       const field = fields[key];
       if (attribute.value == null) {
-        if (field.kind !== 'boolean') fail(at(attribute), '该属性需要显式赋值');
+        if (field.kind !== 'boolean') fail(at(attribute), '该属性需要显式赋值', key);
         props[key] = true;
         continue;
       }
       const expr = attribute.value.type === 'JSXExpressionContainer' ? attribute.value.expression : attribute.value;
-      if (expr.type === 'JSXEmptyExpression') fail(at(attribute), '属性表达式不能为空');
+      if (expr.type === 'JSXEmptyExpression') fail(at(attribute), '属性表达式不能为空', key);
       if (key === control?.event) {
         handler = { expression: expr, attribute };
         continue;
@@ -187,32 +195,37 @@ export function compileItems(
         props[key] = value;
         continue;
       }
-      if (!field.target) fail(at(attribute), `${key} 不允许动态绑定`);
+      if (!field.target) fail(at(attribute), `${key} 不允许动态绑定`, key);
       dynamic.add(key);
       const controlled = control?.event === 'onChange' && key === control.prop;
       // 只有受控集合输入能直接读取并写回集合状态，其他集合目标仍走派生通道。
       if (expr.type === 'Identifier' && scope.states.has(expr.name)
         && (controlled || !isCollectionKind(field.target) || !Array.isArray(scope.states.get(expr.name)))) {
-        if (!controlled && isCollectionKind(field.target)) fail(at(attribute), `${key} 的集合属性需要派生值`);
+        if (!controlled && isCollectionKind(field.target)) fail(at(attribute), `${key} 的集合属性需要派生值`, key);
         props[key] = scope.states.get(expr.name);
         draft.targets.push({ nodeId, prop: key, state: expr.name });
-        if (controlled) controlState = expr.name;
+        if (controlled) {
+          controlState = compileAttribute(attribute, () => directControlRead(expr, scope.states.get(expr.name)!, control.kind)).directState;
+        }
       } else {
         const code = compileAttribute(attribute, () => scope.expression(expr));
         props[key] = field.sample;
         bind(node, key, code, expr.type === 'Identifier' ? expr.name : undefined);
+        if (controlled) controlProjection = expr;
       }
     }
 
     if (control) {
-      if (!handler) fail(at(start), `缺少 ${control.event}`);
-      if (control.event === 'onChange' && !controlState) {
-        fail(at(attributes.get(control.prop) ?? start), `${control.prop} 必须绑定已声明状态`);
+      if (!handler) fail(at(start), `缺少 ${control.event}`, control.event);
+      if (control.event === 'onChange' && !controlState && !controlProjection) {
+        fail(at(attributes.get(control.prop) ?? start), `${control.prop} 必须绑定已声明状态或派生输出`, control.prop);
       }
       const eventId = identity?.eventId ?? `e${draft.bindings.length + 1}`;
       props[control.event] = eventId;
       const { expression, attribute } = handler;
-      const action = compileAttribute(attribute, () => scope.action(expression, controlState));
+      const projection = control.event === 'onChange' && controlProjection
+        ? { expression: controlProjection, kind: control.kind } : undefined;
+      const action = compileAttribute(attribute, () => scope.action(expression, controlState, projection));
       draft.bindings.push({ nodeId, eventId, ...action });
     }
     if (container) {
@@ -228,8 +241,9 @@ export function compileItems(
           const id = nodeId + '_v' + slot++;
           if (waiting?.has(child) || (child.start != null && skipped?.has(child.start))) continue;
           try {
-            views.push(scope.view(child.expression, id, nodeId, node.children.length));
-            viewNodes.push(child);
+            const paths: NodePath<JSXElement>[] = [];
+            views.push(scope.view(child.expression, id, nodeId, node.children.length, paths));
+            viewNodes.push({ outer: child, paths });
           } catch (error) {
             if (error instanceof CompileError) error.viewOffset = child.start ?? undefined;
             throw error;
@@ -279,9 +293,13 @@ export function compileItems(
     states: Object.fromEntries(scope.states), source: scope.source(outputs), outputs: [...outputs.keys()],
   });
   if (!result.ok) {
-    const view = /^\$\.views\[(\d+)\]/.exec(result.error.path);
+    const view = /^\$\.views\[(\d+)\](?:\.templates\[(\d+)\](?:\.props\.([\w$]+))?)?/u.exec(result.error.path);
     const origin = view ? viewNodes[Number(view[1])] : undefined;
-    const { line, column, element, attribute }: NodeSite = origin ? at(origin) :
+    const path = origin && view?.[2] !== undefined ? origin.paths[Number(view[2])] : undefined;
+    const prop = path && view?.[3];
+    const viewAttribute = prop && path?.node.openingElement.attributes.find(attr =>
+      attr.type === 'JSXAttribute' && attr.name.type === 'JSXIdentifier' && attr.name.name === prop);
+    const { line, column, element, attribute }: NodeSite = origin ? at(viewAttribute || path?.node || origin.outer) :
       validationSite(result.error, sites, root, draft, items.at(-1)?.line ?? 1);
     const { message } = result.error;
     if (message === '程序快照超过 256 KiB 的 UTF-8 大小上限' || message.startsWith('程序数据嵌套过深')) {
@@ -290,7 +308,8 @@ export function compileItems(
     const error = new CompileError('validate', line, message, column);
     error.element = element;
     error.attribute = attribute;
-    error.viewOffset = origin?.start ?? undefined;
+    error.viewOffset = origin?.outer.start ?? undefined;
+    if (path) identifyViewFault(error, path, prop || undefined);
     throw error;
   }
   return result.program;

@@ -7,7 +7,7 @@ export { choiceOptions, isChoiceOptions } from './choice-options';
 export { isCalendarDate } from './calendar-date';
 export { effectiveSliderStep, sliderStepAlignment } from './slider-step';
 export { maxModelSourceBytes, modelScenarios, modelProtocols, parseModelRequest, Utf8ByteCounter, utf8ByteLength } from './stream';
-export type { AnswerUsage, ModelRequest, ModelProtocol, RepairDecision, RepairReason, RepairRecord, RepairStatus, RepairTargetInput } from './stream';
+export type { AnswerUsage, ModelRequest, ModelProtocol, RepairBlocker, RepairDecision, RepairReason, RepairRecord, RepairStatus, RepairTargetInput } from './stream';
 export { applyRepairRecords, repairPieces, isRepairUnitNodeId, maxUnitSourceLength, maxUnitSetupLength,
   isOptionRepairInput, maxRepairDecisions, optionRepairProblem } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';
@@ -22,7 +22,7 @@ export { isAnswerId, parseReplayRequest, parseStreamMessage, replayModes, replay
 export type { ReplayRequest, StreamMessage } from './stream';
 export { alignments, avatarShapes, badgeVariants, buttonVariants, densities, disclosureVariants, dividerVariants, dividerWeights, gridColumns, headingLevels, imageWidths, justifications, linkVariants, listMarkers, orientations, progressTones, radii, sizes, spacing, surfaces, textColors, tones, valueTones, weights } from './types';
 export { alertTones, imageLoadings, placements, skeletonLines, stackDirections, tabVariants } from './types';
-export { targetKind } from './program-targets';
+export { matchesControlledState, targetKind } from './program-targets';
 export { collectionOutputKinds, isCollectionKind } from './program-targets';
 export { fillCollectionSamples } from './collection-samples';
 export type { CollectionKind, CollectionValue } from './types';

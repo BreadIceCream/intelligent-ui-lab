@@ -57,6 +57,10 @@ it('只发送授权单元、相关组件契约及静态绑定描述，回执恢�
   expect(body.instructions).not.toContain('Row [容器]');
   expect(body.instructions).not.toContain('Box [容器]');
   expect(body.instructions).toContain('useState(literal)');
+  expect(body.instructions).toContain('只读名不能写入');
+  expect(body.instructions).toContain('派生值');
+  expect(body.instructions).toContain('诊断可能不全');
+  expect(body.instructions).toContain('类型匹配');
   expect(body.instructions).not.toContain('DatePicker [叶节点]');
   expect(JSON.stringify(body)).not.toMatch(/1234|5678|answerSource|userState|fake-unit-auth-canary/);
   expect(body.text.format).toMatchObject({ type: 'json_schema', strict: true, schema: { additionalProperties: false,
@@ -67,6 +71,18 @@ it('只发送授权单元、相关组件契约及静态绑定描述，回执恢�
       },
     } } },
   } });
+});
+
+it('修复请求只列受保护的控件字段，不能附带原状态或表达式副本', async () => {
+  const fixedProps = [{ type: 'Input', props: ['onChange'], state: apiKey, text: '不应出现的表达式' }];
+  const target = { ...unit, scope: { ...unit.scope, fixedProps } };
+  respond(repair(null, null));
+  await request([target]);
+  const body = await new Request(...fetchMock.mock.calls[0]).json();
+  expect(JSON.parse(body.input).targets[0].scope.fixedProps).toEqual([{ type: 'Input', props: ['onChange'] }]);
+  expect(body.instructions).toContain('scope.fixedProps');
+  expect(body.instructions).toContain('原样');
+  expect(JSON.stringify(body)).not.toMatch(/fake-unit-auth-canary|不应出现的表达式/);
 });
 
 it('JS 单元没有组件目录或声明权限，仍可返回完整计算或整组放弃', async () => {
@@ -127,6 +143,13 @@ it.each([
   [unit, expression], [unit, js], [{ ...unit, scope: undefined }], [{ ...unit, required: ['unknown'] }],
   [{ ...unit, source: unit.source.padEnd(6001) }], [{ ...unit, source: unit.source.replace('备注', apiKey) }],
   [{ ...unit, scope: { ...unit.scope, components: [] } }],
+  [{ ...unit, scope: { ...unit.scope, fixedProps: [] } }],
+  [{ ...unit, scope: { ...unit.scope, fixedProps: [{ type: 'Input', props: [] }] } }],
+  [{ ...unit, scope: { ...unit.scope, fixedProps: [{ type: 'Input', props: ['checked'] }] } }],
+  [{ ...unit, scope: { ...unit.scope, fixedProps: [{ type: 'Input', props: ['value', 'value'] }] } }],
+  [{ ...unit, scope: { ...unit.scope, fixedProps: [{ type: 'Input', props: [apiKey] }] } }],
+  [{ ...unit, scope: { ...unit.scope, fixedProps: [{ type: 'Switch', props: ['checked'] }] } }],
+  [{ ...js, scope: { ...js.scope, fixedProps: [{ type: 'Input', props: ['value'] }] } }],
   [{ ...unit, scope: { ...unit.scope, requiredLeaves: { Image: 1 } } }],
   [{ ...unit, scope: { ...unit.scope, requiredLeaves: { Input: 0 } } }],
   [{ ...unit, scope: { ...unit.scope, requiredLeaves: { Input: 1.5 } } }],

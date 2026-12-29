@@ -3,7 +3,7 @@ import { checkStateTarget, controlTarget, matchesControlledState, recordOutputKi
 import { lookupState, readStateValue, readStateWrites } from './state-data';
 import type { Diagnostic, ProgramSnapshot, Scalar, StateValue, UINode } from './types';
 import { readViews } from './validate-views';
-import { validateTree } from './validate-tree';
+import { validateTemplateTree } from './validate-tree';
 import {
   ValidationError, atField, atIndex, checkFields, fail, readArray, readEventId, readNonEmptyString, readObject, readString,
   type Site,
@@ -59,6 +59,21 @@ function readOutputs(input: unknown, site: Site): Set<string> {
     outputs.add(name);
   }
   return outputs;
+}
+
+// 这里只识别输出占位。下方 readTargets、readBindings 仍核对每个目标和动作的完整契约。
+function projectedControls(input: unknown, outputs: ReadonlySet<string>): ReadonlyMap<string, ReadonlySet<string>> {
+  const projected = new Map<string, Set<string>>();
+  if (Array.isArray(input) && outputs.size) for (const entry of input) {
+    if (!entry || typeof entry !== 'object' || Object.hasOwn(entry, 'state')) continue;
+    const { nodeId, prop, output } = entry as Record<string, unknown>;
+    if (typeof nodeId !== 'string' || (prop !== 'value' && prop !== 'checked') ||
+        typeof output !== 'string' || !outputs.has(output)) continue;
+    const properties = projected.get(nodeId) ?? new Set<string>();
+    properties.add(prop);
+    projected.set(nodeId, properties);
+  }
+  return projected;
 }
 
 function indexTree(node: UINode, site: Site, depth: number, nodes: Map<string, IndexedNode>): void {
@@ -188,10 +203,14 @@ function readBindings(
     if (Object.hasOwn(data, 'value')) {
       fail(valueSite, '只有点击事件可以声明写入常量');
     }
+    const target = targets.get(nodeId)?.get(control.prop);
+    if (target?.output !== undefined && hasAction) {
+      return { ...base, action: readAction(data.action, state, states, actionSite) };
+    }
     if (!matchesControlledState(initial, control.kind)) {
       fail(stateSite, '事件载荷的类型与状态初值不兼容');
     }
-    if (targets.get(nodeId)?.get(control.prop)?.state !== state) {
+    if (target?.state !== state) {
       fail(stateSite, `控件的 ${control.prop} 必须直接读取同一状态`);
     }
     return hasAction ? { ...base, action: readAction(data.action, state, states, actionSite) } : base;
@@ -222,7 +241,7 @@ export function validateProgram(input: unknown): { ok: true; program: ProgramSna
     const source = readString(data.source, atField(site, 'source'));
     const outputs = readOutputs(data.outputs, atField(site, 'outputs'));
     const rootSite = atField(site, 'root');
-    const tree = validateTree(data.root);
+    const tree = validateTemplateTree(data.root, projectedControls(data.targets, outputs));
     if (!tree.ok) {
       throw new ValidationError({ ...tree.error, path: rootSite.path + tree.error.path.slice(1) });
     }

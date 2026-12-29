@@ -274,6 +274,7 @@ it.each(['disabled', 'no-safe-edit', 'declined', 'invalid-edit', 'budget'] as co
     const line = lines.findIndex(s => s.startsWith('const ') && s.includes(key));
     expect(decisions).toEqual([{
       schemaVersion: 1, answerId: live.answerId, type: 'repair.decision', reason,
+      ...(reason === 'no-safe-edit' && { blocker: 'boundary' }),
       line: line + 1, column: lines[line].indexOf(key) + 1,
     }]);
     const calls = reason === 'disabled' || reason === 'no-safe-edit' ? 0 : 1;
@@ -319,6 +320,7 @@ it('rejects a sensitive group before reserving a request and still repairs an in
   expect(requestRepair).toHaveBeenCalledTimes(1);
   expect(vi.mocked(requestRepair).mock.calls[0][3]).toMatchObject([{ kind: 'expression' }]);
   expect(out.log.filter(m => m.type === 'repair.decision').map(m => m.reason)).toEqual(['no-safe-edit']);
+  expect(out.log.find(m => m.type === 'repair.decision')).toMatchObject({ blocker: 'context' });
   expect(out.log.filter(m => m.type === 'repair.status').map(m => m.status)).toEqual(['pending', 'candidate']);
 });
 
@@ -626,6 +628,59 @@ it('does not let newly eligible missing names displace the one request already i
   expect(out.log.filter(m => m.type === 'program.snapshot').at(-1)?.program.root.children?.map(n => n.type))
     .toEqual(['Slider', 'Value', 'Text']);
   expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+});
+
+it('同一动态表达式按原文逐项恢复，完整前不展示半个列表，按实际批次记录用量', async () => {
+  vi.mocked(readModelConfig).mockResolvedValue(batchSettings);
+  const out = channel();
+  const first = '<Text unknownTitle content={item}/>';
+  const second = '<Text unknownNote content={item + "组"}/>';
+  const fragment = '@@jsx\n<Box>{["甲"].map(item=><Box key={item}>' + first + second + '</Box>)}</Box>\n@@end\n';
+  const replacements = new Map([[first, '<Text content={item}/>'], [second, '<Text content={item + "组"}/>']]);
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield prefix;
+    yield fragment;
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => {
+    expect(target.required).toEqual(['item']);
+    expect(target.available).toEqual(['item']);
+    const replacement = replacements.get(target.source);
+    if (!replacement) throw new Error('请求范围超出单个故障元素');
+    return { repairs: [{ id: target.id, replacement, setup: null }], usage: { input_tokens: 17, output_tokens: 4 } };
+  });
+  await runAnswer(live, out);
+  expect(vi.mocked(requestRepair).mock.calls.map(call => call[3].map(t => t.source))).toEqual([[first], [second]]);
+  expect(out.log.at(-1)?.type).toBe('answer.complete');
+  expect(out.log.filter(m => m.type === 'repair.status')).toMatchObject([
+    { status: 'pending' }, { status: 'candidate', inputTokens: 17, outputTokens: 4 },
+    { status: 'pending' }, { status: 'candidate', inputTokens: 17, outputTokens: 4 },
+  ]);
+  const runtime = new RuntimeController(live.answerId, await createQuickJSEngine());
+  let edits = 0;
+  let changed = false;
+  try {
+    for (const frame of out.log) {
+      if (frame.type === 'repair.records') {
+        edits = frame.repairs.length;
+        if (edits === 2) expect(applyRepairRecords(prefix + fragment, frame.repairs)).toBe(
+          prefix + fragment.replace(first, replacements.get(first)!).replace(second, replacements.get(second)!));
+      }
+      if (frame.type !== 'program.snapshot') continue;
+      const { program } = frame;
+      expect(await runtime.apply(program, undefined, { preserveVisible: edits > 0 })).toMatchObject({ status: 'committed' });
+      if (!changed) {
+        const { nodeId, eventId } = program.bindings[0];
+        expect(await runtime.dispatch({ type: 'change', nodeId, eventId, value: 28 }, program.version))
+          .toMatchObject({ status: 'committed' });
+        changed = true;
+      }
+      expect(runtime.getSnapshot().state.celsius).toBe(28);
+      const list = runtime.getSnapshot().tree?.children?.[1]?.children;
+      if (edits < 2) expect(list?.length ?? 0).toBe(0);
+      else expect(list).toMatchObject([{ children: [{ props: { content: '甲' } }, { props: { content: '甲组' } }] }]);
+    }
+    expect(edits).toBe(2);
+  } finally { runtime.dispose(); }
 });
 
 it('publishes three cumulative batches with original offsets and preserves slider edits while the fourth target stays isolated', async () => {
