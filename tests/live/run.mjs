@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { batchFile, readBatch, writeBatch } from './batch-paths.mjs';
-import { EvaluationFailure, hasEvidence, occupiedSlot, publishEvidence, requireCaptureSuccess, reserveEvidence } from './evidence.mjs';
+import { EvaluationFailure, hasEvidence, occupiedSlot, publishEvidence, requireCaptureSuccess, reserveEvidence, transportCode } from './evidence.mjs';
 import { runQueue, runSlot } from './queue.mjs';
 import { createProgramApplier, evaluatedTerminal } from './program-frames.mjs';
 
@@ -140,13 +140,6 @@ const middleware = createReplayMiddleware({
 const server = createServer((req, res) => middleware(req, res, () => res.end()));
 const local = globalThis.fetch;
 const denyUpstream = async () => { throw Error('unexpected upstream'); };
-const transportCodes = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE',
-  'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
-  'UND_ERR_SOCKET', 'AbortError', 'TimeoutError', 'TypeError', 'SyntaxError']);
-function transportCode(error) {
-  const code = error?.cause?.code ?? error?.code ?? error?.name;
-  return transportCodes.has(code) ? code : 'unknown';
-}
 
 async function capture({ id, question, expected, index, round, interactive, holdout }, url) {
   const file = resolve(dir, id);

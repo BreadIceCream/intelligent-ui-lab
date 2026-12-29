@@ -3,6 +3,15 @@ import { randomUUID } from 'node:crypto';
 
 export class EvaluationFailure extends Error {}
 
+const transportCodes = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE',
+  'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET', 'AbortError', 'TimeoutError', 'TypeError', 'SyntaxError']);
+
+export function transportCode(error) {
+  const code = error?.cause?.code ?? error?.code ?? error?.name;
+  return transportCodes.has(code) ? code : 'unknown';
+}
+
 function exists(file) {
   return lstatSync(file, { throwIfNoEntry: false }) !== undefined;
 }

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs, { mkdtempSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { hasEvidence, publishEvidence, requireCaptureSuccess, reserveEvidence } from './evidence.mjs';
+import { hasEvidence, publishEvidence, requireCaptureSuccess, reserveEvidence, transportCode } from './evidence.mjs';
 
 function slot(t) {
   const dir = mkdtempSync(join(tmpdir(), 'iui-evidence-'));
@@ -110,4 +111,47 @@ test('普通、自然与基线共用上游故障判断，保留模型内容终�
       requests: [{ http: 200, network: 'ECONNRESET' }],
     } }), /TEMP 修复请求异常/);
   }
+});
+
+test('传输错误优先读取上游原因，只接受白名单短码', () => {
+  assert.equal(transportCode({ cause: { code: 'ECONNRESET' }, code: 'EPIPE', name: 'TypeError' }), 'ECONNRESET');
+  assert.equal(transportCode({ code: 'EPIPE', name: 'TypeError' }), 'EPIPE');
+  assert.equal(transportCode({ name: 'AbortError' }), 'AbortError');
+  assert.equal(transportCode({ code: 'arbitrary-error-content', name: 'TypeError' }), 'unknown');
+});
+
+test('单元修复未收到 HTTP 响应时只记录短码并保留失败状态', async t => {
+  const { runUnitsBatch } = await import('./repair-units.mjs');
+  const batch = `evidence-transport-${randomUUID()}`;
+  const directory = join(process.cwd(), 'test-results', 'runs', batch);
+  const trace = join(directory, 'C-OWNER.ndjson');
+  const report = join(directory, 'report.json');
+  t.after(() => {
+    for (const file of [trace, report]) {
+      if (fs.existsSync(file)) unlinkSync(file);
+    }
+    if (fs.existsSync(directory)) rmdirSync(directory);
+  });
+  const privateFields = ['synthetic-error-message', 'https://fake.invalid/private-path', 'synthetic-private-header'];
+  const error = new TypeError(privateFields.join(' '), { cause: { code: 'ECONNRESET' } });
+  const fixtureResponse = t.mock.method(Response, 'json', () => Promise.reject(error));
+  const upstream = t.mock.method(globalThis, 'fetch', () => { throw Error('离线测试不能调用上游'); });
+  await runUnitsBatch('--offline', batch, { letters: ['C'], cases: ['OWNER'] });
+
+  const traceText = readFileSync(trace, 'utf8');
+  const reportText = readFileSync(report, 'utf8');
+  const events = traceText.trimEnd().split('\n').map(line => JSON.parse(line));
+  const [result] = JSON.parse(reportText).cases;
+  assert.deepEqual(events.filter(event => event.kind === 'repair-transport').map(event => event.data), [
+    { batch: 1, code: 'ECONNRESET' },
+  ]);
+  assert.equal(events.some(event => event.kind === 'http' || event.kind === 'output'), false);
+  assert.deepEqual(events.find(event => event.kind === 'result').data, result);
+  assert.equal(result.network, 'ECONNRESET');
+  assert.equal(result.http, null);
+  assert.equal(result.pass, false);
+  assert.equal(result.repairCalls, 1);
+  assert.equal(fixtureResponse.mock.callCount(), 1);
+  assert.equal(upstream.mock.callCount(), 0);
+  for (const value of privateFields) assert.equal((traceText + reportText).includes(value), false);
 });

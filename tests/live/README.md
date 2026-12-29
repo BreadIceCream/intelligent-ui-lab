@@ -120,6 +120,25 @@ node tests/live/repair-option.mjs --live repair-option-live
 
 使用新批次名。真实复核需先授权并在本机启用自动修复，整批最多一次局部模型请求，主生成请求为零。可在 `A-legacy.ndjson` 和 `report.json` 查看授权范围、所选标签或拒绝原因、用量、操作结果和耗时。
 
+### 局部 JSX 与计算单元修复
+
+脚本以固定合成原文复现局部错误。默认 `TOOLTIP` 核实提示与有可访问名称的图标都得到保留，`OWNER` 核实负责人输入、关联状态、客群和已经填写的备注，`STEPPER` 核实数量上限、独立物料读数和备注。A（`legacy`）、B（`json`）、C（`cfg`）各使用同一业务判据。内容闭合且请求投影通过校验后，SDK 才收到一个单元；正式 QuickJS 受保护试算后复核真实控件事件，再用有效原文严格重编、重复操作。
+
+```sh
+node --test tests/live/repair-units.test.mjs
+node tests/live/repair-units.mjs --offline unit-repair-smoke
+node tests/live/repair-units.mjs --live unit-repair-live
+```
+
+扩展题 `TOOLTIP_UNLABELED` 单独复核原先无可访问名称的装饰图标，提示与滑块仍须可用。`CHECKBOX` 验证新增独立布尔状态后可勾选、取消，备用箱数保持不变。`PACKING` 核对完整 JS 声明保留依赖，8 批和 11 批分别应准备 14 箱和 18 箱。严格编译成功的错误算式仍会在业务检查中失败。
+
+```sh
+node tests/live/repair-units.mjs --offline unit-repair-extra TOOLTIP_UNLABELED CHECKBOX PACKING
+node tests/live/repair-units.mjs --live unit-repair-extra-live TOOLTIP_UNLABELED CHECKBOX PACKING
+```
+
+每次使用新批次名。真实命令需单独授权，在本机配置并启用自动修复。每题三种协议各最多一次局部修复，主生成请求为零。默认与扩展各最多九次局部修复。在同一命令列出全部六题时，最多十八次。各题的 NDJSON 保存合成原文、授权投影、候选和拒绝、实际试算与操作。`report.json` 汇总原始错误类别、请求和用量、耗时及结果。未收到 HTTP 响应时，`repair-transport` 与 `cases[].network` 只保留已知传输错误短码或 `unknown`，不记录异常正文和请求头。离线回执和用量来自模拟。Tooltip 在 QuickJS 中核对提示属性及原控件操作，悬停和聚焦效果归浏览器验收。
+
 ## 独立离线复核
 
 以下命令复用已保存的首轮材料。重编译用原始 NDJSON 增量和估计的到达节奏运行当前编译器与 QuickJS，另存带时间戳的 recheck 报告。看 `prefixOnly`、`sameProgram`、诊断和运行拒绝。浏览器回放使用保存的快照，通过本机代理拦截请求，另建 `browser-replay-<时间与后缀>/`，保存原文对照、页面读数、操作、截图和 trace。已经完整接收且无需修复的原文，可以用 `rebuild-view.mjs` 生成独立批次再回放。以上都不重算真实生成或首个交互时间。
