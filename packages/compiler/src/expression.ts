@@ -4,9 +4,9 @@ import {
   isReservedStateName, isStateValue, maxStateBytes, maxStateDepth, maxStateEntries, reservedStateNames,
   type DynamicView, type StateValue,
 } from '@iui/protocol';
-import { CompileLimitError } from './diagnostic';
+import { CompileLimitError, DeclarationConflictError } from './diagnostic';
 import { compileDynamicView } from './dynamic-view';
-import { checkEventCallback, fail, stateLiteral } from './expression-rules';
+import { checkEventCallback, checkExpressionBudget, fail, stateLiteral } from './expression-rules';
 import { auditNative } from './native-policy';
 
 type ScriptOptions = { auditMissing?: ReadonlySet<t.Identifier>; reservedChecks?: number };
@@ -108,13 +108,10 @@ export class ScriptScope {
     view?: (node: t.JSXElement) => void;
     events?: ReadonlyMap<t.Expression, { writes: Set<string>; directState?: string }>;
   } = {}) {
-    auditNative(body, {
+    return auditNative(body, {
       names: this.#names, setters: this.#setters, ...options,
       auditMissing: this.options.auditMissing,
-      check: (node, depth) => {
-        if (depth > 64) fail(node, '计算语法最多允许 64 层嵌套', CompileLimitError);
-        if (++this.#visited > 8192) fail(node, '计算语法最多允许 8192 个节点', CompileLimitError);
-      },
+      check: (node, depth) => checkExpressionBudget(node, depth, ++this.#visited),
     });
   }
 
@@ -140,9 +137,14 @@ export class ScriptScope {
       });
       return { ...statement, declarations };
     });
-    this.#audit(body, { hooks, declared: bindings, setters });
+    const declarations = this.#audit(body, { hooks, declared: bindings, setters });
     for (const name of bindings) {
-      if (this.#names.has(name) || this.#setters.has(name)) fail(body[0], '同一作用域不能重复声明变量');
+      if (!this.declares(name)) continue;
+      const statement = declarations?.[name]?.path.getStatementParent()?.node;
+      if (!statement?.loc || statement.start == null || statement.end == null) {
+        fail(body[0], '同一作用域不能重复声明变量');
+      }
+      throw new DeclarationConflictError(statement.start, statement.end, statement.loc.start.line, statement.loc.start.column + 1);
     }
     for (const hook of states) {
       this.states.set(hook.name, hook.initial);
@@ -152,8 +154,12 @@ export class ScriptScope {
     this.#blocks.push(emit(t.program(program)));
   }
 
-  expression(node: t.Expression): string {
+  auditExpression(node: t.Expression) {
     this.#audit([t.expressionStatement(node)]);
+  }
+
+  expression(node: t.Expression): string {
+    this.auditExpression(node);
     return emit(node);
   }
 

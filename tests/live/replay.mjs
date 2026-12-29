@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { batchFile, createBatchOutput, readBatch } from './batch-paths.mjs';
 import { changeAndMeasure, checkOnePreparation, recordPreviewErrors, selectAnalysis, waitForControls } from './replay-controls.mjs';
 import { assessLab } from './lab-evidence.mjs';
+import { withAnswerId } from './program-frames.mjs';
 
 const { createServer } = createRequire(resolve('apps/client/package.json'))('vite');
 
@@ -71,12 +72,7 @@ try {
         if (url.pathname === '/api/answer') {
           const request = route.request().postDataJSON();
           if (request.mode !== 'live' || request.protocol !== protocol) { item.errors.push('本次提交与采集协议不符'); return route.abort(); }
-          const body = messages.map(originalMessage => {
-            const message = structuredClone(originalMessage);
-            message.answerId = request.answerId;
-            if (message.type === 'program.snapshot') message.program.answerId = request.answerId;
-            return `data: ${JSON.stringify(message)}\n\n`;
-          }).join('');
+          const body = messages.map(message => `data: ${JSON.stringify(withAnswerId(message, request.answerId))}\n\n`).join('');
           return route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body });
         }
         if (url.pathname.startsWith('/api/')) { item.blocked.push({ origin: url.origin, path: url.pathname }); return route.abort(); }

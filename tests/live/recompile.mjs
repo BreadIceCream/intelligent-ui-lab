@@ -4,6 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { batchFile, readBatch } from './batch-paths.mjs';
+import { isProgramFrame } from './program-frames.mjs';
 
 const [batch, ...ids] = process.argv.slice(2);
 const cases = JSON.parse(await readFile(new URL('./cases.json', import.meta.url), 'utf8'));
@@ -61,10 +62,24 @@ for (const id of ids) {
     report.prefixOnly = !(last.type === 'answer.complete' || last.partial);
     if (!report.prefixOnly && !report.fatal) await check(compiler.replace(source, true));
     const current = runtime.getSnapshot();
-    report.sameProgram = !!original && isDeepStrictEqual({ ...original, version: current.program?.version }, current.program);
+    const fallback = events.findLast(({ data }) => data.type === 'repair.baseline')?.data;
+    const operations = entries.filter(entry => entry.kind === 'runtime' && isProgramFrame({ type: entry.data.frame }))
+      .map(entry => entry.data);
+    if (fallback) {
+      const outcome = operations.find(operation => operation.frame === 'repair.baseline' && operation.version === fallback.program.version);
+      report.repairBaseline = { version: fallback.program.version, attempted: outcome?.attempted ?? null,
+        status: outcome?.result.status ?? null };
+    }
+    const observedRuntime = operations.length > 0 || fallback !== undefined;
+    if (observedRuntime) {
+      const committed = operations.findLast(operation => operation.result.status === 'committed');
+      original = committed && events.findLast(({ data }) => data.type === committed.frame && data.program.version === committed.version)?.data.program;
+    }
+    report.sameProgram = observedRuntime && !original ? null
+      : !!original && isDeepStrictEqual({ ...original, version: current.program?.version }, current.program);
     console.log(JSON.stringify(report));
     await writeFile(batchFile(dir, `${id}.recheck-${Date.now()}.json`),
       JSON.stringify({ ...report, tree: current.tree, program: current.program }), { flag: 'wx', mode: 0o600 });
-    if (report.fatal || report.rejected.length || (!report.prefixOnly && !report.sameProgram)) process.exitCode = 1;
+    if (report.fatal || report.rejected.length || (!report.prefixOnly && report.sameProgram !== true)) process.exitCode = 1;
   } finally { runtime.dispose(); }
 }

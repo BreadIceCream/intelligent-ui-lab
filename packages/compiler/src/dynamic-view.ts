@@ -37,7 +37,7 @@ function readElement(node: t.JSXElement, site: number): ViewSite {
     if (t.isJSXEmptyExpression(expression)) fail(attribute, '属性表达式不能为空');
     attributes.set(name, expression);
     if (name === 'key' || name === control?.event) continue;
-    const constant = literalAttribute(expression, fields[name].kind);
+    const constant = literalAttribute(expression, fields[name]);
     if (constant !== undefined) props[name] = constant;
     else {
       if (!fields[name].target) fail(attribute, `${name} 不允许动态绑定`);

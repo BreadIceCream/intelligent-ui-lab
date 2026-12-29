@@ -1,4 +1,4 @@
-import { isModelId } from './settings';
+import { isModelId, maxRepairTargets } from './settings';
 import type { ProgramSnapshot } from './types';
 import { validateProgram } from './validate-program';
 
@@ -44,6 +44,39 @@ export type RepairRecord = {
   line: number;
   column: number;
 };
+// 仅服务端消费。只传受限的模型原文和静态选择，不包含运行时状态、操作或语法树。
+export type RepairTargetInput = {
+  id: string;
+  kind: 'expression' | 'label' | 'reference' | 'properties' | 'option';
+  source: string;
+  available: string[];
+  required: string[];
+  problem: string;
+  context?: { before?: string; after?: string };
+};
+
+export const optionRepairProblem = '单选标识未匹配显示名称。只返回与标识对应的一个原有标签，不能确定则放弃。';
+
+/** 仅接受短标识与静态显示名。编译器、请求预检和发送共用一份边界。 */
+export function isOptionRepairInput(input: RepairTargetInput): boolean {
+  const { kind, problem, source, available, required, context } = input;
+  return kind === 'option' && problem === optionRepairProblem && context === undefined &&
+    typeof source === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,31}$/u.test(source) &&
+    Array.isArray(required) && !required.length && Array.isArray(available) &&
+    available.length >= 2 && available.length <= 16 &&
+    [...available].every(label => typeof label === 'string' && label.length > 0 && label.length <= 64 &&
+      label.trim() === label && !/[<>\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(label)) &&
+    new Set(available).size === available.length && !available.includes(source);
+}
+
+export const maxRepairDecisions = 128;
+const repairReasons = [
+  'waiting', 'disabled', 'unavailable', 'no-safe-edit', 'budget',
+  'declined', 'invalid-edit', 'stale', 'validation',
+] as const;
+export type RepairReason = typeof repairReasons[number];
+export type RepairDecision = { reason: RepairReason; line: number; column: number };
+
 const repairStatuses = ['pending', 'candidate', 'failed', 'timeout', 'rejected'] as const;
 export type RepairStatus = typeof repairStatuses[number];
 export type ModelRequest = { answerId: string; question: string; protocol: ModelProtocol } & (
@@ -64,9 +97,12 @@ export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'model.delta'; delta: string }
   /** 正文块内的 UTF-16 偏移。临时显示，不创建程序版本或写入用户状态。 */
   | { type: 'markdown.delta'; offset: number; delta: string }
+  | ({ type: 'repair.decision' } & RepairDecision)
   | { type: 'repair.records'; version: number; repairs: RepairRecord[] }
   | { type: 'repair.status'; status: RepairStatus; count: number; elapsedMs: number; inputTokens?: number; outputTokens?: number }
   | { type: 'program.snapshot'; program: ProgramSnapshot }
+  /** 收尾时独立于模型修复的原始分支。可携带该分支自己的本地修正。 */
+  | { type: 'repair.baseline'; program: ProgramSnapshot; repairs?: RepairRecord[] }
   | { type: 'diagnostic'; stage: string; line: number; message: string; column?: number; recoverable?: boolean }
   | { type: 'answer.paused' }
   | { type: 'answer.complete'; usage?: AnswerUsage }
@@ -212,10 +248,22 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
         !/[\uD800-\uDFFF]/u.test(delta) && offset + utf8ByteLength(delta) <= maxModelSourceBytes
         ? { ...base, type, offset, delta } : null;
     }
+    case 'repair.baseline':
     case 'program.snapshot': {
-      if (!fields('program')) return null;
+      const hasLocal = type === 'repair.baseline' && Object.hasOwn(input, 'repairs');
+      if (!fields('program', ...(hasLocal ? ['repairs'] : []))) return null;
       const result = validateProgram(input.program);
-      return result.ok && result.program.answerId === answerId ? { ...base, type, program: result.program } : null;
+      if (!result.ok || result.program.answerId !== answerId) return null;
+      if (!hasLocal) return { ...base, type, program: result.program };
+      const repairs = readRepairs(input.repairs);
+      return repairs?.length && repairs.every(edit => edit.method === 'local')
+        ? { ...base, type, program: result.program, repairs } : null;
+    }
+    case 'repair.decision': {
+      const { reason, line, column } = input;
+      return fields('reason', 'line', 'column') && member(repairReasons, reason) &&
+        positiveInteger(line) && line <= maxModelSourceBytes && positiveInteger(column) && column <= maxModelSourceBytes
+        ? { ...base, type, reason, line, column } : null;
     }
     case 'repair.records': {
       if (!fields('version', 'repairs') || !positiveInteger(input.version)) return null;
@@ -229,7 +277,7 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
         ...(nonnegativeInteger(outputTokens) ? { outputTokens } : {}),
       };
       return fields('status', 'count', 'elapsedMs', ...Object.keys(usage)) &&
-        member(repairStatuses, status) && positiveInteger(count) && count <= 3 && nonnegativeInteger(elapsedMs)
+        member(repairStatuses, status) && positiveInteger(count) && count <= maxRepairTargets && nonnegativeInteger(elapsedMs)
         ? { ...base, type, status, count, elapsedMs, ...usage } : null;
     }
     case 'diagnostic': {

@@ -50,7 +50,7 @@ const rows = series.map(item => [item.name, String(item.score)]);
 
 - `compileSource(source, answerId, protocol)` 严格校验完整文本，返回 `version: 1` 的快照。`protocol` 取 `cfg`、`legacy` 或 `json`。输入异常抛出 `CompileError`，包含 `stage`、`message`、从 1 开始的 `line` 和可选的 `column`。诊断阶段为 `input`、`protocol`、`parse`、`compile`、`validate`。
 - `new SourceCompiler(answerId, { protocol, recover })` 维护单条回答。`append(text)` 追加字符串，`finish()` 收尾，`replace(fullText, final = false)` 更新有效源文并重新验证。`source` 保留已接收的原文，包括语法错误和暂存的尾部。超限的更新不进入 `source`。调用方使用流式 `TextDecoder` 解码 UTF-8 字节。
-- 每次调用同步返回 `CompileResult`。`snapshot` 是新快照，只有发布时才增加版本。`diagnostics` 记录新出现的局部问题，可与快照或 `repairs` 一起返回。`diagnostic` 表示本次候选被拒，并可能附 `suspended: true`。无变化时可以返回空对象。`issues` 与 `repairTargets(final)` 供服务端分析，可能含原文，不应写入面向用户的诊断或生产日志。`hasUnresolvedErrors` 表示仍有局部问题待处理。
+- 每次调用同步返回 `CompileResult`。`snapshot` 是新快照，只有发布时才增加版本。`diagnostics` 记录新出现的局部问题，可与快照或 `repairs` 一起返回。`diagnostic` 表示本次候选被拒，并可能附 `suspended: true`。无变化时可以返回空对象。`issues`、`repairPlan(final)` 与 `repairTargets(final)` 供服务端分析。修复计划在同一编译边界复用，包含可编辑目标和跳过原因。这些对象可能含原文，不应写入面向用户的诊断或生产日志。`hasUnresolvedErrors` 表示仍有局部问题待处理。
 
 ## 流式恢复
 
@@ -58,6 +58,16 @@ const rows = series.map(item => [item.name, String(item.score)]);
 
 按共享元数据修正常见的静态外观错误并生成 `repairs`。已闭合的损坏代码块及可安全裁剪的缺名声明按依赖隔离。若裁剪会改变已审计的其他计算，本次快照挂起，保留原文与已审计的初值供服务端复核，页面沿用上次有效版本。
 
-已成块的特定对象字段引用错误可在生成中给出 `reference` 候选，替换名限于最多 32 个先行声明的状态名，服务端可放弃修复。其他可识别的表达式缺名等待流末再判断。局部 JSX 错误可隔离相应子树和事件。协议外壳错误、流末未闭合结构和资源超限阻止候选发布。 [依赖分析](src/dependencies.ts) · [最小修复目标](src/repair-targets.ts)
+跨块重复声明仍是编译错误。权限审计通过后，从 Babel 的声明绑定取得对应语句的位置。恢复模式在失败结果中另附 `declarationConflict`，由流会话决定保留现有界面并停止发布。没有这一标记的致命错误保持原有终止规则。
+
+[引用定位](src/reference-sites.ts)利用 Babel 的绑定与原文位置记录每个未解析读取，依赖关系另按名称去重。已闭合的静态字段可在生成中提出修复，调用、数组和条件等外层结构不决定资格。延迟执行和普通数据读取等到收尾判断。单项缺失的数值表达式直接使用原声明的初始化节点和原文坐标。无法证明可安全裁剪的调用仍暂停发布。读取点若是静态对象的字段值，外层容器上的操作不自动赋予该字段调用或写入权限。直接取值后调用、动态选键和可能覆盖字段的展开仍不授权。
+
+[编辑授权](src/reference-edits.ts)区分单一引用与关联简写。单一引用由模型从可见的前置状态中选择，最多提供 32 个名称。关联简写可返回局部属性代码，复核时只允许保留键序的显式映射和相邻配对。不相邻片段保留中间原文，按组提交。无授权时保留诊断。不可通过声明、调用、事件、计算键或写入扩展权限。局部 JSX 错误可隔离相应子树和事件。协议外壳错误、流末未闭合结构和资源超限阻止候选发布。
+
+[调用与写入分析](src/dependency-effects.ts)只在存在缺名时收集事实。同一函数只扫描一次，分别判断移除受阻语句的影响，以及恢复后能否显式写入已有数据。后者标记为 `writesExistingData`，由服务端在请求前和合并时复核。分析覆盖可解析的本地函数与简单常量别名，不推断任意参数、调用返回值和第三方方法的效果。
+
+固定数值属性允许用纯数值字面量算式表示常量。先检查节点预算和算式结构，再使用 Babel 静态求值。结果须有限且满足字段约束。绑定变量、成员访问与函数调用不在此范围内。可动态绑定字段仍由 QuickJS 计算。
+
+[单选标识修复](src/option-edits.ts)在收尾时核对状态的全部读取和写入。仅限独立绑定、初始值为短标识、选项为 2–16 个唯一纯字符串的控件。重置只能写回同一标识。模型仅能选择现有标签，解析后只替换选项数组。不能把所选标签当作可执行代码。
 
 在项目根目录执行 `pnpm test packages/compiler`。`native-program.test.ts` 与 `native-policy.test.ts` 验证原生计算、事件写入及权限范围。集成用例见[固定样本](../../fixtures/source.ts)。

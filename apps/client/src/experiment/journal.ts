@@ -1,5 +1,6 @@
 import { utf8ByteLength, type StateValue, type StreamMessage, type UIEvent } from '@iui/protocol';
 import type { RuntimeResult, RuntimeSnapshot } from '@iui/runtime';
+import { isProgramPublication } from '../stream/repair-publications';
 import { cacheExperimentSummary, ExperimentStatistics } from './summary';
 import {
   experimentFormat, maxExperimentBytes, maxExperimentOperations, maxExperimentSteps,
@@ -8,7 +9,7 @@ import {
 
 export { serializeSummary, summarizeExperiment } from './summary';
 
-type Operation = Readonly<{ result: RuntimeResult; snapshot: RuntimeSnapshot; durationMs: number }>;
+type Operation = Readonly<{ result: RuntimeResult; snapshot: RuntimeSnapshot; durationMs: number; preserveVisible?: true }>;
 type State = Readonly<Record<string, StateValue>>;
 const encoder = new TextEncoder();
 
@@ -64,7 +65,7 @@ function envelope(meta: ExperimentMeta, phase: ExperimentPhase, elapsedMs: numbe
 }
 
 function isOperation(step: ExperimentStep): boolean {
-  return step.kind === 'input' || step.message.type === 'program.snapshot';
+  return step.kind === 'input' || isProgramPublication(step.message);
 }
 
 export class ExperimentJournal {
@@ -109,12 +110,13 @@ export class ExperimentJournal {
     // 临时展示不会占用时间线、记录容量或操作计数。
     if (message.type === 'markdown.delta' || this.phase !== 'running' || message.answerId !== this.meta.answerId) return;
     const atMs = this.time();
-    if (message.type === 'program.snapshot' && !operation) {
+    const publication = isProgramPublication(message);
+    if (publication && !operation) {
       this.truncated = true;
       this.invalidate();
       return;
     }
-    const result = message.type === 'program.snapshot' && operation ? this.result(operation) : undefined;
+    const result = publication && operation ? this.result(operation) : undefined;
     this.append({ kind: 'stream', atMs, message, ...(result && { result }) });
   }
 
@@ -134,7 +136,7 @@ export class ExperimentJournal {
     return this.lastAtMs;
   }
 
-  private result({ result, snapshot, durationMs }: Operation): OperationResult {
+  private result({ result, snapshot, durationMs, preserveVisible }: Operation): OperationResult {
     const { status } = result;
     const { state, stateRevision, eventCount, visualRecoveries, visualRecoveryCount } = snapshot;
     const committed = !this.truncated && status === 'committed';
@@ -142,7 +144,8 @@ export class ExperimentJournal {
     if (committed) this.state = state;
     return {
       status, durationMs: ms(durationMs), stateRevision, eventCount, ...difference,
-      ...(status === 'rejected' && { diagnostic: result.diagnostic.phase }), visualRecoveryCount, visualRecoveries,
+      ...(status === 'rejected' && { diagnostic: result.diagnostic.phase }),
+      ...(preserveVisible && { preserveVisible }), visualRecoveryCount, visualRecoveries,
     };
   }
 

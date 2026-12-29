@@ -11,6 +11,7 @@ import { availableParallelism } from 'node:os';
 import { batchFile, readBatch, writeBatch } from './batch-paths.mjs';
 import { EvaluationFailure, hasEvidence, occupiedSlot, publishEvidence, requireCaptureSuccess, reserveEvidence } from './evidence.mjs';
 import { runQueue, runSlot } from './queue.mjs';
+import { createProgramApplier, evaluatedTerminal } from './program-frames.mjs';
 
 const [mode, run, ...args] = process.argv.slice(2);
 const protocol = args[0] === '--protocol' ? args.splice(0, 2)[1] : undefined;
@@ -62,7 +63,7 @@ const fromClient = createRequire(resolve('apps/client/package.json'));
 const { runnerImport } = fromClient('vite');
 const load = async path => (await runnerImport(resolve(path))).module;
 const { createReplayMiddleware } = await load('apps/server/src/middleware.ts');
-const { parseStreamMessage, componentTypes } = await load('packages/protocol/src/index.ts');
+const { parseStreamMessage, componentTypes, applyRepairRecords } = await load('packages/protocol/src/index.ts');
 const { SourceCompiler, compileSource, validateSourceProtocol } = await load('packages/compiler/src/index.ts');
 const { RuntimeController } = await load('packages/runtime/src/controller.ts');
 const { createQuickJSEngine } = await load('packages/runtime/src/quickjs.ts');
@@ -131,7 +132,11 @@ function planBaseline() {
 let createEarlyProbe;
 let browser;
 let collectUsage;
-const middleware = createReplayMiddleware({ onUsage(id, usage) { collectUsage?.(id, usage); } });
+let collectOutputBoundary;
+const middleware = createReplayMiddleware({
+  onUsage(id, usage) { collectUsage?.(id, usage); },
+  onOutputBoundary(id, boundary) { collectOutputBoundary?.(id, boundary); },
+});
 const server = createServer((req, res) => middleware(req, res, () => res.end()));
 const local = globalThis.fetch;
 const denyUpstream = async () => { throw Error('unexpected upstream'); };
@@ -153,7 +158,7 @@ async function capture({ id, question, expected, index, round, interactive, hold
   const events = [];
   if (baseline) Object.assign(meta, { baseline: true, index, round, interactive, holdout, sdkVersion,
     config: baselineConfig, submissions: 0, upstreamDoneMs: null });
-  if (repairMode) meta.repair = { calls: 0, progress: [], requests: [] };
+  if (repairMode) meta.repair = { calls: 0, progress: [], decisions: [], requests: [] };
   if (live) {
     const settings = await readModelConfig();
     if (baseline && !isDeepStrictEqual(baselineConfig, safeBaselineConfig(settings))) {
@@ -205,6 +210,15 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
       meta.usage = usage;
       record('usage', usage);
     }
+  };
+  collectOutputBoundary = (key, boundary) => {
+    if (!submitted || key !== answerId || !boundary) return;
+    const { event, index, kind, phase } = boundary;
+    if (!['added', 'done'].includes(event) || !Number.isSafeInteger(index) || index < 0 ||
+        !['message', 'custom_tool_call', 'reasoning', 'other'].includes(kind) ||
+        !['commentary', 'final_answer', 'unspecified'].includes(phase)) return;
+    try { record('output-boundary', { event, index, kind, phase }); }
+    catch { /* 辅助取证不影响回答。 */ }
   };
 
   // 正式 SDK 仍处理鉴权和流式事件。仅记录请求形状及响应状态，不读取头或保存请求体。
@@ -326,6 +340,7 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
         }
         events.push({ ms, message });
         if (repairMode && message.type === 'repair.status') meta.repair.progress.push({ ms, ...message });
+        if (repairMode && verified.type === 'repair.decision') meta.repair.decisions.push({ ms, ...verified });
         if (message.type === 'model.delta') {
           raw += message.delta;
           meta.firstText ??= ms;
@@ -371,6 +386,7 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
   } finally {
     globalThis.fetch = baseline ? denyUpstream : local;
     collectUsage = undefined;
+    collectOutputBoundary = undefined;
     if (baseline) {
       try { meta.early = await probe?.finish(meta.upstreamDoneMs); }
       catch { probeFailed = true; }
@@ -382,6 +398,7 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
   // 保留历次快照复核。基线只对完整原文做一次严格编译。
   const compiler = baseline ? undefined : new SourceCompiler(answerId, { recover: true, protocol });
   const runtime = new RuntimeController(answerId, await createQuickJSEngine());
+  const applier = createProgramApplier(runtime, repairs => applyRepairRecords(raw, repairs));
   const types = new Set();
   function visit(node) { types.add(node.type); node.children?.forEach(visit); }
   const diagnostics = [];
@@ -393,19 +410,22 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
   try {
     for (const { message } of events) {
       if (compiler && message.type === 'model.delta') inspect(compiler.append(message.delta));
-      if (message.type === 'program.snapshot') {
-        const result = await runtime.apply(message.program);
-        if (repairMode && result.status === 'committed') {
-          meta.committedVersion = message.program.version;
-          meta.committedRepairs = events.find(e => e.message.type === 'repair.records' &&
-            e.message.version === message.program.version)?.message.repairs ?? [];
-        }
-        if (result.status !== 'committed') rejected.push({ version: message.program.version, result });
-        const views = message.program.views?.map(({ id, parentId, templates }) => ({
-          id, parentId, templates: templates.map(t => t.type), controls: templates.filter(t => t.writes?.length).length,
-        }));
-        record('runtime', { version: message.program.version, views, result });
+      const outcome = await applier.apply(message);
+      if (!outcome) continue;
+      const { frame, repairs, preserveVisible, attempted, result, reason } = outcome;
+      const { program: { version, views } } = frame;
+      if (repairMode && result.status === 'committed') {
+        meta.committedVersion = version;
+        meta.committedRepairs = repairs;
       }
+      if (repairMode && frame.type === 'repair.baseline') {
+        meta.repair.baseline = { version, attempted, status: result.status, reason };
+      }
+      if (attempted && result.status !== 'committed') rejected.push({ version, result });
+      const viewSummary = views?.map(({ id, parentId, templates }) => ({
+        id, parentId, templates: templates.map(t => t.type), controls: templates.filter(t => t.writes?.length).length,
+      }));
+      record('runtime', { frame: frame.type, version, attempted, preserveVisible, reason, views: viewSummary, result });
     }
     const completed = meta.end === 'answer.complete' || meta.end === 'partial';
     if (live && raw && (!baseline || completed)) {
@@ -426,6 +446,7 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
       }
     }
     const last = runtime.getSnapshot();
+    if (repairMode && applier.unresolvedRepair) meta.runtimeEnd = evaluatedTerminal(meta.end, true, last.tree);
     if (last.tree) visit(last.tree);
     meta.types = [...types];
     if (live && last.tree && id === 'TEMP') {
@@ -454,6 +475,7 @@ function printCapture(meta) {
   else console.log(JSON.stringify({ id, http: meta.http, error: meta.error, network: meta.network,
     protocol, usage: meta.usage, protocolValid: meta.protocolValid, rawMatches: meta.rawMatches, firstInteractionMs: meta.firstInteractionMs,
     strict: meta.strictCompiled, repairCalls: meta.repair?.calls, changes: meta.committedRepairs?.map(r => r.code),
+    repairBaseline: meta.repair?.baseline, runtimeEnd: meta.runtimeEnd,
     style: meta.style, businessTarget: meta.businessTarget, interaction: meta.interaction,
     end: meta.end, versions: meta.versions, rejected: meta.rejected, exact: meta.exact, elapsed: meta.elapsed,
     diagnostics: meta.diagnostics.map(d => [d.stage, d.line, d.column, d.message]), types: meta.types }));

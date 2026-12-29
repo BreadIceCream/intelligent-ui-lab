@@ -1,10 +1,10 @@
 import { BlockSourceParser, parseSource } from '@iui/parser';
-import { modelProtocols, type ModelProtocol } from '@iui/protocol';
+import { applyRepairRecords, modelProtocols, type ModelProtocol } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
 import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
 import { isolateDependencies } from './dependencies';
-import { compileSource, SourceCompiler } from './index';
+import { compileSource, makeModelRecord, SourceCompiler } from './index';
 
 type Block = { kind: 'js' | 'jsx'; content: string };
 
@@ -20,6 +20,24 @@ function isolate(text: string, protocol: ModelProtocol) {
 }
 
 describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
+  it('把受阻视图归到原声明，只为独立的无授权引用记录跳过原因', () => {
+    const raw = source(protocol,
+      { kind: 'js', content: 'const [memory, setMemory]=useState(true); const data=JSON.stringify({记忆,memory}); const nested=data;' },
+      { kind: 'jsx', content: '<CopyButton label="配置" text={data} />' },
+      { kind: 'jsx', content: '<Text content={nested} />' },
+      { kind: 'jsx', content: '<Text content={unrelated} />' },
+      { kind: 'jsx', content: '<Text content="独立内容" />' },
+    );
+    const compiler = new SourceCompiler('blocked-view', { protocol, recover: true });
+    const result = compiler.replace(raw, true);
+    expect(result.snapshot!.root.children).toHaveLength(1);
+    expect(compiler.issues.map(issue => issue.kind)).toEqual(['missing', 'blocked']);
+    const plan = compiler.repairPlan(true);
+    expect(plan.targets.map(target => target.kind)).toEqual(['properties']);
+    const unrelated = raw.indexOf('<Text content={unrelated}');
+    expect(plan.skipped).toEqual([{ start: unrelated, end: unrelated + 1, reason: 'no-safe-edit' }]);
+  });
+
   it('跟踪顶层状态、同一 const 中的独立声明以及跨块自由引用', async () => {
     const declaration = 'const cost = jobs * 单价, duration = jobs * 3;';
     const blocks: Block[] = [
@@ -135,6 +153,29 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
       controller.dispose();
     }
   });
+
+  it('定位跨块调用补全后才会执行的已有对象写入，不改变隔离或候选定位', () => {
+    const text = source(protocol,
+      { kind: 'js', content: [
+        'const [memory, setMemory] = useState(true);',
+        'const existing = { step: 1 };',
+        'function update(record) { const alias = existing; alias.step = record.value ? 10 : 20; return alias.step; }',
+      ].join('\n') },
+      { kind: 'js', content: 'const calculate = record => update(record);' },
+      { kind: 'jsx', content: '<Value value={existing.step} />' },
+      { kind: 'js', content: 'const restored = calculate({value: missing});' },
+      { kind: 'jsx', content: '<Value value={restored} />' },
+    );
+    const compiler = new SourceCompiler('effect-fact', { protocol, recover: true });
+    expect(compiler.replace(text, true).snapshot?.root.children).toHaveLength(1);
+    expect(compiler.issues).toMatchObject([{ kind: 'missing', provides: ['restored'], writesExistingData: true }]);
+
+    const [target] = compiler.repairTargets(true);
+    const edit = makeModelRecord(target, 'memory', protocol);
+    expect(edit).toBeDefined();
+    const repaired = applyRepairRecords(text, [edit!]);
+    expect(compileSource(repaired, 'effect-fact', protocol).root.children).toHaveLength(2);
+  });
 });
 
 it('将整条语句的 JSON 原文范围正确解码，保留字符串及换行转义', () => {
@@ -205,11 +246,72 @@ it('无绑定的直接实参阻止调用执行，因此可隔离该缺名计算'
     .toEqual(['valid']);
 });
 
+it.each(['{missing}', '[{nested: {missing}}]'])('允许独立控件在必读缺名实参 %s 所在前缀先出现', arg => {
+  const raw = source('cfg', { kind: 'js', content: 'const [memory, setMemory] = useState(true);' },
+    { kind: 'jsx', content: '<Checkbox checked={memory} onChange={setMemory} label="记忆"/>' },
+    { kind: 'js', content: `const value = JSON.stringify(${arg});` });
+  const compiler = new SourceCompiler('first', { protocol: 'cfg', recover: true });
+  expect(compiler.append(raw).snapshot?.root.children?.[0].type).toBe('Checkbox');
+  expect(compiler.repairTargets(false)).toHaveLength(1);
+});
+
+it.each(['{maybe: flag && missing}', '[flag ? missing : 0]', '[() => missing]', '[items.push(1), missing]'])(
+  '不以可跳过的读取或含副作用的实参 %s 解除发布暂停', arg => {
+    const raw = source('cfg', { kind: 'js', content: `const items = [], flag = false; const x = JSON.stringify(${arg});` },
+      { kind: 'jsx', content: '<Value value={items.length} />' });
+    expect(new SourceCompiler('hold', { protocol: 'cfg', recover: true }).append(raw).suspended).toBe(true);
+  },
+);
+
 it('不根据原生方法名推断静态依赖故障', () => {
   const text = source('cfg', { kind: 'js', content: 'const value = [1].unavailable(1);' },
     { kind: 'jsx', content: '<Value value={value} />' });
   expect(isolate(text, 'cfg').issues).toEqual([]);
   expect(compileSource(text, 'native-data', 'cfg').outputs).toEqual(['value']);
+});
+
+it('把已知下游调用的闭包写入标记在重新启用的声明，区分独立根因', () => {
+  const text = source('cfg', { kind: 'js', content: [
+    'let total = 1;',
+    'const data = {value: missing};',
+    'function increment(record) { if (record.value) total++; return total; }',
+    'const restored = increment(data);',
+    'const independent = JSON.stringify({value: unrelated});',
+  ].join('\n') });
+  const [root, restored, independent] = isolate(text, 'cfg').issues;
+  expect(root).toMatchObject({ kind: 'missing', provides: ['data'] });
+  expect(root).not.toHaveProperty('writesExistingData');
+  expect(restored).toMatchObject({ kind: 'blocked', provides: ['restored'], writesExistingData: true });
+  expect(independent).not.toHaveProperty('writesExistingData');
+});
+
+it('同一语句的部分声明恢复后，保留仍受阻的数据写入事实', () => {
+  const content = [
+    'let total = 1;',
+    'const first = {value: missing}; const second = {value: another};',
+    'function increment(record) { if (record.value) total++; return total; }',
+    'const one = increment(first), two = increment(second);',
+  ].join('\n');
+  const before = isolate(source('cfg', { kind: 'js', content }), 'cfg').issues.at(-1);
+  const after = isolate(source('cfg', { kind: 'js', content: content.replace('missing', 'true') }), 'cfg').issues.at(-1);
+  expect(before).toMatchObject({ kind: 'blocked', provides: ['one', 'two'], writesExistingData: true });
+  expect(after).toMatchObject({ kind: 'blocked', provides: ['two'], writesExistingData: true });
+});
+
+it('不把新建局部对象、局部标量或普通原生调用判为已有数据写入', () => {
+  const text = source('cfg', { kind: 'js', content: [
+    'const existing = { step: 1 };',
+    'function build(record) {',
+    '  const existing = {}; let steps = 1;',
+    '  const assign = () => { const alias = existing; alias.step = steps++; };',
+    '  assign(); return JSON.stringify({ ...existing, flag: record.value });',
+    '}',
+    'const output = build({value: missing});',
+    'const other = new Map([["flag", {value: another}]]).get("flag");',
+  ].join('\n') });
+  const issues = isolate(text, 'cfg').issues;
+  expect(issues).toHaveLength(2);
+  expect(issues.every(issue => !Object.hasOwn(issue, 'writesExistingData'))).toBe(true);
 });
 
 it('从 JSX 编译预算扣除被剔除声明已经使用的检查数', () => {

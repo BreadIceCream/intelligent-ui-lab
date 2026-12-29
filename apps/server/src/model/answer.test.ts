@@ -497,6 +497,21 @@ it('relays the exact UTF-8 budget across deltas and rejects the first overflow',
   expect(output.end).toHaveBeenCalledOnce();
 });
 
+it('reports the same input diagnostic if the SDK adapter reaches its temporary source limit first', async () => {
+  vi.mocked(streamModel).mockImplementationOnce(async function* () {
+    yield '<Text content="已有内容"/>\n';
+    throw new ModelError('sourceLimit');
+  });
+  const output = channel();
+  await runAnswer(live, output);
+  expect(output.log.filter(m => m.type === 'model.delta')).toHaveLength(1);
+  expect(output.log.slice(-2)).toMatchObject([
+    { type: 'diagnostic', stage: 'input', message: '原文超过 64 KiB 的 UTF-8 大小上限。' },
+    { type: 'answer.error', message: '模型输出未通过编译。' },
+  ]);
+  expect(output.end).toHaveBeenCalledOnce();
+});
+
 it('applies the same live configuration to the SDK and the stream deadline', async () => {
   const output = channel();
   const settings = { enabled: true, model: 'test-model', apiKey: 'local-test', timeoutMs: 25 } as const;

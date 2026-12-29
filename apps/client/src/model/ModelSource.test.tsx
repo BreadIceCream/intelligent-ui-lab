@@ -3,7 +3,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ModelSource, sourceLineRanges } from './ModelSource';
+import { sourceLineRanges } from '../stream/source-location';
+import { ModelSource } from './ModelSource';
 
 function source(text: string, options: Partial<ComponentProps<typeof ModelSource>> = {}) {
   return <ModelSource text={text} lines={sourceLineRanges(text)} visible running={false} selected={null}
@@ -72,7 +73,7 @@ it('折行不改动源码，定位 UTF-16 低代理码元时标记完整字符',
   expect(document.activeElement).toBe(raw);
 });
 
-it('按原文区间呈现语法修正与状态名补全，定位保持原始坐标', () => {
+it('按原文区间呈现语法修正与引用补全，定位保持原始坐标', () => {
   const before = '备注\n分钟"';
   const locate = vi.fn();
   render(source(before, {
@@ -85,7 +86,7 @@ it('按原文区间呈现语法修正与状态名补全，定位保持原始坐�
       ],
     },
   }));
-  expect(screen.getByText('用已声明的状态补全字段值')).toBeTruthy();
+  expect(screen.getByText('用已声明的数据补全引用')).toBeTruthy();
   expect(screen.getByText('更正模板字符串的结束引号')).toBeTruthy();
   expect(screen.getByText('备注: notes')).toBeTruthy();
   expect(screen.getByTestId('model-raw').textContent).toBe(before);
@@ -93,4 +94,29 @@ it('按原文区间呈现语法修正与状态名补全，定位保持原始坐�
   const links = screen.getAllByRole('button', { name: /定位到/u });
   fireEvent.click(links[1]);
   expect(locate).toHaveBeenCalledWith({ line: 2, column: 3 });
+});
+
+it('标明单选名称关联并展示实际的选项替换', () => {
+  const before = '["开","关"]';
+  const replacement = '[{"label":"开","value":"on"},{"label":"关","value":"关"}]';
+  render(source(before, { view: 'repairs', recovery: {
+    effectiveText: replacement,
+    repairs: [{ method: 'model', code: 'model.option', start: 0, end: before.length,
+      replacement, line: 1, column: 1 }],
+  } }));
+  const record = screen.getByTestId('model-repair-entry');
+  expect(record.textContent).toContain('关联选项名称与原有标识');
+  expect(record.textContent).toContain(replacement);
+});
+
+it('用局部字段修复标记实际应用的属性片段', () => {
+  const before = '{开关, enabled}';
+  render(source(before, { view: 'repairs', recovery: {
+    effectiveText: '{开关: enabled}',
+    repairs: [{ method: 'model', code: 'model.properties', start: 1, end: before.length - 1,
+      replacement: '开关: enabled', line: 1, column: 2 }],
+  } }));
+  const record = screen.getByTestId('model-repair-entry');
+  expect(record.textContent).toContain('局部字段修复');
+  expect(record.textContent).toContain('开关: enabled');
 });

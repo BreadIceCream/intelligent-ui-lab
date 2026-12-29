@@ -133,6 +133,29 @@ it('主请求与修复批次分别计数，并区分零、部分与完整用量'
   expect(summarizeExperiment(mock.getSnapshot())).toMatchObject({ mainUsage: null, totalUsage: null, repairBatches: [] });
 });
 
+it('脱敏摘要只导出修复原因计数，原文位置只保留在本地回放', () => {
+  const journal = new ExperimentJournal(meta);
+  journal.stream(start);
+  journal.stream(delta);
+  const disabled = { ...envelope, type: 'repair.decision', reason: 'disabled', line: 1, column: 3 } as const;
+  const budget = { ...disabled, reason: 'budget', column: 6 } as const;
+  journal.stream(disabled);
+  journal.stream({ ...disabled, column: 9 });
+  journal.stream(budget);
+  journal.stream(complete);
+  journal.finish('complete');
+  const record = journal.getSnapshot();
+  const summary = serializeSummary(record);
+  expect(JSON.parse(summary)).toMatchObject({
+    repairDecisions: { disabled: 2, budget: 1 }, repairBatches: [],
+    mainUsage: { inputTokens: 0, outputTokens: 10 }, totalUsage: { inputTokens: 0, outputTokens: 10 },
+  });
+  for (const secret of [delta.delta, answerId, '"line"', '"column"']) expect(summary).not.toContain(secret);
+  expect(JSON.parse(serializeReplay(record)).steps.map((step: { message: StreamMessage }) => step.message)).toEqual([
+    start, delta, disabled, { ...disabled, column: 9 }, budget, complete,
+  ]);
+});
+
 it.each(['steps', 'operations', 'bytes'] as const)('限制 %s 并在截断后保留用量和操作汇总', limit => {
   const journal = new ExperimentJournal(meta);
   journal.stream(start);

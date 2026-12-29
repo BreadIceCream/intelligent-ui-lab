@@ -1,0 +1,79 @@
+import { makeModelRecord, type RepairTarget, type SourceCompiler } from '@iui/compiler';
+import type { ModelProtocol, RepairRecord } from '@iui/protocol';
+import { isDeepStrictEqual } from 'node:util';
+import { originalCoordinates } from './overlay';
+
+export type Replacement = { id: string; replacement: string | null };
+export type ReviewFailure = 'declined' | 'invalid-edit' | 'stale' | 'validation';
+
+export function groupTargets(targets: readonly RepairTarget[]) {
+  const grouped = new Map<number | string, RepairTarget[]>();
+  for (const target of targets) {
+    const key = target.group ?? target.input.id;
+    const group = grouped.get(key);
+    if (group) group.push(target);
+    else grouped.set(key, [target]);
+  }
+  return [...grouped.values()];
+}
+
+// 坐标与授权来自最新一次编译。外部响应只携带标识和可选片段。
+export function reviewGroup(
+  sent: readonly RepairTarget[], current: readonly RepairTarget[], repairs: readonly Replacement[],
+  protocol: ModelProtocol, coordinates: ReturnType<typeof originalCoordinates>,
+): RepairRecord[] | ReviewFailure {
+  const edits: RepairRecord[] = [];
+  const used = new Set<string>();
+  for (const previous of sent) {
+    const target = current.find(t => t.group === previous.group && isDeepStrictEqual(t.input, previous.input));
+    if (!target) return 'stale';
+    const answers = repairs.filter(item => item.id === target.input.id);
+    if (answers.length !== 1) return 'invalid-edit';
+    const { replacement } = answers[0];
+    if (replacement === null) return 'declined';
+    try {
+      const edit = makeModelRecord(target, replacement, protocol, used);
+      if (!edit) return 'invalid-edit';
+      const range = coordinates.locate(edit);
+      if (!range) return 'stale';
+      edits.push({ ...edit, ...range });
+    } catch {
+      return 'invalid-edit';
+    }
+  }
+  return edits;
+}
+
+// 复编后的根因逐一映回同一份原文。原先隔离的外部写入也必须保持隔离，
+// 包括请求在途期间新增的下游声明。只对本次实际恢复的范围作决定。
+export function preservesIsolation(
+  before: SourceCompiler, after: SourceCompiler, raw: string,
+  previous: readonly RepairRecord[], next: readonly RepairRecord[],
+): boolean {
+  if (!after.issues.length) return !before.issues.some(issue => issue.writesExistingData);
+  const existing = new Set<string>();
+  const isolatedWrites = new Set<string>();
+  function check(compiler: SourceCompiler, records: readonly RepairRecord[], collect: boolean) {
+    const { offsets } = originalCoordinates(raw, records);
+    for (const issue of compiler.issues) {
+      if (issue.writesExistingData) {
+        const range = offsets(issue);
+        if (!range) return false;
+        // 同一声明可含多个声明符。只剩部分提供者也可能已经激活了其中一次写入。
+        const id = JSON.stringify([range.start, range.end, ...issue.provides]);
+        if (collect) isolatedWrites.add(id);
+        else isolatedWrites.delete(id);
+      }
+      if (issue.kind === 'blocked') continue;
+      for (const site of issue.sites ?? [issue]) {
+        const span = offsets(site);
+        if (!span) return false;
+        const key = `${issue.kind}:${span.start}:${span.end}`;
+        if (collect) existing.add(key);
+        else if (!existing.has(key)) return false;
+      }
+    }
+    return true;
+  }
+  return check(before, previous, true) && check(after, next, false) && isolatedWrites.size === 0;
+}

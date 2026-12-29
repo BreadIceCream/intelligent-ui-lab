@@ -1,10 +1,20 @@
+import traverse from '@babel/traverse';
 import * as t from '@babel/types';
 import { isReservedStateName, maxStateDepth, type ComponentField, type StateValue } from '@iui/protocol';
 import { CompileError, CompileLimitError } from './diagnostic';
 
+// Babel 7 的 CommonJS 入口在原生 ESM 与 Vite 中展开方式不同。
+const visit = typeof traverse === 'function' ? traverse : (traverse as { default: typeof traverse }).default;
+export const arithmeticOperators: ReadonlySet<string> = new Set(['+', '-', '*', '/', '%', '**']);
+
 export function fail(node: t.Node, message: string, ErrorType = CompileError): never {
   const location = node.loc?.start;
   throw new ErrorType('compile', location?.line ?? 1, message, location && location.column + 1);
+}
+
+export function checkExpressionBudget(node: t.Node, depth: number, visited: number) {
+  if (depth > 64) fail(node, '计算语法最多允许 64 层嵌套', CompileLimitError);
+  if (visited > 8192) fail(node, '计算语法最多允许 8192 个节点', CompileLimitError);
 }
 
 // 静态 JSX 属性与动态模板目录使用相同的字面量规则。
@@ -23,8 +33,44 @@ export function literal(node: t.Expression, depth = 0): unknown {
   return undefined;
 }
 
-export function literalAttribute(node: t.Expression, kind: ComponentField['kind']): unknown {
-  if (kind !== 'option[]' || !t.isArrayExpression(node)) return literal(node);
+function numericConstant(node: t.Expression, audit?: (node: t.Expression) => void): number | undefined {
+  let checked = 0;
+  function isArithmetic(part: t.Node, depth: number): boolean {
+    checkExpressionBudget(part, depth, ++checked);
+    if (t.isNumericLiteral(part)) {
+      if (!Number.isFinite(part.value)) fail(part, '必须是有限数值');
+      return true;
+    }
+    if (t.isUnaryExpression(part) && (part.operator === '+' || part.operator === '-')) {
+      return isArithmetic(part.argument, depth + 1);
+    }
+    return t.isBinaryExpression(part) && arithmeticOperators.has(part.operator) &&
+      isArithmetic(part.left, depth + 1) && isArithmetic(part.right, depth + 1);
+  }
+  // Babel 也能处理其他表达式。这里只交给它无引用、无访问和无调用的纯数值算式。
+  if (!isArithmetic(node, 0)) return;
+  audit?.(node);
+  let value: number | undefined;
+  visit(t.file(t.program([t.expressionStatement(node)])), {
+    noScope: true,
+    ExpressionStatement(path) {
+      const result = path.get('expression').evaluate();
+      if (result.confident && typeof result.value === 'number') {
+        if (!Number.isFinite(result.value)) fail(node, '必须是有限数值');
+        value = result.value;
+      }
+      path.stop();
+    },
+  });
+  return value;
+}
+
+export function literalAttribute(node: t.Expression, field: ComponentField, auditConstant?: (node: t.Expression) => void): unknown {
+  if (field.kind !== 'option[]' || !t.isArrayExpression(node)) {
+    const value = literal(node);
+    if (value !== undefined || field.kind !== 'number' || field.target || field.values) return value;
+    return numericConstant(node, auditConstant);
+  }
   const options = node.elements.map(item => {
     if (!item) fail(node, '数组不能含空项');
     if (t.isSpreadElement(item)) return undefined;

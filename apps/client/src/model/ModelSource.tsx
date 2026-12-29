@@ -1,11 +1,10 @@
 import { CopyButton } from '@iui/components';
 import { WrapText } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { sourceLineRanges, sourcePosition, type SourceLocation } from '../stream/source-location';
 import type { AnswerRecovery } from '../stream/use-answer-stream';
 import './model-source.css';
 
-type LineRange = { start: number; end: number };
-export type SourceLocation = { line: number; column?: number };
 export type ModelSourceView = 'raw' | 'effective' | 'repairs';
 
 const sourceViews = ['raw', 'effective', 'repairs'] as const;
@@ -17,26 +16,11 @@ const repairReasons: Readonly<Record<string, string>> = {
   'visual.duplicate': '移除重复的外观属性',
   'visual.unrecognized': '省略已登记的展示字段',
   'syntax.template-delimiter': '更正模板字符串的结束引号',
-  'model.reference': '用已声明的状态补全字段值',
+  'model.reference': '用已声明的数据补全引用',
+  'model.properties': '局部字段修复',
+  'model.option': '关联选项名称与原有标识',
   'model.replace': '应用模型修复',
 };
-
-export function sourceLineRanges(text: string): LineRange[] {
-  if (!text) return [];
-  const lines: LineRange[] = [];
-  let start = 0;
-  // 与编译器使用相同的行结束符，保留原文的每个字符。
-  for (const match of text.matchAll(/\r\n|[\r\n\u2028\u2029]/gu)) {
-    lines.push({ start, end: match.index });
-    start = match.index + match[0].length;
-  }
-  lines.push({ start, end: text.length });
-  return lines;
-}
-
-export function sourcePosition({ line, column }: SourceLocation) {
-  return `第 ${line} 行${column === undefined ? '' : `第 ${column} 列`}`;
-}
 
 function SourceText({ text }: { text: string }) {
   const code = useRef<HTMLElement>(null);
@@ -55,7 +39,7 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
   text: string;
   visible: boolean;
   running: boolean;
-  lines: readonly LineRange[];
+  lines: Readonly<ReturnType<typeof sourceLineRanges>>;
   selected: SourceLocation | null;
   recovery: AnswerRecovery | null;
   version: number;

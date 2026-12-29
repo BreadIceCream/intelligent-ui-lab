@@ -1,15 +1,10 @@
+import { isOptionRepairInput, isReservedStateName, maxRepairTargets, type RepairTargetInput } from '@iui/protocol';
 import OpenAI from 'openai';
-import { maxRepairTargets, type RepairConfig } from '../config';
+import type { RepairConfig } from '../config';
+import { completedOutput, ModelOutputError } from '../output-items';
 import type { ModelUsage } from '../provider';
 
-export type RepairInput = {
-  id: string;
-  kind: 'expression' | 'label' | 'reference';
-  source: string;
-  available: string[];
-  required: string[];
-  problem: string;
-};
+export type RepairInput = RepairTargetInput;
 
 type Repair = { id: string; replacement: string | null };
 const messages = {
@@ -32,7 +27,8 @@ export class RepairProviderError extends Error {
 
 const baseURL = 'https://api.openai.com/v1';
 const maxSourceLength = 1000;
-const maxReplacementLength = { expression: 1000, label: 80 } as const;
+const maxCodeReplacementLength = 1000;
+const maxReplacementLength = { expression: maxCodeReplacementLength, label: 80, properties: maxCodeReplacementLength } as const;
 const maxOutputBytes = 24 * 1024;
 const targetID = /^[A-Za-z0-9_-]{1,64}$/u;
 const bindingName = /^[\p{ID_Start}_$][\p{ID_Continue}$\u200c\u200d]*$/u;
@@ -45,15 +41,42 @@ const instructions = [
   '不得增加声明、赋值、事件、异步代码或外部访问。label 只返回简短的单行纯文字，不提供 HTML、Markdown、引号或代码。',
   '只返回约定的 JSON。',
 ].join('\n');
-const referenceInstruction = 'reference 只从该目标的 available 中选择一个完全相同的状态名，无法安全判断时返回 null。不要重写键、字段或其他代码。';
+const referenceInstruction = 'reference 可以是普通读取或对象字段值，只从该目标的 available 中选择一个完全相同的状态名。不要重写键或其他代码。';
+const optionInstruction = 'option 的 source 是原文中的单选标识。根据含义从该目标的 available 中逐字返回一个已有标签。只返回标签字符串或 null，不能返回索引、源码或解释。';
+const propertiesInstruction = [
+  'properties 只返回 source 对应的对象属性片段，不加外层大括号。context.before 和 context.after 仅是相邻的静态键名。',
+  '按原顺序把缺名简写展开为“键: 状态名”，不同字段从 available 选不同状态。',
+  '缺名后紧跟 required 中的简写时，若语义对应，两者合为一组键值，前者为键、后者为值，不保留额外别名。若无关则原样保留后者。禁止增加字段或调用。语义不明返回 null。',
+].join('\n');
 
 function hasCredential(text: string, apiKey: string): boolean {
   return text.includes(apiKey) || credential.test(text);
 }
 
+function isChoiceKind(kind: RepairInput['kind']): kind is 'reference' | 'option' {
+  return kind === 'reference' || kind === 'option';
+}
+
 function namesWithinLimit(names: string[], limit: number): boolean {
   return Array.isArray(names) && names.length <= limit
     && [...names].every(name => typeof name === 'string' && name.length <= 64 && bindingName.test(name));
+}
+
+function propertyContext(context: RepairInput['context'], apiKey: string): RepairInput['context'] {
+  if (context === undefined) return;
+  if (!context || typeof context !== 'object' || Array.isArray(context)) throw new RepairProviderError('invalidInput');
+
+  const selected: NonNullable<RepairInput['context']> = {};
+  for (const side of ['before', 'after'] as const) {
+    const key = Object.hasOwn(context, side) ? context[side] : undefined;
+    if (key === undefined) continue;
+    if (typeof key !== 'string' || !key || key.length > 64 || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(key)
+      || isReservedStateName(key) || key === 'toJSON' || hasCredential(key, apiKey)) {
+      throw new RepairProviderError('invalidInput');
+    }
+    selected[side] = key;
+  }
+  if (selected.before !== undefined || selected.after !== undefined) return selected;
 }
 
 function requestInput(config: RepairConfig, apiKey: string, question: string, targets: readonly RepairInput[]) {
@@ -68,19 +91,36 @@ function requestInput(config: RepairConfig, apiKey: string, question: string, ta
 
   const seen = new Set<string>();
   const selected: RepairInput[] = [];
-  for (const { id, kind, source, available, required, problem } of targets) {
+  for (const target of targets) {
+    const { id, kind, source, available, required, problem, context } = target;
+    const selectsNames = kind === 'reference' || kind === 'properties';
     if (typeof id !== 'string' || !targetID.test(id) || seen.has(id)
-      || (kind !== 'expression' && kind !== 'label' && kind !== 'reference')
+      || (!selectsNames && kind !== 'expression' && kind !== 'label' && kind !== 'option')
       || typeof source !== 'string' || source.length > maxSourceLength || typeof problem !== 'string' || problem.length > 200
-      || !namesWithinLimit(available, 32) || !namesWithinLimit(required, 16)
-      || (kind === 'reference' && (!source.trim() || available.length === 0 || new Set(available).size !== available.length || required.length !== 0))
+      || (kind === 'option' ? !isOptionRepairInput(target) : !namesWithinLimit(available, 32) || !namesWithinLimit(required, 16))
+      || (selectsNames && (!source.trim() || available.length === 0 || new Set(available).size !== available.length))
+      || (kind === 'reference' && required.length !== 0)
+      || (kind === 'properties' && (source.trimStart().startsWith('{') || source.includes('\u0000')
+        || new Set(required).size !== required.length || required.some(name => !available.includes(name))))
       || [id, source, problem, ...available, ...required].some(value => hasCredential(value, apiKey))) {
       throw new RepairProviderError('invalidInput');
     }
     seen.add(id);
-    selected.push({ id, kind, source, available: [...available], required: [...required], problem });
+    const neighbors = kind === 'properties' ? propertyContext(context, apiKey) : undefined;
+    selected.push({ id, kind, source, available: [...available], required: [...required], problem, ...(neighbors && { context: neighbors }) });
   }
   return { question, targets: selected };
+}
+
+export function canRequestRepair(
+  config: RepairConfig, apiKey: string, question: string, targets: readonly RepairInput[],
+): boolean {
+  try {
+    requestInput(config, apiKey, question, targets);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function repairItem(ids: string[], replacement: Record<string, unknown>) {
@@ -91,12 +131,12 @@ function repairItem(ids: string[], replacement: Record<string, unknown>) {
 }
 
 function format(targets: readonly RepairInput[]): OpenAI.Responses.ResponseTextConfig {
-  const unconstrainedIds = targets.filter(target => target.kind !== 'reference').map(target => target.id);
-  const items = targets.filter(target => target.kind === 'reference').map(target => repairItem([target.id], {
+  const unconstrainedIds = targets.filter(target => !isChoiceKind(target.kind)).map(target => target.id);
+  const items = targets.filter(target => isChoiceKind(target.kind)).map(target => repairItem([target.id], {
     type: ['string', 'null'], enum: [...target.available, null],
   }));
   if (unconstrainedIds.length) items.push(repairItem(unconstrainedIds, {
-    type: ['string', 'null'], minLength: 1, maxLength: maxReplacementLength.expression,
+    type: ['string', 'null'], minLength: 1, maxLength: maxCodeReplacementLength,
   }));
   return {
     format: {
@@ -116,8 +156,10 @@ function format(targets: readonly RepairInput[]): OpenAI.Responses.ResponseTextC
 
 function validReplacement(value: string, { kind, available }: RepairInput, apiKey: string): boolean {
   if (hasCredential(value, apiKey)) return false;
-  if (kind === 'reference') return available.includes(value);
-  if (!value.trim() || value.length > maxReplacementLength[kind] || value.trimStart().startsWith('```')) return false;
+  if (isChoiceKind(kind)) return available.includes(value);
+  const text = value.trimStart();
+  if (!text || value.length > maxReplacementLength[kind] || text.startsWith('```')) return false;
+  if (kind === 'properties') return !text.startsWith('{') && !value.includes('\u0000');
   return kind === 'expression'
     || !/[\u0000-\u001f\u007f\u2028\u2029]|<\/?[\p{L}!][^<>]*>|\]\(/u.test(value);
 }
@@ -213,8 +255,12 @@ export async function requestRepair(
         ...init, redirect: 'error', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       }),
     });
-    const repairInstructions = context.targets.some(target => target.kind === 'reference')
-      ? `${instructions}\n${referenceInstruction}` : instructions;
+    const repairInstructions = [
+      instructions,
+      context.targets.some(target => target.kind === 'reference') && referenceInstruction,
+      context.targets.some(target => target.kind === 'option') && optionInstruction,
+      context.targets.some(target => target.kind === 'properties') && propertiesInstruction,
+    ].filter(Boolean).join('\n');
     const response = await client.responses.create({
       model: config.model, input: JSON.stringify(context), instructions: repairInstructions, text: format(context.targets),
       store: false, stream: false,
@@ -224,13 +270,9 @@ export async function requestRepair(
     signal.throwIfAborted();
     if (response.status === 'incomplete' || response.incomplete_details) throw new RepairProviderError('incomplete');
     if (response.status !== 'completed' || response.error) throw new RepairProviderError('upstream');
-    const output = response.output.filter(item => item.type !== 'reasoning');
-    if (output.some(item => item.type === 'message' && item.content.some(part => part.type === 'refusal'))) {
-      throw new RepairProviderError('refused');
-    }
-    const [message] = output;
+    const output = completedOutput(response.output).filter(({ item, phase }) => item.type !== 'reasoning' && phase !== 'commentary');
+    const message = output[0]?.item;
     if (output.length !== 1 || message?.type !== 'message' || message.status !== 'completed' || message.role !== 'assistant'
-      || message.phase === 'commentary'
       || message.content.length !== 1 || message.content[0]?.type !== 'output_text' || typeof message.content[0].text !== 'string') {
       throw new RepairProviderError('invalidOutput');
     }
@@ -242,6 +284,7 @@ export async function requestRepair(
       throw new RepairProviderError(timedOut ? 'timeout' : 'cancelled', usage);
     }
     if (error instanceof RepairProviderError) throw new RepairProviderError(error.kind, usage);
+    if (error instanceof ModelOutputError) throw new RepairProviderError(error.kind === 'refusal' ? 'refused' : 'invalidOutput', usage);
     if (error instanceof OpenAI.APIConnectionTimeoutError) throw new RepairProviderError('timeout', usage);
     throw new RepairProviderError('upstream', usage);
   }

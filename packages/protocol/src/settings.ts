@@ -1,3 +1,6 @@
+// 每批编辑目标上限，与用户可独立配置的总请求次数无关。
+export const maxRepairTargets = 3;
+
 export type ModelSettings = {
   models: string[];
   maxOutputTokens?: number;
@@ -15,7 +18,7 @@ export type PublicSettings = ModelSettings & { hasApiKey: boolean; canImport: bo
 export type SettingsUpdate = ModelSettings & { apiKey?: string | null };
 
 export function defaultModelSettings(): ModelSettings {
-  return { models: [], repairEnabled: false, repairMaxRequests: 3, repairMaxTargets: 3 };
+  return { models: [], repairEnabled: false, repairMaxRequests: 3, repairMaxTargets: maxRepairTargets };
 }
 
 export function isModelId(value: unknown): value is string {
@@ -28,7 +31,7 @@ export function isApiKey(value: unknown): value is string {
 
 const limits = {
   timeoutMs: 2147483647, maxOutputTokens: Number.MAX_SAFE_INTEGER,
-  repairMaxRequests: Number.MAX_SAFE_INTEGER, repairMaxTargets: 3,
+  repairMaxRequests: Number.MAX_SAFE_INTEGER, repairMaxTargets: maxRepairTargets,
   repairTimeoutMs: 2147483647, repairMaxOutputTokens: Number.MAX_SAFE_INTEGER,
 };
 const fields = new Set(['models', 'apiKey', 'repairEnabled', 'repairModel', ...Object.keys(limits)]);

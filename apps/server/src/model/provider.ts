@@ -3,6 +3,7 @@ import OpenAI from 'openai';
 import { readModelConfig, type ModelConfig } from './config';
 import { renderToolName, requestFormat } from './formats';
 import { createMockFetch } from './mock';
+import { ModelOutputError, ModelOutputItems, type IndexedOutput, type ModelOutputBoundary } from './output-items';
 import { buildInstructions } from './prompt';
 
 const baseURL = 'https://api.openai.com/v1';
@@ -19,6 +20,7 @@ const messages = {
   interrupted: '模型流意外断开。',
   upstream: '模型请求失败。',
   protocol: '模型输出与所选协议不符。',
+  sourceLimit: '原文超过 64 KiB 的 UTF-8 大小上限。',
   rejectedFormat: '上游拒绝了所选输出协议。',
   cancelled: '模型请求已取消。',
 } as const;
@@ -30,6 +32,7 @@ export class ModelError extends Error {
 }
 
 export type ModelUsage = Pick<OpenAI.Responses.ResponseUsage, 'input_tokens' | 'output_tokens'>;
+export type { ModelOutputBoundary } from './output-items';
 
 type ToolCall = OpenAI.Responses.ResponseCustomToolCall;
 type ToolInputEvent = OpenAI.Responses.ResponseCustomToolCallInputDeltaEvent
@@ -72,11 +75,10 @@ class RenderToolStream {
     this.outputDone = true;
   }
 
-  complete(output: OpenAI.Responses.ResponseOutputItem[]): void {
-    const calls = output.filter(item => item.type !== 'reasoning');
-    const [item] = calls;
-    if (!this.outputDone || calls.length !== 1 || item?.type !== 'custom_tool_call'
-      || output.indexOf(item) !== this.call?.outputIndex || !this.matches(item)) {
+  complete(output: readonly IndexedOutput[]): void {
+    const [entry] = output;
+    if (!this.outputDone || output.length !== 1 || entry?.item.type !== 'custom_tool_call'
+      || entry.index !== this.call?.outputIndex || !this.matches(entry.item)) {
       throw new ModelError('protocol');
     }
   }
@@ -105,6 +107,7 @@ function rejectedFormat(error: unknown, protocol: ModelProtocol): boolean {
 
 export async function* streamModel(
   request: ModelRequest, signal: AbortSignal, settings?: ModelConfig, onUsage?: (usage: ModelUsage) => void,
+  onBoundary?: (boundary: ModelOutputBoundary) => void,
 ): AsyncGenerator<string> {
   const { protocol } = request;
   try {
@@ -115,6 +118,7 @@ export async function* streamModel(
     const model = config?.model ?? mockModel;
     if (!apiKey || !model) throw new ModelError('configuration');
     const toolStream = protocol === 'cfg' ? new RenderToolStream() : undefined;
+    const items = new ModelOutputItems(request.mode === 'live', !toolStream, onBoundary);
 
     const client = new OpenAI({
       apiKey,
@@ -145,11 +149,12 @@ export async function* streamModel(
       switch (event.type) {
         case 'response.output_item.added':
         case 'response.output_item.done': {
-          if (protocol === 'legacy' || event.item.type === 'reasoning') break;
+          const { phase, pending, text } = items.boundary(event);
+          if (text) yield text;
+          if (protocol === 'legacy' || phase === 'commentary' || event.item.type === 'reasoning') break;
           if (event.item.type === 'message') {
-            if (event.item.content.some(part => part.type === 'refusal')) throw new ModelError('refusal');
             // A refusal message can open before its first content part arrives.
-            if (toolStream && (event.type === 'response.output_item.done' || event.item.content.length > 0)) {
+            if (toolStream && !pending && (event.type === 'response.output_item.done' || event.item.content.length > 0)) {
               throw new ModelError('protocol');
             }
             break;
@@ -171,21 +176,21 @@ export async function* streamModel(
         case 'response.function_call_arguments.done':
           if (protocol !== 'legacy') throw new ModelError('protocol');
           break;
-        case 'response.output_text.delta':
-          if (toolStream) throw new ModelError('protocol');
+        case 'response.output_text.delta': {
           if (typeof event.delta !== 'string') throw new ModelError('upstream');
-          if (event.delta) yield event.delta;
+          const delta = items.delta(event);
+          if (delta) yield delta;
           break;
+        }
         case 'response.output_text.done':
-          if (toolStream) throw new ModelError('protocol');
+          items.textDone(event);
           break;
         case 'response.refusal.delta':
         case 'response.refusal.done':
           throw new ModelError('refusal');
         case 'response.content_part.added':
         case 'response.content_part.done':
-          if (event.part.type === 'refusal') throw new ModelError('refusal');
-          if (toolStream) throw new ModelError('protocol');
+          items.part(event);
           break;
         case 'response.failed':
           if (request.mode === 'live') reportUsage(event.response.usage, onUsage);
@@ -195,25 +200,25 @@ export async function* streamModel(
           throw new ModelError('incomplete');
         case 'error':
           throw new ModelError('upstream');
-        case 'response.completed':
+        case 'response.completed': {
           if (request.mode === 'live') reportUsage(event.response.usage, onUsage);
           if (event.response.status !== 'completed') throw new ModelError('upstream');
-          if (event.response.output.some(item => item.type === 'message' && item.content.some(part => part.type === 'refusal'))) {
-            throw new ModelError('refusal');
-          }
-          toolStream?.complete(event.response.output);
+          const output = items.complete(event.response.output, event.response.output_text);
+          toolStream?.complete(output);
           if (protocol === 'json') {
-            const [message, ...remaining] = event.response.output.filter(item => item.type !== 'reasoning');
-            if (remaining.length || message?.type !== 'message' || message.content.length !== 1
+            const message = output[0]?.item;
+            if (output.length !== 1 || message?.type !== 'message' || message.content.length !== 1
               || message.content[0]?.type !== 'output_text') throw new ModelError('protocol');
           }
           return;
+        }
       }
     }
     throw new ModelError('interrupted');
   } catch (error) {
     if (signal.aborted) throw new ModelError('cancelled');
     if (error instanceof ModelError) throw error;
+    if (error instanceof ModelOutputError) throw new ModelError(error.kind);
     if (rejectedFormat(error, protocol)) throw new ModelError('rejectedFormat');
     throw new ModelError('upstream');
   }

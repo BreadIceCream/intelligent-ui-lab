@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { meetsLabTarget, readLabMetrics } from './lab-evidence.mjs';
 import { changeAndMeasure, readNumberTarget, recordPreviewErrors, setNumberTarget, waitForControls } from './replay-controls.mjs';
+import { withAnswerId } from './program-frames.mjs';
 
 const { createServer } = createRequire(resolve('apps/client/package.json'))('vite');
 const labels = { cfg: 'C · Custom Tools + CFG', legacy: 'A · 现有 Markdown', json: 'B · Structured Outputs' };
@@ -89,9 +90,7 @@ export async function createProtocolBrowser(dir) {
               if (!line.startsWith('data:')) return line;
               const message = JSON.parse(line.slice(5).trim());
               if (message.type === 'answer.complete' || message.type === 'answer.error') run.terminalAt ??= performance.now();
-              message.answerId = answerId;
-              if (message.type === 'program.snapshot' && message.program) message.program.answerId = answerId;
-              return `data: ${JSON.stringify(message)}`;
+              return `data: ${JSON.stringify(withAnswerId(message, answerId))}`;
             });
             res.write(lines.join('\n') + '\n\n');
           };

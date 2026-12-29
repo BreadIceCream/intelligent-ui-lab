@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { batchFile, createBatchOutput, readBatch } from '../batch-paths.mjs';
+import { createProgramApplier, evaluatedTerminal, isProgramFrame, ProgramFrameError } from '../program-frames.mjs';
 import { generalizationCases } from './cases.mjs';
 import { changingNumbers, changingReadouts, chartCheck, feedbackCheck, locateControl, numericCheck, textChecks, visibleView } from './audit-checks.mjs';
 import { plans } from './audit-plans.mjs';
@@ -35,7 +36,7 @@ function verdict(report, pass, attribution, reason) {
 }
 
 function successfulChecks(report, reason) {
-  if (report.terminal === 'answer.complete') return verdict(report, true, 'pass', reason);
+  if ((report.runtimeTerminal ?? report.terminal) === 'answer.complete') return verdict(report, true, 'pass', reason);
   report.prefixChecksPassed = true;
   return verdict(report, null, report.terminal ? 'unverified' : 'upstream', `${reason}。本轮只核实了可用前缀`);
 }
@@ -116,8 +117,7 @@ export async function auditRecord(record, testCase, tools) {
   }
   const raw = messages.filter(({ message }) => message.type === 'model.delta').map(({ message }) => message.delta).join('');
   report.raw = { characters: raw.length, sha256: createHash('sha256').update(raw).digest('hex') };
-  const snapshots = messages.filter(({ message }) => message.type === 'program.snapshot');
-  if (snapshots.length === 0) {
+  if (!messages.some(({ message }) => isProgramFrame(message))) {
     const status = record.meta.http;
     if ((status !== undefined && status !== 200) || (!report.terminal && !raw)) {
       return verdict(report, null, 'upstream', '缺少可离线执行的程序快照');
@@ -128,18 +128,30 @@ export async function auditRecord(record, testCase, tools) {
 
   const engine = await tools.createQuickJSEngine();
   const controller = new tools.RuntimeController(answerId, engine, { recoverAppearance: true });
+  const applier = createProgramApplier(controller, repairs => tools.applyRepairRecords(raw, repairs));
   const summarize = tree => visibleView(tree, tools.formatNumber);
   try {
-    for (const { ms, message } of snapshots) {
-      const started = performance.now();
-      const result = await controller.apply(message.program);
+    for (const { ms, message } of messages) {
+      let outcome;
+      try { outcome = await applier.apply(message); }
+      catch (error) {
+        if (!(error instanceof ProgramFrameError)) throw error;
+        return verdict(report, null, 'automation', error.message);
+      }
+      if (!outcome) continue;
+      const { frame, result, preserveVisible, attempted, reason, durationMs } = outcome;
+      const { version } = frame.program;
+      if (frame.type === 'repair.baseline') report.repairBaseline = { version, attempted, status: result.status, reason };
+      if (!attempted) continue;
       const snapshot = controller.getSnapshot();
-      report.versions.push({ ms, version: message.program.version, activeVersion: snapshot.version, status: result.status,
+      report.versions.push({ ms, version, activeVersion: snapshot.version, status: result.status,
+        ...(preserveVisible && { frame: frame.type, preserveVisible }),
         visualRecoveryCount: snapshot.visualRecoveryCount, visualRecoveries: snapshot.visualRecoveries,
-        durationMs: Math.round((performance.now() - started) * 100) / 100,
+        durationMs: Math.round(durationMs * 100) / 100,
         ...(result.status === 'rejected' && { diagnostic: result.diagnostic }) });
     }
     const initial = controller.getSnapshot();
+    if (applier.unresolvedRepair) report.runtimeTerminal = evaluatedTerminal(report.terminal, true, initial.tree);
     report.initialTree = initial.tree;
     report.finalTree = initial.tree;
     report.visualRecoveryCount = initial.visualRecoveryCount;

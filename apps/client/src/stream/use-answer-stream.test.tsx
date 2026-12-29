@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
-import { maxModelSourceBytes, type ModelRequest, type ReplayRequest, type Scalar } from '@iui/protocol';
+import { maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type ReplayRequest, type Scalar } from '@iui/protocol';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { temperatureReplay } from '../../../../fixtures/runtime';
-import { ExperimentJournal, serializeReplay, summarizeExperiment } from '../experiment/journal';
-import { parseExperiment } from '../experiment/replay';
+import { ExperimentJournal, serializeReplay, serializeSummary, summarizeExperiment } from '../experiment/journal';
+import { parseExperiment, readReplaySource } from '../experiment/replay';
 import { useAnswerStream } from './use-answer-stream';
 
 vi.mock('../runtime-engine', async (importOriginal) => ({
@@ -26,7 +26,7 @@ function transport() {
     send: (...messages: Frame[]) => void;
     close: () => void;
     signal: AbortSignal;
-    snapshot: (version: 2 | 3 | 4) => Frame;
+    snapshot: (version: 2 | 3 | 4) => { type: string; program: typeof temperatureReplay[number] };
   }> = [];
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
     const { answerId } = JSON.parse(String(init.body));
@@ -54,6 +54,10 @@ const begin = { type: 'answer.start' };
 const complete = { type: 'answer.complete' };
 const text = (delta: string, offset = 0) => ({ type: 'markdown.delta', offset, delta });
 const source = (delta: string) => ({ type: 'model.delta', delta });
+
+function retainsDeclarations(message: ReturnType<ReturnType<typeof transport>[number]['snapshot']>) {
+  return { ...message, program: { ...message.program, states: temperatureReplay[1].states } };
+}
 
 function renderModelStream() {
   return renderHook(() => useAnswerStream<ModelRequest>({
@@ -127,7 +131,7 @@ it('候选修复更新展示对应的版本，未闭合尾段继续按原偏移�
     begin, source('旧原文'), stream.snapshot(2), text('未结束'),
     { type: 'repair.status', status: 'pending', elapsedMs: 0, count: 1 },
     { type: 'repair.status', status: 'candidate', elapsedMs: 10, count: 1 },
-    { type: 'repair.records', version: 3, repairs }, stream.snapshot(3),
+    { type: 'repair.records', version: 3, repairs }, retainsDeclarations(stream.snapshot(3)),
   ));
   expect(result.current).toMatchObject({ version: 3, rawText: '旧原文', recovery: { effectiveText: '新原文', repairs } });
   expect(result.current.markdownPreview).toEqual({ text: '未结束', version: 3 });
@@ -135,6 +139,198 @@ it('候选修复更新展示对应的版本，未闭合尾段继续按原偏移�
   expect(result.current.markdownPreview).toEqual({ text: '未结束的文字', version: 3 });
   await act(async () => stream.send({ type: 'repair.records', version: 4, repairs }, stream.snapshot(4)));
   expect(result.current.markdownPreview).toBeNull();
+});
+
+const decision = (reason: string, line = 1, column = 1) => ({ type: 'repair.decision', reason, line, column });
+const pendingRepair = { type: 'repair.status', status: 'pending', elapsedMs: 0, count: 2 };
+const candidateRepair = { type: 'repair.status', status: 'candidate', elapsedMs: 10, count: 1, inputTokens: 2, outputTokens: 3 };
+const modelRecords = { type: 'repair.records', version: 3, repairs: [
+  { method: 'model', code: 'model.reference', start: 0, end: 1, replacement: '新', line: 1, column: 1 },
+] };
+const baselineRepairs = [
+  { method: 'local', code: 'visual.literal', start: 2, end: 3, replacement: '保密替换', line: 1, column: 3 },
+] as const;
+const usage = { inputTokens: 7, outputTokens: 11 };
+
+it('将未调用、拒绝和同批候选按线上顺序写入可回放记录，用量只来自请求回执', async () => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  const rawText = '甲\r\n😀旧\u2028乙\u2029丙\r丁\n戊';
+  const repairs = [{ method: 'model', code: 'model.properties', start: 5, end: 6, replacement: '新', line: 2, column: 3 }];
+  await act(async () => stream.send(
+    begin, source('甲\r'), decision('waiting'), source(rawText.slice(2)), stream.snapshot(2),
+    decision('no-safe-edit', 3), decision('no-safe-edit', 4), decision('no-safe-edit', 5),
+    pendingRepair, decision('invalid-edit', 6), candidateRepair, { type: 'repair.records', version: 3, repairs },
+    retainsDeclarations(stream.snapshot(3)), decision('budget', 1), { ...complete, usage: { inputTokens: 7, outputTokens: 0 } },
+  ));
+  expect(result.current).toMatchObject({ phase: 'complete', version: 3, rawText, recovery: { effectiveText: rawText.replace('旧', '新'), repairs } });
+  const record = result.current.journal!.getSnapshot();
+  const replay = parseExperiment(serializeReplay(record));
+  expect(replay.steps).toEqual(record.steps);
+  for (const reading of [record, replay]) expect(summarizeExperiment(reading)).toMatchObject({
+    repairDecisions: { waiting: 1, 'no-safe-edit': 3, 'invalid-edit': 1, budget: 1 },
+    repairBatches: [{ status: 'applied', count: 1, inputTokens: 2, outputTokens: 3 }],
+    totalUsage: { inputTokens: 9, outputTokens: 3 },
+  });
+});
+
+it.each([
+  { name: '没有原文位置', frames: [decision('disabled', 1, 8)], error: /原文不匹配/ },
+  { name: '列拆开代理对', frames: [decision('disabled', 1, 2)], error: /原文不匹配/ },
+  { name: '请求尚未发出', frames: [decision('declined')], error: /批次顺序/ },
+  { name: '未调用原因出现于在途请求中', frames: [pendingRepair, decision('disabled')], error: /批次顺序/ },
+  { name: '分隔候选和记录', frames: [pendingRepair, candidateRepair, decision('declined')], error: /候选缺少对应记录/ },
+  { name: '分隔累计记录和快照', frames: [{ type: 'repair.records', version: 3, repairs: [
+    { method: 'local', code: 'visual.omit', start: 2, end: 3, replacement: '', line: 1, column: 3 },
+  ] }, decision('disabled')], error: /修复记录与程序快照不匹配/ },
+  { name: '超出决策数量', frames: [source('字'.repeat(maxRepairDecisions)), ...Array.from(
+    { length: maxRepairDecisions + 1 }, (_, index) => decision('disabled', 1, index === 0 ? 1 : index + 2),
+  )], error: /超过数量限制/ },
+])('中断带无效修复决策的线上回答：$name', async ({ frames, error }) => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  await act(async () => stream.send(begin, source('😀旧'), stream.snapshot(2), ...frames, stream.snapshot(3), complete));
+  expect(result.current).toMatchObject({ phase: 'interrupted', error: expect.stringMatching(error), version: 2, recovery: null });
+  expect(stream.signal.aborted).toBe(true);
+});
+
+it('离线模拟回答不接收修复决策', async () => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start({ ...request, mode: 'mock', scenario: 'temperature' }); });
+  const [stream] = streams;
+  await act(async () => stream.send(begin, stream.snapshot(2), decision('disabled'), complete));
+  expect(result.current).toMatchObject({ phase: 'interrupted', error: '当前来源不接受修复决策。', version: 2 });
+  expect(result.current.journal!.getSnapshot().steps).toHaveLength(2);
+});
+
+it.each([complete, { type: 'answer.error', message: '生成提前结束。' }])(
+  '候选改写原有可见内容时拒绝，在终态试算独立程序并保留输入和原始用量（$type）', async terminal => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  await act(async () => stream.send(begin, source('旧稿'), stream.snapshot(2)));
+  const runtime = result.current.controller!;
+  const { nodeId, eventId } = runtime.getSnapshot().program!.bindings[0];
+  await runtime.dispatch({ type: 'change', nodeId, eventId, value: 30 }, 2);
+  const { program } = retainsDeclarations(stream.snapshot(3));
+  const changed = { ...program, root: { ...program.root, children: program.root.children.map(node => node.type === 'Heading'
+    ? { ...node, props: { content: '擅自改写的标题' } } : node) } };
+  await act(async () => stream.send(pendingRepair, candidateRepair, modelRecords, { type: 'program.snapshot', program: changed }, source('尾部')));
+  expect(result.current).toMatchObject({ phase: 'running', version: 2, recovery: null, modelRepairs: [{ status: 'rejected' }] });
+  const baseline = { ...retainsDeclarations(stream.snapshot(4)), type: 'repair.baseline' };
+  await act(async () => stream.send(baseline));
+  expect(runtime.getSnapshot().version).toBe(2);
+  await act(async () => stream.send({ ...terminal, usage }));
+
+  expect(result.current).toMatchObject({ phase: 'partial', version: 4, recovery: null, rawText: '旧稿尾部', modelRepairs: [{ status: 'rejected' }] });
+  expect(runtime.getSnapshot()).toMatchObject({ version: 4, state: { s1: 30 }, outputs: { fahrenheit: 86 } });
+  const record = result.current.journal!.getSnapshot();
+  expect(record.steps.slice(-2)).toMatchObject([
+    { message: baseline, result: { status: 'committed', preserveVisible: true } }, { message: { ...terminal, usage } },
+  ]);
+  expect(parseExperiment(serializeReplay(record)).phase).toBe('partial');
+  expect(summarizeExperiment(record)).toMatchObject({ phase: 'partial', version: 4, mainUsage: usage,
+    repairBatches: [{ status: 'rejected' }], totalUsage: { inputTokens: 9, outputTokens: 14 } });
+});
+
+it('成功的累计候选忽略紧邻终态的备用帧并保留模型有效源码', async () => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  await act(async () => stream.send(begin, source('旧稿'), stream.snapshot(2), pendingRepair, candidateRepair,
+    modelRecords, retainsDeclarations(stream.snapshot(3)), source('尾部'), { ...stream.snapshot(4), type: 'repair.baseline' }, { ...complete, usage }));
+  expect(result.current).toMatchObject({ phase: 'complete', version: 3, recovery: { effectiveText: '新稿尾部' }, modelRepairs: [{ status: 'applied' }] });
+  const record = result.current.journal!.getSnapshot();
+  expect(record.steps.filter(step => step.kind === 'stream' && step.message.type === 'repair.baseline')).toEqual([]);
+  expect(parseExperiment(serializeReplay(record)).phase).toBe('complete');
+});
+
+it.each(['committed', 'rejected'] as const)('独立程序的本地修改只在提交后进入有效源码（%s）', async status => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  const initialRepairs = [{ method: 'local', code: 'visual.alias', start: 0, end: 1, replacement: '原', line: 1, column: 1 }];
+  const { program } = retainsDeclarations(stream.snapshot(4));
+  const baseline = { type: 'repair.baseline', repairs: baselineRepairs, program: status === 'committed' ? program
+    : { ...program, outputs: ['fahrenheit', 'unknown'] } };
+  await act(async () => stream.send(begin, source('旧稿'), { type: 'repair.records', version: 2, repairs: initialRepairs },
+    stream.snapshot(2), pendingRepair, candidateRepair, modelRecords,
+    { type: 'program.snapshot', program: { ...retainsDeclarations(stream.snapshot(3)).program, outputs: ['unknown'] } },
+    source('尾部'), baseline, { ...complete, usage }));
+  const rawText = '旧稿尾部';
+  const liveRecovery = status === 'committed' ? { effectiveText: '旧稿保密替换部', repairs: baselineRepairs }
+    : { effectiveText: '原稿', repairs: initialRepairs };
+  expect(result.current).toMatchObject({ phase: 'partial', rawText, recovery: liveRecovery, modelRepairs: [{ status: 'rejected' }] });
+  const record = result.current.journal!.getSnapshot();
+  const replay = parseExperiment(serializeReplay(record));
+  expect(replay.steps.at(-2)).toMatchObject({ message: baseline, result: { status } });
+  expect(readReplaySource(replay)).toMatchObject({ rawText, recovery: status === 'committed' ? liveRecovery
+    : { effectiveText: '原稿尾部', repairs: initialRepairs } });
+  const invalid = JSON.parse(serializeReplay(record));
+  invalid.steps.at(-2).message.repairs[0].column++;
+  expect(() => parseExperiment(JSON.stringify(invalid))).toThrow(/独立程序修复区间与模型原文不匹配/);
+  const summary = serializeSummary(record);
+  for (const privateValue of [rawText, '"repairs"', '保密替换', '"column"']) expect(summary).not.toContain(privateValue);
+});
+
+it('已有模型修改生效时保留其源码，后续候选被拒时仍按部分完成记录', async () => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  const additional = { ...modelRecords.repairs[0], start: 1, end: 2, column: 2, replacement: '文' };
+  await act(async () => stream.send(begin, source('旧稿'), stream.snapshot(2), pendingRepair, candidateRepair,
+    modelRecords, retainsDeclarations(stream.snapshot(3)), pendingRepair, candidateRepair,
+    { ...modelRecords, version: 4, repairs: [...modelRecords.repairs, additional] },
+    { type: 'program.snapshot', program: { ...retainsDeclarations(stream.snapshot(4)).program, outputs: ['fahrenheit', 'unknown'] } },
+    { type: 'repair.baseline', program: { ...retainsDeclarations(stream.snapshot(4)).program, version: 5 } }, { ...complete, usage }));
+  expect(result.current).toMatchObject({ phase: 'partial', version: 3, recovery: { effectiveText: '新稿' },
+    modelRepairs: [{ status: 'applied' }, { status: 'rejected' }] });
+  const record = result.current.journal!.getSnapshot();
+  expect(record.steps.some(step => step.kind === 'stream' && step.message.type === 'repair.baseline')).toBe(false);
+  expect(parseExperiment(serializeReplay(record)).phase).toBe('partial');
+});
+
+it('被拒模型候选没有可显示的原程序时按失败记录成功终态回执', async () => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  await act(async () => stream.send(begin, source('旧稿'), pendingRepair, candidateRepair, modelRecords, {
+    type: 'program.snapshot', program: { ...(stream.snapshot(3).program as object), outputs: ['unknown'] },
+  }, { ...complete, usage }));
+  expect(result.current).toMatchObject({ phase: 'failed', version: 0, recovery: null });
+  const record = result.current.journal!.getSnapshot();
+  expect(parseExperiment(serializeReplay(record)).phase).toBe('failed');
+  expect(summarizeExperiment(record)).toMatchObject({ phase: 'failed', mainUsage: usage, repairBatches: [{ status: 'rejected' }] });
+});
+
+it.each(['缺少候选', '版本跳跃', '非终态紧邻', '候选未结批', '原文区间无效', '带模型修复'] as const)('拒绝非法备用程序（%s）', async invalid => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  await act(async () => stream.send(begin, source('旧稿'), stream.snapshot(2)));
+  if (invalid !== '缺少候选') await act(async () => stream.send(pendingRepair, candidateRepair, modelRecords, {
+    type: 'program.snapshot', program: { ...(stream.snapshot(3).program as object), outputs: ['unknown'] },
+  }));
+  if (invalid === '候选未结批') await act(async () => stream.send(pendingRepair));
+  const baseline = stream.snapshot(invalid === '版本跳跃' || invalid === '缺少候选' ? 3 : 4);
+  const invalidRepairs = invalid === '原文区间无效' ? baselineRepairs : invalid === '带模型修复' ? modelRecords.repairs : undefined;
+  const error = invalid === '原文区间无效' ? /原文区间/ : invalid === '带模型修复' ? /无效的流消息/ : /独立程序/;
+  await act(async () => stream.send({ ...baseline, type: 'repair.baseline', repairs: invalidRepairs },
+    ...(invalid === '非终态紧邻' ? [source('夹在备用程序和终态之间')] : []), complete));
+  expect(result.current).toMatchObject({ phase: 'interrupted', version: 2, recovery: null, error: expect.stringMatching(error) });
+  const record = result.current.journal!.getSnapshot();
+  expect(record.steps.some(step => step.kind === 'stream' && step.message.type === 'repair.baseline')).toBe(false);
 });
 
 it.each(['取消', '断流', '偏移不连贯', '修复候选间插入', '修复记录后插入'] as const)('清除%s后的未交接尾段', async (ending) => {

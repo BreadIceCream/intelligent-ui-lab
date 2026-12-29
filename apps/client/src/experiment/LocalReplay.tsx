@@ -1,34 +1,12 @@
-import { applyRepairRecords, type RepairRecord } from '@iui/protocol';
 import { CircleAlert, CircleCheck, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
 import { RuntimeTree } from '../runtime/RuntimeTree';
 import { ModelRuntimeFeedback } from '../model/ModelRuntimeFeedback';
+import type { readReplaySource } from './replay';
 import { maxExperimentBytes, type ExperimentRecord } from './types';
 
-function replaySource(record: ExperimentRecord) {
-  let rawText = '';
-  let version = 0;
-  let repairs: readonly RepairRecord[] = [];
-  let pending: readonly RepairRecord[] = [];
-  for (const step of record.steps) {
-    if (step.kind !== 'stream') continue;
-    const { message, result } = step;
-    if (message.type === 'model.delta') rawText += message.delta;
-    if (message.type === 'repair.records') pending = message.repairs;
-    if (message.type === 'program.snapshot') {
-      if (result?.status === 'committed') {
-        version = message.program.version;
-        repairs = pending;
-      }
-      pending = [];
-    }
-  }
-  const recovery = repairs.length ? { repairs, effectiveText: applyRepairRecords(rawText, repairs) } : null;
-  return { rawText, recovery, version };
-}
-
-type Replay = ReturnType<typeof replaySource> & {
+type Replay = ReturnType<typeof readReplaySource> & {
   id: number;
   record: ExperimentRecord;
   controller: RuntimeController;
@@ -68,13 +46,13 @@ export function useLocalReplay() {
     setStatus('loading');
     let controller: RuntimeController | undefined;
     try {
-      const [text, { parseExperiment, replayExperiment }] = await Promise.all([file.text(), import('./replay')]);
+      const [text, { parseExperiment, replayExperiment, readReplaySource }] = await Promise.all([file.text(), import('./replay')]);
       stop.signal.throwIfAborted();
       const record = parseExperiment(text);
       controller = new RuntimeController(record.answerId, new WorkerEngine(), { recoverAppearance: true });
       const outcome = await replayExperiment(record, controller, stop.signal);
       stop.signal.throwIfAborted();
-      const source = replaySource(record);
+      const source = readReplaySource(record);
       // 只在新记录完整复算后替换上一次回放。原实验始终由回答流持有。
       current.current?.dispose();
       current.current = controller;

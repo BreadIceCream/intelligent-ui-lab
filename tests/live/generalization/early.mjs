@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { optionEntries, visibleChildren } from './audit-checks.mjs';
+import { createProgramApplier, evaluatedTerminal, isProgramFrame } from '../program-frames.mjs';
 
 const workerKind = 'iui-early-interaction';
 const maxSnapshots = 1024;
@@ -165,6 +166,7 @@ async function runProbeWorker(answerId) {
     load('../../../packages/runtime/src/quickjs.ts'),
   ]);
   const runtime = new RuntimeController(answerId, await createQuickJSEngine(), { recoverAppearance: true });
+  const applier = createProgramApplier(runtime);
   let tail = Promise.resolve();
   let pending;
   let tried = false;
@@ -175,11 +177,15 @@ async function runProbeWorker(answerId) {
   let retentionLostVersion = null;
   let retained;
 
-  async function observe(program) {
+  async function observe(message) {
+    const outcome = await applier.apply(message);
+    if (!outcome?.attempted) return;
+    const { frame, result: applied, preserveVisible } = outcome;
+    const { program } = frame;
     latestVersion = Math.max(latestVersion, program.version);
-    const applied = await runtime.apply(program);
     if (applied.status !== 'committed') {
       parentPort.postMessage({ kind: 'rejected-program', version: program.version, status: applied.status,
+        frame: frame.type, preserveVisible,
         diagnostic: applied.status === 'rejected' ? applied.diagnostic.phase : null });
       return;
     }
@@ -226,18 +232,19 @@ async function runProbeWorker(answerId) {
   }
 
   parentPort.on('message', message => {
-    if (message.kind === 'snapshot') {
-      tail = tail.then(() => observe(message.program)).catch(() => {
+    if (message.kind === 'frame') {
+      tail = tail.then(() => observe(message.frame)).catch(() => {
         parentPort.postMessage({ kind: 'fault' });
       });
     } else if (message.kind === 'permit') {
       pending?.resolve(message.allowed);
     } else if (message.kind === 'finish') {
       void tail.then(() => {
-        const finalVersion = runtime.getSnapshot().version;
+        const { version: finalVersion, tree } = runtime.getSnapshot();
+        const runtimeTerminal = applier.unresolvedRepair ? evaluatedTerminal('complete', true, tree) : undefined;
         runtime.dispose();
         parentPort.postMessage({ kind: 'finished', finalVersion, latestVersion, attemptedVersion,
-          retainedThroughVersion, retentionLostVersion });
+          retainedThroughVersion, retentionLostVersion, runtimeTerminal });
       });
     }
   });
@@ -269,6 +276,7 @@ export async function createEarlyProbe({ answerId, now, interactive, record }) {
   let completedMs = null;
   let upstreamDoneMs = null;
   let terminal = null;
+  let expectingTerminal = false;
   let candidate = null;
   let attempt = null;
   let finishing;
@@ -320,7 +328,8 @@ export async function createEarlyProbe({ answerId, now, interactive, record }) {
         write('early-attempt', { ...candidate, ...attempt, actionMs, completedMs });
         break;
       case 'rejected-program':
-        write('early-program', { version: message.version, status: message.status, diagnostic: message.diagnostic });
+        write('early-program', { version: message.version, status: message.status, diagnostic: message.diagnostic,
+          frame: message.frame, preserveVisible: message.preserveVisible });
         break;
       case 'finished':
         done.resolve(message);
@@ -341,13 +350,15 @@ export async function createEarlyProbe({ answerId, now, interactive, record }) {
 
   function push(message) {
     if (ending || fault || message.answerId !== answerId) return;
-    if (message.type === 'answer.complete' || message.type === 'answer.error') {
+    const isTerminal = message.type === 'answer.complete' || message.type === 'answer.error';
+    if (expectingTerminal && !isTerminal) return fail('probe-error');
+    if (message.type === 'repair.baseline') expectingTerminal = true;
+    if (isTerminal) {
       terminal = message.type === 'answer.complete' ? 'complete' : message.partial ? 'partial' : 'error';
     }
-    if (message.type !== 'program.snapshot') return;
-    firstProgramMs ??= now();
-    if (++snapshots > maxSnapshots) fail('probe-limit');
-    else send({ kind: 'snapshot', program: message.program });
+    if (message.type === 'program.snapshot') firstProgramMs ??= now();
+    if (isProgramFrame(message) && ++snapshots > maxSnapshots) return fail('probe-limit');
+    if (isProgramFrame(message) || message.type === 'repair.records' || isTerminal) send({ kind: 'frame', frame: message });
   }
 
   function finish(atMs) {
@@ -373,13 +384,15 @@ export async function createEarlyProbe({ answerId, now, interactive, record }) {
       if (!reason && upstreamDoneMs === null) reason = 'upstream-unverified';
       if (!reason && (actionMs >= upstreamDoneMs || completedMs >= upstreamDoneMs)) reason = 'operation-after-upstream';
       if (!reason && final.retentionLostVersion !== null) reason = 'retention-lost';
-      if (!reason && (final.latestVersion > final.finalVersion || !['complete', 'partial'].includes(terminal))) {
+      const runtimeTerminal = terminal && final?.runtimeTerminal;
+      if (!reason && (final.latestVersion > final.finalVersion || !['complete', 'partial'].includes(runtimeTerminal ?? terminal))) {
         reason = 'terminal-unverified';
       }
       const result = {
         success: reason === null, reason: reason ?? 'success', atMs: attempt?.effective ? completedMs : null,
         firstProgramMs, firstCommittedMs, readyMs, actionMs, completedMs, upstreamDoneMs,
         readyVersion: candidate?.version ?? null, attemptedVersion: final?.attemptedVersion ?? null, terminal,
+        ...(runtimeTerminal && { runtimeTerminal }),
         finalVersion: final?.finalVersion ?? null, retainedThroughVersion: final?.retainedThroughVersion ?? null,
         retentionLostVersion: final?.retentionLostVersion ?? null,
       };

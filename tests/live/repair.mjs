@@ -54,7 +54,7 @@ const tail = reference ? '@@jsx\n<CopyButton label="复制最新配置" text={te
 const raw = prefix + broken + tail;
 const referenceStart = prefix.length + broken.indexOf('备注');
 const referenceTarget = { id: `reference-${referenceStart}-${referenceStart + 2}`, kind: 'reference', source: '备注',
-  available: ['n', 'notes'], required: [], problem: '对象字段值引用了未声明的名称。只返回一个可读的前置状态名，或放弃。' };
+  available: ['n', 'notes'], required: [], problem: '值引用了未声明的名称。只返回一个可读的前置状态名，或放弃。' };
 const gates = reference ? { requested: Promise.withResolvers(), proceed: Promise.withResolvers() } : null;
 record('fixture', { request, raw, mode, ...(reference && { fixture: 'reference' }), config: config.repair,
   head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() });
@@ -157,15 +157,19 @@ let status;
 let accepted;
 try {
   const work = new RepairCoordinator(request, config, signal, async event => {
+    if (event.type === 'repair.decision') {
+      record('decision', event);
+      return;
+    }
     record('progress', event);
     status = event;
     if (gates && event.status !== 'pending' && event.status !== 'candidate') gates.requested.resolve(false);
-  }, () => latest, async result => {
+  }, () => latest, async (result, candidate) => {
     record('compile', result);
     assert.ok(!result.diagnostic);
     if (!result.snapshot) return;
     latest = { ...result.snapshot, version: (latest?.version ?? 0) + 1 };
-    const applied = await runtime.apply(latest);
+    const applied = candidate ? await runtime.apply(latest, signal, { preserveVisible: true }) : await runtime.apply(latest);
     record('apply', { applied, tree: runtime.getSnapshot().tree });
     assert.equal(applied.status, 'committed');
     if (result.repairs?.length) {

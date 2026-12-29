@@ -37,6 +37,8 @@ const messageLabels: Record<Exclude<StreamMessage['type'], 'markdown.delta'>, st
   'model.delta': '模型原文',
   'repair.records': '修复记录',
   'repair.status': '修复状态',
+  'repair.decision': '修复决策',
+  'repair.baseline': '独立程序',
   'answer.start': '开始生成',
   'program.snapshot': '程序快照',
   diagnostic: '编译诊断',

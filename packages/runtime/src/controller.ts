@@ -3,7 +3,8 @@ import { readControlEvent, resolveControlEvent, type EventInput } from './contro
 import type { ExecutionEngine, OutputValues, Values } from './engine';
 import { evaluateOutputs, materialize, type MaterializedTree, type VisualRecovery } from './materialize';
 import type { ViewBinding } from './dynamic-views';
-import { reuseTree } from './reuse-tree';
+import { preservesVisible } from './preserve-visible';
+import { reuseTree, sameData } from './reuse-tree';
 
 export type RuntimeDiagnostic = Readonly<Diagnostic & {
   answerId: string;
@@ -117,8 +118,9 @@ export class RuntimeController {
     return () => { this.listeners.delete(listener); };
   };
 
-  async apply(input: unknown, signal?: AbortSignal): Promise<RuntimeResult> {
+  async apply(input: unknown, signal?: AbortSignal, options?: { preserveVisible?: boolean }): Promise<RuntimeResult> {
     if (this.disposed || signal?.aborted) return { status: 'ignored' };
+    const preserveVisible = options?.preserveVisible === true;
 
     const envelope = readEnvelope(input);
     if (envelope.schemaVersion === 1 && envelope.version !== null && typeof envelope.answerId === 'string') {
@@ -152,6 +154,18 @@ export class RuntimeController {
       if (this.disposed || signal?.aborted || program.version <= this.snapshot.version || trial === undefined) return { status: 'ignored' };
       if (this.writeTail !== writes || !this.isCurrent(baseline)) continue;
       if (!trial.ok) return this.reject(trial.phase, program.version, trial.diagnostic);
+      if (preserveVisible && baseline.program && baseline.tree) {
+        if (!Object.entries(baseline.program.states).every(([id, initial]) =>
+          Object.hasOwn(program.states, id) && sameData(initial, program.states[id]))) {
+          return this.reject('state', program.version, { path: '$.states', message: '修复改变了已有状态声明' });
+        }
+        if (!preservesVisible(
+          { program: baseline.program, tree: baseline.tree, dynamicBindings: this.viewBindings },
+          { program, tree: trial.tree, dynamicBindings: trial.bindings },
+        )) {
+          return this.reject('tree', program.version, { path: '$.root', message: '修复改变了已显示的内容或交互绑定' });
+        }
+      }
 
       return this.commit(program, merged.state, baseline.stateRevision, trial);
     }

@@ -4,6 +4,8 @@ import {
   type ProgramSnapshot, type RepairRecord, type StateValue, type UIEvent, type UINode,
 } from '@iui/protocol';
 import { readControlEvent, type RuntimeController, type RuntimeSnapshot, type VisualRecovery } from '@iui/runtime';
+import { RepairDecisions } from '../stream/repair-decisions';
+import { hasVisibleAnswer, isAnswerTerminal, isProgramPublication, RepairPublications } from '../stream/repair-publications';
 import { stateDifference } from './journal';
 import {
   experimentFormat, maxExperimentBytes, maxExperimentOperations, maxExperimentSteps,
@@ -18,6 +20,7 @@ const operationStatuses = ['committed', 'ignored', 'rejected'] as const;
 const diagnosticPhases = ['program', 'state', 'event', 'evaluation', 'output', 'tree'] as const;
 const terminalPhases = ['complete', 'partial', 'cancelled', 'interrupted', 'failed'] as const;
 const parsedRecords = new WeakSet<ExperimentRecord>();
+const degradedRecords = new WeakSet<ExperimentRecord>();
 
 function reject(message: string): never {
   throw new Error(message);
@@ -82,9 +85,10 @@ function readRecovery(input: unknown): VisualRecovery {
 function readResult(input: unknown): OperationResult {
   if (!object(input)) reject('操作结果格式无效。');
   const { status, durationMs, stateRevision, eventCount, changes, removed, diagnostic,
-    visualRecoveryCount, visualRecoveries } = input;
+    visualRecoveryCount, visualRecoveries, preserveVisible } = input;
   const fields = ['status', 'durationMs', 'stateRevision', 'eventCount', 'changes', 'removed',
     'visualRecoveryCount', 'visualRecoveries'];
+  if (preserveVisible === true) fields.push('preserveVisible');
   if (!member(operationStatuses, status) ||
       !exact(input, status === 'rejected' ? [...fields, 'diagnostic'] : fields) ||
       !timestamp(durationMs) || !count(stateRevision) || !count(eventCount) ||
@@ -103,6 +107,7 @@ function readResult(input: unknown): OperationResult {
   }
   return { status, durationMs, stateRevision, eventCount, changes, removed, visualRecoveryCount,
     visualRecoveries: visualRecoveries.map(readRecovery),
+    ...(preserveVisible === true && { preserveVisible }),
     ...(member(diagnosticPhases, diagnostic) ? { diagnostic } : {}) };
 }
 
@@ -124,18 +129,23 @@ class StreamOrder {
   terminal: Extract<RecordedStreamMessage, { type: 'answer.complete' | 'answer.error' }> | undefined;
   private rawText = '';
   private readonly rawBytes = new Utf8ByteCounter();
+  private readonly repairDecisions = new RepairDecisions();
+  private readonly publications = new RepairPublications();
   private pending?: { version: number; modelRecords: RepairRecord[] };
   private accepted: RepairRecord[] = [];
   private batch?: { candidate: boolean; count: number };
+  private baseline = false;
+  private protectedRejection = false;
 
   constructor(private readonly mode: ExperimentMeta['mode']) {}
 
-  add(message: RecordedStreamMessage, version: number): void {
+  add(message: RecordedStreamMessage, version: number, result: OperationResult | undefined): void {
     if (this.terminal || (message.type === 'answer.start' ? this.started : !this.started) ||
         (this.pending && (message.type !== 'program.snapshot' || message.program.version !== this.pending.version)) ||
         (this.batch?.candidate && !this.pending && message.type !== 'repair.records')) {
       reject('记录中的流消息顺序无效。');
     }
+    if (this.baseline && !isAnswerTerminal(message)) reject('记录中的独立程序后应紧接生成终态。');
     switch (message.type) {
       case 'answer.start':
         this.started = true;
@@ -158,6 +168,11 @@ class StreamOrder {
         this.batch = status === 'pending' || status === 'candidate' ? { candidate: status === 'candidate', count } : undefined;
         break;
       }
+      case 'repair.decision': {
+        const problem = this.repairDecisions.check(message, this.rawText, this.mode === 'live', this.batch?.candidate === false);
+        if (problem) reject(problem);
+        break;
+      }
       case 'repair.records': {
         if (this.mode !== 'live' || message.version <= version) reject('记录中的修复版本无效。');
         const modelRecords = message.repairs.filter(record => record.method === 'model');
@@ -174,15 +189,36 @@ class StreamOrder {
         this.pending = { version: message.version, modelRecords };
         break;
       }
-      case 'program.snapshot':
+      case 'program.snapshot': {
         if (!this.pending && this.accepted.length && message.program.version > version) {
           reject('程序快照缺少累计修复记录。');
+        }
+        const modelCount = this.pending?.modelRecords.length ?? 0;
+        if (result?.preserveVisible && !this.publications.shouldProtect(modelCount)) {
+          reject('程序快照的可见保护与修复记录不匹配。');
+        }
+        if (result) {
+          this.publications.observe(message.program.version, modelCount, result.status);
+          if (result.preserveVisible && result.status === 'rejected') this.protectedRejection = true;
         }
         if (this.batch?.candidate && this.pending) {
           this.accepted = this.pending.modelRecords;
           this.batch = undefined;
         }
         this.pending = undefined;
+        break;
+      }
+      case 'repair.baseline':
+        if (!result?.preserveVisible || this.mode !== 'live' || this.batch || !this.protectedRejection || !this.publications.canUseBaseline ||
+            !this.publications.validBaseline(message.program.version, version)) reject('记录中的独立程序与修复状态或版本不匹配。');
+        if (message.repairs) {
+          try {
+            applyRepairRecords(this.rawText, message.repairs);
+          } catch {
+            reject('记录中的独立程序修复区间与模型原文不匹配。');
+          }
+        }
+        this.baseline = true;
         break;
       case 'answer.complete':
       case 'answer.error':
@@ -192,10 +228,22 @@ class StreamOrder {
     }
   }
 
+  get degraded(): boolean {
+    return this.protectedRejection && this.publications.unresolved;
+  }
+
+  get awaitingTerminal(): boolean {
+    return this.baseline && !this.terminal;
+  }
+
   finish(phase: typeof terminalPhases[number]): void {
     if (phase === 'interrupted' || phase === 'cancelled') {
-      if (this.terminal) reject('记录中的生成终态不一致。');
+      if (this.terminal || this.baseline) reject('记录中的生成终态不一致。');
       return;
+    }
+    if (this.degraded) {
+      if (this.terminal && (phase === 'partial' || phase === 'failed')) return;
+      reject('记录中的修复结果与生成终态不一致。');
     }
     if ((phase === 'complete' && this.terminal?.type === 'answer.complete') ||
         (phase === 'partial' && this.terminal?.type === 'answer.error' && this.terminal.partial === true) ||
@@ -282,14 +330,16 @@ function readStep(input: unknown, answerId: string): ExperimentStep {
     if (!message) reject('记录中包含无效的流消息或程序快照。');
     if (message.type === 'markdown.delta') reject('实验记录不能包含临时正文。');
     const fields = ['kind', 'atMs', 'message'];
-    if (message.type === 'program.snapshot' && exact(input, [...fields, 'result'])) {
+    if (isProgramPublication(message) && exact(input, [...fields, 'result'])) {
       return { kind, atMs, message, result: readResult(input.result) };
     }
-    if (message.type !== 'program.snapshot' && exact(input, fields)) return { kind, atMs, message };
+    if (!isProgramPublication(message) && exact(input, fields)) return { kind, atMs, message };
   }
   if (kind === 'input' && exact(input, ['kind', 'atMs', 'version', 'event', 'result']) &&
       count(input.version) && input.version > 0) {
-    return { kind, atMs, version: input.version, event: readEvent(input.event), result: readResult(input.result) };
+    const result = readResult(input.result);
+    if (result.preserveVisible) reject('本地操作不能包含程序可见保护。');
+    return { kind, atMs, version: input.version, event: readEvent(input.event), result };
   }
   return reject('回放步骤格式无效。');
 }
@@ -303,7 +353,7 @@ function readOperation(step: ExperimentStep, baseline: RecordedState): void {
     version = step.version;
     const source = baseline.programs.get(version);
     if (!source || !allowedEvent(source, step.event)) reject('记录中的事件与已提交程序的控件绑定不匹配。');
-  } else if (step.message.type === 'program.snapshot') {
+  } else if (isProgramPublication(step.message)) {
     program = step.message.program;
     version = program.version;
   } else return;
@@ -382,7 +432,8 @@ export function parseExperiment(text: string): ExperimentRecord {
       reject('记录中的步骤时间顺序无效。');
     }
     lastTime = step.atMs;
-    if (step.kind === 'stream') stream.add(step.message, baseline.version);
+    if (step.kind === 'stream') stream.add(step.message, baseline.version, step.result);
+    else if (stream.awaitingTerminal) reject('记录中的独立程序后应紧接生成终态。');
     if (step.result) {
       if (++operations > maxExperimentOperations) reject('实验记录操作超过数量限制。');
       readOperation(step, baseline);
@@ -394,7 +445,30 @@ export function parseExperiment(text: string): ExperimentRecord {
     format: experimentFormat, answerId, mode, protocol, phase, elapsedMs, truncated, steps: validated,
   });
   parsedRecords.add(record);
+  if (stream.degraded) degradedRecords.add(record);
   return record;
+}
+
+export function readReplaySource(record: ExperimentRecord) {
+  let rawText = '';
+  let version = 0;
+  let repairs: readonly RepairRecord[] = [];
+  let pending: readonly RepairRecord[] = [];
+  for (const step of record.steps) {
+    if (step.kind !== 'stream') continue;
+    const { message, result } = step;
+    if (message.type === 'model.delta') rawText += message.delta;
+    if (message.type === 'repair.records') pending = message.repairs;
+    if (isProgramPublication(message)) {
+      if (result?.status === 'committed') {
+        version = message.program.version;
+        repairs = message.type === 'program.snapshot' ? pending : message.repairs ?? [];
+      }
+      pending = [];
+    }
+  }
+  const recovery = repairs.length ? { repairs, effectiveText: applyRepairRecords(rawText, repairs) } : null;
+  return { rawText, recovery, version };
 }
 
 function matchingChange(previous: RuntimeSnapshot, current: RuntimeSnapshot, recorded: OperationResult): boolean {
@@ -421,12 +495,17 @@ export async function replayExperiment(
   try {
     for (const step of record.steps) {
       stopping.throwIfAborted();
+      if (step.kind === 'stream' && isAnswerTerminal(step.message) && degradedRecords.has(record) &&
+          record.phase !== (hasVisibleAnswer(controller.getSnapshot().tree) ? 'partial' : 'failed')) {
+        reject('本地重算的可显示内容与记录终态不匹配。');
+      }
       if (!step.result) continue;
       const before = controller.getSnapshot();
-      const program = step.kind === 'stream' && step.message.type === 'program.snapshot' ? step.message.program : undefined;
+      const program = step.kind === 'stream' && isProgramPublication(step.message) ? step.message.program : undefined;
       if (step.result.status === 'committed' && program) expectedVersion = program.version;
       const result = step.kind === 'input' ? await controller.dispatch(replayEvent(step, before), step.version)
-        : program ? await controller.apply(program, stopping) : reject('回放步骤格式无效。');
+        : program ? await controller.apply(program, stopping, step.result.preserveVisible ? { preserveVisible: true } : undefined)
+          : reject('回放步骤格式无效。');
       stopping.throwIfAborted();
       const after = controller.getSnapshot();
       if (result.status !== step.result.status ||

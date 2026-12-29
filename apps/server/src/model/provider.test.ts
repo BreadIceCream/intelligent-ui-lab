@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildInstructions } from './prompt';
-import { ModelError, streamModel } from './provider';
+import { ModelError, streamModel, type ModelOutputBoundary } from './provider';
 
 vi.mock('./mock', async importOriginal => {
   const actual = await importOriginal<typeof import('./mock')>();
@@ -49,9 +49,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function collect(request: ModelRequest, signal = new AbortController().signal) {
+async function collect(request: ModelRequest, signal = new AbortController().signal, onBoundary?: (boundary: ModelOutputBoundary) => void) {
   const chunks: string[] = [];
-  for await (const chunk of streamModel(request, signal)) chunks.push(chunk);
+  for await (const chunk of streamModel(request, signal, undefined, undefined, onBoundary)) chunks.push(chunk);
   return chunks;
 }
 
@@ -290,6 +290,273 @@ const cfgComplete = event('response.completed', { response: {
   output: [{ type: 'reasoning', id: 'rs_test' }, { ...cfgItem, input: cfgText }],
   usage: { input_tokens: 12, output_tokens: 34, total_tokens: 46 },
 } });
+
+function streamedMessage(index: number, id: string, text: string, phase?: 'commentary' | 'final_answer') {
+  const item = { type: 'message', id, role: 'assistant', phase };
+  const address = { item_id: id, output_index: index, content_index: 0 };
+  const part = { type: 'output_text', text };
+  const finished = { ...item, status: 'completed', content: [part] };
+  const added = event('response.output_item.added', { output_index: index, item: { ...item, status: 'in_progress', content: [] } });
+  const delta = event('response.output_text.delta', { ...address, delta: text });
+  const frames = [
+    added, event('response.content_part.added', { ...address, part: { ...part, text: '' } }), delta,
+    event('response.output_text.done', { ...address, text }), event('response.content_part.done', { ...address, part }),
+    event('response.output_item.done', { output_index: index, item: finished }),
+  ];
+  return { added, delta, frames, finished, address };
+}
+
+function completed(...output: unknown[]) {
+  return event('response.completed', { response: { status: 'completed', output } });
+}
+
+it.each(['legacy', 'json', 'cfg'] as const)(
+  'keeps only %s answer deltas and reports safe boundaries for explicit commentary', async protocol => {
+    await enableLive();
+    const reasoning = { type: 'reasoning', id: 'private reason ID', summary: [{ text: 'private reason text' }] };
+    const prefix = [
+      event('response.output_item.added', { output_index: 0, item: reasoning }),
+      event('response.content_part.added', { output_index: 0, item_id: reasoning.id, part: { type: 'reasoning_text', text: upstreamCanary } }),
+      event('response.output_item.done', { output_index: 0, item: reasoning }),
+    ];
+    const commentary = streamedMessage(1, 'private process ID', '<Slider label="不进入回答的过程控件" />', 'commentary');
+    const text = protocol === 'json' ? '{"blocks":[{"md":"我先说明正文的形状。"}]}' : '我先说明正文的形状。\r\n';
+    const answer = streamedMessage(2, 'private answer ID', text, 'final_answer');
+    const doneTool = { ...cfgItem, input: cfgText };
+    const toolAddress = { ...cfgIndex, output_index: 2 };
+    const frames = protocol === 'cfg' ? [
+      event('response.output_item.added', { output_index: 2, item: { ...doneTool, input: '' } }),
+      event('response.custom_tool_call_input.delta', { ...toolAddress, delta: cfgText }),
+      event('response.custom_tool_call_input.done', { ...toolAddress, input: cfgText }),
+      event('response.output_item.done', { output_index: 2, item: doneTool }),
+    ] : answer.frames;
+    network.mockResolvedValueOnce(sse(...prefix, ...commentary.frames, ...frames,
+      completed(reasoning, commentary.finished, protocol === 'cfg' ? doneTool : answer.finished)));
+
+    const boundaries = vi.fn<(boundary: ModelOutputBoundary) => void>();
+    expect(await collect({ ...live, protocol }, undefined, boundaries)).toEqual([protocol === 'cfg' ? cfgText : text]);
+    const last = protocol === 'cfg' ? { kind: 'custom_tool_call', phase: 'unspecified' } : { kind: 'message', phase: 'final_answer' };
+    expect(boundaries.mock.calls.flat()).toEqual([
+      { event: 'added', index: 0, kind: 'reasoning', phase: 'unspecified' },
+      { event: 'done', index: 0, kind: 'reasoning', phase: 'unspecified' },
+      { event: 'added', index: 1, kind: 'message', phase: 'commentary' },
+      { event: 'done', index: 1, kind: 'message', phase: 'commentary' },
+      { event: 'added', index: 2, ...last }, { event: 'done', index: 2, ...last },
+    ]);
+    expect(network).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(['legacy', 'json', 'cfg'] as const)('reports %s mock boundaries independently of usage', async protocol => {
+  const onBoundary = vi.fn<(boundary: ModelOutputBoundary) => void>();
+  const chunks = await collect({ ...base, mode: 'mock', scenario: 'temperature', protocol }, undefined, onBoundary);
+  expect(chunks.join('')).toContain('fahrenheit');
+  const kind = protocol === 'cfg' ? 'custom_tool_call' : 'message';
+  expect(onBoundary.mock.calls.flat()).toEqual([
+    { event: 'added', index: 0, kind, phase: 'unspecified' }, { event: 'done', index: 0, kind, phase: 'unspecified' },
+  ]);
+  expect(network).not.toHaveBeenCalled();
+});
+
+it.each(['legacy', 'json'] as const)('preserves the first %s message without appending a second body', async protocol => {
+  await enableLive();
+  const first = streamedMessage(0, 'first', '第一份可用内容');
+  const second = streamedMessage(1, 'second', upstreamCanary, 'final_answer');
+  network.mockResolvedValueOnce(sse(...first.frames, ...second.frames, completed(first.finished, second.finished)));
+  const iterator = streamModel({ ...live, protocol }, new AbortController().signal);
+  expect(await iterator.next()).toEqual({ done: false, value: '第一份可用内容' });
+  await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol', message: '模型输出与所选协议不符。' });
+  expect(network).toHaveBeenCalledOnce();
+});
+
+it.each(['legacy', 'json'] as const)('rejects %s multiple bodies visible only in the terminal response', async protocol => {
+  await enableLive();
+  const first = streamedMessage(0, 'first', '第一条').finished;
+  const second = streamedMessage(1, 'second', '第二条').finished;
+  network.mockResolvedValueOnce(sse(completed(first, second)));
+  await expect(collect({ ...live, protocol })).rejects.toMatchObject({ kind: 'protocol' });
+});
+
+const processMessage = streamedMessage(0, 'process', upstreamCanary, 'commentary');
+
+it('keeps a known commentary phase when the final records omit it', async () => {
+  await enableLive();
+  const commentary = { ...processMessage.finished, phase: undefined };
+  const answer = streamedMessage(1, 'final', '未标阶段的正文');
+  network.mockResolvedValueOnce(sse(...processMessage.frames.slice(0, -1),
+    event('response.output_item.done', { output_index: 0, item: commentary }), ...answer.frames, completed(commentary, answer.finished)));
+  const boundaries = vi.fn<(boundary: ModelOutputBoundary) => void>();
+  expect(await collect(live, undefined, boundaries)).toEqual(['未标阶段的正文']);
+  expect(boundaries.mock.calls[1]).toEqual([{ event: 'done', index: 0, kind: 'message', phase: 'commentary' }]);
+});
+
+it('rejects a late reclassification of an unphased message to commentary', async () => {
+  await enableLive();
+  const unphased = streamedMessage(0, 'process', upstreamCanary);
+  network.mockResolvedValueOnce(sse(unphased.added, completed(processMessage.finished)));
+  await expect(collect(live)).rejects.toMatchObject({ kind: 'protocol' });
+});
+
+it.each(['legacy', 'json', 'cfg'] as const)('withholds a real %s message when commentary is first declared on item done', async protocol => {
+  await enableLive();
+  const undecided = streamedMessage(0, 'process', upstreamCanary);
+  const commentary = { ...undecided.finished, phase: 'commentary' };
+  const prefix = [...undecided.frames.slice(0, -1), event('response.output_item.done', { output_index: 0, item: commentary })];
+  const text = '{"blocks":[{"md":"真实正文。"}]}';
+  const answer = streamedMessage(1, 'answer', text, 'final_answer');
+  network.mockResolvedValueOnce(protocol === 'cfg'
+    ? sse(...prefix, cfgStart, cfgDelta, cfgEnd, cfgItemDone, completed(commentary, { ...cfgItem, input: cfgText }))
+    : sse(...prefix, ...answer.frames, completed(commentary, answer.finished)));
+  expect(await collect({ ...live, protocol })).toEqual([protocol === 'cfg' ? cfgText : text]);
+});
+
+it('waits for a real unphased item to finish while a known final message streams immediately', async () => {
+  await enableLive();
+  for (const phase of [undefined, 'final_answer'] as const) {
+    const answer = streamedMessage(0, 'answer', '正文', phase);
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(controller) { upstream = controller; } });
+    network.mockResolvedValueOnce(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
+    const push = (...frames: string[]) => upstream.enqueue(new TextEncoder().encode(frames.join('')));
+    const received = vi.fn();
+    const onBoundary = vi.fn();
+    const iterator = streamModel(live, new AbortController().signal, undefined, undefined, onBoundary);
+    const reasoning = { type: 'reasoning', id: 'checkpoint' };
+    const checkpoint = phase ? [] : [
+      event('response.output_item.added', { output_index: 1, item: reasoning }),
+      event('response.output_item.done', { output_index: 1, item: reasoning }),
+    ];
+    push(answer.added, answer.delta, ...checkpoint);
+    const next = iterator.next().then(received);
+    if (phase) await next;
+    else {
+      await vi.waitFor(() => expect(onBoundary).toHaveBeenCalledTimes(3));
+      expect(received).not.toHaveBeenCalled();
+    }
+    push(...answer.frames.slice(3), completed(answer.finished, ...(phase ? [] : [reasoning])));
+    upstream.close();
+    await next;
+    expect(received).toHaveBeenCalledWith({ done: false, value: '正文' });
+    expect(await iterator.next()).toEqual({ done: true, value: undefined });
+  }
+});
+
+const textEndings = ['output_text.done', 'content_part.done', 'output_item.done', 'completed', 'output_text summary'] as const;
+it.each(textEndings.flatMap(ending => (['legacy', 'json'] as const).map(protocol => [protocol, ending] as const)))(
+  'rejects %s text that differs at %s without replacing incremental output', async (protocol, ending) => {
+    await enableLive();
+    const first = protocol === 'json' ? '{"blocks":[{"md":"1' : '1';
+    const second = protocol === 'json' ? '0"}]}' : '0';
+    const answer = streamedMessage(0, 'answer', first + second, 'final_answer');
+    const differentText = (first + second).replace('10', '30');
+    const changed = { ...answer.finished, content: [{ type: 'output_text', text: differentText }] };
+    const usage = { input_tokens: 5, output_tokens: 2 };
+    const finishes = {
+      'output_text.done': event('response.output_text.done', { ...answer.address, text: differentText }),
+      'content_part.done': event('response.content_part.done', { ...answer.address, part: changed.content[0] }),
+      'output_item.done': event('response.output_item.done', { output_index: 0, item: changed }),
+      completed: event('response.completed', { response: { status: 'completed', output: [changed], usage } }),
+      'output_text summary': event('response.completed', {
+        response: { status: 'completed', output: [answer.finished], usage, output_text: differentText },
+      }),
+    };
+    const ordered = textEndings.indexOf(ending);
+    network.mockResolvedValueOnce(sse(answer.added,
+      event('response.output_text.delta', { ...answer.address, delta: first }),
+      event('response.output_text.delta', { ...answer.address, delta: second }),
+      ...answer.frames.slice(3, 3 + ordered), finishes[ending]));
+    const onUsage = vi.fn();
+    const iterator = streamModel({ ...live, protocol }, new AbortController().signal, undefined, onUsage);
+    expect(await iterator.next()).toEqual({ done: false, value: first });
+    expect(await iterator.next()).toEqual({ done: false, value: second });
+    await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol' });
+    if (ordered >= 3) expect(onUsage).toHaveBeenCalledWith(usage);
+  },
+);
+
+it('compares each text part by its content index', async () => {
+  await enableLive();
+  const answer = streamedMessage(0, 'answer', '10', 'final_answer');
+  const endFirst = answer.frames.slice(3, -1);
+  const second = { ...answer.address, content_index: 1 };
+  const part = { type: 'output_text', text: '20' };
+  const finished = { ...answer.finished, content: [...answer.finished.content, part] };
+  const frames = [answer.added, answer.delta, ...endFirst,
+    event('response.output_text.delta', { ...second, delta: part.text }),
+    event('response.output_text.done', { ...second, text: part.text }),
+    event('response.output_item.done', { output_index: 0, item: finished })];
+  network.mockResolvedValueOnce(sse(...frames, completed(finished)));
+  expect(await collect(live)).toEqual(['10', '20']);
+  network.mockResolvedValueOnce(sse(...frames, completed({ ...finished, content: [...finished.content].reverse() })));
+  await expect(collect(live)).rejects.toMatchObject({ kind: 'protocol' });
+});
+
+it('rejects an oversized pending message without yielding its text', async () => {
+  await enableLive();
+  const answer = streamedMessage(0, 'answer', '字'.repeat(22_000));
+  network.mockResolvedValueOnce(sse(...answer.frames, completed(answer.finished)));
+  const iterator = streamModel(live, new AbortController().signal);
+  await expect(iterator.next()).rejects.toThrow();
+});
+
+it('keeps the original CFG tool index when commentary is removed from the completion check', async () => {
+  await enableLive();
+  const tool = { ...cfgItem, input: cfgText };
+  network.mockResolvedValueOnce(sse(...processMessage.frames, cfgStart, cfgDelta, cfgEnd, cfgItemDone,
+    completed(tool, processMessage.finished)));
+  const iterator = streamModel(cfg, new AbortController().signal);
+  expect(await iterator.next()).toEqual({ done: false, value: cfgText });
+  await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol' });
+});
+
+it('projects an unfamiliar output item kind without its underlying type or identity', async () => {
+  await enableLive();
+  const other = { type: 'function_call', id: 'private other id', name: 'private name', arguments: upstreamCanary };
+  const answer = streamedMessage(1, 'final', '正文');
+  network.mockResolvedValueOnce(sse(event('response.output_item.added', { output_index: 0, item: other }),
+    event('response.output_item.done', { output_index: 0, item: other }), ...answer.frames, completed(other, answer.finished)));
+  const boundaries = vi.fn<(boundary: ModelOutputBoundary) => void>();
+  expect(await collect(live, undefined, boundaries)).toEqual(['正文']);
+  expect(boundaries.mock.calls.flat().slice(0, 2)).toEqual([
+    { event: 'added', index: 0, kind: 'other', phase: 'unspecified' }, { event: 'done', index: 0, kind: 'other', phase: 'unspecified' },
+  ]);
+});
+
+it.each([
+  ['wrong item ID', event('response.output_text.delta', { ...processMessage.address, item_id: 'another', delta: upstreamCanary })],
+  ['wrong output index', event('response.output_text.delta', { ...processMessage.address, output_index: 1, delta: upstreamCanary })],
+  ['missing output identity', event('response.output_text.delta', { delta: upstreamCanary })],
+  ['missing item ID', event('response.output_text.delta', { output_index: 0, delta: upstreamCanary })],
+  ['reused identity', streamedMessage(1, 'process', upstreamCanary).added],
+  ['conflicting item kind', event('response.output_item.done', { output_index: 0, item: { type: 'reasoning', id: 'process' } })],
+  ['message phase on a tool call', event('response.output_item.added', {
+    output_index: 1, item: { ...cfgItem, input: '', phase: 'commentary' },
+  })],
+  ['conflicting phase on done', event('response.output_item.done', {
+    output_index: 0, item: { ...processMessage.finished, phase: 'final_answer' },
+  })],
+  ['conflicting phase on completion', completed({ ...processMessage.finished, phase: 'final_answer' })],
+] as const)('fails closed before publishing commentary when the stream provides %s', async (_label, conflict) => {
+  await enableLive();
+  network.mockResolvedValueOnce(sse(processMessage.added, conflict));
+  const iterator = streamModel(live, new AbortController().signal);
+  await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol', message: '模型输出与所选协议不符。' });
+  expect(network).toHaveBeenCalledOnce();
+});
+
+it.each(['legacy', 'json', 'cfg'] as const)('keeps explicit refusals fatal within %s commentary', async protocol => {
+  await enableLive();
+  const part = { type: 'refusal', refusal: upstreamCanary };
+  for (const frame of [
+    event('response.refusal.delta', { ...processMessage.address, delta: upstreamCanary }),
+    event('response.content_part.added', { ...processMessage.address, part }),
+    event('response.output_item.done', { output_index: 0, item: { ...processMessage.finished, content: [part] } }),
+    completed({ ...processMessage.finished, content: [part] }),
+  ]) {
+    network.mockResolvedValueOnce(sse(processMessage.added, frame));
+    await expect(collect({ ...live, protocol })).rejects.toMatchObject({ kind: 'refusal', message: '模型拒绝回答。' });
+  }
+});
 
 it('forces exactly the named Lark tool and yields only its incremental input', async () => {
   await enableLive();

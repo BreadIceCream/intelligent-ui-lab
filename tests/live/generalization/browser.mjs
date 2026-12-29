@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { batchFile, createBatchOutput, readBatch } from '../batch-paths.mjs';
 import { readResults, recordPreviewErrors, waitForControls } from '../replay-controls.mjs';
 import { generalizationCases } from './cases.mjs';
+import { isProgramFrame, withAnswerId } from '../program-frames.mjs';
 
 // 仅重放已有的下游消息，任何非本地请求均被拦截。
 const [batch, ...ids] = process.argv.slice(2);
@@ -52,7 +53,7 @@ try {
       if (messages.some(message => !message || typeof message.type !== 'string')) throw new Error('记录包含无效消息');
       const capturedAnswerId = messages[0]?.answerId;
       if (typeof capturedAnswerId !== 'string' || messages.some(message => message.answerId !== capturedAnswerId ||
-        (message.type === 'program.snapshot' && message.program?.answerId !== capturedAnswerId))) throw new Error('记录中的回答归属不一致');
+        (isProgramFrame(message) && message.program?.answerId !== capturedAnswerId))) throw new Error('记录中的回答归属不一致');
       const original = messages.filter(message => message.type === 'model.delta').map(message => message.delta).join('');
       result.observations.protocol = protocol;
       result.observations.smokeSynthetic = record.meta.smokeSynthetic === true;
@@ -81,12 +82,7 @@ try {
             result.errors.push('本地提交与记录协议不符或重复提交');
             return route.abort();
           }
-          const body = messages.map(saved => {
-            const message = structuredClone(saved);
-            message.answerId = request.answerId;
-            if (message.type === 'program.snapshot') message.program.answerId = request.answerId;
-            return `data: ${JSON.stringify(message)}\n\n`;
-          }).join('');
+          const body = messages.map(message => `data: ${JSON.stringify(withAnswerId(message, request.answerId))}\n\n`).join('');
           return route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body });
         }
         if (url.pathname.startsWith('/api/')) {

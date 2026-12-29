@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
-import { isApiKey, type SettingsUpdate } from '@iui/protocol';
+import { isApiKey, maxRepairTargets, type SettingsUpdate } from '@iui/protocol';
 import { createSettingsStore, type SettingsStoreOptions } from './settings-store';
 
-export const maxRepairTargets = 3;
+export { maxRepairTargets } from '@iui/protocol';
 
 export type RepairConfig = {
   model: string;

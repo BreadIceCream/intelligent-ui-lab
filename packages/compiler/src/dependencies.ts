@@ -2,6 +2,8 @@ import traverse, { type NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import type { SourceItem } from '@iui/parser';
 import { normalizeProgramStates, type ModelProtocol, type ProgramSnapshot } from '@iui/protocol';
+import { analyzeDependencyEffects } from './dependency-effects';
+import { referenceReader, type ReferenceSite } from './reference-sites';
 import { CompileError, CompileLimitError } from './diagnostic';
 import { ScriptScope } from './expression';
 import { deniedNativeReferences, nativeGlobals } from './native-policy';
@@ -19,12 +21,18 @@ export type DependencyIssue = {
   missing: string[];
   provides: string[];
   reads: string[];
+  sites?: ReferenceSite[];
+  /** 复用已定位到协议原文的 Babel 节点，绝不向模型发送语法树。 */
+  initializer?: t.Expression;
+  /** 重新启用该语句时，可到达对未被隔离的数据的显式写入。 */
+  writesExistingData?: true;
 };
 
 type Script = Extract<SourceItem, { kind: 'script' }>;
 type Unit = {
   statement: t.Statement;
   path?: NodePath;
+  unresolved?: NodePath<t.Identifier>[];
   provides: string[];
   reads: Map<string, { provider?: Unit; site: t.Identifier }>;
 };
@@ -82,6 +90,7 @@ function analyzeScript(
       if (!canBeMissing || nativeGlobals.has(name) || deniedNativeReferences.has(name) || name.startsWith('$iui')
           || path.scope.hasBinding(name)) return;
       auditMissing.add(site);
+      if (path.isIdentifier()) (current.unresolved ??= []).push(path);
     }
     if (!current.reads.has(name)) current.reads.set(name, { provider, site });
   }
@@ -144,9 +153,12 @@ function statementIssue(
   const { start, end, loc } = statement;
   if (start == null || end == null || !loc) throw new Error('缺少脚本语句原文位置');
   const position = site.loc?.start ?? loc.start;
+  const declaration = t.isVariableDeclaration(statement, { kind: 'const' }) && statement.declarations.length === 1
+    ? statement.declarations[0] : undefined;
   return {
     key: `script:${start}:${end}`, kind, line: position.line, column: position.column + 1,
     start, end, source: readStatement(source, protocol, start, end), missing: [], provides: [], reads: [],
+    ...(declaration?.init && t.isIdentifier(declaration.id) && { initializer: declaration.init }),
   };
 }
 
@@ -179,91 +191,6 @@ function blockedUnits(ordered: readonly Unit[]): Set<Unit> {
   return blocked;
 }
 
-// 审计已经通过，但无法证明裁掉部分语句后其余声明的计算结果仍然成立。
-class IsolationConflict extends CompileError {}
-
-function requireIndependentEffects(blocked: ReadonlySet<Unit>, auditMissing: ReadonlySet<t.Identifier>): void {
-  const dropped = new Set([...blocked].map(unit => unit.path!.node));
-  const checked = new Set<t.Node>();
-  const pending: { path: NodePath; unit: Unit }[] = [];
-  for (const unit of blocked) {
-    if (!unit.path!.isFunctionDeclaration()) pending.push({ path: unit.path!, unit });
-  }
-
-  function fail(node: t.Node): never {
-    const start = node.loc?.start;
-    throw new IsolationConflict('compile', start?.line ?? 1, '无法安全隔离可能改写其他计算的代码', start && start.column + 1);
-  }
-
-  function hasMissingArgument(args: readonly t.Node[]): boolean {
-    return args.some(arg => t.isIdentifier(arg) && auditMissing.has(arg));
-  }
-
-  while (pending.length) {
-    const { path: execution, unit } = pending.pop()!;
-    if (checked.has(execution.node)) continue;
-    checked.add(execution.node);
-
-    function write(target: t.Node, site: NodePath): void {
-      if (t.isIdentifier(target)) {
-        const binding = site.scope.getBinding(target.name);
-        for (let owner = binding?.path; owner; owner = owner.parentPath ?? undefined) {
-          if (owner === execution || (dropped.has(owner.node) && !owner.isFunctionDeclaration())) return;
-        }
-        fail(target);
-      } else if (t.isMemberExpression(target) || t.isOptionalMemberExpression(target)) fail(target);
-      else if (t.isObjectPattern(target)) {
-        for (const property of target.properties) write(t.isObjectProperty(property) ? property.value : property.argument, site);
-      } else if (t.isArrayPattern(target)) {
-        for (const element of target.elements) if (element) write(element, site);
-      } else if (t.isRestElement(target)) write(target.argument, site);
-      else if (t.isAssignmentPattern(target)) write(target.left, site);
-      else if (t.isVariableDeclaration(target)) {
-        for (const declaration of target.declarations) write(declaration.id, site);
-      }
-    }
-
-    if (execution.isVariableDeclarator() && execution.node.init) write(execution.node.id, execution);
-    execution.traverse({
-      Function(path) { path.skip(); },
-      VariableDeclarator(path) { if (path.node.init) write(path.node.id, path); },
-      AssignmentExpression(path) { write(path.node.left, path); },
-      UpdateExpression(path) { write(path.node.argument, path); },
-      'ForInStatement|ForOfStatement'(path) {
-        if (path.isForInStatement() || path.isForOfStatement()) write(path.node.left, path);
-      },
-      UnaryExpression(path) { if (path.node.operator === 'delete') write(path.node.argument, path); },
-      'CallExpression|OptionalCallExpression'(path) {
-        if (!path.isCallExpression() && !path.isOptionalCallExpression()) return;
-        // 无绑定的直接实参会在调用前报错。仍继续遍历接收者和其他实参内的副作用。
-        if (hasMissingArgument(path.node.arguments)) return;
-        const callee = path.get('callee') as NodePath;
-        let callable: NodePath | undefined = callee;
-        let owner = unit;
-        if (callee.isIdentifier()) {
-          const name = callee.node.name;
-          const provider = unit.reads.get(name)?.provider;
-          const existing = provider?.path?.scope.getBinding(name);
-          const binding = callee.scope.getBinding(name) ?? existing;
-          callable = binding?.constant ? binding.path : undefined;
-          if (provider && binding === existing) owner = provider;
-          if (callable?.isVariableDeclarator()) {
-            const init = callable.get('init');
-            callable = init.isFunction() ? init : undefined;
-          }
-        }
-        // 只跟进能确定目标的函数。未知调用可能通过别名改变保留的结果。
-        if (!callable?.isFunction()) fail(path.node);
-        pending.push({ path: callable, unit: owner });
-      },
-      NewExpression(path) {
-        if (!hasMissingArgument(path.node.arguments)) fail(path.node);
-      },
-      TaggedTemplateExpression(path) { fail(path.node); },
-    });
-  }
-}
-
 export function isolateDependencies(items: SourceItem[], source: string, protocol: ModelProtocol): {
   items: SourceItem[]; issues: DependencyIssue[]; discardedChecks: number;
   conflict?: { error: CompileError; states: ProgramSnapshot['states'] };
@@ -292,7 +219,14 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
   const audit = new ScriptScope({ auditMissing });
   for (const item of scripts.keys()) audit.add(item.body);
 
+  const positions = new Map<string, number>();
+  for (const name of audit.states.keys()) {
+    const end = available.get(name)?.path?.node.end;
+    if (end != null) positions.set(name, end);
+  }
+  const readSite = referenceReader(positions);
   const blocked = blockedUnits(ordered);
+  const { activationWrites, conflict } = analyzeDependencyEffects(blocked, auditMissing);
   const byStatement = new Map<t.Statement, DependencyIssue>();
   for (const unit of ordered) {
     if (!blocked.has(unit)) continue;
@@ -319,21 +253,21 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
       }
     }
     issue.missing = [...new Set([...issue.missing, ...missing])];
+    // 保留每个实际读取位置。依赖边仍可按名称去重，受阻的下游不生成新目标。
+    for (const path of unit.unresolved ?? []) (issue.sites ??= []).push(readSite(path, unit.statement));
     issue.provides.push(...unit.provides);
     issue.reads = [...new Set([...issue.reads, ...unit.reads.keys()])];
+    if (activationWrites.has(unit.path!.node)) issue.writesExistingData = true;
     byStatement.set(unit.statement, issue);
   }
 
   issues.push(...byStatement.values());
   issues.sort((left, right) => left.start - right.start);
-  try {
-    requireIndependentEffects(blocked, auditMissing);
-  } catch (error) {
-    if (!(error instanceof IsolationConflict)) throw error;
+  if (conflict) {
     // 不把可能依赖副作用的语句交给编译器。定位与修复仍使用本次审计的原文。
     const states = normalizeProgramStates(Object.fromEntries(audit.states));
-    if (!states) throw new CompileLimitError('compile', error.line, '状态初值超出数据上限', error.column);
-    return { items: [], issues, discardedChecks: audit.visitedNodes, conflict: { error, states } };
+    if (!states) throw new CompileLimitError('compile', conflict.line, '状态初值超出数据上限', conflict.column);
+    return { items: [], issues, discardedChecks: audit.visitedNodes, conflict: { error: conflict, states } };
   }
 
   const retained = new ScriptScope();

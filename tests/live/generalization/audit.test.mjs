@@ -44,6 +44,44 @@ test('逐版本运行并以源控件换算后的可见读数判定，而非直�
   assert.equal(result.final.eventCount, 2);
 });
 
+test('拒绝改写已有读数的模型候选，终态备用保留读数和独立正文', async () => {
+  const testCase = testcase(1);
+  const original = temperature(node('f', 'Value', { source: 'c', scale: 1.8, offset: 32, unit: '°F' }));
+  const changed = temperature(node('f', 'Value', { source: 'c', scale: 2, offset: 32, unit: '°F' }));
+  const fallback = { ...original, root: box(...original.root.children, node('tail', 'Text', { content: '后续独立说明。' })) };
+  const frame = (type, version, program) => ({ ...envelope, type,
+    program: { ...envelope, version, source: 'return {};', outputs: [], ...program } });
+  const messages = [
+    { ...envelope, type: 'answer.start' }, { ...envelope, type: 'model.delta', delta: '离线合成记录' },
+    frame('program.snapshot', 1, original),
+    { ...envelope, type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 },
+    { ...envelope, type: 'repair.status', status: 'candidate', count: 1, elapsedMs: 10 },
+    { ...envelope, type: 'repair.records', version: 2,
+      repairs: [{ method: 'model', code: 'model.properties', start: 0, end: 1, line: 1, column: 1, replacement: '合成' }] },
+    frame('program.snapshot', 2, changed),
+    { ...envelope, type: 'model.delta', delta: '后续独立说明x' },
+    { ...frame('repair.baseline', 3, fallback),
+      repairs: [{ method: 'local', code: 'jsx.enum', start: 12, end: 13, line: 1, column: 13, replacement: '。' }] },
+    { ...envelope, type: 'answer.complete' },
+  ];
+  const audit = () => auditRecord({ meta: { id: testCase.id, question: testCase.question },
+    events: messages.map((message, ms) => ({ ms, message })) }, testCase, tools);
+  const result = await audit();
+  assert.deepEqual(result.versions.map(({ version, status }) => [version, status]), [[1, 'committed'], [2, 'rejected'], [3, 'committed']]);
+  assert.equal(result.versions[1].diagnostic.phase, 'tree');
+  assert.equal(result.repairBaseline.status, 'committed');
+  assert.equal(result.terminal, 'answer.complete');
+  assert.equal(result.runtimeTerminal, 'partial');
+  assert.equal(result.pass, null);
+  assert.equal(result.prefixChecksPassed, true);
+  assert.deepEqual(result.checks.map(check => check.observed.value), [86, 212]);
+  assert.equal(result.initialTree.children.at(-1).props.content, '后续独立说明。');
+  messages.at(-2).repairs[0].column--;
+  const invalid = await audit();
+  assert.equal(invalid.attribution, 'automation');
+  assert.match(invalid.reason, /原文/u);
+});
+
 test('已确认的业务读数错误与自动化定位失败分开', async () => {
   const wrong = await fixture(1, [temperature(node('f', 'Value', { source: 'c', scale: 1, offset: 32, unit: '°F' }))]);
   assert.equal(wrong.pass, false);

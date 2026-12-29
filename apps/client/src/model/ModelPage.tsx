@@ -1,16 +1,17 @@
 import type { ModelRequest, RepairStatus } from '@iui/protocol';
 import { Activity, ArrowDown, Braces, PanelRight } from 'lucide-react';
-import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ExperimentInspector } from '../experiment/ExperimentInspector';
 import { ExperimentJournal } from '../experiment/journal';
 import { ReplayAnswer, useLocalReplay } from '../experiment/LocalReplay';
+import { sourceLineRanges, sourcePosition, type SourceLocation } from '../stream/source-location';
 import { ModelComposer, modelRequest, type Submission } from './ModelComposer';
 import { StreamPreview } from './StreamPreview';
 import { useReadingPosition } from './use-reading-position';
 import { useAnswerStream, type AnswerPhase } from '../stream/use-answer-stream';
 import { ModelRuntimeFeedback } from './ModelRuntimeFeedback';
-import { ModelSource, sourceLineRanges, sourcePosition, type ModelSourceView, type SourceLocation } from './ModelSource';
+import { ModelSource, type ModelSourceView } from './ModelSource';
 import '../stream/stream.css';
 import './model.css';
 
@@ -60,10 +61,12 @@ function wrapSheetFocus(event: ReactKeyboardEvent<HTMLDialogElement>) {
 
 const noSubscription = () => () => {};
 
-const LiveInspector = memo(function LiveInspector({ journal, visible }: { journal: ExperimentJournal; visible: boolean }) {
+const LiveInspector = memo(function LiveInspector({ journal, visible, onLocateDecision }: {
+  journal: ExperimentJournal; visible: boolean; onLocateDecision: (position: SourceLocation) => void;
+}) {
   // 收起时保留最后一帧供退场动画使用，停止订阅后续增量。
   const record = useSyncExternalStore(visible ? journal.subscribe : noSubscription, journal.getSnapshot, journal.getSnapshot);
-  return <ExperimentInspector record={record} />;
+  return <ExperimentInspector record={record} onLocateDecision={onLocateDecision} />;
 });
 
 export function ModelPage() {
@@ -100,8 +103,10 @@ export function ModelPage() {
   const lastSnapshot = useMemo(() => entries.filter(({ result }) => result === 'committed' || result === 'rejected').at(-1), [entries]);
   const runtimeError = lastSnapshot?.result === 'rejected' ? '最新版本未通过本地运行校验。' : null;
   const finished = phase === 'complete' || phase === 'partial';
-  const displayPhase = finished && runtimeError ? 'failed' : phase;
-  const displayError = (finished ? runtimeError : null) ?? error;
+  const unresolvedRepair = modelRepairs.some(batch => batch.status === 'rejected' && batch.candidateVersion !== undefined);
+  const finalRuntimeError = finished && !unresolvedRepair ? runtimeError : null;
+  const displayPhase = finalRuntimeError ? 'failed' : phase;
+  const displayError = finalRuntimeError ?? error;
   const diagnostics = useMemo(() => entries.flatMap(({ diagnostic }) => diagnostic ? [diagnostic] : []), [entries]);
   const hasDiagnostics = !active && diagnostics.length > 0;
   const canLocate = hasDiagnostics || selected !== null;
@@ -159,12 +164,12 @@ export function ModelPage() {
     return () => document.removeEventListener('keydown', escape);
   }, [inspecting, selected, overlay]);
 
-  function locate(position: SourceLocation & { diagnosticIndex?: number }) {
+  const locate = useCallback((position: SourceLocation & { diagnosticIndex?: number }) => {
     setInspecting(true);
     setShowRun(false);
     setSourceView('raw');
     setSelected(position);
-  }
+  }, []);
 
   function send(submission: Submission) {
     if (running || !answer.start(modelRequest(submission))) return false;
@@ -211,8 +216,8 @@ export function ModelPage() {
         {version > 0 && <span className="stream-version" title="程序版本">V{version}</span>}
       </div>
       {showRun ? (active
-        ? <ExperimentInspector key={active.id} record={active.record} readOnly />
-        : answer.journal && <LiveInspector journal={answer.journal} visible={inspecting} />
+        ? <ExperimentInspector key={active.id} record={active.record} readOnly onLocateDecision={locate} />
+        : answer.journal && <LiveInspector journal={answer.journal} visible={inspecting} onLocateDecision={locate} />
       ) : (
         <ModelSource key={active ? 'replay-' + active.id : controller?.answerId} text={rawText} visible={inspecting} running={running}
           lines={lines} selected={selected} recovery={recovery} version={version}

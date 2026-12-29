@@ -1,4 +1,4 @@
-export { defaultModelSettings, isApiKey, isModelId, parseSettingsUpdate } from './settings';
+export { defaultModelSettings, maxRepairTargets, isApiKey, isModelId, parseSettingsUpdate } from './settings';
 export type { ModelSettings, SettingsUpdate, PublicSettings } from './settings';
 export { componentMetadata, type ComponentField, type ComponentDefinition } from './component-metadata';
 export { ignoredRecoveryAttributes, type ComponentFieldRecovery } from './component-metadata';
@@ -7,8 +7,8 @@ export { choiceOptions, isChoiceOptions } from './choice-options';
 export { isCalendarDate } from './calendar-date';
 export { effectiveSliderStep, sliderStepAlignment } from './slider-step';
 export { maxModelSourceBytes, modelScenarios, modelProtocols, parseModelRequest, Utf8ByteCounter, utf8ByteLength } from './stream';
-export type { AnswerUsage, ModelRequest, ModelProtocol, RepairRecord, RepairStatus } from './stream';
-export { applyRepairRecords } from './stream';
+export type { AnswerUsage, ModelRequest, ModelProtocol, RepairDecision, RepairReason, RepairRecord, RepairStatus, RepairTargetInput } from './stream';
+export { applyRepairRecords, isOptionRepairInput, maxRepairDecisions, optionRepairProblem } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';
 export type {
   BadgeTone, ChoiceOption, ChoiceOptions, Diagnostic, DynamicView, IconName, ImageAspectRatio, ImageAsset, ImageFit, ProgramSnapshot, Scalar, Spacing,

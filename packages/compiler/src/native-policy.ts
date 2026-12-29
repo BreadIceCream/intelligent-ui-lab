@@ -1,7 +1,7 @@
 import traverse, { type Binding, type NodePath, type Scope } from '@babel/traverse';
 import * as t from '@babel/types';
 import { componentMetadata, nativeGlobalNames, type UINode } from '@iui/protocol';
-import { CompileLimitError } from './diagnostic';
+import { CompileLimitError, UnresolvedReferenceError } from './diagnostic';
 import { fail } from './expression-rules';
 
 // Babel 7 的 CommonJS 入口在原生 ESM 与 Vite 中展开方式不同。
@@ -93,6 +93,19 @@ function checkWrite(target: t.Node, scope: Scope, context: NativeContext): void 
   }
 }
 
+// 恢复审计只判断缺名是否可能被当作调用目标。静态成员直接作用于容器时，
+// 数组项或不同名称的对象属性是数据。动态选择与同名属性仍按潜在调用处理。
+function separateMember(child: NodePath, container: NodePath): boolean {
+  const access = container.parentPath;
+  if (!(access?.isMemberExpression() || access?.isOptionalMemberExpression()) ||
+      access.node.object !== container.node || access.node.computed || !t.isIdentifier(access.node.property) ||
+      access.key !== 'callee') return false;
+  if (container.isArrayExpression()) return true;
+  if (!container.isObjectExpression() || !child.isObjectProperty()) return false;
+  const key = staticField(child.node.key, child.node.computed);
+  return key !== undefined && key !== access.node.property.name;
+}
+
 function usesMissingAsCallable(path: NodePath<t.Identifier>): boolean {
   let child: NodePath<t.Node> = path;
   let parent: NodePath<t.Node> | null = path.parentPath;
@@ -101,6 +114,7 @@ function usesMissingAsCallable(path: NodePath<t.Identifier>): boolean {
       return parent.node.callee === child.node;
     }
     if (parent.isTaggedTemplateExpression()) return parent.node.tag === child.node;
+    if (separateMember(child, parent)) return false;
     if ((parent.isMemberExpression() || parent.isOptionalMemberExpression()) && parent.node.object !== child.node) return false;
     child = parent;
     parent = parent.parentPath;
@@ -150,7 +164,8 @@ function checkReference(path: NodePath<t.Identifier>, context: NativeContext, wr
   if (binding || context.names.has(name) || nativeGlobals.has(name)) return;
   if (!deniedNativeReferences.has(name) && !path.scope.hasBinding(name) &&
       context.auditMissing?.has(path.node) && !usesMissingAsCallable(path)) return;
-  fail(path.node, '该引用必须是已声明的值或允许的原生能力');
+  const location = path.node.loc?.start;
+  throw new UnresolvedReferenceError(name, location?.line ?? 1, location && location.column + 1);
 }
 
 function checkSyntax(path: NodePath<t.Node>, context: NativeContext): void {
@@ -237,16 +252,16 @@ export function pendingViews(root: t.JSXElement, declared: (name: string) => boo
   }
 }
 
-export function auditNative(body: t.Statement[], context: NativeContext): void {
+export function auditNative(body: t.Statement[], context: NativeContext) {
   checkBudget(body, context.check);
   if (!body.length) return;
   const written = new Set<string>();
-  let declared: string[] | undefined;
+  let declared: Readonly<Record<string, Binding>> | undefined;
   try {
     visit(t.file(t.program(body, [], 'module')), {
       enter(path) { checkSyntax(path, context); },
       Program(path) {
-        if (context.declared) declared = Object.keys(path.scope.bindings);
+        if (context.declared) declared = path.scope.bindings;
       },
       Identifier(path) {
         if (path.isBindingIdentifier() && (internalName(path.node.name) || path.node.name === 'useState')) {
@@ -262,5 +277,6 @@ export function auditNative(body: t.Statement[], context: NativeContext): void {
     throw error;
   }
   if (context.writes) for (const state of written) context.writes.add(state);
-  if (context.declared && declared) for (const name of declared) context.declared.add(name);
+  if (context.declared && declared) for (const name of Object.keys(declared)) context.declared.add(name);
+  return declared;
 }

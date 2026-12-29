@@ -22,6 +22,7 @@ export type OperationResult = {
   changes: Record<string, StateValue>;
   removed: string[];
   diagnostic?: RuntimeDiagnostic['phase'];
+  preserveVisible?: true;
   visualRecoveryCount: number;
   visualRecoveries: readonly VisualRecovery[];
 };

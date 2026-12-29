@@ -1,7 +1,23 @@
 import { expect, it } from 'vitest';
-import { applyRepairRecords, type RepairRecord, Utf8ByteCounter, utf8ByteLength } from './stream';
+import { applyRepairRecords, isOptionRepairInput, optionRepairProblem, type RepairRecord, Utf8ByteCounter, utf8ByteLength } from './stream';
 import { temperatureReplay } from '../../../fixtures/runtime';
 import { isAnswerId, maxModelSourceBytes, modelScenarios, parseModelRequest, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
+
+it('严格限定独立单选关联的公开标识与标签范围', () => {
+  const input = { id: 'option-4-8', kind: 'option' as const, source: 'cost', available: ['完成情况', '开支 💵'],
+    required: [], problem: optionRepairProblem };
+  expect(isOptionRepairInput(input)).toBe(true);
+  for (const available of [[], ['唯一'], ['重复', '重复'], ['A', 'cost'], ['A', ' '], ['A', 'B\nC'], ['A', '<B>'],
+    ['A', 'B'.repeat(65)], Array(2), Array.from({ length: 17 }, (_, i) => String(i))]) {
+    expect(isOptionRepairInput({ ...input, available })).toBe(false);
+  }
+  for (const source of ['1', 'A B', 'a'.repeat(33), 'x.y', 'x()']) {
+    expect(isOptionRepairInput({ ...input, source })).toBe(false);
+  }
+  expect(isOptionRepairInput({ ...input, context: { before: 'unused' } })).toBe(false);
+  expect(isOptionRepairInput({ ...input, required: ['cost'] })).toBe(false);
+  expect(isOptionRepairInput({ ...input, problem: 'arbitrary' })).toBe(false);
+});
 
 it('keeps exact UTF-8 prefix sizes across empty, malformed and split surrogate boundaries', () => {
   const encoder = new TextEncoder();
@@ -87,6 +103,16 @@ it('checks ordered repair spans, limits, exact fields and non-accessor arrays', 
   }
 });
 
+it('keeps repair decisions bounded and free of arbitrary diagnostic payloads', () => {
+  const message = { ...base, type: 'repair.decision', reason: 'declined', line: 2, column: 17 };
+  expect(parse(message)).toEqual(message);
+  for (const invalid of [
+    { reason: 'arbitrary' }, { source: 'private' }, { replacement: 'value' }, { line: 0 },
+    { column: -1 }, { line: 1.2 }, { column: maxModelSourceBytes + 1 }, { answerId: 'other' },
+    { inputTokens: 20 }, { count: 1 },
+  ]) expect(parse({ ...message, ...invalid })).toBeNull();
+});
+
 it('limits model repair status to a bounded count, duration and aggregate usage', () => {
   const message = { ...base, type: 'repair.status', status: 'pending', count: 3, elapsedMs: 0 };
   expect(parse(message)).toEqual(message);
@@ -106,6 +132,21 @@ it('limits model repair status to a bounded count, duration and aggregate usage'
   }
 });
 const program = temperatureReplay[1];
+
+it('validates an isolated terminal baseline as a program belonging to this answer', () => {
+  const frame = { ...base, type: 'repair.baseline', program };
+  const normalized = parse({ ...base, type: 'program.snapshot', program });
+  expect(normalized).toMatchObject({ type: 'program.snapshot', program });
+  expect(parse(frame)).toEqual({ ...normalized, type: 'repair.baseline' });
+  const edit = { method: 'local', code: 'optional', start: 1, end: 2, line: 1, column: 2, replacement: '' };
+  expect(parse({ ...frame, repairs: [edit] })).toEqual({ ...normalized, type: 'repair.baseline', repairs: [edit] });
+  expect(parse({ ...frame, type: 'program.snapshot', repairs: [edit] })).toBeNull();
+  for (const repairs of [[], [edit, edit], [{ ...edit, method: 'model' }], [{ ...edit, extra: 1 }], undefined]) {
+    expect(parse({ ...frame, repairs })).toBeNull();
+  }
+  expect(parse({ ...frame, program: { ...program, answerId: 'other' } })).toBeNull();
+  expect(parse({ ...frame, program: { ...program, version: 0 } })).toBeNull();
+});
 
 it('accepts the finite replay matrix and rejects arbitrary source', () => {
   for (const scenario of replayScenarios) for (const mode of replayModes) {

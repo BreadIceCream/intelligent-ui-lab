@@ -1,4 +1,5 @@
-import type { RepairStatus } from '@iui/protocol';
+import type { RepairReason, RepairStatus } from '@iui/protocol';
+import { isProgramPublication } from '../stream/repair-publications';
 import { maxExperimentOperations, type ExperimentMeta, type ExperimentRecord, type ExperimentStep } from './types';
 
 type Usage = Readonly<{ inputTokens: number; outputTokens: number }>;
@@ -21,6 +22,7 @@ export type ExperimentSummary = Readonly<SummaryContext & {
   visualRecoveryCount: number;
   mainUsage: Usage | null;
   repairBatches: readonly RepairBatch[];
+  repairDecisions: Readonly<Partial<Record<RepairReason, number>>>;
   totalUsage: Usage | null;
 }>;
 
@@ -47,6 +49,7 @@ export class ExperimentStatistics {
   private readonly inputs = { committed: 0, ignored: 0, rejected: 0 };
   private readonly diagnostics = { stream: 0, program: 0, state: 0, event: 0, evaluation: 0, output: 0, tree: 0 };
   private readonly repairs: Array<RepairBatch & { candidateVersion?: number }> = [];
+  private readonly repairDecisions: Partial<Record<RepairReason, number>> = {};
   private repairLimitReached = false;
 
   observe(step: ExperimentStep): void {
@@ -63,6 +66,9 @@ export class ExperimentStatistics {
 
     const { message } = step;
     if (message.type === 'diagnostic') this.diagnostics.stream++;
+    if (message.type === 'repair.decision') {
+      this.repairDecisions[message.reason] = (this.repairDecisions[message.reason] ?? 0) + 1;
+    }
     if (message.type === 'answer.complete' || message.type === 'answer.error') {
       this.mainUsage = readUsage(message.usage);
     }
@@ -77,10 +83,10 @@ export class ExperimentStatistics {
         this.repairs[this.repairs.length - 1] = { status, count, elapsedMs, inputTokens, outputTokens };
       }
     }
-    if (message.type === 'program.snapshot' && step.result) {
+    if (isProgramPublication(message) && step.result) {
       const { version } = message.program;
       const last = this.repairs.at(-1);
-      if (!this.repairLimitReached && last?.status === 'candidate') {
+      if (message.type === 'program.snapshot' && !this.repairLimitReached && last?.status === 'candidate') {
         this.repairs[this.repairs.length - 1] = {
           ...last, candidateVersion: version, status: step.result.status === 'committed' ? 'applied' : 'rejected',
         };
@@ -88,9 +94,11 @@ export class ExperimentStatistics {
       if (step.result.status === 'committed') {
         this.firstCommitMs ??= step.atMs;
         this.version = version;
-        for (const [index, batch] of this.repairs.entries()) {
-          if (batch.status === 'rejected' && batch.candidateVersion !== undefined && version >= batch.candidateVersion) {
-            this.repairs[index] = { ...batch, status: 'applied' };
+        if (message.type === 'program.snapshot') {
+          for (const [index, batch] of this.repairs.entries()) {
+            if (batch.status === 'rejected' && batch.candidateVersion !== undefined && version >= batch.candidateVersion) {
+              this.repairs[index] = { ...batch, status: 'applied' };
+            }
           }
         }
       }
@@ -118,7 +126,7 @@ export class ExperimentStatistics {
       firstCommitMs: this.firstCommitMs, version: this.version, stateRevision: this.stateRevision, eventCount: this.eventCount,
       programs: Object.freeze({ ...this.programs }), inputs: Object.freeze({ ...this.inputs }),
       diagnostics: Object.freeze({ ...this.diagnostics }), visualRecoveryCount: this.visualRecoveryCount,
-      mainUsage, repairBatches: Object.freeze(repairBatches), totalUsage,
+      mainUsage, repairBatches: Object.freeze(repairBatches), repairDecisions: Object.freeze({ ...this.repairDecisions }), totalUsage,
     });
   }
 }

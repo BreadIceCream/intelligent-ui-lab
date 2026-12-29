@@ -1,7 +1,7 @@
 import type { UINode } from '@iui/protocol';
 
-// 仅比较 validateTree 产出的有界纯数据。数组顺序和 -0 均影响显示。
-function sameData(a: unknown, b: unknown): boolean {
+// 仅比较已校验的有界纯数据。数组顺序和 -0 均影响显示。
+export function sameData(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || !a || typeof b !== 'object' || !b) return false;
   if (Array.isArray(a)) {

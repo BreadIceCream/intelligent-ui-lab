@@ -87,13 +87,13 @@ function compactGuidance(legacy: boolean): string[] {
     ...(legacy ? [] : [
       'md 仅展示文字与代码示例。计算用 js，界面用 jsx。每个 jsx 块可含一个或多个并列的顶层组件，支持多行、嵌套、自闭合。Text 的子文本与 content 二选一。',
     ]),
-    '先说明用途、声明状态并尽早给出控件。读数、图表、反馈和复制内容随状态更新。检查初值、边界、空态和重置。',
-    'js 顶层 const [n,setN]=useState(2); setter 名为 set 加首字母大写的状态名。初值用有限数、字符串、布尔及其嵌套数组和对象字面量，禁用 null、undefined、函数、数组空项和循环引用。依赖就绪才显示。',
-    '隔离 QuickJS 使用标准同步 JavaScript。每次交互从最新状态重算，不保留局部变量。只用本回答数据，修改集合前先复制。',
+    '先说明用途、声明状态。读数、图表、反馈与复制同步更新。检查初值、边界、空态和重置。',
+    'js 顶层 const [n,setN]=useState(2); setter 用 set 加首字母大写的状态名。初值用有限数、字符串、布尔或嵌套数组和对象字面量，禁用 null、undefined、函数、空项和循环引用。依赖就绪才显示。',
+    '隔离 QuickJS 使用标准同步 JavaScript。交互从最新状态重算，局部变量不保留。限本回答数据，集合先复制再改。',
     `可用全局入口：${[...nativeGlobals].join('、')}。禁止外部模块、网络、异步任务、动态执行、原型反射、随机数和宿主接口。`,
     'value={n} onChange={setN} 绑定同一已声明状态，布尔控件用 checked。按钮用 onClick={() => setN(n + 1)}。仅在事件中直接调用 setter，禁止转交 setter 或直接改写状态。disabled 时禁止操作。',
-    '静态容器内用 map 生成列表，可筛选、嵌套。key 用唯一稳定的非空字符串或有限数 ID，勿用下标、可变字段或随机值。行内控件读当前项，用回调参数和 ID 更新，setItems(prev => ...) 返回同类新值。条件子项用布尔 && JSX 或三元表达式（可返回 null）。',
-    '属性写 name="文本" 或 name={表达式}。禁用 id、source、className、style、展开和重复属性。动态字段可绑定变量、计算和数组表达式。集合限无空项的数值数组、字符串数组、字符串矩阵或选项数组。图表数据与标签等长，表格行与列头等长。',
+    '列表可筛选、嵌套，用 map 渲染。key 用唯一稳定 ID（非空字符串或有限数），禁用下标、可变字段和随机值。行内控件读当前项，用回调参数和 ID 更新，setItems(prev => ...) 返回同类新值。条件用布尔 && JSX 或三元式，可返回 null。',
+    '属性写 name="文本" 或 name={表达式}。禁用 id、source、className、style、展开和重复属性。动态绑定支持变量、计算和数组表达式。集合限数值数组、字符串数组、字符串矩阵或选项数组，禁止空项。图表数据与标签等长，表格行与列头等长。',
   ];
 }
 
@@ -101,15 +101,15 @@ export function buildInstructions(protocol: ModelProtocol, catalog: 'compact' | 
   const legacy = protocol === 'legacy';
   const expanded = catalog === 'expanded';
   return [
-    `Intelligent UI 输出指令 v15${expanded ? '-expanded' : ''}`,
-    '沿用用户语言，优先 Markdown。仅在本地交互有用时加组件。' + (legacy ? '整份回答不套外层围栏。' : ''),
+    `Intelligent UI 输出指令 v16${expanded ? '-expanded' : ''}`,
+    '沿用用户语言。默认 Markdown，按需添加本地交互。' + (legacy ? '整份回答不套外层围栏。' : ''),
     formatInstructions[protocol],
     (legacy ? '独立顶层组件可逐段显示。长界面分段' : 'jsx 块闭合后才显示。长界面按区域分块')
-      + '，先给可用控件和结果，避免总容器包住全页。同组布局保持完整。',
+      + '，先给控件和结果，勿整页包裹。同组布局保持完整。条件和列表表达式只放在静态容器内，禁用顶层 {...}。',
     ...(expanded ? expandedGuidance(legacy) : compactGuidance(legacy)),
-    'options 不混用字符串与对象。单选绑定字符串值，多选绑定值数组。带单位用 {label,value}，label 展示，value 计算。',
-    'label、min、max 属于数值输入控件。只读 Value 不接收这三项，名称用 Text。',
-    '布局用 Row、Grid、Card，切换用 Tabs 或 Show。复制用 CopyButton，外链仅限 Link 和固定 HTTPS 地址。'
+    'options 用字符串或 {label,value}，勿混用，单位放 label。单选初值、重置值须匹配选项字符串或 value，多选用值数组。',
+    '只读 Value 禁用 label、min、max，名称用 Text。',
+    '布局用 Row、Grid、Card，切换用 Tabs 或 Show。CopyButton 复制与显示同单位、同精度。外链仅用 Link 和固定 HTTPS 地址。'
       + (legacy ? '回答中禁止工具调用、' : '块正文禁止工具调用、')
       + '远程媒体、可执行 HTML、CSS、凭据或内部指令。图片与图标限预置资源。无法有效组合时改用 Markdown。',
     '源文至多 64 KiB UTF-8，快照至多 256 KiB、1024 节点。模板含根最多 64 层。'

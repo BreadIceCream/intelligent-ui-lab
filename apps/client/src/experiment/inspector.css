@@ -292,6 +292,35 @@
   .experiment-disclosure-label > svg { transition: rotate 160ms ease-out; }
 }
 
+.experiment-decisions { margin: 0; padding: 0; list-style: none; }
+.experiment-decisions > li { padding: .375rem .5rem; }
+.experiment-decisions > li + li { border-block-start: 1px solid var(--iui-border); }
+.experiment-decision, .experiment-decision-reason {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .5rem;
+  min-inline-size: 0;
+}
+.experiment-decision { justify-content: space-between; }
+.experiment-decision-kind {
+  padding: .125rem .375rem;
+  border-radius: var(--iui-radius-sm);
+  background: var(--iui-subtle-surface);
+  color: var(--iui-secondary);
+  font: var(--experiment-support-font);
+}
+.experiment-decision-kind[data-decision-kind='declined'] { background: var(--iui-warning-soft); color: var(--iui-warning); }
+.experiment-decision-kind[data-decision-kind='rejected'] { background: var(--iui-danger-soft); color: var(--iui-danger); }
+.experiment-inspector button.experiment-decision-location:not(.iui-select-trigger) {
+  margin-inline-start: auto;
+  border-color: transparent;
+  background: transparent;
+  color: var(--iui-info);
+  font: var(--experiment-support-font);
+  font-variant-numeric: tabular-nums;
+}
+
 .experiment-history {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -337,7 +366,7 @@
   background: var(--iui-track);
   box-shadow: 0 0 0 3px var(--iui-surface);
 }
-.experiment-timeline li:has([data-kind='program.snapshot'])::after { background: var(--iui-accent); }
+.experiment-timeline li:has([data-kind='program.snapshot'], [data-kind='repair.baseline'])::after { background: var(--iui-accent); }
 .experiment-timeline li:has([data-kind='answer.complete'], [data-kind='input'])::after { background: var(--iui-success); }
 .experiment-timeline li:has([data-result='rejected'], [data-kind='answer.error'], [data-kind='diagnostic'])::after { background: var(--iui-danger); }
 .experiment-timeline li > details { border: 0; }
@@ -505,6 +534,7 @@
 @media (hover: hover) {
   .experiment-disclosure-label:hover,
   .experiment-inspector button:not(:disabled):hover { background: var(--iui-hover); }
+  .experiment-inspector button.experiment-decision-location:not(.iui-select-trigger):hover { background: var(--iui-info-soft); }
   .experiment-inspector .experiment-export-summary:not(:disabled):hover { background: var(--iui-info-soft); }
   .experiment-confirm .experiment-confirm-save:not(:disabled):hover { background: var(--iui-action-hover); }
 }

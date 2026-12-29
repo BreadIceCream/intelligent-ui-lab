@@ -6,9 +6,9 @@ import { repairAttributes } from './attributes-recovery';
 import { isolateDependencies, type DependencyIssue } from './dependencies';
 export type { DependencyIssue } from './dependencies';
 import { createIdentityPlan } from './identity';
-import { CompileError, CompileLimitError, type CompileDiagnostic } from './diagnostic';
+import { CompileError, CompileLimitError, DeclarationConflictError, UnresolvedReferenceError, type CompileDiagnostic } from './diagnostic';
 import { checkSourceSize, compileItems, parse } from './program';
-import { findRepairTargets, type RepairTarget } from './repair-targets';
+import { findRepairTargets, type RepairSkip, type RepairTarget } from './repair-targets';
 
 export { CompileError, type CompileDiagnostic } from './diagnostic';
 export { nativeGlobals } from './native-policy';
@@ -58,6 +58,8 @@ export type CompileResult = {
   diagnostic?: CompileDiagnostic;
   /** 本次程序仍须拒绝。只有经审计的缺名裁剪冲突允许流会话保留原文、等待修复。 */
   suspended?: true;
+  /** 同一程序跨块重声明。此次编译失败，流可以停止发布并继续接收原文。 */
+  declarationConflict?: { start: number; end: number };
   /** 只返回本次新增的局部诊断。 */
   diagnostics?: CompileDiagnostic[];
 };
@@ -100,6 +102,12 @@ function sameLegacyItems(previous: SourceItem[], current: SourceItem[]): boolean
 
 const maxSkippedElements = 16;
 
+type RepairPlan = {
+  final: boolean;
+  targets: RepairTarget[];
+  skipped: RepairSkip[];
+};
+
 export class SourceCompiler {
   #source = '';
   #version = 0;
@@ -110,11 +118,13 @@ export class SourceCompiler {
 
   readonly #protocol: ModelProtocol;
   readonly #skipped = new Set<number>();
+  readonly #blockedViews = new Set<number>();
   #lastFenceHint?: number;
   #issues: DependencyIssue[] = [];
   #suspendedStates?: ProgramSnapshot['states'];
   #repairItems: SourceItem[] = [];
-  readonly #labelFaults = new Map<number, JSXElement>();
+  #plan?: RepairPlan;
+  readonly #componentFaults = new Map<number, JSXElement>();
 
   /** 挂起期间原文中已经过权限审计的声明初值。无需从客户端回传交互状态。 */
   get suspendedStates(): Readonly<ProgramSnapshot['states']> | undefined {
@@ -146,9 +156,24 @@ export class SourceCompiler {
     return this.#blockParser?.markdownDelta(cursor);
   }
 
+  /** 仅在编译输入发生结构变化或进入收尾阶段时重新确定授权。 */
+  repairPlan(final: boolean): Readonly<RepairPlan> {
+    if (this.#plan?.final === final) return this.#plan;
+    const skipped: RepairSkip[] = [];
+    const targets = this.options.recover && this.hasUnresolvedErrors && this.#repairItems.length
+      ? findRepairTargets(this.#repairItems, this.#issues, this.#componentFaults.values(),
+        this.#source, this.#protocol, final, entry => skipped.push(entry)) : [];
+    for (const start of this.#skipped) {
+      if (this.#blockedViews.has(start)) continue;
+      if (!targets.some(t => t.jsxOffset === start) && !skipped.some(s => s.start === start)) {
+        skipped.push({ start, end: start + 1, reason: 'no-safe-edit' });
+      }
+    }
+    return this.#plan = { final, targets, skipped };
+  }
+
   repairTargets(final: boolean): RepairTarget[] {
-    if (!this.options.recover || !this.hasUnresolvedErrors || !this.#repairItems.length) return [];
-    return findRepairTargets(this.#repairItems, this.#issues, this.#labelFaults.values(), this.#source, this.#protocol, final);
+    return this.repairPlan(final).targets;
   }
 
   append(text: string): CompileResult {
@@ -166,10 +191,12 @@ export class SourceCompiler {
       checkSourceSize(fullText);
       if (!fullText.startsWith(this.#source)) {
         this.#skipped.clear();
+        this.#blockedViews.clear();
         this.#issues = [];
+        this.#plan = undefined;
         this.#suspendedStates = undefined;
         this.#repairItems = [];
-        this.#labelFaults.clear();
+        this.#componentFaults.clear();
         this.#lastFenceHint = undefined;
         this.#blockParser = undefined;
         this.#lastCompiledBlockCount = undefined;
@@ -201,6 +228,7 @@ export class SourceCompiler {
         const isolated = isolateDependencies(repaired.items, fullText, protocol);
         items = isolated.items;
         this.#repairItems = isolated.conflict ? repaired.items : items;
+        this.#plan = undefined;
         reservedChecks = isolated.discardedChecks;
         const seen = new Set(this.#issues.map(issue => issue.key));
         this.#issues = isolated.issues;
@@ -248,10 +276,13 @@ export class SourceCompiler {
             throw new CompileLimitError('compile', error.line, '局部组件错误超过恢复上限', error.column);
           }
           this.#skipped.add(offset);
-          if (error.viewOffset === undefined && error.stage === 'validate' && error.message === '必须是非空字符串' && error.element) {
-            this.#labelFaults.set(offset, error.element);
+          if (error.viewOffset === undefined && error.stage === 'validate' && error.element) {
+            this.#componentFaults.set(offset, error.element);
           }
-          if (error.message.startsWith('该引用必须是已声明的值')) {
+          if (error instanceof UnresolvedReferenceError) {
+            if (this.#issues.some(issue => issue.provides.includes(error.reference))) {
+              this.#blockedViews.add(offset);
+            }
             let fence: number | undefined;
             for (const item of items) {
               if (item.kind === 'markdown' && item.maskedLiveFence && item.maskedLiveFence < error.line) {
@@ -278,7 +309,11 @@ export class SourceCompiler {
       return { ...result, snapshot: { ...program, version: ++this.#version } };
     } catch (error) {
       if (error instanceof CompileError) {
+        this.#plan = undefined;
         this.#repairItems = [];
+        if (this.options.recover && error instanceof DeclarationConflictError) {
+          result.declarationConflict = { start: error.start, end: error.end };
+        }
         return { ...result, diagnostic: describe(error) };
       }
       throw error;

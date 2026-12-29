@@ -1,7 +1,10 @@
 import { Select } from '@iui/components';
-import type { ModelProtocol, RepairStatus, StateValue, UIEvent } from '@iui/protocol';
-import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, FileDown, Info, Layers, ListTree, ShieldAlert, Wrench } from 'lucide-react';
+import type { ModelProtocol, RepairDecision, RepairReason, RepairStatus, StateValue, UIEvent } from '@iui/protocol';
+import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, FileDown, Info, Layers, ListChecks, ListTree, ShieldAlert, Wrench } from 'lucide-react';
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { repairDecisionKinds } from '../stream/repair-decisions';
+import { isProgramPublication } from '../stream/repair-publications';
+import { sourcePosition, type SourceLocation } from '../stream/source-location';
 import { serializeReplay, serializeSummary, summarizeExperiment } from './journal';
 import type { ExperimentPhase, ExperimentRecord, ExperimentStep, OperationResult, RecordedStreamMessage } from './types';
 import './inspector.css';
@@ -28,6 +31,25 @@ const repairs: Record<RepairStatus | 'applied', string> = {
   failed: '修复失败',
   timeout: '修复超时',
   rejected: '未通过校验',
+};
+
+const decisionReasons: Record<RepairReason, string> = {
+  waiting: '等待生成结束后判断',
+  disabled: '自动修复未启用',
+  unavailable: '修复模型不可用',
+  'no-safe-edit': '没有可安全编辑的范围',
+  budget: '修复请求或批次额度不足',
+  declined: '模型放弃修复',
+  'invalid-edit': '修改越过授权范围',
+  stale: '建议已过期',
+  validation: '服务端校验未通过',
+};
+
+const decisionKinds = { skipped: '未调用', declined: '已放弃', rejected: '已拒绝' };
+const repairResults: Record<OperationResult['status'], string> = {
+  committed: '修复已生效',
+  ignored: '修复未应用',
+  rejected: '修复试算未通过',
 };
 
 const operationStatuses: Record<OperationResult['status'], string> = {
@@ -68,6 +90,8 @@ const messageTitles: Record<RecordedStreamMessage['type'], string> = {
   'model.delta': '原始增量',
   'repair.records': '修复记录',
   'repair.status': '修复进度',
+  'repair.decision': '修复决策',
+  'repair.baseline': '独立程序',
   'program.snapshot': '程序快照',
   diagnostic: '生成诊断',
   'answer.paused': '生成暂停',
@@ -85,6 +109,7 @@ const filters = {
 } as const;
 type Filter = keyof typeof filters;
 type TokenUsage = { inputTokens?: number | bigint; outputTokens?: number | bigint };
+type LocateDecision = (position: SourceLocation) => void;
 
 const filterOptions = Object.entries(filters).map(([value, label]) => ({ value, label }));
 const stepsPerPage = 10;
@@ -269,6 +294,38 @@ function RepairBatches({ batches }: { batches: Summary['repairBatches'] }) {
   );
 }
 
+function DecisionDetail({ decision, onLocate }: { decision: RepairDecision; onLocate?: LocateDecision }) {
+  const { reason, line, column } = decision;
+  const kind = repairDecisionKinds[reason];
+  const position = sourcePosition(decision);
+  return (
+    <div className="experiment-decision">
+      <div className="experiment-decision-reason">
+        <span className="experiment-decision-kind" data-decision-kind={kind}>{decisionKinds[kind]}</span>
+        <span>{decisionReasons[reason]}</span>
+      </div>
+      {onLocate ? <button type="button" className="experiment-decision-location" aria-label={`定位到${position}`}
+        onClick={() => onLocate({ line, column })}>{position}</button>
+        : <span className="experiment-muted">{position}</span>}
+    </div>
+  );
+}
+
+function RepairDecisionList({ decisions, onLocate }: { decisions: readonly RepairDecision[]; onLocate?: LocateDecision }) {
+  const [page, setPage] = useState(0);
+  const first = page * repairsPerPage;
+  return (
+    <>
+      <ol className="experiment-decisions" aria-label="修复决策列表" role="list">
+        {decisions.slice(first, first + repairsPerPage).map((decision, index) => (
+          <li key={first + index}><DecisionDetail decision={decision} onLocate={onLocate} /></li>
+        ))}
+      </ol>
+      <Pager label="修复决策" size={repairsPerPage} page={page} count={decisions.length} setPage={setPage} />
+    </>
+  );
+}
+
 function Usage({ summary }: { summary: Summary }) {
   const heading = useId();
   const offline = summary.mode === 'mock';
@@ -360,14 +417,17 @@ function OperationDetail({ result, steps, index }: {
   );
 }
 
-function MessageDetail({ message }: { message: RecordedStreamMessage }) {
+function MessageDetail({ message, onLocateDecision }: { message: RecordedStreamMessage; onLocateDecision?: LocateDecision }) {
   switch (message.type) {
     case 'model.delta':
       return <pre className="experiment-code" tabIndex={0}>{message.delta}</pre>;
     case 'program.snapshot':
+    case 'repair.baseline':
       return <Disclosure label="快照内容">{() => <Json value={message.program} />}</Disclosure>;
     case 'repair.records':
       return <Json value={message.repairs} />;
+    case 'repair.decision':
+      return <DecisionDetail decision={message} onLocate={onLocateDecision} />;
     case 'repair.status':
       return <Facts entries={[
         ['进度', repairs[message.status]],
@@ -389,13 +449,15 @@ function MessageDetail({ message }: { message: RecordedStreamMessage }) {
   }
 }
 
-function StepRow({ index, steps }: { index: number; steps: readonly ExperimentStep[] }) {
+function StepRow({ index, steps, repairSnapshot, onLocateDecision }: {
+  index: number; steps: readonly ExperimentStep[]; repairSnapshot: boolean; onLocateDecision?: LocateDecision;
+}) {
   const step = steps[index];
   const result = step.result;
   const title = step.kind === 'input' ? interactions[step.event.type] : messageTitles[step.message.type];
   let version: number | undefined;
   if (step.kind === 'input') version = step.version;
-  else if (step.message.type === 'program.snapshot') version = step.message.program.version;
+  else if (isProgramPublication(step.message)) version = step.message.program.version;
   else if (step.message.type === 'repair.records') version = step.message.version;
   const kind = step.kind === 'input' ? 'input' : step.message.type;
   const label = <span className="experiment-step-label" data-kind={kind}>
@@ -403,7 +465,8 @@ function StepRow({ index, steps }: { index: number; steps: readonly ExperimentSt
       <span>{title}</span>
       {version !== undefined && <span className="experiment-version">V{version}</span>}
       {result && <span className="experiment-step-result" data-result={result.status}>
-        {result.status === 'committed' ? <Check size={15} aria-label="已提交" /> : operationStatuses[result.status]}
+        {kind === 'repair.baseline' ? operationStatuses[result.status] : repairSnapshot ? repairResults[result.status]
+          : result.status === 'committed' ? <Check size={15} aria-label="已提交" /> : operationStatuses[result.status]}
       </span>}
     </span>
     <span className="experiment-step-time">+{duration(step.atMs)}</span>
@@ -414,7 +477,7 @@ function StepRow({ index, steps }: { index: number; steps: readonly ExperimentSt
     <Disclosure label={label}>
       {() => <>
         {result && <p className="experiment-result-line">{operationStatuses[result.status]} · 状态版本 {result.stateRevision}</p>}
-        {step.kind === 'input' ? <Json value={step.event} /> : <MessageDetail message={step.message} />}
+        {step.kind === 'input' ? <Json value={step.event} /> : <MessageDetail message={step.message} onLocateDecision={onLocateDecision} />}
         {result && <OperationDetail result={result} steps={steps} index={index} />}
       </>}
     </Disclosure>
@@ -427,24 +490,45 @@ const stepMatches: Record<Exclude<Filter, 'all'>, (step: ExperimentStep) => bool
   diagnostics: step => step.result?.diagnostic !== undefined ||
     (step.kind === 'stream' && step.message.type === 'diagnostic'),
   recovery: step => (step.result?.visualRecoveryCount ?? 0) > 0 ||
-    (step.kind === 'stream' && (step.message.type === 'repair.records' || step.message.type === 'repair.status')),
+    (step.kind === 'stream' && (step.message.type === 'repair.records' || step.message.type === 'repair.status' ||
+      step.message.type === 'repair.decision' || step.message.type === 'repair.baseline')),
   deltas: step => step.kind === 'stream' && step.message.type === 'model.delta',
 };
 
-function Timeline({ steps }: { steps: readonly ExperimentStep[] }) {
+function Timeline({ steps, onLocateDecision }: { steps: readonly ExperimentStep[]; onLocateDecision?: LocateDecision }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [page, setPage] = useState(0);
   const list = useRef<HTMLOListElement>(null);
   useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = 0;
   }, [filter, page]);
+  const repairSnapshots = useMemo(() => {
+    const indices = new Set<number>();
+    let candidate = false;
+    let waitingForCommit = false;
+    steps.forEach((step, index) => {
+      if (step.kind !== 'stream') return;
+      if (step.message.type === 'repair.status' && step.message.status === 'candidate') {
+        candidate = waitingForCommit = true;
+      }
+      if (step.message.type !== 'program.snapshot' || !step.result) return;
+      const committed = step.result.status === 'committed';
+      if (candidate || (waitingForCommit && committed)) indices.add(index);
+      // 后续快照携带累计修复，首次试算失败也可能在后续提交中生效。
+      if (committed) waitingForCommit = false;
+      candidate = false;
+    });
+    return indices;
+  }, [steps]);
   const filtered = useMemo(() => {
     if (filter === 'all') return null;
     const matches = stepMatches[filter];
     const indices: number[] = [];
-    steps.forEach((step, index) => { if (matches(step)) indices.push(index); });
+    steps.forEach((step, index) => {
+      if (matches(step) || (filter === 'recovery' && repairSnapshots.has(index))) indices.push(index);
+    });
     return indices;
-  }, [steps, filter]);
+  }, [steps, filter, repairSnapshots]);
   const first = page * stepsPerPage;
   const count = filtered?.length ?? steps.length;
   return (
@@ -460,7 +544,8 @@ function Timeline({ steps }: { steps: readonly ExperimentStep[] }) {
         <ol ref={list} className="experiment-timeline" aria-label="运行时序" role="list" tabIndex={0}>
           {Array.from({ length: Math.min(stepsPerPage, count - first) }, (_, offset) => {
             const index = filtered ? filtered[first + offset] : first + offset;
-            return <li key={index}><StepRow index={index} steps={steps} /></li>;
+            return <li key={index}><StepRow index={index} steps={steps} repairSnapshot={repairSnapshots.has(index)}
+              onLocateDecision={onLocateDecision} /></li>;
           })}
         </ol>
       ) : <p className="experiment-muted">暂无匹配的步骤。</p>}
@@ -528,11 +613,15 @@ function Downloads({ record }: { record: ExperimentRecord }) {
   );
 }
 
-const InspectorBody = memo(function InspectorBody({ record, readOnly }: { record: ExperimentRecord; readOnly: boolean }) {
+type InspectorProps = { record: ExperimentRecord; readOnly?: boolean; onLocateDecision?: LocateDecision };
+
+const InspectorBody = memo(function InspectorBody({ record, readOnly, onLocateDecision }: InspectorProps) {
   const heading = useId();
   const summary = useMemo(() => summarizeExperiment(record), [record]);
   const diagnosticCount = Object.values(summary.diagnostics).reduce((total, count) => total + count, 0);
   const batches = summary.repairBatches;
+  const decisions = useMemo(() => record.steps.flatMap(step =>
+    step.kind === 'stream' && step.message.type === 'repair.decision' ? [step.message] : []), [record.steps]);
   const version = summary.version > 0 ? `V${summary.version}` : '未就绪';
   return (
     <section aria-labelledby={heading} className="experiment-inspector">
@@ -570,6 +659,13 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly }: { record
             {() => <RepairBatches batches={batches} />}
           </Disclosure>
         )}
+        {decisions.length > 0 && (
+          <Disclosure label={<span className="experiment-disclosure-pair">
+            <ListChecks aria-hidden="true" />修复决策<span className="experiment-muted">{decisions.length} 条</span>
+          </span>}>
+            {() => <RepairDecisionList decisions={decisions} onLocate={onLocateDecision} />}
+          </Disclosure>
+        )}
         <Disclosure label={<span className="experiment-disclosure-pair">
           <Info aria-hidden="true" />记录信息
           <span className="experiment-muted">{record.mode === 'mock' ? '离线模拟' : '真实模式'}</span>
@@ -586,7 +682,7 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly }: { record
         <Disclosure label={<span className="experiment-disclosure-pair">
           <ListTree aria-hidden="true" />运行时序<span className="experiment-muted">{record.steps.length} 步</span>
         </span>}>
-          {() => <Timeline steps={record.steps} />}
+          {() => <Timeline steps={record.steps} onLocateDecision={onLocateDecision} />}
         </Disclosure>
       </div>
       {!readOnly && <Downloads record={record} />}
@@ -594,6 +690,6 @@ const InspectorBody = memo(function InspectorBody({ record, readOnly }: { record
   );
 });
 
-export function ExperimentInspector({ record, readOnly = false }: { record: ExperimentRecord; readOnly?: boolean }) {
-  return <InspectorBody key={record.answerId} record={record} readOnly={readOnly} />;
+export function ExperimentInspector(props: InspectorProps) {
+  return <InspectorBody key={props.record.answerId} {...props} />;
 }

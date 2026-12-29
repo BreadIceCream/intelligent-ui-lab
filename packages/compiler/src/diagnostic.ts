@@ -19,3 +19,17 @@ export class CompileError extends Error implements CompileDiagnostic {
 }
 
 export class CompileLimitError extends CompileError {}
+
+/** 后续脚本中的声明与已发布前缀冲突。位置来自已完成权限审计的 Babel 绑定。 */
+export class DeclarationConflictError extends CompileError {
+  constructor(readonly start: number, readonly end: number, line: number, column: number) {
+    super('compile', line, '同一作用域不能重复声明变量', column);
+  }
+}
+
+/** 仅供编译器关联声明与受阻视图。公开诊断只提供位置和固定消息。 */
+export class UnresolvedReferenceError extends CompileError {
+  constructor(readonly reference: string, line: number, column?: number) {
+    super('compile', line, '该引用必须是已声明的值或允许的原生能力', column);
+  }
+}

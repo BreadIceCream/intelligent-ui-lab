@@ -50,6 +50,321 @@ beforeEach(() => {
   vi.mocked(readModelConfig).mockResolvedValue(settings);
 });
 
+const conflict = '@@js\nconst [celsius, change] = useState(70);\n@@end\n';
+
+it.each(['before', 'pending', 'after'] as const)('retains the last interface and consumes bounded source after a declaration conflict (%s)', async timing => {
+  const out = channel();
+  const gate = latch();
+  const replay = [prefix, ...(timing === 'before' ? [] : [broken]), conflict, tail, broken, view, '@@md\n结束\n@@end\n'];
+  const snapshots = () => out.log.filter(m => m.type === 'program.snapshot').map(m => m.program);
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => {
+    await gate.promise;
+    return { repairs: [{ id: target.id, replacement: fixed }], usage: { input_tokens: 53, output_tokens: 15 } };
+  });
+  const runtime = new RuntimeController(live.answerId, await createQuickJSEngine());
+  vi.mocked(streamModel).mockImplementation(async function* (_req, _sig, _cfg, report) {
+    yield replay[0];
+    const first = snapshots()[0];
+    await runtime.apply(first);
+    const { eventId, nodeId } = first.bindings[0];
+    await runtime.dispatch({ type: 'change', nodeId, eventId, value: 31 }, first.version);
+    for (const chunk of replay.slice(1)) {
+      yield chunk;
+      if (chunk === conflict && timing === 'pending') gate.release();
+    }
+    report?.({ input_tokens: 345, output_tokens: 89 });
+  });
+  if (timing === 'after') gate.release();
+  try {
+    await runAnswer(live, out);
+    expect(out.log.filter(m => m.type === 'model.delta').map(m => m.delta).join('')).toBe(replay.join(''));
+    expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true, usage: { inputTokens: 345, outputTokens: 89 } });
+    const at = out.log.findIndex(m => m.type === 'diagnostic' && m.message === '同一作用域不能重复声明变量。');
+    expect(out.log[at]).toMatchObject({ recoverable: true, line: timing === 'before' ? 8 : 11, column: 1 });
+    expect(out.log.slice(at).some(m => ['program.snapshot', 'markdown.delta', 'repair.baseline', 'repair.records'].includes(m.type))).toBe(false);
+    expect(out.log.filter(m => m.type === 'repair.decision' && m.reason === 'no-safe-edit')).toHaveLength(1);
+    expect(requestRepair).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1);
+    if (timing === 'pending') {
+      expect(out.log.filter(m => m.type === 'repair.status')).toMatchObject([
+        { status: 'pending' }, { status: 'rejected', inputTokens: 53, outputTokens: 15 },
+      ]);
+      expect(out.log.some(m => m.type === 'repair.decision' && m.reason === 'stale')).toBe(true);
+    }
+    for (const program of snapshots().slice(1)) expect(await runtime.apply(program)).toMatchObject({ status: 'committed' });
+    expect(runtime.getSnapshot().tree?.children).toMatchObject([{ props: { value: 31 } }]);
+  } finally {
+    gate.release();
+    runtime.dispose();
+  }
+});
+
+it('settles a superseded request even when the remote transport ignores cancellation', async () => {
+  const out = channel();
+  const gate = latch();
+  const ended = latch();
+  let obsolete: AbortSignal | undefined;
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target], signal) => {
+    obsolete = signal;
+    await gate.promise;
+    return { repairs: [{ id: target.id, replacement: fixed }], usage: { input_tokens: 99, output_tokens: 10 } };
+  });
+  vi.mocked(streamModel).mockImplementation(async function* (_req, _sig, _cfg, usage) {
+    yield prefix + broken;
+    yield conflict;
+    yield tail;
+    usage?.({ input_tokens: 40, output_tokens: 20 });
+    ended.release();
+  });
+  const run = runAnswer(live, out);
+  try {
+    await ended.promise;
+    // 主流已完成。此时没有网络或输入待处理，只有一个故意不响应取消的旧请求。
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(out.end).toHaveBeenCalledOnce();
+    expect(obsolete?.aborted).toBe(true);
+    expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true, usage: { inputTokens: 40, outputTokens: 20 } });
+    expect(out.log.filter(m => m.type === 'repair.decision').map(m => m.reason).sort()).toEqual(['no-safe-edit', 'stale']);
+    const receipts = out.log.filter(m => m.type === 'repair.status');
+    expect(receipts).toMatchObject([{ status: 'pending' }, { status: 'rejected' }]);
+    expect(receipts[1]).not.toHaveProperty('inputTokens');
+    const count = out.log.length;
+    gate.release();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(out.log).toHaveLength(count);
+  } finally {
+    gate.release();
+    await run;
+  }
+});
+
+it.each(['empty', 'oversize', 'disconnect', 'unsafe'] as const)('does not loosen terminal checks after a declaration conflict (%s)', async mode => {
+  const out = channel();
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield mode === 'empty' ? prefix.slice(0, prefix.indexOf('@@jsx')) : prefix;
+    yield mode === 'unsafe' ? '@@js\nconst celsius = window.location;\n@@end\n' : conflict;
+    if (mode === 'disconnect') out.abort.abort();
+    yield mode === 'oversize' ? '文'.repeat(24_000) : tail;
+  });
+  await runAnswer(live, out);
+  expect(requestRepair).not.toHaveBeenCalled();
+  if (mode === 'disconnect') {
+    expect(out.log.some(m => m.type === 'answer.error' || m.type === 'answer.complete')).toBe(false);
+    return;
+  }
+  expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', message: mode === 'empty' ? '模型未返回可显示的内容。' : '模型输出未通过编译。' });
+  expect(out.log.at(-1)).not.toHaveProperty('partial');
+  if (mode === 'oversize') expect(out.log.at(-2)).toMatchObject({ type: 'diagnostic', stage: 'input' });
+  if (mode === 'unsafe') expect(out.log.some(m => m.type === 'model.delta' && m.delta === tail)).toBe(false);
+});
+
+it.each(['disabled', 'no-safe-edit', 'declined', 'invalid-edit', 'budget'] as const)(
+  'emits one bounded decision per location and reason, separate from usage: %s', async reason => {
+    const out = channel();
+    if (reason === 'disabled') vi.mocked(readModelConfig).mockResolvedValue({ ...settings, repair: undefined });
+    if (reason === 'budget') vi.mocked(readModelConfig).mockResolvedValue({
+      ...settings, repair: { ...settings.repair, maxTargets: 1, maxRequests: 1 },
+    });
+    const field = reason === 'no-safe-edit' ? '温度, ...{}' : '温度, celsius';
+    const fragment = '@@js\nconst data = JSON.stringify({' + field + '});\n@@end\n';
+    const second = reason === 'budget' ? '@@js\nconst more = {读数};\n@@end\n' : '';
+    vi.mocked(streamModel).mockImplementationOnce(async function* () {
+      yield prefix + fragment + second;
+      yield tail;
+      yield '@@md\n后文\n@@end\n';
+    });
+    vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => ({
+      repairs: [{ id: target.id, replacement: reason === 'declined' ? null
+        : reason === 'invalid-edit' ? '温度: celsius, celsius' : '温度: celsius' }],
+      usage: { input_tokens: 70, output_tokens: 9 },
+    }));
+    await runAnswer(live, out);
+    const decisions = out.log.filter(m => m.type === 'repair.decision');
+    const lines = (prefix + fragment + second).split('\n');
+    const key = reason === 'budget' ? '读数' : '温度';
+    const line = lines.findIndex(s => s.startsWith('const ') && s.includes(key));
+    expect(decisions).toEqual([{
+      schemaVersion: 1, answerId: live.answerId, type: 'repair.decision', reason,
+      line: line + 1, column: lines[line].indexOf(key) + 1,
+    }]);
+    const calls = reason === 'disabled' || reason === 'no-safe-edit' ? 0 : 1;
+    expect(requestRepair).toHaveBeenCalledTimes(calls);
+    const statuses = out.log.filter(m => m.type === 'repair.status');
+    expect(statuses).toHaveLength(2 * calls);
+    if (reason === 'declined' || reason === 'invalid-edit') {
+      expect(out.log.indexOf(statuses[0])).toBeLessThan(out.log.indexOf(decisions[0]));
+      expect(out.log.indexOf(decisions[0])).toBeLessThan(out.log.indexOf(statuses[1]));
+      expect(statuses[1]).toMatchObject({ status: 'rejected', inputTokens: 70, outputTokens: 9 });
+    }
+    expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+  },
+);
+
+it('waits for a deferred read and preserves the recorded position across the final boundary', async () => {
+  const out = channel();
+  const js = '@@js\nconst data = [20].map(x => ({温度, x}));\n@@end\n';
+  vi.mocked(streamModel).mockImplementationOnce(async function* () {
+    yield prefix + js;
+    expect(requestRepair).not.toHaveBeenCalled();
+    yield tail;
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) =>
+    ({ repairs: [{ id: target.id, replacement: 'celsius' }] }));
+  await runAnswer(live, out);
+  expect(out.log.filter(m => m.type === 'repair.decision').map(m => m.reason)).toEqual(['waiting']);
+  expect(out.log.filter(m => m.type === 'repair.status').map(m => m.status)).toEqual(['pending', 'candidate']);
+  expect(out.log.at(-1)).toMatchObject({ type: 'answer.complete' });
+});
+
+it('rejects a sensitive group before reserving a request and still repairs an independent target', async () => {
+  const out = channel();
+  vi.mocked(readModelConfig).mockResolvedValue({ ...settings, repair: { ...settings.repair, maxRequests: 1, maxTargets: 1 } });
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield prefix + '@@js\nconst config = {"Bearer demonstration_123456":1,温度,celsius};\n@@end\n';
+    yield broken + view;
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [t]) => ({
+    repairs: [{ id: t.id, replacement: fixed }],
+  }));
+  await runAnswer(live, out);
+  expect(requestRepair).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(requestRepair).mock.calls[0][3]).toMatchObject([{ kind: 'expression' }]);
+  expect(out.log.filter(m => m.type === 'repair.decision').map(m => m.reason)).toEqual(['no-safe-edit']);
+  expect(out.log.filter(m => m.type === 'repair.status').map(m => m.status)).toEqual(['pending', 'candidate']);
+});
+
+it.each(['early', 'late'] as const)('keeps a valid partial proposal until its view arrives (%s)', async order => {
+  const out = channel();
+  const gate = latch();
+  const sent = latch();
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield '@@js\nconst [n,setN]=useState(20); const a={温度}; const b={数量};\n@@end\n';
+    await sent.promise;
+    if (order === 'early') await new Promise(resolve => setImmediate(resolve));
+    yield '@@jsx\n<CopyButton label="复制" text={JSON.stringify(a)}/>\n@@end\n';
+    gate.release();
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, targets) => {
+    sent.release();
+    if (order === 'late') await gate.promise;
+    return { repairs: targets.map(t => ({ id: t.id, replacement: t.source === '温度' ? 'n' : null })) };
+  });
+  await runAnswer(live, out);
+  expect(requestRepair).toHaveBeenCalledTimes(1);
+  expect(out.log.filter(m => m.type === 'repair.status').map(m => m.status)).toEqual(['pending', 'candidate']);
+  expect(out.log.filter(m => m.type === 'repair.decision' && m.reason === 'declined')).toHaveLength(1);
+  expect(out.log.some(m => m.type === 'repair.decision' && m.reason === 'validation')).toBe(false);
+  expect(out.log.filter(m => m.type === 'program.snapshot').at(-1)?.program.root.children?.[0]?.type).toBe('CopyButton');
+  expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+});
+
+it.each(['upstream', 'timeout', 'disconnect'])('retains a received usage receipt when a pending view cannot arrive (%s)', async cause => {
+  const out = channel();
+  const received = latch();
+  vi.mocked(streamModel).mockImplementation(async function* (_, signal) {
+    yield '@@js\nconst [n,setN]=useState(20); const data={温度};\n@@end\n';
+    await received.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    if (cause === 'disconnect') out.abort.abort();
+    if (cause === 'timeout' && !signal.aborted) {
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    }
+    throw new Error('生成中止');
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => {
+    received.release();
+    return { repairs: [{ id: target.id, replacement: 'n' }], usage: { input_tokens: 17, output_tokens: 6 } };
+  });
+  await runAnswer(live, out, cause === 'timeout' ? 200 : 4000);
+  expect(requestRepair).toHaveBeenCalledTimes(1);
+  expect(out.log.some(m => m.type === 'program.snapshot' || m.type === 'repair.records')).toBe(false);
+  const progress = out.log.filter(m => m.type === 'repair.status');
+  if (cause === 'disconnect') {
+    expect(progress.map(m => m.status)).toEqual(['pending']);
+    expect(out.log.at(-1)?.type).toBe('repair.status');
+  } else {
+    expect(progress).toMatchObject([
+      { status: 'pending' }, { status: 'failed', count: 1, inputTokens: 17, outputTokens: 6 },
+    ]);
+    expect(out.log.at(-1)?.type).toBe('answer.error');
+  }
+});
+
+it('measures the repair response separately from waiting for its first view', async () => {
+  const out = channel();
+  const sent = latch();
+  let now = 100;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    vi.mocked(streamModel).mockImplementation(async function* () {
+      yield '@@js\nconst [n,setN]=useState(20); const a={温度};\n@@end\n';
+      await sent.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      now += 900;
+      yield '@@jsx\n<Value value={a.温度}/>\n@@end\n';
+    });
+    vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) => {
+      now += 25;
+      sent.release();
+      return { repairs: [{ id: target.id, replacement: 'n' }] };
+    });
+    await runAnswer(live, out);
+    expect(out.log.filter(m => m.type === 'repair.status')).toMatchObject([
+      { status: 'pending', elapsedMs: 0 }, { status: 'candidate', elapsedMs: 25 },
+    ]);
+    expect(out.log.at(-1)?.type).toBe('answer.complete');
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it.each(['', ' size="large"'])('provides one independent terminal program when a static candidate fails QuickJS (%s)', async attribute => {
+  const out = channel();
+  const next = latch();
+  const send = out.send;
+  out.send = async message => {
+    await send(message);
+    if (message.type === 'repair.status' && message.status === 'candidate') next.release();
+  };
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield prefix;
+    yield '@@js\nconst amount = celsius ** ;\n@@end\n@@jsx\n<Value value={amount}/>\n@@end\n';
+    await next.promise;
+    yield `@@jsx\n<Text${attribute}>后续独立说明</Text>\n@@end\n`;
+  });
+  vi.mocked(requestRepair).mockImplementation(async (_, __, ___, [target]) =>
+    ({ repairs: [{ id: target.id, replacement: 'celsius ** 10000' }] }));
+  await runAnswer(live, out, 4000);
+  expect(out.log.filter(m => m.type === 'repair.baseline')).toHaveLength(1);
+  const frames = out.log.filter(m => m.type === 'program.snapshot');
+  const fallback = out.log.at(-2);
+  if (fallback?.type !== 'repair.baseline') throw new Error('缺少收尾程序');
+  expect(fallback.program.version).toBe(frames.at(-1)!.program.version + 1);
+  expect(fallback.program.root.children?.map(n => n.type)).toEqual(['Slider', 'Text']);
+  expect(fallback.program.source).not.toContain('10000');
+  if (attribute) {
+    const raw = out.log.filter(m => m.type === 'model.delta').map(m => m.delta).join('');
+    expect(fallback.repairs).toMatchObject([{ method: 'local' }]);
+    const effective = applyRepairRecords(raw, fallback.repairs!);
+    expect(effective).not.toContain('size="large"');
+    expect(effective).toContain('celsius ** ;');
+  } else expect(fallback.repairs).toBeUndefined();
+  const runtime = new RuntimeController(live.answerId, await createQuickJSEngine());
+  try {
+    const [first, ...rest] = frames;
+    expect((await runtime.apply(first.program)).status).toBe('committed');
+    const { nodeId, eventId } = first.program.bindings[0];
+    expect((await runtime.dispatch({ type: 'change', nodeId, eventId, value: 35 }, first.program.version)).status)
+      .toBe('committed');
+    for (const frame of rest) {
+      expect((await runtime.apply(frame.program, undefined, { preserveVisible: true })).status).toBe('rejected');
+    }
+    expect((await runtime.apply(fallback.program, undefined, { preserveVisible: true })).status).toBe('committed');
+    expect(runtime.getSnapshot().state.celsius).toBe(35);
+    expect(runtime.getSnapshot().tree?.children?.at(-1)?.props).toMatchObject({ content: '后续独立说明' });
+  } finally { runtime.dispose(); }
+  expect(requestRepair).toHaveBeenCalledOnce();
+});
+
 it('continues the same Markdown offset through an asynchronous repair candidate', async () => {
   const out = channel();
   const repair = latch();

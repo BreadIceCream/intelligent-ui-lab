@@ -223,6 +223,9 @@ it.each(modelProtocols)('%s explains how to publish a usable first section witho
     expect(guidance).toContain(protocol === 'legacy' ? '独立顶层组件' : 'jsx 块闭合后');
     expect(guidance).toMatch(/长界面.*先.*控件.*结果/u);
     expect(guidance).toContain('同组布局保持完整');
+    expect(guidance).toContain('条件和列表表达式只放在静态容器内');
+    expect(guidance).toContain('初值、重置值须匹配选项字符串或 value');
+    expect(guidance).toContain('复制与显示同单位、同精度');
     expect(guidance).not.toMatch(/Agent Evaluation|评估台|烧瓶/u);
   }
 });
@@ -327,8 +330,8 @@ it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations i
 });
 
 it.each([
-  ['expanded', 'Intelligent UI 输出指令 v15-expanded'],
-  ['compact', 'Intelligent UI 输出指令 v15'],
+  ['expanded', 'Intelligent UI 输出指令 v16-expanded'],
+  ['compact', 'Intelligent UI 输出指令 v16'],
 ] as const)('builds versioned %s instructions without SDK settings, secrets or evaluation topics', (layout, heading) => {
   const instructions = () => layout === 'expanded' ? buildInstructions('legacy', 'expanded') : buildInstructions('legacy');
   const baseline = instructions();

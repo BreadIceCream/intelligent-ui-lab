@@ -71,6 +71,20 @@ describe.each(modelProtocols)('%s 可验证的修复目标', protocol => {
   });
 });
 
+it.each(modelProtocols)('%s 使用原有语法树中的运算范围，保留括号和转义边界', protocol => {
+  const original = encode(protocol, [setup, { js: 'const 结果 = (celsius +\n  offset);' }, { jsx: '<Value value={结果} />' }])
+    .replace('offset', protocol === 'json' ? '\\u006fffset' : 'offset');
+  const compiler = new SourceCompiler('temperature', { protocol, recover: true });
+  compiler.replace(original, true);
+  const [target] = compiler.repairTargets(true);
+  expect(target.kind).toBe('expression');
+  expect(target.input.source).toBe('celsius +\n  offset');
+  const record = makeModelRecord(target, 'celsius + 32', protocol)!;
+  const effective = applyRepairRecords(original, [record]);
+  expect(effective).toContain('const 结果 = (celsius + 32);');
+  expect(compileSource(effective, 'temperature', protocol).root.children?.[0].type).toBe('Value');
+});
+
 it('仅主流结束时允许替换单个找不到的计算项', () => {
   const protocol = 'cfg';
   const original = encode(protocol, [setup, { js: 'const fahrenheit = celsius * 1.8 + offset;' }, value]);

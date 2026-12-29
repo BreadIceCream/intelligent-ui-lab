@@ -1,37 +1,29 @@
-import { parse, parseExpression } from '@babel/parser';
-import traverse, { type NodePath } from '@babel/traverse';
+import { parseExpression } from '@babel/parser';
 import * as t from '@babel/types';
 import type { SourceFault, SourceItem } from '@iui/parser';
-import { componentMetadata, isReservedStateName, type ModelProtocol, type RepairRecord, type UINode } from '@iui/protocol';
+import { componentMetadata, type RepairTargetInput, type ModelProtocol, type RepairRecord, type UINode } from '@iui/protocol';
 import type { DependencyIssue } from './dependencies';
 import { CompileError } from './diagnostic';
+import { arithmeticOperators } from './expression-rules';
+import { associateOption, optionReader } from './option-edits';
 import { compileItems } from './program';
+import { referenceEdits, validateProperties, type ReferenceEdit } from './reference-edits';
 
-export type RepairTargetInput = {
-  id: string;
-  kind: 'expression' | 'label' | 'reference';
-  source: string;
-  available: string[];
-  required: string[];
-  problem: string;
-};
+export type { RepairTargetInput } from '@iui/protocol';
 
 type Range = Pick<RepairRecord, 'start' | 'end' | 'line' | 'column'>;
-type Target = Range & { input: RepairTargetInput };
+type Target = Range & { input: RepairTargetInput; group?: number; jsxOffset?: number };
 export type RepairTarget = Target & (
   | { kind: 'expression'; template: t.Expression; hole: t.Expression }
   | { kind: 'label'; component: string }
-  | { kind: 'reference'; shorthandKey?: string }
+  | { kind: 'option' }
+  | ReferenceEdit
 );
 
-// Babel 7 的 CommonJS 入口在原生 ESM 与 Vite 中展开方式不同。
-const visit = typeof traverse === 'function' ? traverse : (traverse as { default: typeof traverse }).default;
 type Script = Extract<SourceItem, { kind: 'script' }>;
 const maxExpressionLength = 1000;
 const maxLabelLength = 80;
 const maxRequiredNames = 16;
-const maxReferenceNames = 32;
-const numericOperators = new Set(['+', '-', '*', '/', '%', '**']);
 const identifier = /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u;
 const declarationStart = /^\s*const\s+[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*\s*=\s*/u;
 
@@ -71,7 +63,7 @@ function inspectNumbers(node: t.Expression, inspect: (node: t.Expression) => voi
   if (t.isUnaryExpression(node) && (node.operator === '+' || node.operator === '-')) {
     return inspectNumbers(node.argument, inspect, depth + 1);
   }
-  if (t.isBinaryExpression(node) && numericOperators.has(node.operator) && t.isExpression(node.left)) {
+  if (t.isBinaryExpression(node) && arithmeticOperators.has(node.operator) && t.isExpression(node.left)) {
     return inspectNumbers(node.left, inspect, depth + 1) && inspectNumbers(node.right, inspect, depth + 1);
   }
   return false;
@@ -132,109 +124,16 @@ function syntaxTarget(fault: SourceFault, items: SourceItem[], source: string, p
     earlierNames(items, start), '已闭合的 const 计算缺少末尾操作数。只补一个有限数值字面量，保留原运算与依赖。');
 }
 
-function missingInitializer(issue: DependencyIssue): t.Expression | undefined {
-  if (issue.kind !== 'missing' || issue.provides.length !== 1 || issue.missing.length !== 1) return;
-  try {
-    const { body } = parse(issue.source, { sourceType: 'module', attachComment: false }).program;
-    if (body.length !== 1 || !t.isVariableDeclaration(body[0], { kind: 'const' }) || body[0].declarations.length !== 1) return;
-    const { id, init } = body[0].declarations[0];
-    if (t.isIdentifier(id) && init) return init;
-  } catch (error) {
-    // 本地修复可能先修正了 AST，而记录中的原文仍无法单独解析。
-    if (!(error instanceof SyntaxError) && !(error instanceof RangeError)) throw error;
-  }
-}
-
-function missingTarget(issue: DependencyIssue, init: t.Expression, items: SourceItem[], source: string, protocol: ModelProtocol) {
-  if (issue.source.length > maxExpressionLength || /\/\/|\/\*/u.test(issue.source) || init.start == null || init.end == null) return;
-  const start = rawOffset(source, issue.start, init.start, protocol);
-  const end = rawOffset(source, issue.start, init.end, protocol);
-  return expressionTarget(issue.source.slice(init.start, init.end), rangeAt(source, start, end), init,
+function missingTarget(issue: DependencyIssue, items: SourceItem[], source: string, protocol: ModelProtocol) {
+  const init = issue.initializer;
+  if (!init || issue.provides.length !== 1 || issue.missing.length !== 1 || issue.source.length > maxExpressionLength ||
+      /\/\/|\/\*/u.test(issue.source) || init.start == null || init.end == null) return;
+  const { start, end } = init;
+  const fragment = source.slice(start, end);
+  const expression = protocol === 'json' ? JSON.parse(`"${fragment}"`) as string : fragment;
+  return expressionTarget(expression, rangeAt(source, start, end), init,
     node => t.isIdentifier(node, { name: issue.missing[0] }),
     earlierNames(items, start), 'const 计算有一个缺失项。以有限数值字面量替换该项，保留原运算与其他依赖。');
-}
-
-function earlierStateNames(items: SourceItem[], before: number): string[] {
-  const names = new Set<string>();
-  for (const item of items) {
-    if (item.kind !== 'script' || item.fault) continue;
-    for (const statement of item.body) {
-      if (!t.isVariableDeclaration(statement, { kind: 'const' })) continue;
-      for (const { id, init, end } of statement.declarations) {
-        if (end == null || end > before || !t.isArrayPattern(id) || id.elements.length !== 2 ||
-            !t.isCallExpression(init) || !t.isIdentifier(init.callee, { name: 'useState' }) || init.arguments.length !== 1) continue;
-        const [state, setter] = id.elements;
-        if (!t.isIdentifier(state) || !t.isIdentifier(setter) || state.name.length > 64 ||
-            !identifier.test(state.name) || isReservedStateName(state.name)) continue;
-        names.add(state.name);
-        if (names.size === maxReferenceNames) return [...names];
-      }
-    }
-  }
-  return [...names];
-}
-
-function referenceKey(property: t.ObjectProperty): string | undefined {
-  if (property.computed) return;
-  const { key } = property;
-  const name = t.isIdentifier(key) ? key.name : t.isStringLiteral(key) ? key.value
-    : t.isNumericLiteral(key) && Number.isFinite(key.value) ? String(key.value) : undefined;
-  if (name && name.length <= 64 && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(name) && !isReservedStateName(name) && name !== 'toJSON') return name;
-}
-
-function hasUniqueKeys(object: t.ObjectExpression): boolean {
-  const keys = new Set<string>();
-  for (const property of object.properties) {
-    const key = t.isObjectProperty(property) ? referenceKey(property) : undefined;
-    if (key === undefined || keys.has(key)) return false;
-    keys.add(key);
-  }
-  return true;
-}
-
-function referenceProperty(root: t.ObjectExpression, missing: string): t.ObjectProperty | undefined {
-  let candidate: NodePath<t.ObjectProperty> | undefined;
-  let references = 0;
-  visit(t.file(t.program([t.expressionStatement(root)])), {
-    ReferencedIdentifier(path) {
-      if (!path.isIdentifier({ name: missing })) return;
-      references++;
-      const parent = path.parentPath;
-      if (path.key === 'value' && parent.isObjectProperty() && !path.scope.getBinding(missing)) candidate = parent;
-    },
-  });
-  if (references !== 1 || !candidate) return;
-  // 只穿过对象字段值。展开、重复键、函数或其他表达式都可能改变选中的字段。
-  for (let object: NodePath | null = candidate.parentPath; object;) {
-    if (!object.isObjectExpression() || !hasUniqueKeys(object.node)) return;
-    if (object.node === root) return candidate.node;
-    const parent: NodePath | null = object.parentPath;
-    if (object.key !== 'value' || !parent?.isObjectProperty()) return;
-    object = parent.parentPath;
-  }
-}
-
-function referenceTarget(issue: DependencyIssue, init: t.ObjectExpression, items: SourceItem[], source: string,
-  protocol: ModelProtocol): RepairTarget | undefined {
-  const [missing] = issue.missing;
-  if (missing.length > 64 || !identifier.test(missing)) return;
-  const field = referenceProperty(init, missing);
-  if (!field || !t.isIdentifier(field.value) || field.value.start == null || field.value.end == null) return;
-  const name = referenceKey(field);
-  if (name === undefined) return;
-  const start = rawOffset(source, issue.start, field.value.start, protocol);
-  const end = rawOffset(source, issue.start, field.value.end, protocol);
-  const range = rangeAt(source, start, end);
-  if (range.line !== issue.line || range.column !== issue.column) return;
-  const available = earlierStateNames(items, issue.start);
-  if (available.length === 0) return;
-
-  const key = t.isStringLiteral(field.key) ? JSON.stringify(name) : name;
-  return {
-    ...range, kind: 'reference', ...(field.shorthand && { shorthandKey: key }),
-    input: { id: `reference-${start}-${end}`, kind: 'reference', source: field.shorthand ? key : `${key}: ${missing}`,
-      available, required: [], problem: '对象字段值引用了未声明的名称。只返回一个可读的前置状态名，或放弃。' },
-  };
 }
 
 function labelTarget(node: t.JSXElement, items: SourceItem[], source: string): RepairTarget | undefined {
@@ -272,9 +171,11 @@ function labelTarget(node: t.JSXElement, items: SourceItem[], source: string): R
       available, required: [], problem: '缺少必要的静态 label。返回简短的单行标签文字。' } };
 }
 
+export type RepairSkip = { start: number; end: number; reason: 'waiting' | 'no-safe-edit' };
+
 export function findRepairTargets(
   items: SourceItem[], issues: readonly DependencyIssue[], jsxFaults: Iterable<t.JSXElement>, source: string,
-  protocol: ModelProtocol, final: boolean,
+  protocol: ModelProtocol, final: boolean, skipped?: (location: RepairSkip) => void,
 ): RepairTarget[] {
   const targets: RepairTarget[] = [];
   for (const item of items) {
@@ -283,15 +184,33 @@ export function findRepairTargets(
     if (target) targets.push(target);
   }
   for (const issue of issues) {
-    const init = missingInitializer(issue);
-    if (!init) continue;
-    const target = t.isObjectExpression(init) ? referenceTarget(issue, init, items, source, protocol)
-      : final ? missingTarget(issue, init, items, source, protocol) : undefined;
-    if (target) targets.push(target);
+    if (issue.kind === 'blocked') continue;
+    const sites = issue.sites ?? [];
+    const location = sites[0] ?? issue;
+    if (issue.kind === 'syntax') {
+      if (!targets.some(t => t.start >= issue.start && t.end <= issue.end)) {
+        skipped?.({ start: issue.start, end: issue.end, reason: 'no-safe-edit' });
+      }
+      continue;
+    }
+    // 延迟执行的词法引用和普通计算在收尾后才可判定，静态字段可在块闭合时处理。
+    if (!final && sites.some(site => site.deferred || site.role === 'read')) {
+      skipped?.({ start: location.start, end: location.end, reason: 'waiting' });
+      continue;
+    }
+    const numeric = final && sites.length === 1 && sites[0].role === 'read'
+      ? missingTarget(issue, items, source, protocol) : undefined;
+    const group = numeric ? [numeric] : issue.provides.length === 1 ? referenceEdits(sites, source, protocol) : undefined;
+    if (group) targets.push(...group);
+    else skipped?.({ start: location.start, end: location.end, reason: 'no-safe-edit' });
   }
+  const readOption = optionReader(items, issues, source, protocol);
   for (const node of jsxFaults) {
-    const target = labelTarget(node, items, source);
-    if (target) targets.push(target);
+    const jsxOffset = node.start;
+    if (jsxOffset == null) continue;
+    const target = labelTarget(node, items, source) ?? readOption(node, final);
+    if (target === 'waiting') skipped?.({ start: jsxOffset, end: jsxOffset + 1, reason: 'waiting' });
+    else if (target) targets.push({ ...target, jsxOffset });
   }
   return targets.sort((left, right) => left.start - right.start);
 }
@@ -321,7 +240,9 @@ function matchesExpression(template: t.Expression, candidate: t.Expression, hole
   return t.isNodesEquivalent(template, candidate);
 }
 
-export function makeModelRecord(target: RepairTarget, replacement: string, protocol: ModelProtocol): RepairRecord | undefined {
+export function makeModelRecord(
+  target: RepairTarget, replacement: string, protocol: ModelProtocol, used = new Set<string>(),
+): RepairRecord | undefined {
   const value = replacement.trim();
   const { start, end, line, column } = target;
   let text: string;
@@ -333,10 +254,19 @@ export function makeModelRecord(target: RepairTarget, replacement: string, proto
   } else if (target.kind === 'reference') {
     if (!identifier.test(replacement) || !target.input.available.includes(replacement)) return;
     text = target.shorthandKey === undefined ? replacement : `${target.shorthandKey}: ${replacement}`;
+  } else if (target.kind === 'option') {
+    const updated = associateOption(target.input, replacement);
+    if (!updated) return;
+    text = updated;
+  } else if (target.kind === 'properties') {
+    const result = validateProperties(target, value, used);
+    if (!result) return;
+    text = result;
   } else {
     if (!value || replacement.length > maxLabelLength || /[\p{Cc}\u2028\u2029<>]/u.test(replacement)) return;
     text = `${target.component} label={${JSON.stringify(value)}}`;
   }
-  return { method: 'model', code: target.kind === 'reference' ? 'model.reference' : 'model.replace', start, end, line, column,
+  const code = target.kind === 'label' || target.kind === 'expression' ? 'model.replace' : `model.${target.kind}`;
+  return { method: 'model', code, start, end, line, column,
     replacement: protocol === 'json' ? JSON.stringify(text).slice(1, -1) : text };
 }

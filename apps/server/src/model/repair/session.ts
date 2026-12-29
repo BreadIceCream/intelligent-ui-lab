@@ -1,23 +1,34 @@
-import { makeModelRecord, SourceCompiler, type CompileResult, type RepairTarget } from '@iui/compiler';
-import { applyRepairRecords, maxModelSourceBytes, type ModelRequest, type ProgramSnapshot, type RepairRecord } from '@iui/protocol';
+import { SourceCompiler, type CompileResult, type RepairTarget } from '@iui/compiler';
+import {
+  applyRepairRecords, maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type ProgramSnapshot,
+  type RepairDecision, type RepairReason, type RepairRecord,
+} from '@iui/protocol';
 import { isDeepStrictEqual } from 'node:util';
-import { mergeRecords, originalDiagnostic, originalRange, preservesProgram } from './overlay';
+import { groupTargets, preservesIsolation, reviewGroup, type Replacement } from './review';
+import { mergeRecords, originalCoordinates, originalDiagnostic, preservesProgram } from './overlay';
 
-type Replacement = { id: string; replacement: string | null };
-
-// 主流保留既有程序并继续收取后文。候选试编译直接检查 diagnostic，不能提交挂起的程序。
-function streamUpdate(result: CompileResult): CompileResult {
-  if (!result.suspended) return result;
-  return result.diagnostics ? { diagnostics: result.diagnostics } : {};
-}
+type Location = Pick<RepairRecord, 'start' | 'end'>;
+type Preflight = (group: readonly RepairTarget[]) => boolean;
 
 /** 单条回答的三份数据独立保存：上游原文、获准的替换、当前编译器。 */
 export class RepairSession {
   #compiler: SourceCompiler;
   #records: RepairRecord[] = [];
   readonly #attempted = new Set<string>();
+  readonly #reported = new Set<string>();
+  readonly #decisions: RepairDecision[] = [];
+  #plan?: ReturnType<SourceCompiler['repairPlan']>;
+  #coordinates = originalCoordinates('', []);
   #raw = '';
+  #beforeRepair?: { length: number; program?: ProgramSnapshot };
   #final = false;
+  #conflict?: Location;
+  #deferredPlan?: ReturnType<SourceCompiler['repairPlan']>;
+
+  get awaitingView() { return !!this.#deferredPlan; }
+  get canResume() {
+    return !!this.#conflict || this.#final || this.#deferredPlan !== this.#compiler.repairPlan(this.#final);
+  }
 
   constructor(private readonly request: ModelRequest) {
     this.#compiler = this.fresh();
@@ -28,35 +39,85 @@ export class RepairSession {
   }
 
   get length() { return this.#raw.length; }
-  get incomplete() { return this.#compiler.hasUnresolvedErrors; }
+  get publicationClosed() { return !!this.#conflict; }
+  get incomplete() { return this.publicationClosed || this.#compiler.hasUnresolvedErrors; }
 
   markdownDelta(cursor?: Parameters<SourceCompiler['markdownDelta']>[0]) {
-    return this.#compiler.markdownDelta(cursor);
+    if (!this.#conflict) return this.#compiler.markdownDelta(cursor);
   }
 
-  targets(limit: number) {
+  report(location: Location, reason: RepairReason) {
+    if (this.#reported.size >= maxRepairDecisions) return;
+    const range = this.#coordinates.locate(location);
+    if (!range || /[\r\n\u2028\u2029]/u.test(this.#raw[range.start])) return;
+    const key = `${range.start}:${reason}`;
+    if (this.#reported.has(key)) return;
+    this.#reported.add(key);
+    this.#decisions.push({ reason, line: range.line, column: range.column });
+  }
+
+  takeDecisions() {
+    return this.#decisions.splice(0);
+  }
+
+  targets(limit: number, skip?: 'disabled' | 'unavailable' | 'budget', canSend?: Preflight) {
     if (!this.incomplete || !Number.isSafeInteger(limit) || limit <= 0) return [];
+    if (this.#conflict) {
+      this.report(this.#conflict, 'no-safe-edit');
+      return [];
+    }
+    const plan = this.#compiler.repairPlan(this.#final);
+    if (this.#plan !== plan) {
+      this.#coordinates = originalCoordinates(this.#raw, this.#records);
+      this.#plan = plan;
+    }
+    for (const entry of plan.skipped) this.report(entry, entry.reason);
     const selected: RepairTarget[] = [];
-    for (const target of this.#compiler.repairTargets(this.#final)) {
-      const range = originalRange(this.#raw, this.#records, target);
-      if (!range) continue;
-      const key = `${range.start}:${range.end}`;
-      if (this.#attempted.has(key)) continue;
-      this.#attempted.add(key);
-      selected.push(target);
+    for (const group of groupTargets(plan.targets)) {
+      const keys = group.map(target => {
+        const range = this.#coordinates.offsets(target);
+        return range ? `${range.start}:${range.end}` : '';
+      });
+      if (keys.some(key => !key || this.#attempted.has(key))) continue;
+      // 已知该声明会写入保留数据时无需付费。下游在途变化另由候选复核处理。
+      const externalWrite = this.#compiler.issues.some(issue => issue.writesExistingData &&
+        group.some(target => target.start >= issue.start && target.end <= issue.end));
+      if (externalWrite || (group.length <= limit && canSend && !canSend(group))) {
+        this.report(group[0], 'no-safe-edit');
+        continue;
+      }
+      if (skip || group.length > limit) {
+        this.report(group[0], skip ?? 'budget');
+        continue;
+      }
+      if (selected.length + group.length > limit) break;
+      for (const key of keys) this.#attempted.add(key);
+      selected.push(...group);
       if (selected.length === limit) break;
     }
     return selected;
   }
 
+  // 仅主流可保留先前界面继续收取原文。试编译仍按 diagnostic 拒绝候选。
+  private streamUpdate(result: CompileResult): CompileResult {
+    if (result.declarationConflict && result.diagnostic) {
+      this.#conflict = result.declarationConflict;
+      this.#coordinates = originalCoordinates(this.#raw, this.#records);
+      return { diagnostics: [...(result.diagnostics ?? []), result.diagnostic] };
+    }
+    if (!result.suspended) return result;
+    return result.diagnostics ? { diagnostics: result.diagnostics } : {};
+  }
+
   compile(raw: string, final = false): CompileResult {
     this.#raw = raw;
     this.#final = final;
-    if (!this.#records.length) return streamUpdate(this.#compiler.replace(raw, final));
+    if (!this.#conflict && !this.#records.length) return this.streamUpdate(this.#compiler.replace(raw, final));
     try {
       if (Buffer.byteLength(raw) > maxModelSourceBytes) throw new RangeError();
+      if (this.#conflict) return {};
       const effective = applyRepairRecords(raw, this.#records);
-      const result = streamUpdate(this.#compiler.replace(effective, final));
+      const result = this.streamUpdate(this.#compiler.replace(effective, final));
       const original = (d: NonNullable<CompileResult['diagnostic']>) => originalDiagnostic(raw, this.#records, d);
       if (result.diagnostic) result.diagnostic = original(result.diagnostic);
       if (result.diagnostics) result.diagnostics = result.diagnostics.map(original);
@@ -67,28 +128,45 @@ export class RepairSession {
     }
   }
 
+  /** 单向流不知道客户端的试算结果。仅在修复后还收到新内容时，收尾复核一次原文分支。 */
+  terminalBaseline(latest: ProgramSnapshot) {
+    const before = this.#beforeRepair;
+    if (this.#conflict || !this.#final || !before || before.length >= this.#raw.length) return;
+    try {
+      const result = this.fresh().replace(this.#raw, true);
+      const program = result.snapshot;
+      if (result.diagnostic || !program?.root.children?.length ||
+          !preservesProgram(before.program, program, program.states, { allowMarkdownAppend: true })) return;
+      // 动态视图、派生输出或事件可独立就绪，即使静态节点树完全相同。
+      if (before.program && isDeepStrictEqual({ ...before.program, version: program.version }, program)) return;
+      return {
+        program: { ...program, version: latest.version + 1 },
+        ...(result.repairs?.length && { repairs: result.repairs }),
+      };
+    } catch {
+      // 独立内容也必须完整通过编译与权限检查。不可用时仍保留最后成功的界面。
+      return;
+    }
+  }
+
   /** 在最新完整前缀上试编译。流只追加，旧目标必须仍然存在且上下文完全匹配。 */
   accept(targets: readonly RepairTarget[], repairs: Replacement[], latest?: ProgramSnapshot) {
     // 收尾时可能出现排在本批前面的缺名目标。预算只限制请求，不应把在途目标挤出复核列表。
+    this.#deferredPlan = undefined;
+    if (this.#conflict) {
+      for (const target of targets) this.report(target, 'stale');
+      return;
+    }
     const current = this.#compiler.repairTargets(this.#final);
-    const candidates: RepairRecord[] = [];
-    for (const sent of targets) {
-      const replacement = repairs.find(item => item.id === sent.input.id)?.replacement;
-      if (!replacement) continue;
-      const target = current.find(t => isDeepStrictEqual(t.input, sent.input));
-      if (!target) continue;
-      try {
-        const record = makeModelRecord(target, replacement, this.request.protocol);
-        if (!record) continue;
-        // 同一批目标都按请求时的前缀定位，统一映回上游原文后再组合。
-        const range = originalRange(this.#raw, this.#records, record);
-        if (range) candidates.push({ ...record, ...range });
-      } catch {
-        // 即使候选无法解析或映回原文，也保留其他目标的校验机会。
-      }
+    const coordinates = originalCoordinates(this.#raw, this.#records);
+    const groups = [];
+    for (const group of groupTargets(targets)) {
+      const result = reviewGroup(group, current, repairs, this.request.protocol, coordinates);
+      if (typeof result === 'string') this.report(group[0], result);
+      else groups.push({ first: group[0], edits: result });
     }
 
-    const records = [...this.#records];
+    let records = this.#records;
     let selected: { compiler: SourceCompiler; result: CompileResult } | undefined;
     let remaining = this.#compiler.unresolvedCount;
     const suspendedStates = this.#compiler.suspendedStates;
@@ -98,27 +176,37 @@ export class RepairSession {
         const effective = applyRepairRecords(this.#raw, edits);
         const compiler = this.fresh();
         const result = compiler.replace(effective, this.#final);
-        if (result.diagnostic || !result.snapshot || compiler.unresolvedCount >= remaining ||
-            !preservesProgram(selected?.result.snapshot ?? latest, result.snapshot, suspendedStates)) return;
+        if (result.diagnostic || compiler.unresolvedCount >= remaining ||
+            !preservesIsolation(selected?.compiler ?? this.#compiler, compiler, this.#raw, records, edits)) return;
+        if (!result.snapshot?.root.children?.length) {
+          if (!this.#final && !latest?.root.children?.length) this.#deferredPlan = this.#compiler.repairPlan(this.#final);
+          return;
+        }
+        if (!preservesProgram(selected?.result.snapshot ?? latest, result.snapshot, suspendedStates)) return;
         result.repairs = mergeRecords(this.#raw, edits, result.repairs ?? []);
         // 已按原文报告过的错误不用重报，挂起期间才首次检查到的界面错误不能丢失。
         if (suspendedStates && result.diagnostics) {
           result.diagnostics = result.diagnostics.map(d => originalDiagnostic(this.#raw, edits, d));
         } else delete result.diagnostics;
-        records.push(...additions);
+        records = edits;
         remaining = compiler.unresolvedCount;
         selected = { compiler, result };
+        return true;
       } catch {
         // 不可信候选不能中断主流，独立的合法修改仍可试编译。
       }
     };
     // 同一调用可能依赖多个缺失值，逐个修复仍会阻塞。此时先验证整批候选。
-    if (suspendedStates && candidates.length > 1) tryEdits(candidates);
-    if (!selected) for (const record of candidates) tryEdits([record]);
+    if (groups.length > 1) tryEdits(groups.flatMap(group => group.edits));
+    if (!selected && !this.awaitingView) for (const group of groups) {
+      if (!tryEdits(group.edits) && !this.awaitingView) this.report(group.first, 'validation');
+    }
     if (!selected) return;
     const count = records.length - this.#records.length;
+    this.#deferredPlan = undefined;
+    this.#beforeRepair ??= { length: this.#raw.length, program: latest };
     this.#compiler = selected.compiler;
-    this.#records = records.sort((a, b) => a.start - b.start);
+    this.#records = records;
     return { result: selected.result, count };
   }
 }

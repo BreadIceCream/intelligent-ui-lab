@@ -40,10 +40,19 @@ function originalOffsets(range: Range, spans: ReturnType<typeof replacementSpans
   return { start: range.start - shift, end: range.end - shift };
 }
 
-export function originalRange(raw: string, model: readonly RepairRecord[], range: Range) {
-  const offsets = originalOffsets(range, replacementSpans(model));
-  if (!offsets || offsets.start < 0 || offsets.end > raw.length || offsets.start >= offsets.end) return;
-  return { ...offsets, ...position(lineStarts(raw), offsets.start) };
+/** 同一前缀的全部位置共用区间表。根因比对只需偏移，展示位置时才建立行索引。 */
+export function originalCoordinates(raw: string, model: readonly RepairRecord[]) {
+  const spans = replacementSpans(model);
+  let lines: number[] | undefined;
+  function offsets(range: Range) {
+    const result = originalOffsets(range, spans);
+    if (result && result.start >= 0 && result.end <= raw.length && result.start < result.end) return result;
+  }
+  function locate(range: Range) {
+    const result = offsets(range);
+    if (result) return { ...result, ...position(lines ??= lineStarts(raw), result.start) };
+  }
+  return { offsets, locate };
 }
 
 export function mergeRecords(raw: string, model: readonly RepairRecord[], local: readonly RepairRecord[]): RepairRecord[] {
@@ -97,15 +106,20 @@ function indexNodes(root: UINode): Map<string, UINode> {
   return nodes;
 }
 
-function retainsTree(node: UINode, candidates: ReadonlyMap<string, UINode>): boolean {
+function retainsTree(node: UINode, candidates: ReadonlyMap<string, UINode>, allowMarkdownAppend: boolean): boolean {
   const candidate = candidates.get(node.id);
-  if (!candidate || candidate.type !== node.type || !isDeepStrictEqual(candidate.props, node.props)) return false;
+  if (!candidate || candidate.type !== node.type) return false;
+  if (allowMarkdownAppend && node.type === 'Markdown' && candidate.type === 'Markdown') {
+    const { content, ...props } = node.props;
+    const { content: nextText, ...nextProps } = candidate.props;
+    if (!nextText.startsWith(content) || !isDeepStrictEqual(props, nextProps)) return false;
+  } else if (!isDeepStrictEqual(candidate.props, node.props)) return false;
   const children = node.children ?? [];
   let next = 0;
   for (const child of candidate.children ?? []) {
     if (child.id === children[next]?.id) next++;
   }
-  return next === children.length && children.every(child => retainsTree(child, candidates));
+  return next === children.length && children.every(child => retainsTree(child, candidates, allowMarkdownAppend));
 }
 
 function targetKey({ nodeId, prop }: Target): string {
@@ -133,6 +147,7 @@ function retainsTargets(before: ProgramSnapshot, after: ProgramSnapshot, existin
 
 export function preservesProgram(
   before: ProgramSnapshot | undefined, after: ProgramSnapshot, suspendedStates?: Readonly<ProgramSnapshot['states']>,
+  { allowMarkdownAppend = false } = {},
 ): boolean {
   const validated = validateProgram(after);
   if (!validated.ok) return false;
@@ -145,7 +160,7 @@ export function preservesProgram(
         isDeepStrictEqual(candidate.states[key], before.states[key]))
     : isDeepStrictEqual(candidate.states, before.states);
   if (candidate.answerId !== before.answerId || candidate.root.id !== before.root.id ||
-      !sameInitials || !retainsTree(before.root, indexNodes(candidate.root))) return false;
+      !sameInitials || !retainsTree(before.root, indexNodes(candidate.root), allowMarkdownAppend)) return false;
   const existing = indexNodes(before.root);
   const bindings = new Map(candidate.bindings.filter(binding => existing.has(binding.nodeId)).map(binding => [binding.nodeId, binding]));
   if (bindings.size !== before.bindings.length || !retainsTargets(before, candidate, existing)) return false;

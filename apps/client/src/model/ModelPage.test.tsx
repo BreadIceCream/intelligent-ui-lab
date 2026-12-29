@@ -96,6 +96,10 @@ const modelRepair: RepairRecord = { ...visualRepair, method: 'model', code: 'mod
 const repairPending = { type: 'repair.status', status: 'pending', count: 2, elapsedMs: 0 };
 const repairCandidate = { type: 'repair.status', status: 'candidate', count: 1, elapsedMs: 340, inputTokens: 20, outputTokens: 8 };
 
+function retainsDeclarations(message: { type: string; program: object }) {
+  return { ...message, program: { ...message.program, states: temperatureReplay[1].states } };
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -799,7 +803,7 @@ it('tracks three batches and preserves cumulative fixes when the last batch fail
     { type: 'diagnostic', stage: 'compile', line: 2, recoverable: true, message: '已有生成诊断。' }, repairPending);
   const slider = await screen.findByRole<HTMLInputElement>('slider');
   fireEvent.change(slider, { target: { value: '32' } });
-  connection.send(repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] }, connection.snapshot(3));
+  connection.send(repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] }, retainsDeclarations(connection.snapshot(3)));
   await screen.findByText('模型修复已生效');
 
   const tail = '尾部生成继续\n';
@@ -847,7 +851,7 @@ it('lets a later cumulative snapshot apply a previously rejected batch and keeps
   await screen.findByText('模型修复未通过校验');
   expect(screen.queryByRole('tab', { name: '有效源码' })).toBeNull();
 
-  connection.send(repairPending, { type: 'repair.records', version: 4, repairs: [modelRepair] }, connection.snapshot(4));
+  connection.send(repairPending, { type: 'repair.records', version: 4, repairs: [modelRepair] }, retainsDeclarations(connection.snapshot(4)));
   await screen.findByText('模型修复已生效');
   expect(screen.getAllByTestId('model-repair-status').map(row => row.getAttribute('data-status'))).toEqual(['applied', 'pending']);
   click('取消');
@@ -872,7 +876,7 @@ it('accepts a fourth repair batch when the server continues repair', async () =>
   ]);
   const slider = screen.getByRole('slider');
   connection.send(repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] },
-    connection.snapshot(3), { type: 'answer.complete' });
+    retainsDeclarations(connection.snapshot(3)), { type: 'answer.complete' });
   await status('已完成');
   expect(screen.getAllByTestId('model-repair-status')[3].getAttribute('data-status')).toBe('applied');
   expect(screen.getByRole('slider')).toBe(slider);
@@ -911,13 +915,107 @@ it('shows runtime rejection and keeps the previous interactive preview when a re
   connection.send(repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] },
     { type: 'program.snapshot', program: { ...connection.snapshot(3).program, outputs: ['invalidName'] } },
     { type: 'answer.complete' });
-  await status('生成失败');
+  await status('部分完成');
   const progress = screen.getByTestId('model-repair-status');
   expect(progress.getAttribute('data-status')).toBe('rejected');
   expect(progress.textContent).toContain('模型修复未通过校验');
   expect(screen.queryByRole('tablist')).toBeNull();
   expect(screen.getByRole('slider')).toBe(slider);
   expect(slider.value).toBe('30');
+});
+
+it('按需查看未调用、模型放弃和服务端拒绝，在时序核对试算失败并定位原文', async () => {
+  const { connections, fetch } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示控件');
+  click('提交问题');
+  click('打开模型响应');
+  click('运行记录');
+  const [connection] = connections;
+  connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2),
+    { type: 'repair.decision', reason: 'no-safe-edit', line: 2, column: visualRepair.column });
+  const slider = await screen.findByRole<HTMLInputElement>('slider');
+  fireEvent.change(slider, { target: { value: '30' } });
+  connection.send({ ...repairPending, count: 3 },
+    { type: 'repair.decision', reason: 'declined', line: 1, column: 1 },
+    { type: 'repair.decision', reason: 'invalid-edit', line: 2, column: 1 },
+    repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] },
+    { type: 'program.snapshot', program: { ...connection.snapshot(3).program, outputs: ['invalidName'] } },
+    { type: 'answer.complete', usage: { inputTokens: 1, outputTokens: 2 } });
+  await status('部分完成');
+  const inspector = within(screen.getByRole('region', { name: '运行记录' }));
+  const topDisclosure = await inspector.findByText('修复决策');
+  expect(inspector.queryByRole('list', { name: '修复决策列表' })).toBeNull();
+  expect(inspector.queryByText('模型放弃修复')).toBeNull();
+  fireEvent.click(topDisclosure);
+  const decisions = within(await inspector.findByRole('list', { name: '修复决策列表' }));
+  expect(decisions.getAllByRole('listitem').map(row => row.textContent)).toEqual([
+    `未调用没有可安全编辑的范围第 2 行第 ${visualRepair.column} 列`,
+    '已放弃模型放弃修复第 1 行第 1 列', '已拒绝修改越过授权范围第 2 行第 1 列',
+  ]);
+  fireEvent.click(inspector.getByText('逐批修复'));
+  const batches = within(await inspector.findByRole('table', { name: '逐批修复 token 用量' }));
+  expect(batches.getByText('未通过校验 · 1 个目标')).toBeDefined();
+  expect(batches.getAllByRole('cell').map(cell => cell.textContent)).toEqual(['20', '8']);
+
+  fireEvent.click(inspector.getByText('运行时序'));
+  const timeline = within(await inspector.findByRole('list', { name: '运行时序' }));
+  select('筛选步骤', '修复与外观恢复');
+  const rows = timeline.getAllByRole('listitem');
+  expect(rows.map(row => row.querySelector('.experiment-step-title')?.firstElementChild?.textContent)).toEqual([
+    '修复决策', '修复进度', '修复决策', '修复决策', '修复进度', '修复记录', '程序快照',
+  ]);
+  expect(timeline.getByText('修复试算未通过').closest('li')).toBe(rows.at(-1));
+  expect(timeline.queryByText('修复已生效')).toBeNull();
+  expect(screen.getByRole('slider')).toBe(slider);
+  expect(slider.value).toBe('30');
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  const firstStep = within(rows[0]);
+  fireEvent.click(firstStep.getByText('修复决策'));
+  const locate = await firstStep.findByRole('button', { name: `定位到第 2 行第 ${visualRepair.column} 列` });
+  fireEvent.click(locate);
+  const raw = screen.getByTestId('model-raw');
+  expect(document.activeElement).toBe(raw);
+  expect(raw.textContent).toBe(repairSource);
+  expect(raw.querySelector('.model-raw-column')?.textContent).toBe('b');
+  expect(screen.queryByRole('tab', { name: '有效源码' })).toBeNull();
+});
+
+it('运行时序显示终态独立程序已提交，原界面输入和失败候选记录保留', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示控件');
+  click('提交问题');
+  click('打开模型响应');
+  const [connection] = connections;
+  connection.send({ type: 'answer.start' }, { type: 'model.delta', delta: repairSource }, connection.snapshot(2));
+  const slider = await screen.findByRole<HTMLInputElement>('slider');
+  fireEvent.change(slider, { target: { value: '30' } });
+  connection.send(repairPending, repairCandidate, { type: 'repair.records', version: 3, repairs: [modelRepair] },
+    { type: 'program.snapshot', program: { ...connection.snapshot(3).program, outputs: ['invalidName'] } },
+    { type: 'model.delta', delta: '独立后文' }, { ...retainsDeclarations(connection.snapshot(4)), type: 'repair.baseline' },
+    { type: 'answer.complete', usage: { inputTokens: 2, outputTokens: 3 } });
+  await status('部分完成');
+  expect(screen.getByTestId('model-repair-status').textContent).toContain('模型修复未通过校验');
+  expect(screen.getByRole('slider')).toBe(slider);
+  expect(slider.value).toBe('30');
+  expect(screen.getByTestId('model-preview').textContent).toContain('86');
+  expect(screen.queryByRole('tab', { name: '有效源码' })).toBeNull();
+
+  click('运行记录');
+  const inspector = within(screen.getByRole('region', { name: '运行记录' }));
+  expect(inspector.getByText('部分完成')).toBeDefined();
+  fireEvent.click(inspector.getByText('运行时序'));
+  const timeline = within(await inspector.findByRole('list', { name: '运行时序' }));
+  select('筛选步骤', '修复与外观恢复');
+  const independent = within(timeline.getByText('独立程序').closest('li')!);
+  expect(independent.getByText('V4')).toBeDefined();
+  expect(independent.getByText('已提交')).toBeDefined();
+  expect(timeline.getByText('修复试算未通过')).toBeDefined();
+  expect(timeline.queryByText('修复已生效')).toBeNull();
 });
 
 it.each(['failed', 'timeout', 'rejected'])('retains the partial preview when the model request reports %s', async (terminal) => {

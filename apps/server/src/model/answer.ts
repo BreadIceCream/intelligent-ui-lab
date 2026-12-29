@@ -3,7 +3,7 @@ import { RepairCoordinator } from './repair/coordinator';
 import { componentMetadata, maxModelSourceBytes, Utf8ByteCounter, type AnswerUsage, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import type { openSse } from '../sse';
 import { readModelConfig } from './config';
-import { ModelError, streamModel, type ModelUsage } from './provider';
+import { ModelError, streamModel, type ModelOutputBoundary, type ModelUsage } from './provider';
 
 class OutputError extends Error {}
 
@@ -92,6 +92,7 @@ export async function runAnswer(
   channel: ReturnType<typeof openSse>,
   timeoutMs = request.mode === 'live' ? defaultLiveTimeoutMs : 45_000,
   onUsage?: (usage: ModelUsage) => void,
+  onOutputBoundary?: (boundary: ModelOutputBoundary) => void,
 ) {
   const { answerId } = request;
   const envelope = { schemaVersion: 1, answerId } as const;
@@ -122,14 +123,16 @@ export async function runAnswer(
     });
   }
 
+  async function rejectOutput(diagnostic: CompileDiagnostic) {
+    await sendDiagnostic(diagnostic, false);
+    return new OutputError(diagnostic.stage === 'protocol' ? '模型输出不符合所选协议。' : '模型输出未通过编译。');
+  }
+
   async function publish(result: CompileResult, repairCandidate = false) {
     for (const diagnostic of result.diagnostics ?? []) {
       await sendDiagnostic(diagnostic, true);
     }
-    if (result.diagnostic) {
-      await sendDiagnostic(result.diagnostic, false);
-      throw new OutputError(result.diagnostic.stage === 'protocol' ? '模型输出不符合所选协议。' : '模型输出未通过编译。');
-    }
+    if (result.diagnostic) throw await rejectOutput(result.diagnostic);
     if (result.snapshot) {
       // 试编译使用独立的编译器，外部版本只由已发布的序列决定。
       const program = { ...result.snapshot, version: (latest?.version ?? 0) + 1 };
@@ -184,7 +187,8 @@ export async function runAnswer(
       compileTimer = scheduled;
     }
 
-    for await (const delta of streamModel(request, signal, settings, request.mode === 'live' ? recordUsage : undefined)) {
+    const stream = streamModel(request, signal, settings, request.mode === 'live' ? recordUsage : undefined, onOutputBoundary);
+    for await (const delta of stream) {
       await work.enqueue(async () => {
         source += delta;
         if ((request.mode === 'live' || previewsMarkdown) && delta && bytes.append(delta) <= maxModelSourceBytes) {
@@ -216,15 +220,25 @@ export async function runAnswer(
         (hadRecoverableError && !isRenderable(latest.root))) {
       throw new OutputError('模型未返回可显示的内容。');
     }
+    const baseline = work.session.terminalBaseline(latest);
+    if (baseline) {
+      await channel.send({ ...envelope, type: 'repair.baseline', ...baseline });
+      signal.throwIfAborted();
+    }
     await channel.send(hadRecoverableError
       ? { ...terminalEnvelope(), type: 'answer.error', message: '部分组件无法显示。', partial: true }
       : { ...terminalEnvelope(), type: 'answer.complete' });
   } catch (error) {
     previewOpen = false;
     clearCompileTimer();
-    await coordinator?.close();
+    const receipt = await coordinator?.close();
     if (!channel.signal.aborted) {
-      const failure = backgroundFailure ? backgroundFailure.error : error;
+      if (receipt) await channel.send(receipt);
+      let failure = backgroundFailure ? backgroundFailure.error : error;
+      if (failure instanceof ModelError && failure.kind === 'sourceLimit' && !stop.signal.aborted) {
+        // 未确认阶段的文本尚无公开原文坐标。与编译入口共用输入诊断和终态。
+        failure = await rejectOutput({ stage: 'input', line: 1, message: failure.message });
+      }
       const message = stop.signal.aborted && !backgroundFailure ? '模型请求超时。'
         : failure instanceof ModelError || failure instanceof OutputError ? failure.message : '模型生成失败。';
       await channel.send({ ...terminalEnvelope(), type: 'answer.error', message });

@@ -4,6 +4,8 @@ import type { ExperimentJournal } from '../experiment/journal';
 import { useEffect, useRef, useState } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
 import { readStreamMessages, StreamReadError } from './read-stream';
+import { RepairDecisions } from './repair-decisions';
+import { hasVisibleAnswer, isAnswerTerminal, isProgramPublication, RepairPublications } from './repair-publications';
 
 export type AnswerPhase = 'idle' | 'running' | 'paused' | 'complete' | 'partial' | 'cancelled' | 'interrupted' | 'failed';
 
@@ -210,18 +212,22 @@ export function useAnswerStream<Request extends { answerId: string }>({
     const allowsMarkdown = !resumeUrl && (live || mode === 'mock') &&
       'protocol' in request && (request.protocol === 'cfg' || request.protocol === 'json');
     const sourceBytes = new Utf8ByteCounter();
+    const repairDecisions = new RepairDecisions();
+    const publications = new RepairPublications();
     let markdownBytes = 0;
     let started = false;
     let phaseOnError: 'interrupted' | 'failed' = 'interrupted';
     let pending: { version: number; recovery: AnswerRecovery; modelRecords: readonly RepairRecord[] } | undefined;
     let lastRepair: { version: number; length: number; repairs: readonly RepairRecord[] } | undefined;
     let acceptedRecords: readonly RepairRecord[] = [];
+    let baseline: { message: Extract<StreamMessage, { type: 'repair.baseline' }>; recovery: AnswerRecovery | null } | undefined;
 
     try {
       const response = await post(url, { ...request, answerId }, signal);
       if (!response.ok && !resumeUrl) phaseOnError = 'failed';
       for await (const message of readStreamMessages(response, answerId, unavailableMessage)) {
         if (!listening(session)) return;
+        if (baseline && !isAnswerTerminal(message)) throw new StreamReadError('独立程序后应紧接生成终态。');
         if (message.type === 'answer.start' ? started : !started) throw new StreamReadError('流消息顺序无效。');
         if (!live && (message.type === 'answer.complete' || message.type === 'answer.error') && message.usage) {
           throw new StreamReadError('当前来源不接受模型用量。');
@@ -291,6 +297,18 @@ export function useAnswerStream<Request extends { answerId: string }>({
             update(session);
             break;
           }
+          case 'repair.decision': {
+            const problem = repairDecisions.check(message, session.rawText, live, latestRepair?.status === 'pending');
+            if (problem) throw new StreamReadError(problem);
+            break;
+          }
+          case 'repair.baseline': {
+            if (!live || latestRepair?.status === 'pending' || !publications.validBaseline(message.program.version, controller.getSnapshot().version)) {
+              throw new StreamReadError('独立程序与修复状态或版本不匹配。');
+            }
+            baseline = { message, recovery: message.repairs ? recoverSource(session.rawText, message.repairs) : null };
+            continue;
+          }
           case 'program.snapshot': {
             const { version } = message.program;
             if (acceptedRecords.length && !pending && version > controller.getSnapshot().version) {
@@ -298,11 +316,14 @@ export function useAnswerStream<Request extends { answerId: string }>({
             }
             publishSource(session);
             const startedAt = performance.now();
-            const result = await controller.apply(message.program, signal);
+            const modelCount = pending?.modelRecords.length ?? 0;
+            const protection = publications.shouldProtect(modelCount) ? { preserveVisible: true as const } : undefined;
+            const result = await controller.apply(message.program, signal, protection);
             if (!listening(session)) return;
+            publications.observe(version, modelCount, result.status);
             // 普通快照结束当前正文块。异步模型修复候选可能在块还开放时完成。
             if (!candidate && result.status !== 'ignored') session.markdownText = '';
-            session.journal?.stream(message, { result, snapshot: controller.getSnapshot(), durationMs: performance.now() - startedAt });
+            session.journal?.stream(message, { result, snapshot: controller.getSnapshot(), durationMs: performance.now() - startedAt, ...protection });
             if (candidate && pending) {
               acceptedRecords = pending.modelRecords;
               session.modelRepairs = [...session.modelRepairs.slice(0, -1), {
@@ -336,28 +357,42 @@ export function useAnswerStream<Request extends { answerId: string }>({
             session.phase = 'paused';
             update(session, { type: message.type });
             break;
-          case 'answer.complete': {
-            // 原文可能在最后一份程序提交后才闭合。只在成功终态对齐已生效的修复，不接纳被拒绝的后缀。
+          case 'answer.complete':
+          case 'answer.error': {
             let committed: CommittedSource | undefined;
-            if (lastRepair && lastRepair.length < session.rawText.length) {
+            if (baseline && publications.canUseBaseline) {
+              const { message: publication, recovery } = baseline;
+              const startedAt = performance.now();
+              const result = await controller.apply(publication.program, signal, { preserveVisible: true });
+              if (!listening(session)) return;
+              const version = publication.program.version;
+              session.journal?.stream(publication, {
+                result, snapshot: controller.getSnapshot(), durationMs: performance.now() - startedAt, preserveVisible: true,
+              });
+              update(session, { type: publication.type, version, result: result.status });
+              if (result.status === 'committed') committed = { version, recovery };
+            }
+            // 只在成功终态对齐已生效的修复，不接纳被拒绝的后缀。
+            if (message.type === 'answer.complete' && !publications.unresolved && lastRepair && lastRepair.length < session.rawText.length) {
               const { version, repairs } = lastRepair;
               committed = { version, recovery: recoverSource(session.rawText, repairs) };
             }
             session.journal?.stream(message);
-            finish(session, 'complete', { type: message.type }, undefined, committed);
-            return;
-          }
-          case 'answer.error': {
-            session.journal?.stream(message);
-            const tree = controller.getSnapshot().tree;
-            const hasPreview = tree !== null && (tree.children === undefined || tree.children.length > 0);
-            const partial = message.partial && hasPreview;
-            const reason = message.partial && !hasPreview ? '模型未返回可显示的内容。' : message.message;
-            finish(session, partial ? 'partial' : 'failed', { type: message.type }, reason);
+            const hasPreview = hasVisibleAnswer(controller.getSnapshot().tree);
+            const entry = { type: message.type };
+            if (publications.unresolved) {
+              const reason = hasPreview ? '模型修复未通过本地校验，已保留可用内容。' : '模型修复未通过本地校验，未生成可显示的内容。';
+              finish(session, hasPreview ? 'partial' : 'failed', entry, reason, committed);
+            } else if (message.type === 'answer.complete') {
+              finish(session, 'complete', entry, undefined, committed);
+            } else {
+              const reason = message.partial && !hasPreview ? '模型未返回可显示的内容。' : message.message;
+              finish(session, message.partial && hasPreview ? 'partial' : 'failed', entry, reason);
+            }
             return;
           }
         }
-        if (message.type !== 'program.snapshot') session.journal?.stream(message);
+        if (!isProgramPublication(message)) session.journal?.stream(message);
       }
       finish(session, 'interrupted', undefined, interruptedMessage);
     } catch (error) {

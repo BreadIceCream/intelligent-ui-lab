@@ -2,26 +2,42 @@ import type { CompileResult } from '@iui/compiler';
 import type { ModelRequest, ProgramSnapshot, StreamMessage } from '@iui/protocol';
 import type { ModelConfig } from '../config';
 import type { ModelUsage } from '../provider';
-import { RepairProviderError, requestRepair } from './provider';
+import { canRequestRepair, RepairProviderError, requestRepair } from './provider';
 import { RepairSession } from './session';
 
 type Progress = Extract<StreamMessage, { type: 'repair.status' }>;
+type Decision = Extract<StreamMessage, { type: 'repair.decision' }>;
 type Write = () => Promise<void>;
+
+// 取消既通知传输层，也结束本地等待，即使远端不再返回。迟到结果没有发布入口。
+async function receiveWhileActive<T>(reply: Promise<T>, signal: AbortSignal): Promise<T> {
+  let stop!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+  });
+  try { return await Promise.race([reply, aborted]); }
+  finally { signal.removeEventListener('abort', stop); }
+}
 
 /** 只有更新编译状态和发送 SSE 需要互斥。两个上游请求可同时推进。 */
 export class RepairCoordinator {
   readonly session: RepairSession;
   #tail: Promise<void> = Promise.resolve();
   #job?: Promise<void>;
+  #resume?: Write;
+  #unreported?: Progress;
   #requests = 0;
   #halted = false;
   #closed = false;
+  readonly #stopRepairs = new AbortController();
 
   constructor(
     private readonly request: ModelRequest,
     private readonly config: ModelConfig | undefined,
     private readonly signal: AbortSignal,
-    private readonly send: (message: Progress) => Promise<void>,
+    private readonly send: (message: Progress | Decision) => Promise<void>,
     private readonly latest: () => ProgramSnapshot | undefined,
     private readonly publish: (result: CompileResult, repairCandidate?: boolean) => Promise<void>,
   ) {
@@ -39,55 +55,98 @@ export class RepairCoordinator {
   async compile(raw: string, final = false) {
     const result = this.session.compile(raw, final);
     await this.publish(result);
+    if (this.#resume && this.session.canResume) {
+      const resume = this.#resume;
+      this.#resume = undefined;
+      await resume();
+    }
     await this.schedule();
+  }
+
+  private async flushDecisions() {
+    for (const decision of this.session.takeDecisions()) {
+      this.signal.throwIfAborted();
+      await this.send({ schemaVersion: 1, type: 'repair.decision', answerId: this.request.answerId, ...decision });
+    }
   }
 
   private async schedule() {
     const settings = this.config;
-    if (this.#job || this.#halted || this.#closed || this.signal.aborted ||
-        this.request.mode !== 'live' || !settings?.enabled || !settings.repair ||
-        !settings.apiKey || !settings.model || !this.session.incomplete) return;
+    if (this.#job || this.#resume || this.#closed || this.signal.aborted || this.request.mode !== 'live' ||
+        !settings?.enabled || !this.session.incomplete) return;
     const config = settings.repair;
-    if (this.#requests >= (config.maxRequests ?? 1)) return;
-    const targets = this.session.targets(config.maxTargets);
-    if (!targets.length) return;
+    const skip = !config ? 'disabled'
+      : this.#halted || !settings.apiKey || !settings.model ? 'unavailable'
+        : this.#requests >= (config.maxRequests ?? 1) ? 'budget' : undefined;
+    const targets = this.session.targets(config?.maxTargets ?? 1, skip,
+      config && !this.#halted ? group => canRequestRepair(config, settings.apiKey, this.request.question, group.map(t => t.input)) : undefined);
+    await this.flushDecisions();
+    if (!config || !targets.length) return;
     this.#requests++;
     const count = targets.length;
-    const start = performance.now();
-    const status = (status: Progress['status'], n: number, usage?: ModelUsage) => this.send({
-      schemaVersion: 1, type: 'repair.status', answerId: this.request.answerId, status, count: n,
-      elapsedMs: Math.round(performance.now() - start),
-      ...(usage && { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens }),
-    });
-    await status('pending', count);
+    const pending = { schemaVersion: 1, type: 'repair.status', answerId: this.request.answerId,
+      status: 'pending', count, elapsedMs: 0 } as const;
+    await this.send(pending);
     this.signal.throwIfAborted();
     const timeout = config.timeoutMs === undefined ? undefined : AbortSignal.timeout(config.timeoutMs);
-    const cancel = timeout ? AbortSignal.any([this.signal, timeout]) : this.signal;
+    const signals = [this.signal, this.#stopRepairs.signal];
+    if (timeout) signals.push(timeout);
+    const cancel = AbortSignal.any(signals);
     // 不在当前写入任务里等待网络。上游暂停时，修复完成也能独立发出下一版。
     const run = async () => {
+      const start = performance.now();
+      // 收到上游回执就固定耗时与用量。等待视图时即使主流失败，仍能归还已知用量。
+      const received = (usage?: ModelUsage) => {
+        const receipt: Progress = {
+          ...pending, status: 'failed', elapsedMs: Math.round(performance.now() - start),
+          ...(usage && { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens }),
+        };
+        if (usage && !this.#closed) this.#unreported = receipt;
+        return async (status: Exclude<Progress['status'], 'pending'>, n = count) => {
+          await this.send({ ...receipt, status, count: n });
+          this.#unreported = undefined;
+        };
+      };
       let response;
       try {
-        response = await requestRepair(config, settings.apiKey, this.request.question, targets.map(t => t.input), cancel);
+        const reply = requestRepair(config, settings.apiKey, this.request.question, targets.map(t => t.input), cancel);
+        response = await receiveWhileActive(reply, cancel);
         cancel.throwIfAborted();
       } catch (error) {
-        if (this.signal.aborted || this.#closed) return;
         const failure = error instanceof RepairProviderError ? error : undefined;
-        const reason = timeout?.aborted || failure?.kind === 'timeout' ? 'timeout'
+        const settle = received(failure?.usage ?? response?.usage);
+        if (this.signal.aborted || this.#closed) return;
+        const stale = this.#stopRepairs.signal.aborted;
+        const reason = stale ? 'rejected' : timeout?.aborted || failure?.kind === 'timeout' ? 'timeout'
           : failure && ['invalidOutput', 'invalidInput', 'refused', 'incomplete'].includes(failure.kind) ? 'rejected' : 'failed';
         return this.enqueue(async () => {
           if (reason !== 'rejected') this.#halted = true;
-          await status(reason, count, failure?.usage);
+          else {
+            for (const target of targets) {
+              this.session.report(target, stale ? 'stale' : failure?.kind === 'refused' ? 'declined' : 'invalid-edit');
+            }
+            await this.flushDecisions();
+          }
+          await settle(reason);
         });
       }
-      await this.enqueue(async () => {
+      const settle = received(response.usage);
+      const review = async () => {
         const candidate = this.session.accept(targets, response.repairs, this.latest());
-        if (!candidate) return status('rejected', count, response.usage);
+        await this.flushDecisions();
+        if (this.session.awaitingView) {
+          // 已收到回执的批次不重发。主流继续，直到下个可复核边界或收尾。
+          this.#resume = review;
+          return;
+        }
+        if (!candidate) return settle('rejected');
         // 暂停发布期间到达的 JSX 可能有独立诊断。候选、记录、快照必须连续送达。
         const { diagnostics, ...program } = candidate.result;
         if (diagnostics?.length) await this.publish({ diagnostics });
-        await status('candidate', candidate.count, response.usage);
+        await settle('candidate', candidate.count);
         await this.publish(program, true);
-      });
+      };
+      await this.enqueue(review);
     };
     this.#job = run().then(() => this.enqueue(async () => {
       // 前一批耗时期间可能已有其他目标闭合，按最新前缀继续，保持最多一批在途。
@@ -99,12 +158,19 @@ export class RepairCoordinator {
   }
 
   async drain() {
+    // 主生成结束前可正常接收已付费回执。不能再提交时，不让旧请求拖到整轮超时。
+    if (this.session.publicationClosed) this.#stopRepairs.abort();
     while (this.#job) await this.#job;
     await this.#tail;
   }
 
   async close() {
     this.#closed = true;
+    this.#stopRepairs.abort();
+    this.#resume = undefined;
     await this.#tail.catch(() => {});
+    const receipt = this.#unreported;
+    this.#unreported = undefined;
+    return receipt;
   }
 }

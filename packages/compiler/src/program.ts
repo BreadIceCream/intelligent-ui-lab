@@ -4,7 +4,7 @@ import {
   componentMetadata, fillCollectionSamples, isCollectionKind, validateProgram,
   type Diagnostic, type ProgramSnapshot, type UINode,
 } from '@iui/protocol';
-import { CompileError, CompileLimitError } from './diagnostic';
+import { CompileError, CompileLimitError, UnresolvedReferenceError } from './diagnostic';
 import { literalAttribute } from './expression-rules';
 import { ScriptScope } from './expression';
 import { pendingViews } from './native-policy';
@@ -59,6 +59,11 @@ function compileAttribute<T>(attribute: JSXAttribute, compile: () => T): T {
   try {
     return compile();
   } catch (error) {
+    // 属性诊断仍指向属性起点。内部保留未解析名称，用于关联被隔离的上游声明。
+    if (error instanceof UnresolvedReferenceError) {
+      const { line, column } = at(attribute);
+      throw new UnresolvedReferenceError(error.reference, line, column);
+    }
     if (error instanceof CompileError && !(error instanceof CompileLimitError)) fail(at(attribute), error.message);
     throw error;
   }
@@ -173,7 +178,8 @@ export function compileItems(
         handler = { expression: expr, attribute };
         continue;
       }
-      const value = compileAttribute(attribute, () => literalAttribute(expr, field.kind));
+      // 动态视图已统一审计整棵表达式。顶层属性在折叠前把算式计入同一程序预算。
+      const value = compileAttribute(attribute, () => literalAttribute(expr, field, constant => scope.auditExpression(constant)));
       if (value !== undefined) {
         props[key] = value;
         continue;

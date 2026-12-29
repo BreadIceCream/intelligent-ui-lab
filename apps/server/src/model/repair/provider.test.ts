@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RepairConfig } from '../config';
-import { requestRepair, type RepairInput } from './provider';
+import { canRequestRepair, requestRepair, type RepairInput } from './provider';
 
 const config: RepairConfig = { model: 'repair-model', timeoutMs: 1000, maxOutputTokens: 852, maxTargets: 3 };
 const apiKey = 'fake-private-key-canary';
@@ -12,6 +12,10 @@ const expression: RepairInput = {
 const label: RepairInput = {
   id: 'label-25-25', kind: 'label', source: '<Slider>', available: [], required: [], problem: '缺少必要显示标签',
 };
+const properties = {
+  id: 'properties-35-45', kind: 'properties', source: '记忆, memory', available: ['memory', 'rerank'],
+  required: ['memory'], problem: '简写字段引用了未声明的状态。', context: { before: '模式名称', after: '重排' },
+} satisfies RepairInput;
 const repaired = { id: expression.id, replacement: 'c * 1.8 + 32' };
 const omitted = { id: label.id, replacement: null };
 const usage = { input_tokens: 81, output_tokens: 17 };
@@ -99,6 +103,62 @@ it('uses a dedicated SDK request with an exact target schema and only the requir
   });
 });
 
+it('projects an authorized property fragment and only its neighboring keys into a mixed SDK request', async () => {
+  const reference: RepairInput = {
+    id: 'reference-49-56', kind: 'reference', source: 'missing', available: ['note'], required: [], problem: '未声明的状态。',
+  };
+  const repairs = [{ id: properties.id, replacement: '记忆: memory' }, repaired, { id: reference.id, replacement: 'note' }];
+  fetchMock.mockResolvedValueOnce(successfulText(JSON.stringify({ repairs })));
+  const internal = { ...properties, context: { ...properties.context, value: apiKey, toJSON: () => apiKey }, start: 35 };
+  const other = { ...reference, context: { before: apiKey } };
+  await expect(request([internal, expression, other])).resolves.toEqual({ repairs, usage });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  const body = await new Request(...fetchMock.mock.calls[0]).json();
+  expect(JSON.parse(body.input)).toEqual({ question, targets: [properties, expression, reference] });
+  expect(JSON.stringify(body)).not.toContain(apiKey);
+  expect(body.instructions).toContain('两者合为一组键值');
+  expect(body.instructions).not.toMatch(/记忆|memory|rerank/);
+  expect(body.instructions).toContain('普通读取');
+  expect(body.text.format).toMatchObject({ strict: true, schema: { properties: { repairs: {
+    minItems: 3, maxItems: 3,
+    items: { anyOf: [
+      { additionalProperties: false, required: ['id', 'replacement'], properties: {
+        id: { enum: [reference.id] }, replacement: { enum: ['note', null] },
+      } },
+      { additionalProperties: false, required: ['id', 'replacement'], properties: {
+        id: { enum: [properties.id, expression.id] }, replacement: { type: ['string', 'null'], minLength: 1, maxLength: 1000 },
+      } },
+    ] },
+  } } } });
+});
+
+it.each(['记忆: memory, 重排: rerank', null])('accepts a local property mapping or abstention (%s)', async replacement => {
+  const target: RepairInput = { ...properties, source: '记忆, 重排', required: [], context: { after: '状态 1' } };
+  const repairs = [{ id: target.id, replacement }];
+  fetchMock.mockResolvedValueOnce(successfulText(JSON.stringify({ repairs })));
+  await expect(request([target])).resolves.toEqual({ repairs, usage });
+  const body = await new Request(...fetchMock.mock.calls[0]).json();
+  expect(JSON.parse(body.input)).toEqual({ question, targets: [target] });
+});
+
+it.each([
+  { source: ' ' }, { source: '{记忆, memory}' }, { available: [] }, { available: ['memory', 'memory'] },
+  { required: ['other'] }, { required: ['memory', 'memory'] },
+  { context: { after: '𐐀'.repeat(33) } }, { context: { before: '模式\u200e名称' } },
+  { context: { before: 'constructor' } }, { context: { after: 'toJSON' } },
+  { context: { before: apiKey } }, { context: { after: 'sk-test_fakecredential01234' } },
+])('rejects an unsafe property request before using the SDK (%#)', async override => {
+  await expect(request([{ ...properties, ...override }])).rejects.toMatchObject({ kind: 'invalidInput' });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it.each([' ', '```js\n记忆: memory\n```', '{记忆: memory}', '名'.repeat(1001), apiKey])(
+  'rejects a property response outside the fragment format (%#)', async replacement => {
+    fetchMock.mockResolvedValueOnce(successfulText(JSON.stringify({ repairs: [{ id: properties.id, replacement }] })));
+    await expect(request([properties])).rejects.toMatchObject({ kind: 'invalidOutput', usage });
+  },
+);
+
 it.each([
   '', '{"repairs":[]}', '{"repairs":null}', '{"repairs":[{"id":"expression-10-18","replacement":false}]}',
   '{"repairs":[{"id":"unrequested","replacement":null}]}', '{"repairs":[{"id":"expression-10-18"}]}',
@@ -149,6 +209,25 @@ it('uses no retries and does not forward SDK error details', async () => {
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
+it('reads the single final repair JSON after an explicit commentary message', async () => {
+  const commentary = { ...message(outputText('这是一条过程消息。')), id: 'private-commentary-id', phase: 'commentary' };
+  const final = { ...message(outputText(JSON.stringify({ repairs: [repaired] }))), phase: 'final_answer' };
+  fetchMock.mockResolvedValueOnce(response([{ type: 'reasoning', summary: [], id: 'rs_1' }, commentary, final]));
+  await expect(request()).resolves.toEqual({ repairs: [repaired], usage });
+});
+
+it.each(['unknown', 'commentary'] as const)('rejects a repair response with only a %s message', async phase => {
+  fetchMock.mockResolvedValueOnce(response([{ ...message(outputText(JSON.stringify({ repairs: [repaired] }))), phase }]));
+  await expect(request()).rejects.toMatchObject({ kind: 'invalidOutput', usage });
+});
+
+it('rejects a refusal in repair commentary even when a final JSON message is present', async () => {
+  const commentary = { ...message({ type: 'refusal', refusal: privateText }), id: 'private-commentary-id', phase: 'commentary' };
+  const final = { ...message(outputText(JSON.stringify({ repairs: [repaired] }))), phase: 'final_answer' };
+  fetchMock.mockResolvedValueOnce(response([commentary, final]));
+  await expect(request()).rejects.toMatchObject({ kind: 'refused', usage, message: expect.not.stringContaining(privateText) });
+});
+
 it('makes no request for over-budget, duplicate or credential-bearing input', async () => {
   await expect(request([])).rejects.toMatchObject({ kind: 'invalidInput' });
   await expect(request([expression, expression])).rejects.toMatchObject({ kind: 'invalidInput' });
@@ -159,6 +238,38 @@ it('makes no request for over-budget, duplicate or credential-bearing input', as
   await expect(request([{ ...expression, available: ['globalThis.document'] }])).rejects.toMatchObject({ kind: 'invalidInput' });
   await expect(requestRepair(config, apiKey, `key = ${apiKey}`, [expression], new AbortController().signal))
     .rejects.toMatchObject({ kind: 'invalidInput', message: '局部修复输入超出允许范围。' });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('preflights the projected fields and leaves valid mixed input untouched', () => {
+  const toJSON = vi.fn(() => apiKey);
+  const internal = { ...properties, context: { ...properties.context, value: apiKey, toJSON }, start: 35 };
+  expect(canRequestRepair(config, apiKey, '字'.repeat(500), [expression, internal, label])).toBe(true);
+  expect(internal.context).toEqual({ ...properties.context, value: apiKey, toJSON });
+  expect(toJSON).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('rejects whole batches with credentials, unknown kinds, or excess input during preflight', () => {
+  const unknownKind = { ...properties, kind: 'other' } as unknown as RepairInput;
+  const invalidTargets = [
+    [], [expression, expression], [expression, unknownKind],
+    [expression, { ...properties, source: apiKey }],
+    [expression, { ...properties, context: { after: 'sk-test_fakecredential01234' } }],
+    [expression, { ...properties, source: '字'.repeat(1001) }],
+  ];
+  for (const targets of invalidTargets) expect(canRequestRepair(config, apiKey, question, targets)).toBe(false);
+  expect(canRequestRepair(config, apiKey, `key = ${apiKey}`, [expression])).toBe(false);
+  expect(canRequestRepair(config, apiKey, '字'.repeat(501), [expression])).toBe(false);
+  expect(canRequestRepair({ ...config, maxTargets: 1 }, apiKey, question, [expression, label])).toBe(false);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('rechecks projected fields before dispatch after a previously successful preflight', async () => {
+  const target = { ...properties, context: { ...properties.context } };
+  expect(canRequestRepair(config, apiKey, question, [target])).toBe(true);
+  target.context.after = apiKey;
+  await expect(request([target])).rejects.toMatchObject({ kind: 'invalidInput', message: '局部修复输入超出允许范围。' });
   expect(fetchMock).not.toHaveBeenCalled();
 });
 

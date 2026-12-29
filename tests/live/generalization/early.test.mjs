@@ -68,6 +68,31 @@ test('真实 QuickJS 操作早于回执，追加版本保留滑块值', async t 
   assert.equal(result.retainedThroughVersion, 2);
 });
 
+test('备用程序提交后保留早期输入与原读数，模型候选的改写被拒', async t => {
+  const rejected = [];
+  const { probe, snapshot, terminal, attempt, advance } = await setup(t, {
+    record(kind, data) { if (kind === 'early-program') rejected.push(data); },
+  });
+  snapshot(1);
+  assert.equal((await wait(attempt)).actual, 21);
+  advance(20);
+  probe.upstreamDone(20);
+  probe.push({ answerId, type: 'repair.records', version: 2, repairs: [{ method: 'model' }] });
+  const candidate = { ...program(2), source: 'return { result: state.celsius + 32 };' };
+  probe.push({ answerId, type: 'program.snapshot', program: candidate });
+  const fallback = program(3);
+  fallback.root.children.push({ id: 'tail', type: 'Text', props: { content: '追加的独立正文' } });
+  probe.push({ answerId, type: 'repair.baseline', program: fallback });
+  terminal();
+  const result = await probe.finish(20);
+  assert.deepEqual(rejected.map(row => [row.version, row.diagnostic, row.preserveVisible]), [[2, 'tree', true]]);
+  assert.equal(result.success, true);
+  assert.equal(result.finalVersion, 3);
+  assert.equal(result.retainedThroughVersion, 3);
+  assert.equal(result.terminal, 'complete');
+  assert.equal(result.runtimeTerminal, 'partial');
+});
+
 test('上游回执先于末版控件时标记只在最终版本可用', async t => {
   const { probe, snapshot, terminal, advance } = await setup(t);
   probe.upstreamDone(12);
