@@ -305,7 +305,7 @@ export function ModelPage() {
             </div>
           </div>
           {showJump && <button className="model-jump" type="button" aria-label="滚动到最新回答" onClick={jump}>
-            <ArrowDown size={18} aria-hidden="true" />
+            <ArrowDown size={16} aria-hidden="true" />
           </button>}
         </section>
 

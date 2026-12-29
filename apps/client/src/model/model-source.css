@@ -129,6 +129,7 @@
 }
 
 .model-raw[data-wrap='false'] {
+  scroll-padding-inline: min(3rem, 15%);
   white-space: pre;
   overflow-wrap: normal;
 }

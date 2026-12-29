@@ -61,7 +61,13 @@ it('折行不改动源码，定位 UTF-16 低代理码元时标记完整字符',
   const { rerender } = render(source(original));
   const raw = screen.getByTestId('model-raw');
   const fold = screen.getByRole('button', { name: '长行折行' });
+  expect(fold.getAttribute('aria-pressed')).toBe('false');
+  expect(raw.getAttribute('data-wrap')).toBe('false');
+  expect(raw.textContent).toBe(original);
+  fireEvent.click(fold);
   expect(fold.getAttribute('aria-pressed')).toBe('true');
+  expect(raw.getAttribute('data-wrap')).toBe('true');
+  expect(raw.textContent).toBe(original);
   fireEvent.click(fold);
   expect(fold.getAttribute('aria-pressed')).toBe('false');
   expect(raw.getAttribute('data-wrap')).toBe('false');
@@ -71,6 +77,30 @@ it('折行不改动源码，定位 UTF-16 低代理码元时标记完整字符',
   expect(raw.textContent).toBe(original);
   expect(raw.querySelector('.model-raw-column')?.textContent).toBe('😀');
   expect(document.activeElement).toBe(raw);
+});
+
+it('原文与有效源码各自保留折行选择，切回原文不修改文本', () => {
+  const before = '<Text content="示例" size="large"/>';
+  const effectiveText = before.replace('large', 'lg');
+  const start = before.indexOf('large');
+  const recovery = { effectiveText, repairs: [
+    { method: 'local' as const, code: 'visual.alias' as const, start, end: start + 5, replacement: 'lg', line: 1, column: start + 1 },
+  ] };
+  const { rerender } = render(source(before, { recovery }));
+  const raw = screen.getByTestId('model-raw');
+  const effective = screen.getByTestId('model-effective-source');
+  expect(raw.getAttribute('data-wrap')).toBe('false');
+  rerender(source(before, { recovery, view: 'effective' }));
+  const toggle = screen.getByRole('button', { name: '长行折行' });
+  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  expect(effective.getAttribute('data-wrap')).toBe('true');
+  fireEvent.click(toggle);
+  rerender(source(before, { recovery, view: 'raw' }));
+  fireEvent.click(toggle);
+  expect(raw.getAttribute('data-wrap')).toBe('true');
+  expect(effective.getAttribute('data-wrap')).toBe('false');
+  expect(raw.textContent).toBe(before);
+  expect(effective.textContent).toBe(effectiveText);
 });
 
 it('按原文区间呈现语法修正与引用补全，定位保持原始坐标', () => {

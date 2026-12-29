@@ -99,11 +99,29 @@ for (const { width, motion } of [{ width: 1280, motion: 'no-preference' }, { wid
     if (motion === 'reduce') expect(await dot.evaluate(node => node.getAnimations().length)).toBe(0);
     await expect(jump).toHaveCount(0);
 
+    const initialViewport = await thread.evaluate(element => element.clientHeight);
     const oldSlider = reply.getByRole('slider', { name: '已就绪输入' });
     await oldSlider.evaluate(node => { (window as unknown as LocalWindow).oldSlider = node; });
     await page.evaluate(() => { (window as unknown as LocalWindow).largeAnswerAnimations.length = 0; });
     await release(page, 0);
     await expect(jump).toBeVisible();
+    expect(await thread.evaluate(element => element.clientHeight)).toBe(initialViewport);
+    const circle = await jump.evaluate(button => {
+      const { left, right, top, width, height } = button.getBoundingClientRect();
+      const y = top + height / 2;
+      const passesThrough = (x: number) => !!document.elementFromPoint(x, y)?.closest('.model-scroll');
+      return {
+        width, height,
+        round: getComputedStyle(button).borderRadius,
+        left: passesThrough(left - 2), right: passesThrough(right + 2),
+        center: document.elementFromPoint(left + width / 2, y)?.closest('button') === button,
+      };
+    });
+    expect(circle).toMatchObject({ left: true, right: true, center: true });
+    expect(circle.width).toBe(circle.height);
+    expect(circle.width).toBeLessThanOrEqual(36);
+    expect(circle.width).toBeGreaterThanOrEqual(28);
+    expect(circle.round).not.toBe('0px');
     await expect(reply.getByRole('heading', { name: '批次分组 1' })).toBeInViewport();
     await expect(reply.getByRole('heading', { name: '批次分组 5' })).not.toBeInViewport();
     await expect(reply.getByText('每组独立展示读数与操作。')).toHaveCount(1);

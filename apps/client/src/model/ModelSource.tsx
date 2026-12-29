@@ -1,6 +1,6 @@
 import { CopyButton } from '@iui/components';
 import { WrapText } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { sourceLineRanges, sourcePosition, type SourceLocation } from '../stream/source-location';
 import type { AnswerRecovery } from '../stream/use-answer-stream';
 import './model-source.css';
@@ -51,7 +51,8 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
   const activeView = canCompare ? view : 'raw';
   const effective = activeView === 'effective';
   const activeText = effective ? recovery?.effectiveText ?? '' : text;
-  const [wrapped, setWrapped] = useState(true);
+  const [wrap, setWrap] = useState({ raw: false, effective: true });
+  const sourceView = effective ? 'effective' : 'raw';
   const pre = useRef<HTMLPreElement>(null);
   const target = useRef<HTMLSpanElement>(null);
   const follow = useRef(true);
@@ -67,12 +68,15 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
     const end = Math.max(0, element.scrollHeight - element.clientHeight);
     // 首次打开终态从开头开始，之后保留当前位置。追随中的最后一批增量仍滚至末尾。
     element.scrollTop = followEnd ? end : Math.min(element.scrollTop, end);
-  }, [text, selected, activeView, visible, running, wrapped]);
+  }, [text, selected, activeView, visible, running, wrap.raw]);
   useLayoutEffect(() => {
-    if (!visible || !selected || !target.current) return;
-    pre.current?.focus({ preventScroll: true });
-    target.current.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+    if (selected && target.current) pre.current?.focus({ preventScroll: true });
   }, [selected]);
+  // 等窄屏检查器打开后再定位。切换折行时保留按钮焦点，并让原列仍在视口内。
+  useEffect(() => {
+    if (!visible || activeView !== 'raw' || !selected) return;
+    target.current?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  }, [selected, visible, activeView, wrap.raw]);
 
   function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
     const index = sourceViews.indexOf(activeView);
@@ -120,9 +124,9 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
           ))}
         </div>}
         {activeView !== 'repairs' && <div className="model-source-actions">
-          <button type="button" className="model-wrap-lines" aria-label="长行折行" aria-pressed={wrapped}
+          <button type="button" className="model-wrap-lines" aria-label="长行折行" aria-pressed={wrap[sourceView]}
             aria-controls={effective ? 'model-effective-source' : text ? 'model-raw' : undefined} disabled={!activeText}
-            onClick={() => setWrapped(value => !value)}>
+            onClick={() => setWrap(current => ({ ...current, [sourceView]: !current[sourceView] }))}>
             <WrapText aria-hidden="true" />折行
           </button>
           <CopyButton key={activeView} size="sm" variant="ghost" label={effective ? '复制有效源码' : '复制原文'}
@@ -132,7 +136,7 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
       <div className="model-source-panel" id="model-source-panel-raw" role={canCompare ? 'tabpanel' : undefined}
         aria-labelledby={canCompare ? 'model-source-tab-raw' : undefined} hidden={activeView !== 'raw'}>
         {text ? (
-          <pre id="model-raw" className="model-raw" data-wrap={wrapped} ref={pre} data-testid="model-raw" tabIndex={0}
+          <pre id="model-raw" className="model-raw" data-wrap={wrap.raw} ref={pre} data-testid="model-raw" tabIndex={0}
             aria-label="模型输出原文" aria-description={selected ? sourcePosition(selected) : undefined}
             onScroll={({ currentTarget: el }) => {
               if (visible && activeView === 'raw') follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 16;
@@ -142,7 +146,7 @@ export function ModelSource({ text, visible, running, lines, selected, recovery,
       {canCompare && recovery && <>
         <div className="model-source-panel" id="model-source-panel-effective" role="tabpanel" aria-labelledby="model-source-tab-effective"
           hidden={activeView !== 'effective'}>
-          <pre id="model-effective-source" className="model-raw" data-wrap={wrapped} data-testid="model-effective-source" tabIndex={0}
+          <pre id="model-effective-source" className="model-raw" data-wrap={wrap.effective} data-testid="model-effective-source" tabIndex={0}
             aria-label="应用修复后的有效源码"><code>{recovery.effectiveText}</code></pre>
         </div>
         <div className="model-source-panel" id="model-source-panel-repairs" role="tabpanel" aria-labelledby="model-source-tab-repairs"

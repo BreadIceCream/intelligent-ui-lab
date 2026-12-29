@@ -183,17 +183,32 @@
   font-variant-numeric: tabular-nums;
 }
 
-.model-answer:has(> .model-jump) { padding-block-end: 3rem; }
+/* 直接叠在滚动区上，显隐不挤压正文，圆形按钮两侧继续接收输入。 */
 .model-jump {
   position: absolute;
-  inset-block-end: 0.125rem;
+  z-index: 1;
+  inset-block-end: 0.75rem;
   inset-inline-start: 50%;
-  transform: translateX(-50%);
-  inline-size: var(--iui-field-height);
-  block-size: var(--iui-field-height);
+  translate: -50% 0;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border: 1px solid var(--iui-field-border);
+  border-radius: 50%;
   background: var(--iui-surface);
-  border: 1px solid var(--iui-border);
-  box-shadow: 0 2px 6px light-dark(#1112, #0004);
+  box-shadow: 0 1px 4px light-dark(#1112, #0004);
+  transition: background-color var(--iui-duration-fast), scale var(--iui-duration-fast);
+}
+.model-jump > svg { inline-size: 1rem; block-size: 1rem; }
+.model-jump:active { scale: .96; }
+
+@media (hover: hover) {
+  .model-jump:hover { background: var(--iui-subtle-surface); border-color: var(--iui-field-border-hover); }
+}
+@media (pointer: coarse) {
+  .model-jump { inline-size: 2.25rem; block-size: 2.25rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .model-jump:active { scale: none; }
 }
 
 /* 桌面和小屏共用同一套内容。只有窄屏用浏览器原生模态焦点管理。 */
@@ -264,7 +279,7 @@
   inline-size: 1rem;
   block-size: 1rem;
 }
-:is(.model-close, .model-jump) > svg { inline-size: 1.125rem; block-size: 1.125rem; }
+.model-close > svg { inline-size: 1.125rem; block-size: 1.125rem; }
 .model-inspector-bar .stream-version {
   font: var(--model-caption);
   font-variant-numeric: tabular-nums;
@@ -375,7 +390,7 @@
 .model-diagnostic-meta button:focus-visible { outline: var(--iui-focus-outline); }
 
 @media (hover: hover) {
-  .model-close:enabled:hover, .model-jump:hover,
+  .model-close:enabled:hover,
   .model-inspector-switch button[aria-pressed='false']:hover {
     background: var(--iui-hover);
     color: var(--iui-text);

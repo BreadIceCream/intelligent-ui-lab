@@ -28,7 +28,7 @@ const preview = (page: Page) => page.getByTestId('model-preview');
 const raw = (page: Page) => page.getByTestId('model-raw');
 const slider = (page: Page) => preview(page).getByRole('slider', { name: '比例' });
 
-async function installStream(page: Page) {
+async function installStream(page: Page, tail = later) {
   const requests: Array<Record<string, unknown>> = [];
   const forbidden: string[] = [];
   await page.addInitScript(() => {
@@ -69,7 +69,7 @@ async function installStream(page: Page) {
     const compiler = new SourceCompiler(answerId, { recover: true, protocol: 'legacy' });
     const initial = compiler.append(first);
     expect(initial.snapshot).toBeDefined();
-    const recovered = compiler.append(later);
+    const recovered = compiler.append(tail);
     expect(recovered.snapshot).toBeDefined();
     expect(recovered.diagnostics).toHaveLength(2);
     const event = (message: object) => `data: ${JSON.stringify({ schemaVersion: 1, answerId, ...message })}\n\n`;
@@ -79,7 +79,7 @@ async function installStream(page: Page) {
       { type: 'program.snapshot', program: initial.snapshot },
     ].map(event).join('');
     const suffix = [
-      { type: 'model.delta', delta: later },
+      { type: 'model.delta', delta: tail },
       ...recovered.diagnostics!.map(diagnostic => ({ type: 'diagnostic', ...diagnostic, recoverable: true })),
       { type: 'program.snapshot', program: recovered.snapshot },
       { type: 'answer.error', message: '模型输出部分内容未通过编译', partial: true },
@@ -105,6 +105,40 @@ async function checkRaw(page: Page, expected: string) {
 }
 
 for (const width of [1280, 375]) {
+
+  test(`原始响应在 ${width}px 默认保持长行，定位与手动折行不改变内容`, async ({ page }) => {
+    const indented = later.replace('    <Unsupported />', ' '.repeat(250) + '<Unsupported />');
+    const original = first + indented;
+    const network = await installStream(page, indented);
+    await page.setViewportSize({ width, height: 820 });
+    await submit(page);
+    await expect(slider(page)).toHaveValue('20');
+    await page.evaluate(() => (window as any).__releaseRecovery());
+    await expect(page.getByTestId('model-status')).toHaveText('部分完成');
+    const line = original.slice(0, original.indexOf('<Unsupported />')).split('\n').length;
+    await page.getByTestId('model-diagnostic-entry').filter({ hasText: `第 ${line} 行` })
+      .getByRole('button', { name: /定位到/ }).click();
+    const panel = raw(page);
+    const toggle = page.getByRole('button', { name: '长行折行' });
+    const marker = panel.locator('.model-raw-column');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(panel).toHaveCSS('white-space', 'pre');
+    await expect(marker).toBeInViewport();
+    expect(await panel.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+    expect(await panel.textContent()).toBe(original);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(panel).toHaveCSS('white-space', 'pre-wrap');
+    await expect(marker).toBeInViewport();
+    expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await toggle.click();
+    await expect(marker).toBeInViewport();
+    expect(await panel.textContent()).toBe(original);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    expect(network.requests).toHaveLength(1);
+    expect(network.forbidden).toEqual([]);
+  });
+
   test(`局部恢复、定位和动态集合在 ${width}px 保持联动`, async ({ page }, testInfo) => {
     const network = await installStream(page);
     const workers: string[] = [];
