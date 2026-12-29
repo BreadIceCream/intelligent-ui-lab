@@ -31,6 +31,8 @@
 
 ## 受控选择与区间
 
+输入控件可以读状态或派生值。例如选择器用 `value={options.includes(choice) ? choice : options[0]}` 和 `onChange={setChoice}` 配对。选项改变时先显示有效选项，用户重新选择时才写回。选项须非空。数值控件若用 `value={n * 2}` 展示重量，则用 `onChange={v => setN(v / 2)}` 写回份数。
+
 单选也可以提交和标签不同的值。用 `options={[{label:"短片（8 秒）",value:"8"},{label:"长片（12 秒）",value:"12"}]}`，状态初值写成 `"8"`。点击长片后事件值为 `"12"`，可以直接用 `Number` 转成数字。所有选项需采用同一种记录形状，值必须唯一。
 
 - `RangeSlider` 的值是两个有序端点。`MultiSelect` 的值是唯一且属于当前选项的字符串数组，空数组表示全部取消。
