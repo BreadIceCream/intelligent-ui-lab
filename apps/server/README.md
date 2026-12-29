@@ -67,7 +67,7 @@ C 组校验工具名、条目、输入增量、完成输入和最终输出，直
 
 ### 存储与迁移
 
-- 设置文件为 `intelligence-ui-lab/<工作副本标识>/model-settings.json`，标识取仓库规范路径 SHA-256 的前 24 位。移动或重新克隆后要单独配置。不会修改系统环境变量。使用同一云端项目的不同副本仍可能共用预算与速率限制。
+- 设置文件为 `intelligent-ui-lab/<工作副本标识>/model-settings.json`，标识取仓库规范路径 SHA-256 的前 24 位。移动或重新克隆后要单独配置。不会修改系统环境变量。使用同一云端项目的不同副本仍可能共用预算与速率限制。
 - Windows 保存在 `%LOCALAPPDATA%` 下，[通过 DPAPI](src/model/dpapi.ts) 以当前用户身份加密密钥。macOS 使用 `~/Library/Application Support`，其他系统使用 `~/.config`。非 Windows 平台使用用户专属目录 0700、文件 0600，密钥在文件内为明文。保护好操作系统账户和备份。
 - 尚未保存本机设置且根目录有旧 `.env` 时，点击「导入旧设置」立即导入并保存。服务端只在显式导入时读取旧文件内容，不沿用旧的真实模式总开关。旧文件可能仍含明文密钥，验证迁移后请妥善处理。日常配置只使用设置页。
 - `POST /api/settings` 仅接受回环地址和本机同源页面的 JSON，最多 16 KiB。`action` 支持 `read`、`save`（`value` 为完整配置）、`import` 和 `test`（`model` 及可选新 `apiKey`）。保存时省略 `apiKey` 表示保留，`null` 表示删除。密钥永不回传，响应禁止缓存。参见[共享字段](../../packages/protocol/src/settings.ts)和[接口处理](src/model/settings-api.ts)。不要将此本机服务通过公网代理暴露。

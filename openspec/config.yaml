@@ -5,7 +5,7 @@ context: |
   Language: 简体中文
   All artifacts must be written in 简体中文.
   Keep OpenSpec structural headings, SHALL/MUST, WHEN/THEN and code identifiers in English.
-  Intelligence UI Lab 的目标是尽量完整地复刻 Intelligent UI 的核心能力，构建高可用、可扩展、可独立部署的开源实现。L3 Web 流式交互是项目里程碑，范围和已知缺口见 docs/acceptance-criteria.md。
+  Intelligent UI Lab 的目标是尽量完整地复刻 Intelligent UI 的核心能力，构建高可用、可扩展、可独立部署的开源实现。L3 Web 流式交互是项目里程碑，范围和已知缺口见 docs/acceptance-criteria.md。
   开发遵循 docs/development-workflow.md。项目尚未上线，用户明确要求的破坏性变更可直接实施，需同步迁移调用方和测试。按需保留有独立评测价值的对照组与历史证据。
   按 docs/architecture.md 第 2 节分工。优先复用成熟工具。解析 JavaScript 和 JSX、分析词法绑定和生成代码交给 Babel，标准 JavaScript 运行语义交给隔离的 QuickJS。自定义编译器不得重写通用语言语义或用逐方法白名单定义语言子集。
   Shared 的 packages/protocol 维护组件元数据、行为默认值、程序、事件、传输和校验契约，不反向依赖两端。模型指令、编译器、渲染注册与组件参考按同一目录核对。含义相同的属性优先采用主流命名和一致取值，含义不同的属性明确各自范围。

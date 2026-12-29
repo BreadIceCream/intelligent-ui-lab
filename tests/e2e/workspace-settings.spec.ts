@@ -192,12 +192,13 @@ for (const width of [1280, 375]) {
     await page.goto('/');
     const open = page.getByRole('button', { name: '打开组件目录', exact: true });
     await expect(open).toBeVisible();
-    await expect(page.getByText('Intelligence UI Lab', { exact: true })).toBeHidden();
+    await expect(page).toHaveTitle('Intelligent UI Lab');
+    await expect(page.getByText('Intelligent UI Lab', { exact: true })).toBeHidden();
     await open.click();
     const navigation = page.getByRole('navigation', { name: '组件目录' });
     await expect(navigation).toBeVisible();
     const directory = page.locator('#component-directory');
-    await expect(directory.getByText('Intelligence UI Lab', { exact: true })).toBeVisible();
+    await expect(directory.getByText('Intelligent UI Lab', { exact: true })).toBeVisible();
     if (width === 375) {
       const bounds = await directory.boundingBox();
       expect(bounds).not.toBeNull();
@@ -229,7 +230,7 @@ for (const width of [1280, 375]) {
     await navigation.getByRole('link', { name: '流式回放', exact: true }).click();
     await expect(page).toHaveURL(/#stream$/);
     await afterNavigation();
-    await expect(directory.getByText('Intelligence UI Lab', { exact: true })).toBeVisible();
+    await expect(directory.getByText('Intelligent UI Lab', { exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: '返回组件库' })).toHaveCount(0);
     await navigation.getByRole('link', { name: '实验评估', exact: true }).click();
     await expect(page).toHaveURL(/#lab$/);
@@ -240,7 +241,7 @@ for (const width of [1280, 375]) {
     await page.getByRole('button', { name: '收起组件目录', exact: true }).click();
     await expect(open).toBeVisible();
     await expect(directory).toBeHidden();
-    await expect(page.getByText('Intelligence UI Lab', { exact: true })).toBeHidden();
+    await expect(page.getByText('Intelligent UI Lab', { exact: true })).toBeHidden();
     await expect(page.getByRole('link', { name: '返回组件库' })).toHaveCount(0);
     await page.evaluate(() => { location.hash = '#lab'; });
     await expect(page).toHaveURL(/#lab$/);
@@ -254,7 +255,7 @@ for (const width of [1280, 375]) {
     await page.reload();
     await expect(open).toBeVisible();
     await expect(directory).toBeHidden();
-    await expect(page.getByText('Intelligence UI Lab', { exact: true })).toBeHidden();
+    await expect(page.getByText('Intelligent UI Lab', { exact: true })).toBeHidden();
     expect(network.answers).toHaveLength(0);
     expect(network.blocked).toEqual([]);
   });
@@ -295,7 +296,7 @@ for (const [width, height] of [[1041, 787], [375, 812]]) {
     await page.getByRole('button', { name: '打开组件目录', exact: true }).click();
     const navigation = page.getByRole('navigation', { name: '组件目录' });
     await expect(navigation).toBeVisible();
-    await expect(page.locator('#component-directory').getByText('Intelligence UI Lab', { exact: true })).toBeVisible();
+    await expect(page.locator('#component-directory').getByText('Intelligent UI Lab', { exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath('model-expanded.png'), animations: 'disabled' });
     await navigation.getByRole('button', { name: '食谱配方', exact: true }).click();
     await expect(page).toHaveURL(/#components$/);

@@ -105,6 +105,6 @@ const projectIdentity = process.platform === 'win32' ? projectRoot.toLowerCase()
 const projectId = createHash('sha256').update(projectIdentity).digest('hex').slice(0, 24);
 export const { readModelConfig, readStoredApiKey, readSettings, saveSettings, importSettings } = createModelConfigStore({
   projectRoot,
-  directory: join(localUserSettingsRoot(), 'intelligence-ui-lab', projectId),
+  directory: join(localUserSettingsRoot(), 'intelligent-ui-lab', projectId),
   legacyFile: join(projectRoot, '.env'),
 });

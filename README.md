@@ -1,6 +1,6 @@
-# <img src="apps/client/src/lab-mark.svg" width="36" height="36" align="center" alt=""> Intelligence UI Lab
+# <img src="apps/client/src/lab-mark.svg" width="36" height="36" align="center" alt=""> Intelligent UI Lab
 
-Intelligence UI Lab 是一个面向生成式交互界面的 Web 实验平台，参考 [OpenAI 的 Intelligent UI 工程文章](https://openai.com/index/how-we-built-intelligent-ui/)，探索如何将模型的流式回答转换成可直接操作的界面。
+Intelligent UI Lab 是一个面向生成式交互界面的 Web 实验平台，参考 [OpenAI 的 Intelligent UI 工程文章](https://openai.com/index/how-we-built-intelligent-ui/)，探索如何将模型的流式回答转换成可直接操作的界面。
 
 项目以可扩展的基础组件、服务端增量编译和客户端隔离运行时为核心，支持在回答生成期间交互、保留用户状态，并通过原文对照、诊断和离线回放评估真实模型的表现。
 

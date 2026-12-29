@@ -244,7 +244,7 @@ export function SampleDirectory({ sample, route, open, themeToggle, onSelect, on
     }}>
       <div className="catalog__brand">
         <img src={labMark} width={26} height={26} alt="" />
-        <span>Intelligence UI Lab</span>
+        <span>Intelligent UI Lab</span>
       </div>
       <div className="catalog__search">
         <Search size={16} strokeWidth={1.75} aria-hidden="true" />

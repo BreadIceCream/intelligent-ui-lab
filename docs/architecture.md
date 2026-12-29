@@ -1,4 +1,4 @@
-# Intelligence UI Lab 架构设计
+# Intelligent UI Lab 架构设计
 
 **Client 持有回答状态，实现组件和默认视觉样式。** Server 将模型输出编译为程序快照，Shared 定义两端共用的组件与数据契约。用户操作已显示的控件时，客户端用最新状态重新求值和渲染。
 

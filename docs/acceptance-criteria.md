@@ -1,4 +1,4 @@
-# Intelligence UI Lab 验收标准
+# Intelligent UI Lab 验收标准
 
 项目把“生成过程中可以交互，后续内容首次出现就沿用最新输入”定义为 **L3 Web 流式交互**。分级、阈值和评测口径均为本项目约定。这里列出通过条件，[架构](architecture.md)说明实现，[模型评测](model-evaluation.md)给出分版本的实测结果。
 
