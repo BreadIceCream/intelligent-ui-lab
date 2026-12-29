@@ -3,8 +3,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
 const cases = JSON.parse(readFileSync('fixtures/model-lab-cases.json', 'utf8')) as Array<{
-  id: string; title: string; question: string; expected: string;
+  id: string; title: string; complexity: '入门' | '进阶' | '综合'; question: string; expected: string;
 }>;
+const festivalCase = cases.find(item => item.id === 'FESTIVAL')!;
 const question = (page: Page) => page.getByRole('textbox', { name: '问题' });
 const selector = (page: Page) => page.getByRole('combobox', { name: '测试用例' });
 
@@ -108,13 +109,28 @@ for (const width of [1280, 375]) {
     await page.getByRole('combobox', { name: '回答来源' }).click();
     await page.getByRole('option', { name: '真实模式', exact: true }).click();
     await expect(selector(page)).toContainText('自定义问题');
+    expect(await question(page).getAttribute('placeholder')).toBeNull();
     await question(page).fill('我的自定义草稿');
     await selector(page).focus();
     await page.keyboard.press('Enter');
     const list = page.getByRole('listbox');
     await expect(list.getByRole('option')).toHaveCount(cases.length + 1);
+    await expect(list.getByRole('option').first()).toHaveText('自定义问题');
+    await expect(list.getByRole('option', { selected: true })).toHaveText('自定义问题');
+    for (const complexity of ['入门', '进阶', '综合']) {
+      await expect(list.getByRole('group', { name: complexity, exact: true }).getByRole('option')).toHaveText(
+        cases.filter(item => item.complexity === complexity).map(item => item.title));
+    }
     for (const item of cases) await expect(list.getByRole('option', { name: item.title, exact: true })).toHaveCount(1);
     await page.screenshot({ path: testInfo.outputPath(`case-options-${width}.png`), fullPage: true, animations: 'disabled' });
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await expect(selector(page)).toBeFocused();
+    await expect(selector(page)).toContainText(festivalCase.title);
+    await expect(question(page)).toHaveValue(festivalCase.question);
+    await page.keyboard.press('Enter');
+    await expect(list.getByRole('group', { name: '综合' }).getByRole('option', { selected: true })).toHaveText(festivalCase.title);
+    expect(network.requests).toHaveLength(0);
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
@@ -148,7 +164,7 @@ for (const width of [1280, 375]) {
     await expect(question(page)).toHaveAttribute('readonly', '');
     await expect(page.getByRole('button', { name: '恢复原文' })).toHaveCount(0);
     expect(network.requests).toHaveLength(1);
-    expect(network.requests[0]).toMatchObject({ mode: 'live', question: `${longest.question}\n编辑后提交` });
+    expect(network.requests[0]).toEqual({ mode: 'live', protocol: 'cfg', answerId: expect.any(String), question: `${longest.question}\n编辑后提交` });
     expect(network.blocked).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath(`case-running-${width}.png`), fullPage: true, animations: 'disabled' });
     await page.evaluate(() => (window as any).__releaseCaseAnswer());

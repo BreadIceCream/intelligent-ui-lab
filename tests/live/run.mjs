@@ -43,7 +43,7 @@ if ((!live && mode !== '--offline') || !run ||
 const readCaseFile = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
 const cases = baseline ? (await import('./generalization/cases.mjs')).generalizationCases : [
   ...readCaseFile('./cases.json'), ...readCaseFile('./dynamic.json'), ...readCaseFile('./foundations.json'),
-  ...(natural ? readCaseFile('./natural.json') : []), readCaseFile('./temperature.json'),
+  ...(natural ? readCaseFile('./natural.json') : []), readCaseFile('./temperature.json'), readCaseFile('./festival.json'),
 ];
 const caseMap = new Map(cases.map(item => [item.id, item]));
 if (requestedIds.some(id => !caseMap.has(id))) throw Error(usage);

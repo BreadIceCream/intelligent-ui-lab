@@ -16,7 +16,8 @@ if (!batch) throw new Error('Usage: node tests/live/replay.mjs <batch> [case ID 
 const root = readBatch(batch);
 const cases = JSON.parse(await readFile(resolve('tests/live/cases.json'), 'utf8'));
 cases.push(JSON.parse(await readFile(resolve('tests/live/temperature.json'), 'utf8')));
-// Natural cases are opt-in by explicit ID; the existing default set stays unchanged.
+// 专项补充题需显式指定题号，默认回放范围保持不变。
+if (selected.includes('FESTIVAL')) cases.push(JSON.parse(await readFile(resolve('tests/live/festival.json'), 'utf8')));
 const naturalCases = JSON.parse(await readFile(resolve('tests/live/natural.json'), 'utf8'));
 cases.push(...naturalCases.filter(item => selected.includes(item.id)));
 const dynamicCases = JSON.parse(await readFile(resolve('tests/live/dynamic.json'), 'utf8'));

@@ -120,6 +120,8 @@
 
 .model-settings .iui-field { inline-size: auto; flex: 0 1 auto; }
 .model-settings .iui-field:first-child, .model-settings .iui-field:last-child { flex: none; }
+.model-settings[data-mode='live'] > .iui-field:nth-child(2) { min-inline-size: 0; }
+.iui-select-menu > .iui-select-group[aria-label='']:first-child > .iui-select-group-title { display: none; }
 :is(.model-settings, .model-model-picker) .iui-field[data-size] .iui-select-trigger {
   min-block-size: max(2.25rem, var(--iui-control-size));
   gap: 0.3rem;

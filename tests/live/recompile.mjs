@@ -9,6 +9,7 @@ import { isProgramFrame } from './program-frames.mjs';
 const [batch, ...ids] = process.argv.slice(2);
 const cases = JSON.parse(await readFile(new URL('./cases.json', import.meta.url), 'utf8'));
 cases.push(JSON.parse(await readFile(new URL('./temperature.json', import.meta.url), 'utf8')));
+cases.push(JSON.parse(await readFile(new URL('./festival.json', import.meta.url), 'utf8')));
 if (!batch || !ids.length ||
     ids.some(id => !cases.some(item => item.id === id))) {
   throw Error('用法：node tests/live/recompile.mjs <批次名> <题号...>');

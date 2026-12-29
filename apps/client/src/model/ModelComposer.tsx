@@ -31,7 +31,13 @@ const protocolOptions = Object.keys(protocols);
 const questionMaxLength = 500;
 
 const customQuestion = '自定义问题';
-const caseOptions = [customQuestion, ...labCases.map(item => item.title)];
+const caseGroups = [
+  { label: '', options: [customQuestion] },
+  ...['入门', '进阶', '综合'].map(label => ({
+    label,
+    options: labCases.filter(item => item.complexity === label).map(item => item.title),
+  })),
+];
 
 type Scenario = keyof typeof scenarios;
 type QuestionMode = keyof typeof sources;
@@ -99,7 +105,7 @@ const ComposerSettings = memo(function ComposerSettings({
         <Select label="模拟场景" value={scenario} groups={scenarioGroups} size="sm" disabled={running}
           onChange={value => onScenario(value as Scenario)} />
       ) : (
-        <Select label="测试用例" value={caseName} options={caseOptions} size="sm" disabled={running} onChange={onCase} />
+        <Select label="测试用例" value={caseName} groups={caseGroups} size="sm" disabled={running} onChange={onCase} />
       )}
       <Select label="输出协议" value={protocol} options={protocolOptions} size="sm" disabled={running}
         onChange={value => onProtocol(value as Protocol)} />

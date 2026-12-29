@@ -424,6 +424,40 @@ it.each(labCases)('loads the registered $title question and checks locally', ite
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('groups every public case and uses the shared keyboard and selected states', () => {
+  const { fetch } = mockAnswerTransport();
+  const festival = labCases.find(item => item.id === 'FESTIVAL')!;
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  const picker = screen.getByRole('combobox', { name: '测试用例' });
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
+  fireEvent.keyDown(picker, { key: 'Enter' });
+  const list = within(screen.getByRole('listbox'));
+  const options = list.getAllByRole('option');
+  expect(options).toHaveLength(labCases.length + 1);
+  expect(options[0]).toBe(list.getByRole('option', { name: '自定义问题', selected: true }));
+  const groups = ['入门', '进阶', '综合'];
+  expect(list.getAllByRole('group').map(group => group.getAttribute('aria-label')).filter(Boolean)).toEqual(groups);
+  for (const complexity of groups) {
+    const group = within(list.getByRole('group', { name: complexity }));
+    expect(group.getAllByRole('option').map(option => option.textContent)).toEqual(
+      labCases.filter(item => item.complexity === complexity).map(item => item.title));
+  }
+  const festivalOption = within(list.getByRole('group', { name: '综合' })).getByRole('option', { name: festival.title });
+  fireEvent.keyDown(picker, { key: 'End' });
+  expect(picker.getAttribute('aria-activedescendant')).toBe(festivalOption.id);
+  fireEvent.keyDown(picker, { key: 'Enter' });
+  expect(field.value).toBe(festival.question);
+  expect(document.activeElement).toBe(picker);
+  fireEvent.keyDown(picker, { key: 'Enter' });
+  expect(screen.getByRole('option', { name: festival.title, selected: true })).toBeDefined();
+  fireEvent.keyDown(picker, { key: 'Home' });
+  fireEvent.keyDown(picker, { key: 'Enter' });
+  expect(field.value).toBe('');
+  expect(field.hasAttribute('placeholder')).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('keeps separate drafts for every registered case and custom input', () => {
   const { fetch } = mockAnswerTransport();
   render(<ModelPage />);
