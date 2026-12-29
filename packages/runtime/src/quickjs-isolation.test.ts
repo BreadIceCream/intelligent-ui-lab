@@ -1,7 +1,16 @@
 import { nativeGlobalNames } from '@iui/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import coffeeFestival from '../../../fixtures/coffee-festival.json';
+import { compileSource } from '../../compiler/src/index';
 import type { ExecutionEngine } from './engine';
 import { createQuickJSEngine } from './quickjs';
+
+const reflectSurface = `return {
+  methods: Object.getOwnPropertyNames(Reflect).join(','),
+  symbols: Object.getOwnPropertySymbols(Reflect).length,
+  frozen: Object.isFrozen(Reflect),
+  keys: Reflect.ownKeys({ mode: '市集', hours: [10, 18] }).join(','),
+};`;
 
 describe('QuickJS 客体权限', () => {
   let engine: ExecutionEngine;
@@ -14,6 +23,44 @@ describe('QuickJS 客体权限', () => {
     const checks = names.map(name => `typeof ${name} !== 'undefined'`).join(' && ');
     await expect(engine.evaluate(`return { visible: ${checks}, undefined: undefined === void 0 };`, {}, ['visible', 'undefined']))
       .resolves.toEqual({ visible: true, undefined: true });
+  });
+
+  it('仅保留结构化状态助手所需的 Reflect.ownKeys', async () => {
+    await expect(engine.evaluate(reflectSurface, {}, ['methods', 'symbols', 'frozen', 'keys']))
+      .resolves.toEqual({ methods: 'ownKeys', symbols: 0, frozen: true, keys: 'mode,hours' });
+  });
+
+  it('没有页面、宿主存储、网络、剪贴板或 Worker 消息入口', async () => {
+    const names = [
+      'window', 'self', 'document', 'navigator', 'localStorage', 'sessionStorage', 'indexedDB', 'caches',
+      'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'clipboard', 'postMessage', 'Worker', 'MessageChannel',
+      'BroadcastChannel', 'importScripts', 'crypto', 'process', 'require', 'performance', 'setTimeout',
+    ];
+    const checks = names.map(name => `typeof ${name} === 'undefined'`).join(' && ');
+    await expect(engine.evaluate(`return { hidden: ${checks} };`, {}, ['hidden'])).resolves.toEqual({ hidden: true });
+  });
+
+  it('执行当前编译的结构化状态回调与已保存的咖啡节回调', async () => {
+    const program = compileSource([
+      '```js live',
+      'const [hours, setHours] = useState([10, 18]);',
+      '```',
+      '<Button label="推迟" onClick={() => setHours(hours.map(hour => hour + 1))} />',
+    ].join('\n'), 'structured-setter', 'legacy');
+    const action = program.bindings[0].action!;
+    await expect(engine.evaluate(action.source, program.states, action.writes, { hours: 'data' }))
+      .resolves.toEqual({ hours: [11, 19] });
+
+    const savedAction = coffeeFestival.bindings.find(binding => binding.state === 'mode' && binding.action)!.action!;
+    await expect(engine.evaluate(savedAction.source, { ...coffeeFestival.states, $event: '工作坊' }, savedAction.writes,
+      { hours: 'data' })).resolves.toEqual({ mode: '工作坊', hours: [11, 17] });
+  });
+
+  it('结果超限后隔离上下文保持可用且权限不扩大', async () => {
+    await expect(engine.evaluate('return { text: "a".repeat(70_000) };', {}, ['text']))
+      .rejects.toMatchObject({ code: 'limit' });
+    await expect(engine.evaluate(reflectSurface, {}, ['methods', 'symbols', 'frozen', 'keys']))
+      .resolves.toEqual({ methods: 'ownKeys', symbols: 0, frozen: true, keys: 'mode,hours' });
   });
 
   it('隐藏环境入口以及各类函数和异步结果的动态构造器', async () => {

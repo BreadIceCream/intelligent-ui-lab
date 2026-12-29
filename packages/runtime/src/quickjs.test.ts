@@ -149,13 +149,18 @@ describe('QuickJS WASM', () => {
     'return { x: { $event: 1 } };',
     'return { x: Object.create({ custom: true }) };',
     'return { x: Object.setPrototypeOf(new Map(), null) };',
-    'const x = new Set(); Reflect.setPrototypeOf(x, Object.prototype); return { x };',
     'const x = new Map(); x.__proto__ = null; return { x };',
-    'return { x: Reflect.construct(Map, [], Object) };',
     'return { x: Object.setPrototypeOf((async () => 1)(), null) };',
     'const x = {}; x.value = [x]; return { x };',
   ])('拒绝非法的结构化输出 %#', async source => {
     await expect(engine.evaluate(source, {}, ['x'], { x: 'data' })).rejects.toMatchObject({ code: 'output' });
+  });
+
+  it.each([
+    'const x = new Set(); Reflect.setPrototypeOf(x, Object.prototype); return { x };',
+    'return { x: Reflect.construct(Map, [], Object) };',
+  ])('在执行时拒绝未授权的 Reflect 方法 %#', async source => {
+    await expect(engine.evaluate(source, {}, ['x'], { x: 'data' })).rejects.toMatchObject({ code: 'execution' });
   });
 
   it.each([

@@ -19,7 +19,7 @@ const guestTools = `
   "use strict";
   const compile = Function;
   const { parse, stringify } = JSON;
-  const { create, defineProperty, freeze, getPrototypeOf, getOwnPropertyDescriptor, hasOwn, is } = Object;
+  const { create, defineProperty, freeze, getPrototypeOf, getOwnPropertyDescriptor, hasOwn, is, setPrototypeOf } = Object;
   const { apply, deleteProperty, ownKeys } = Reflect;
   const { isFinite } = Number;
   const { isArray, prototype: arrayPrototype } = Array;
@@ -43,22 +43,14 @@ const guestTools = `
   const brandArguments = [create(null)];
   const prototypeOverrides = new WeakSet();
 
-  // 内建对象只有通过改原型或指定新构造目标，才能伪装成普通记录。
-  // 记录这些操作，避免逐个对普通行进行会抛出异常的内部槽探测。
-  function trackPrototypeChange(holder, key, locateObject) {
-    const method = getOwnPropertyDescriptor(holder, key).value;
-    defineProperty(holder, key, {
-      value(...args) {
-        const result = apply(method, this, args);
-        const object = locateObject(args, result);
-        if (typeof object === "object" && object !== null) prototypeOverrides.add(object);
-        return result;
-      },
-    });
-  }
-  trackPrototypeChange(Object, "setPrototypeOf", args => args[0]);
-  trackPrototypeChange(Reflect, "setPrototypeOf", args => args[0]);
-  trackPrototypeChange(Reflect, "construct", (_args, result) => result);
+  // 记录原型变更，只对可能伪装成普通记录的对象探测内部槽。
+  defineProperty(Object, "setPrototypeOf", {
+    value(object, prototype) {
+      const result = setPrototypeOf(object, prototype);
+      if (typeof object === "object" && object !== null) prototypeOverrides.add(object);
+      return result;
+    },
+  });
   const { set: legacySetPrototype } = getOwnPropertyDescriptor(objectPrototype, "__proto__");
   defineProperty(objectPrototype, "__proto__", {
     set(prototype) {
@@ -84,7 +76,11 @@ const guestTools = `
     getPrototypeOf((function* () {})()), getPrototypeOf((async function* () {})()),
   ];
 
-  // Reflect 留给旧回放生成的原生方法助手。其余未登记的环境入口从客体全局移除。
+  // 已保存的结构化状态回调直接调用 Reflect.ownKeys。迁移这些回调之前保留这一入口。
+  // 其余 Reflect 原语只供可信闭包使用。客体的其他全局来自共享清单。
+  for (const key of ownKeys(Reflect)) {
+    if (key !== "ownKeys" && !deleteProperty(Reflect, key)) throw new TypeError("无法限制 Reflect");
+  }
   const visibleGlobals = new Set(${JSON.stringify([...nativeGlobalNames, 'Reflect'])});
   for (const key of ownKeys(globals)) {
     if (!visibleGlobals.has(key) && !deleteProperty(globals, key)) throw new TypeError("无法限制全局对象");
