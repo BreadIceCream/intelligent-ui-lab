@@ -3,6 +3,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ExperimentInspector } from './ExperimentInspector';
+import { serializeReplay, serializeSummary } from './journal';
+import { parseExperiment } from './replay';
 import { experimentFormat, type ExperimentRecord, type ExperimentStep, type OperationResult, type RecordedStreamMessage } from './types';
 
 const base = { schemaVersion: 1, answerId: 'inspector-test' } as const;
@@ -46,6 +48,52 @@ const record: ExperimentRecord = {
   format: experimentFormat, answerId: base.answerId, mode: 'live', protocol: 'cfg', phase: 'partial', elapsedMs: 25,
   truncated: false, steps,
 };
+
+it('按安全类别解释未调用，在时序保留位置并兼容旧决策', async () => {
+  const categories = [
+    ['boundary', '无法界定独立编辑范围'],
+    ['authority', '无法核定事件或宿主权限'],
+    ['effects', '修改可能影响其他数据'],
+    ['context', '必要上下文无法安全发送'],
+    ['limit', '超过局部单元上限'],
+    [undefined, '没有可安全编辑的范围'],
+  ] as const;
+  const decisions = categories.map(([blocker], index) => stream(index + 2, {
+    type: 'repair.decision', reason: 'no-safe-edit', line: 1, column: index + 1, ...(blocker && { blocker }),
+  }));
+  const captured: ExperimentRecord = { ...record, phase: 'complete', steps: [
+    stream(0, { type: 'answer.start' }), stream(1, { type: 'model.delta', delta: '原文甲乙丙丁' }),
+    ...decisions, stream(10, { type: 'answer.complete' }),
+  ] };
+  const locate = vi.fn();
+  render(<ExperimentInspector record={captured} onLocateDecision={locate} />);
+
+  fireEvent.click(screen.getByText('修复决策'));
+  const list = within(await screen.findByRole('list', { name: '修复决策列表' }));
+  const rows = list.getAllByRole('listitem');
+  expect(rows).toHaveLength(categories.length);
+  for (const [index, [, description]] of categories.entries()) {
+    expect(within(rows[index]).getByText('未调用')).toBeDefined();
+    expect(within(rows[index]).getByText(description)).toBeDefined();
+  }
+
+  fireEvent.click(screen.getByText('运行时序'));
+  const timeline = within(await screen.findByRole('list', { name: '运行时序' }));
+  const decisionSteps = timeline.getAllByText('修复决策');
+  fireEvent.click(decisionSteps[1]);
+  expect(await timeline.findByText('无法核定事件或宿主权限')).toBeDefined();
+  fireEvent.click(timeline.getByRole('button', { name: '定位到第 1 行第 2 列' }));
+  expect(locate).toHaveBeenCalledExactlyOnceWith({ line: 1, column: 2 });
+
+  const summary = serializeSummary(captured);
+  expect(JSON.parse(summary).repairDecisions).toEqual({ 'no-safe-edit': categories.length });
+  for (const [blocker, description] of categories) {
+    if (blocker) expect(summary).not.toContain(`"${blocker}"`);
+    expect(summary).not.toContain(description);
+  }
+  const replay = parseExperiment(serializeReplay(captured));
+  expect(replay.steps.slice(2, -1)).toEqual(decisions);
+});
 
 function cells(table: HTMLElement, row: RegExp) {
   return within(within(table).getByRole('row', { name: row })).getAllByRole('cell').map(cell => cell.textContent);

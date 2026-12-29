@@ -78,7 +78,7 @@ function expandedGuidance(legacy: boolean): string[] {
     '在静态容器的子节点位置可用 {items.map(item => <Row key={item.id}>...</Row>)} 生成列表，可先 filter 再 map，也可在行内嵌套列表。每个列表项的根组件用记录 ID 作为 key，取非空字符串或有限数值，同一列表内唯一，编辑、筛选和重排时保持不变。新增项可用递增编号分配新 ID，不使用数组下标、可编辑文字或随机值作为键。条件子节点使用 {条件 && <Text>提示</Text>} 或 {条件 ? <Text>提示</Text> : null}，条件应产生布尔值。',
     'JSX 属性可写为 name="文本" 或 name={表达式}。数字、布尔值与静态数组可放在花括号中，字符串换行可在花括号内使用转义。带 * 的属性可以直接绑定状态、计算值或内联表达式，例如 <Value value={n * 2} />。所有取值都须满足组件限制。只用清单中的属性，勿使用 id、source、className、style、展开或重复属性。',
     '带 * 的集合属性可绑定命名数组、含变量的数组或数组计算结果。属性结果须为有限数值数组、字符串数组、字符串矩阵或选项数组，数组不能有空项。每次计算都要满足组件限制，如图表的数据与标签等长，表格每行的单元格数与列标题数相等。',
-    '独立状态用 value={n} onChange={setN} 绑定同一已声明状态。Checkbox、Switch 用 checked。列表中的控件从当前项读取 value 或 checked，用 onChange 的参数和当前项的稳定 ID 更新对应的记录。Button 使用 onClick={() => setN(n + 1)} 这类调用 setter 的回调，读取点击时的状态。事件 ID 由编译器生成。disabled 为 true 时禁止操作。',
+    '独立状态用 value={n} onChange={setN} 绑定同一已声明状态。Checkbox、Switch 用 checked。派生读值可以用变量或表达式，onChange 只接收一个新值并写回它所依赖的状态，转换单位时要反向换算。列表中的控件从当前项读取 value 或 checked，用 onChange 的参数和当前项的稳定 ID 更新对应的记录。Button 使用 onClick={() => setN(n + 1)} 这类调用 setter 的回调，读取点击时的状态。事件 ID 由编译器生成。disabled 为 true 时禁止操作。',
   ];
 }
 
@@ -87,13 +87,13 @@ function compactGuidance(legacy: boolean): string[] {
     ...(legacy ? [] : [
       'md 仅展示文字与代码示例。计算用 js，界面用 jsx。每个 jsx 块可含一个或多个并列的顶层组件，支持多行、嵌套、自闭合。Text 的子文本与 content 二选一。',
     ]),
-    '先说明用途、声明状态。读数、图表、反馈与复制同步更新。检查初值、边界、空态和重置。',
-    'js 顶层 const [n,setN]=useState(2); setter 用 set 加首字母大写的状态名。初值用有限数、字符串、布尔或嵌套数组和对象字面量，禁用 null、undefined、函数、空项和循环引用。依赖就绪才显示。',
-    '隔离 QuickJS 使用标准同步 JavaScript。交互从最新状态重算，局部变量不保留。限本回答数据，集合先复制再改。',
+    '先解释用途并声明状态。读数、图表、反馈与复制联动，检查初值、边界、空态和重置。',
+    'js 顶层 const [n,setN]=useState(2); setter 用 set 加首字母大写的状态名。初值用有限数、字符串、布尔或嵌套数组、对象字面量，禁用 null、undefined、函数、空项和循环引用。依赖就绪才显示。',
+    '隔离 QuickJS 执行标准同步 JavaScript。交互按最新状态重算，局部变量不保留。仅用本回答数据，集合先复制再改。',
     `可用全局入口：${[...nativeGlobals].join('、')}。禁止外部模块、网络、异步任务、动态执行、原型反射、随机数和宿主接口。`,
-    'value={n} onChange={setN} 绑定同一已声明状态，布尔控件用 checked。按钮用 onClick={() => setN(n + 1)}。仅在事件中直接调用 setter，禁止转交 setter 或直接改写状态。disabled 时禁止操作。',
-    '列表可筛选、嵌套，用 map 渲染。key 用唯一稳定 ID（非空字符串或有限数），禁用下标、可变字段和随机值。行内控件读当前项，用回调参数和 ID 更新，setItems(prev => ...) 返回同类新值。条件用布尔 && JSX 或三元式，可返回 null。',
-    '属性写 name="文本" 或 name={表达式}。禁用 id、source、className、style、展开和重复属性。动态绑定支持变量、计算和数组表达式。集合限数值数组、字符串数组、字符串矩阵或选项数组，禁止空项。图表数据与标签等长，表格行与列头等长。',
+    'value={n} onChange={setN} 绑定同一已声明状态，布尔控件用 checked。派生读值用 onChange 接收新值，按需反向换算并写回依赖状态。按钮用 onClick={() => setN(n + 1)}。仅在事件中直接调用 setter，不转交、不直接改写状态。disabled 时禁止操作。',
+    'map 列表可筛选、嵌套。key 用唯一稳定 ID（非空字符串或有限数），禁用下标、可变字段或随机值。行内读当前项，用回调参数和 ID 更新，setItems(prev => ...) 返回同类新值。条件用布尔 && JSX 或三元式，可返回 null。',
+    '属性写 name="文本" 或 name={表达式}。禁用 id、source、className、style、展开和重复属性。可绑定变量或表达式。集合限数值数组、字符串数组、字符串矩阵或选项数组，不留空项。图表数据与标签等长，表格行与列头等长。',
   ];
 }
 
@@ -101,7 +101,7 @@ export function buildInstructions(protocol: ModelProtocol, catalog: 'compact' | 
   const legacy = protocol === 'legacy';
   const expanded = catalog === 'expanded';
   return [
-    `Intelligent UI 输出指令 v16${expanded ? '-expanded' : ''}`,
+    `Intelligent UI 输出指令 v17${expanded ? '-expanded' : ''}`,
     '沿用用户语言。默认 Markdown，按需添加本地交互。' + (legacy ? '整份回答不套外层围栏。' : ''),
     formatInstructions[protocol],
     (legacy ? '独立顶层组件可逐段显示。长界面分段' : 'jsx 块闭合后才显示。长界面按区域分块')

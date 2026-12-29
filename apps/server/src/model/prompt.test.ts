@@ -330,8 +330,8 @@ it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations i
 });
 
 it.each([
-  ['expanded', 'Intelligent UI 输出指令 v16-expanded'],
-  ['compact', 'Intelligent UI 输出指令 v16'],
+  ['expanded', 'Intelligent UI 输出指令 v17-expanded'],
+  ['compact', 'Intelligent UI 输出指令 v17'],
 ] as const)('builds versioned %s instructions without SDK settings, secrets or evaluation topics', (layout, heading) => {
   const instructions = () => layout === 'expanded' ? buildInstructions('legacy', 'expanded') : buildInstructions('legacy');
   const baseline = instructions();
@@ -342,6 +342,7 @@ it.each([
     const prompt = instructions();
     expect(prompt).toBe(baseline);
     expect(prompt.startsWith(`${heading}\n`)).toBe(true);
+    expect(prompt).toMatch(/派生读值.*onChange.*新值.*反向换算/u);
     expect(prompt).not.toMatch(/OPENAI_|test-model-|https?:\/\/|温度|摄氏|华氏|松饼|食谱|配料|阶梯|计价|留出题/u);
   } finally {
     vi.unstubAllEnvs();

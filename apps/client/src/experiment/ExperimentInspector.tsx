@@ -1,5 +1,5 @@
 import { Select } from '@iui/components';
-import type { ModelProtocol, RepairDecision, RepairReason, RepairStatus, StateValue, UIEvent } from '@iui/protocol';
+import type { ModelProtocol, RepairBlocker, RepairDecision, RepairReason, RepairStatus, StateValue, UIEvent } from '@iui/protocol';
 import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Coins, FileDown, Info, Layers, ListChecks, ListTree, ScanText, ShieldAlert, Wrench } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { repairDecisionKinds } from '../stream/repair-decisions';
@@ -44,6 +44,14 @@ const decisionReasons: Record<RepairReason, string> = {
   'invalid-edit': '修改越过授权范围',
   stale: '建议已过期',
   validation: '服务端校验未通过',
+};
+
+const blockerReasons: Record<RepairBlocker, string> = {
+  boundary: '无法界定独立编辑范围',
+  authority: '无法核定事件或宿主权限',
+  effects: '修改可能影响其他数据',
+  context: '必要上下文无法安全发送',
+  limit: '超过局部单元上限',
 };
 
 const decisionKinds = { skipped: '未调用', declined: '已放弃', rejected: '已拒绝' };
@@ -391,13 +399,14 @@ function GenerationDiagnostics({ items, rawText, onLocate, readOnly }: {
 }
 
 function DecisionDetail({ decision, onLocate }: { decision: RepairDecision; onLocate?: LocateDecision }) {
-  const { reason } = decision;
+  const { reason, blocker } = decision;
   const kind = repairDecisionKinds[reason];
+  const description = reason === 'no-safe-edit' && blocker ? blockerReasons[blocker] : decisionReasons[reason];
   return (
     <div className="experiment-decision">
       <div className="experiment-decision-reason">
         <span className="experiment-decision-kind" data-decision-kind={kind}>{decisionKinds[kind]}</span>
-        <span>{decisionReasons[reason]}</span>
+        <span>{description}</span>
       </div>
       <SourceLink location={decision} onLocate={onLocate} />
     </div>
