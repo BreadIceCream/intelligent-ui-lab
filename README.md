@@ -1,4 +1,4 @@
-# <img src="apps/client/src/lab-mark.svg" width="36" height="36" align="center" alt=""> Intelligent UI Lab
+# <img src="apps/client/src/lab-mark.svg" width="40" height="40" align="top" alt=""> Intelligent UI Lab
 
 Intelligent UI Lab 是一个开源的 Web 实验平台，参考 [OpenAI 的 Intelligent UI 工程文章](https://openai.com/index/how-we-built-intelligent-ui/)独立实现。模型可以用 Markdown、JSX 和 JavaScript 生成交互式回答。用户在生成途中就能操作已经就绪的控件，后续内容会沿用最新输入。
 
