@@ -345,6 +345,11 @@
   .settings-repair-option:has(:enabled):not(:has(:checked)):hover { background: var(--iui-hover); }
 }
 
+.settings-repair-effort .iui-field { gap: 0.375rem; }
+.settings-repair-effort .iui-field[data-disabled='true'] { opacity: 1; }
+.settings-repair-effort .iui-field > label { color: var(--iui-text); font-weight: 600; }
+.settings-repair-effort .iui-select-trigger { min-block-size: var(--settings-control); padding-inline: 0.625rem; }
+
 .settings-footer {
   display: grid;
   gap: 0.625rem;

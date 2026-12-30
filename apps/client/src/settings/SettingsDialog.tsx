@@ -1,10 +1,11 @@
+import { Select } from '@iui/components';
 import {
-  isApiKey, isModelId, isReasoningEffort, parseSettingsUpdate,
+  isApiKey, isModelId, isReasoningEffort, parseSettingsUpdate, reasoningEfforts,
   type ModelSettings, type PublicSettings, type ReasoningEffort, type SettingsUpdate,
 } from '@iui/protocol';
 import { ArrowDownToLine, Asterisk, CircleAlert, CircleCheck, LoaderCircle, Plus, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ReasoningControl } from '../ReasoningControl';
+import { effortHint } from '../reasoning';
 import './settings-dialog.css';
 
 type Props = {
@@ -30,6 +31,11 @@ const repairFields = [
 const numberFields = [...requestFields, ...repairFields];
 const modelLimit = 64;
 const storedKeyPlaceholder = '••••••••';
+const defaultEffort = 'default';
+const repairEffortOptions = [
+  { value: defaultEffort, label: '模型默认' },
+  ...reasoningEfforts.map(value => ({ value, label: effortHint(value) })),
+];
 
 type NumberField = (typeof numberFields)[number];
 type NumberName = NumberField['name'];
@@ -486,11 +492,16 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
                         {repairModels.length ? '从上方已添加的模型中选择。' : '请先在上方添加有效的模型 ID。'}
                       </p>
                     </fieldset>
-                    <ReasoningControl label="修复推理强度" name="repairReasoningEffort" model={draft.repairModel}
-                      value={draft.repairReasoningEffort} onChange={repairReasoningEffort => {
-                        clearFields('repairReasoningEffort');
-                        setDraft(previous => ({ ...previous, repairReasoningEffort }));
-                      }} />
+                    <div className="settings-repair-effort">
+                      <Select label="修复推理强度" description="选择模型默认时，由模型决定推理强度。"
+                        options={repairEffortOptions} value={draft.repairReasoningEffort ?? defaultEffort}
+                        disabled={!draft.repairModel || changingSettings} onChange={value => {
+                          if (value !== defaultEffort && !isReasoningEffort(value)) return;
+                          const repairReasoningEffort = value === defaultEffort ? undefined : value;
+                          clearFields('repairReasoningEffort');
+                          setDraft(previous => ({ ...previous, repairReasoningEffort }));
+                        }} />
+                    </div>
                     <div className="settings-number-grid">{repairFields.map(numericField)}</div>
                     <p className="settings-help">每次请求最多修复 3 处。</p>
                   </div>

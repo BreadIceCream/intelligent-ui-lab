@@ -1,5 +1,5 @@
 import type { ReasoningEffort } from '@iui/protocol';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ReasoningControl } from '../ReasoningControl';
 import { effortLabel } from '../reasoning';
@@ -13,6 +13,15 @@ type Props = {
   onModel: (model: string) => void;
   onEffort: (effort?: ReasoningEffort) => void;
 };
+
+const modelAliases = /^(gpt-\d+(?:\.\d+)?)(?:-(astra|sol|luna|terra))?$/u;
+
+function modelLabel(model: string) {
+  const match = modelAliases.exec(model);
+  if (!match) return model;
+  const [, version, alias] = match;
+  return `${version.toUpperCase()}${alias ? ` ${alias[0].toUpperCase()}${alias.slice(1)}` : ''}`;
+}
 
 function positionPanel(trigger: HTMLButtonElement, panel: HTMLDivElement, window: Window) {
   const viewport = window.visualViewport;
@@ -28,7 +37,8 @@ function positionPanel(trigger: HTMLButtonElement, panel: HTMLDivElement, window
   panel.style.maxWidth = `${Math.max(0, width - 2 * gutter)}px`;
   const above = Math.max(0, anchor.top - gap - top);
   const below = Math.max(0, bottom - anchor.bottom - gap);
-  const opensAbove = below < panel.scrollHeight && above > below;
+  // 优先贴着输入框向上展开，避免覆盖下方费用说明。空间不足才翻转。
+  const opensAbove = above >= panel.scrollHeight || above >= below;
   panel.style.maxHeight = `${opensAbove ? above : below}px`;
   const panelWidth = panel.offsetWidth;
   panel.style.left = `${Math.max(left, Math.min(anchor.right - panelWidth, left + width - 2 * gutter - panelWidth))}px`;
@@ -40,30 +50,40 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const modelSwitch = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const search = useRef({ text: '', time: 0 });
-  const [expanded, setExpanded] = useState(false);
+  const [view, setView] = useState<'effort' | 'models' | null>(null);
   const [cursor, setCursor] = useState(model);
-  const open = expanded && !disabled;
+  const open = view !== null && !disabled;
   const nativePopover = typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function';
   const active = models.includes(cursor) ? cursor : model;
 
-  function toggle() {
+  function showModels() {
     search.current = { text: '', time: 0 };
     setCursor(model);
-    setExpanded(!open);
+    setView('models');
+  }
+
+  function chooseModel(value: string) {
+    onModel(value);
+    setView('effort');
   }
 
   function dismiss(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !open) return;
     event.preventDefault();
     event.stopPropagation();
-    setExpanded(false);
+    if (view === 'models') {
+      setView('effort');
+      return;
+    }
+    setView(null);
     trigger.current?.focus({ preventScroll: true });
   }
 
   useEffect(() => {
-    if (disabled) setExpanded(false);
+    if (disabled) setView(null);
   }, [disabled]);
 
   useLayoutEffect(() => {
@@ -76,21 +96,16 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
     popup.showPopover?.();
     const place = (event?: Event) => {
       if (event?.target instanceof Node && popup.contains(event.target)) return;
-      if (!positionPanel(button, popup, window)) setExpanded(false);
+      if (!positionPanel(button, popup, window)) setView(null);
     };
     const closeOutside = (event: Event) => {
       if (event.target instanceof Node && !button.contains(event.target) && !popup.contains(event.target)) {
-        setExpanded(false);
+        setView(null);
       }
     };
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => place()) : undefined;
     observer?.observe(button);
     observer?.observe(popup);
-    place();
-    const selected = list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
-    selected?.focus({ preventScroll: true });
-    if (selected && list.current) list.current.scrollTop = Math.max(0, selected.offsetTop - list.current.offsetTop);
-
     owner.addEventListener('focusin', closeOutside);
     owner.addEventListener('pointerdown', closeOutside, true);
     window.addEventListener('scroll', place, true);
@@ -109,6 +124,24 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
     };
   }, [open]);
 
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    const popup = panel.current;
+    const window = button?.ownerDocument.defaultView;
+    if (!open || !button || !popup || !window) return;
+    if (!positionPanel(button, popup, window)) {
+      setView(null);
+      return;
+    }
+    if (view === 'effort') {
+      modelSwitch.current?.focus({ preventScroll: true });
+    } else {
+      const selected = list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+      selected?.focus({ preventScroll: true });
+      if (selected && list.current) list.current.scrollTop = Math.max(0, selected.offsetTop - list.current.offsetTop);
+    }
+  }, [open, view]);
+
   function navigateModels(event: KeyboardEvent<HTMLDivElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
     const current = models.indexOf(active);
@@ -118,6 +151,13 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
       case 'ArrowUp': index = Math.max(current - 1, 0); break;
       case 'Home': index = 0; break;
       case 'End': index = models.length - 1; break;
+      case 'Enter':
+      case ' ':
+        if (event.target === event.currentTarget) {
+          event.preventDefault();
+          chooseModel(active);
+        }
+        return;
       default: {
         if (event.key.length !== 1 || event.key === ' ') return;
         const time = Date.now();
@@ -140,32 +180,56 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
       <button type="button" ref={trigger} className="model-picker-trigger" role="combobox"
         aria-label="模型" aria-describedby={`${id}-selection`} aria-haspopup="dialog"
         aria-controls={open ? `${id}-panel` : undefined} aria-expanded={open} disabled={disabled}
-        title={`${model} · 推理强度 ${effortLabel(effort)}`} onClick={toggle} onKeyDown={event => {
+        title={`${model} · 推理强度 ${effortLabel(effort)}`} onClick={() => setView(open ? null : 'effort')} onKeyDown={event => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
-            if (open) list.current?.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus();
-            else toggle();
+            if (view === 'models') list.current?.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus();
+            else if (open) modelSwitch.current?.focus();
+            else setView('effort');
           } else dismiss(event);
         }}>
-        <span className="model-picker-name">{model}</span>
+        <span className="model-picker-name">{modelLabel(model)}</span>
         <span className="model-picker-effort" aria-hidden="true">{effortLabel(effort)}</span>
-        <ChevronDown size={14} aria-hidden="true" />
       </button>
       <span id={`${id}-selection`} className="model-sr">{model}，推理强度 {effortLabel(effort)}</span>
-      {open && <div ref={panel} id={`${id}-panel`} className="model-picker-panel" popover={nativePopover ? 'manual' : undefined}
-        role="dialog" aria-label="选择模型和推理强度" onKeyDown={dismiss}>
-        <strong className="model-picker-section-label" id={`${id}-models`}>模型</strong>
-        <div className="model-picker-list" ref={list} role="listbox" tabIndex={-1}
-          aria-labelledby={`${id}-models`} onKeyDown={navigateModels}>
-          {models.map(name => (
-            <button key={name} type="button" role="option" aria-selected={name === model} tabIndex={name === active ? 0 : -1}
-              onFocus={() => setCursor(name)} onClick={() => { setCursor(name); onModel(name); }}>
-              <span>{name}</span>
-              {name === model && <Check size={16} aria-hidden="true" />}
+      {open && <div ref={panel} id={`${id}-panel`} className="model-picker-panel" data-view={view}
+        popover={nativePopover ? 'manual' : undefined}
+        role="dialog" aria-label={view === 'models' ? '选择模型' : '选择模型和推理强度'} onKeyDown={dismiss}>
+        {view === 'models' ? (
+          <>
+            <div className="model-picker-list-head">
+              <button type="button" className="model-picker-icon-button" aria-label="返回推理强度" title="返回推理强度" onClick={() => setView('effort')}>
+                <ChevronLeft size={17} aria-hidden="true" />
+              </button>
+              <strong>选择模型</strong>
+            </div>
+            <div className="model-picker-list" ref={list} role="listbox" tabIndex={-1} aria-label="模型" onKeyDown={navigateModels}>
+              {models.map(name => (
+                <button key={name} type="button" role="option" aria-label={name} title={name}
+                  aria-selected={name === model} tabIndex={name === active ? 0 : -1}
+                  onFocus={() => setCursor(name)} onClick={() => chooseModel(name)}>
+                  <span>{modelLabel(name)}</span>
+                  {name === model && <Check size={16} aria-hidden="true" />}
+                </button>
+              ))}
+            </div>
+            {effort !== undefined && (
+              <button type="button" className="model-picker-default" onClick={() => {
+                onEffort(undefined);
+                setView('effort');
+              }}>使用模型默认强度</button>
+            )}
+          </>
+        ) : (
+          <>
+            <button type="button" ref={modelSwitch} className="model-picker-switch" aria-label="选择模型"
+              aria-haspopup="dialog" aria-describedby={`${id}-selection`} title={model} onClick={showModels}>
+              <strong>{effortLabel(effort)}</strong>
+              <span><span>{modelLabel(model)}</span><ChevronRight size={13} aria-hidden="true" /></span>
             </button>
-          ))}
-        </div>
-        <ReasoningControl label="推理强度" model={model} value={effort} onChange={onEffort} />
+            <ReasoningControl label="推理强度" model={model} value={effort} onChange={onEffort} />
+          </>
+        )}
       </div>}
     </div>
   );

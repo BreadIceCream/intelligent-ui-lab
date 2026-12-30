@@ -32,15 +32,31 @@ const change = (label: string, value: string) => fireEvent.change(input(label), 
 const group = (name: string) => within(screen.getByRole('radiogroup', { name }));
 const radio = (name: string, option: string) => group(name).getByRole<HTMLInputElement>('radio', { name: option });
 const choose = (name: string, option: string) => fireEvent.click(radio(name, option));
-const effortChoices = [['低', 'low'], ['中', 'medium'], ['高', 'high'], ['超高', 'xhigh'], ['最高', 'max']] as const;
-function expectEffortChoices(selected?: string, disabled = false) {
-  expect(group('修复推理强度').getAllByRole<HTMLInputElement>('radio').map(option => option.value))
-    .toEqual(effortChoices.map(([, value]) => value));
-  for (const [label, value] of effortChoices) {
-    const option = radio('修复推理强度', label);
-    expect(option.checked).toBe(value === selected);
-    expect(option.disabled).toBe(disabled);
-  }
+const effortName = '修复推理强度';
+const modelDefault = '模型默认';
+const effortChoices = [['低 · low', 'low'], ['中 · medium', 'medium'], ['高 · high', 'high'],
+  ['超高 · xhigh', 'xhigh'], ['最高 · max', 'max']] as const;
+const effortTrigger = () => screen.getByRole<HTMLButtonElement>('combobox', { name: effortName });
+const effortMenu = () => screen.getByRole('listbox', { name: effortName });
+function chooseEffort(label: string) {
+  fireEvent.click(effortTrigger());
+  fireEvent.click(within(effortMenu()).getByRole('option', { name: label }));
+}
+function expectEffort(selected = modelDefault, disabled = false) {
+  expect(effortTrigger().textContent?.trim()).toBe(selected);
+  expect(effortTrigger().disabled).toBe(disabled);
+  expect(screen.queryByRole('listbox', { name: effortName })).toBeNull();
+}
+function expectEffortChoices(selected = modelDefault) {
+  expectEffort(selected);
+  const trigger = effortTrigger();
+  fireEvent.click(trigger);
+  const menu = within(effortMenu());
+  expect(menu.getAllByRole('option').map(option => option.textContent?.trim()))
+    .toEqual([modelDefault, ...effortChoices.map(([label]) => label)]);
+  expect(menu.getAllByRole('option', { selected: true })).toEqual([menu.getByRole('option', { name: selected })]);
+  fireEvent.keyDown(trigger, { key: 'Escape' });
+  expectEffort(selected);
 }
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
 const settings = (overrides: Partial<PublicSettings> = {}): PublicSettings => ({
@@ -61,14 +77,45 @@ it('已保存的空修复预算再次打开时仍为空，保存不会无意增�
   expect(input('最多修复请求').value).toBe('');
   expect(radio('修复模型 ID', 'demo').checked).toBe(true);
   expectEffortChoices();
-  choose('修复推理强度', '中');
-  expectEffortChoices('medium');
-  fireEvent.click(group('修复推理强度').getByRole('button', { name: '恢复默认' }));
+  chooseEffort('中 · medium');
+  expectEffortChoices('中 · medium');
+  chooseEffort(modelDefault);
   expectEffortChoices();
   fireEvent.click(button('保存设置'));
   await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
   expect(vi.mocked(onSave).mock.calls.flat()[0]).not.toHaveProperty('repairMaxRequests');
   expect(vi.mocked(onSave).mock.calls.flat()[0]).not.toHaveProperty('repairReasoningEffort');
+});
+
+it.each(effortChoices)('下拉档位 %s 保存对应的推理值', async (label, value) => {
+  const { onSave } = mount({ settings: settings({ models: ['demo'], repairEnabled: true }) });
+  chooseEffort(label);
+  expectEffort(label);
+  fireEvent.click(button('保存设置'));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+    repairModel: 'demo', repairReasoningEffort: value,
+  })));
+});
+
+it('修复强度菜单留在设置弹窗内，键盘可以取消或确认', () => {
+  const { onClose } = mount({ settings: settings({ models: ['demo'], repairEnabled: true }) });
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog', { name: '模型设置' });
+  const trigger = effortTrigger();
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+  expect(effortMenu().parentElement).toBe(dialog);
+  fireEvent.keyDown(trigger, { key: 'End' });
+  expect(trigger.getAttribute('aria-activedescendant')).toBe(within(effortMenu()).getByRole('option', { name: '最高 · max' }).id);
+  expect(fireEvent.keyDown(trigger, { key: 'Escape' })).toBe(false);
+  expectEffort();
+  expect(dialog.open).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(trigger);
+
+  fireEvent.keyDown(trigger, { key: 'End' });
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  expectEffort('最高 · max');
+  expect(document.activeElement).toBe(trigger);
 });
 
 it('标记真实模式的密钥和模型要求，仍允许保存部分设置', async () => {
@@ -201,23 +248,23 @@ it('修复限选已添加模型，保留开关前的选择，切换模型后重�
   expect(group('修复模型 ID').queryByRole('radio', { name: 'outside-list' })).toBeNull();
   expect(radio('修复模型 ID', 'gpt-6-luna').checked).toBe(true);
   expectEffortChoices();
-  choose('修复推理强度', '最高');
+  chooseEffort('最高 · max');
   choose('修复模型 ID', 'gpt-6-luna');
-  expect(radio('修复推理强度', '最高').checked).toBe(true);
+  expectEffort('最高 · max');
 
   fireEvent.click(toggle);
-  expect(screen.queryByRole('radiogroup', { name: '修复推理强度' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: effortName })).toBeNull();
   fireEvent.click(toggle);
   expect(radio('修复模型 ID', 'gpt-6-luna').checked).toBe(true);
-  expect(radio('修复推理强度', '最高').checked).toBe(true);
+  expectEffort('最高 · max');
 
   choose('修复模型 ID', 'gpt-4o');
   expectEffortChoices();
-  choose('修复推理强度', '最高');
-  expectEffortChoices('max');
+  chooseEffort('最高 · max');
+  expectEffortChoices('最高 · max');
   choose('修复模型 ID', 'unverified-model');
   expectEffortChoices();
-  choose('修复推理强度', '低');
+  chooseEffort('低 · low');
   fireEvent.click(button('保存设置'));
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
@@ -239,7 +286,7 @@ it('保存禁用状态后再次开启时保留选中的有效模型和强度', a
   mount({ settings: settings(saved) });
   fireEvent.click(screen.getByRole('switch', { name: '启用自动修复' }));
   expect(radio('修复模型 ID', 'second').checked).toBe(true);
-  expect(radio('修复推理强度', '高').checked).toBe(true);
+  expectEffort('高 · high');
 });
 
 it('无可用模型时提示修复配置不完整，填入有效 ID 后可保存', async () => {
@@ -247,7 +294,9 @@ it('无可用模型时提示修复配置不完整，填入有效 ID 后可保存
   fireEvent.click(screen.getByRole('switch', { name: '启用自动修复' }));
   change('模型 ID 1', 'invalid id');
   expect(group('修复模型 ID').queryAllByRole('radio')).toHaveLength(0);
-  expectEffortChoices(undefined, true);
+  expectEffort(modelDefault, true);
+  fireEvent.click(effortTrigger());
+  expect(screen.queryByRole('listbox', { name: effortName })).toBeNull();
   expect(screen.getByText('请先在上方添加有效的模型 ID。')).toBeDefined();
 
   change('模型 ID 1', '');
@@ -268,13 +317,13 @@ it('改名及禁用后删除所选模型时清理过期引用和强度', async (
   const { onSave } = mount({ settings: settings({
     models: ['first', 'second'], repairEnabled: true, repairModel: 'second', repairReasoningEffort: 'high',
   }) });
-  expect(radio('修复推理强度', '高').checked).toBe(true);
+  expectEffort('高 · high');
   change('模型 ID 2', 'renamed');
   expect(radio('修复模型 ID', 'first').checked).toBe(true);
   expectEffortChoices();
   expect(group('修复模型 ID').queryByRole('radio', { name: 'second' })).toBeNull();
   choose('修复模型 ID', 'renamed');
-  choose('修复推理强度', '高');
+  chooseEffort('高 · high');
 
   fireEvent.click(screen.getByRole('switch', { name: '启用自动修复' }));
   fireEvent.click(button('移除模型 2'));

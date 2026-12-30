@@ -70,7 +70,13 @@ function mockAnswerTransport() {
 
 function select(control: string, option: string) {
   fireEvent.click(screen.getByRole('combobox', { name: control }));
-  fireEvent.click(screen.getByRole('option', { name: option }));
+  const options = control === '模型' ? openModelOptions() : screen;
+  fireEvent.click(options.getByRole('option', { name: option }));
+}
+
+function openModelOptions() {
+  fireEvent.click(screen.getByRole('button', { name: '选择模型' }));
+  return within(screen.getByRole('listbox', { name: '模型' }));
 }
 
 function enterQuestion(question: string) {
@@ -532,41 +538,82 @@ it('defaults to the first configured model and freezes the chosen model for the 
   expect(screen.getByTestId('model-name').textContent).toBe('first-model');
 });
 
-it('在同一面板按模型保留推理强度，页头与请求采用提交时的选择', async () => {
-  const { connections } = mockAnswerTransport();
+it('强度与模型共享入口，滑杆提交五档并显示当前档位', () => {
   settingsFixture.settings = { hasApiKey: true, models: ['gpt-6-luna', 'custom-model'] };
   render(<ModelPage />);
   select('回答来源', '真实模式');
   const picker = screen.getByRole('combobox', { name: '模型' });
   fireEvent.keyDown(picker, { key: 'ArrowDown' });
-  const popup = screen.getByRole('dialog', { name: '选择模型和推理强度' });
-  const options = within(popup).getByRole('listbox', { name: '模型' });
-  const luna = within(options).getByRole('option', { name: 'gpt-6-luna' });
-  const custom = within(options).getByRole('option', { name: 'custom-model' });
-  const strengths = within(popup).getByRole('radiogroup', { name: '推理强度' });
-  const radio = (name: string) => within(strengths).getByRole<HTMLInputElement>('radio', { name });
-  const radios = () => within(strengths).getAllByRole<HTMLInputElement>('radio');
-  const levels = ['低', '中', '高', '超高', '最高'];
+  const panel = within(screen.getByRole('dialog', { name: '选择模型和推理强度' }));
+  const slider = panel.getByRole<HTMLInputElement>('slider', { name: '推理强度' });
+  const subpageTrigger = panel.getByRole('button', { name: '选择模型' });
+  const modelDefault = () => panel.queryByRole('button', { name: '使用模型默认强度' });
 
-  expect(document.activeElement).toBe(luna);
-  expect(radios()).toEqual(levels.map(radio));
-  expect(radios().every(option => !option.checked)).toBe(true);
-  fireEvent.click(radio('最高'));
+  expect(document.activeElement).toBe(subpageTrigger);
+  expect(panel.queryByRole('listbox')).toBeNull();
+  expect(panel.queryByRole('radio')).toBeNull();
+  expect(slider.min).toBe('1');
+  expect(slider.max).toBe('5');
+  expect(slider.step).toBe('1');
+  expect(slider.getAttribute('aria-valuetext')).toBe('模型默认');
+  expect(panel.getAllByRole('button')).toHaveLength(1);
+  expect(panel.getByRole('button')).toBe(subpageTrigger);
+  expect(within(subpageTrigger).getByText('默认')).toBeTruthy();
+  expect(within(subpageTrigger).getByText('GPT-6 Luna')).toBeTruthy();
+  expect(modelDefault()).toBeNull();
+  ['低 · low', '中 · medium', '高 · high', '超高 · xhigh', '最高 · max'].forEach((label, index) => {
+    fireEvent.change(slider, { target: { value: String(index + 1) } });
+    expect(slider.getAttribute('aria-valuetext')).toBe(label);
+  });
   expect(within(picker).getByText('最高')).toBeTruthy();
+});
+
+function openLiveModelPicker() {
+  settingsFixture.settings = { hasApiKey: true, models: ['gpt-6-luna', 'custom-model'] };
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  const picker = screen.getByRole('combobox', { name: '模型' });
+  fireEvent.keyDown(picker, { key: 'ArrowDown' });
+  const pickerArea = within(picker.parentElement!);
+  const slider = () => pickerArea.getByRole<HTMLInputElement>('slider', { name: '推理强度' });
+  const subpageTrigger = () => pickerArea.getByRole('button', { name: '选择模型' });
+  return { picker, pickerArea, slider, subpageTrigger };
+}
+
+it('分层选择模型时可逐级返回，每个模型保留各自的滑杆档位', () => {
+  const { picker, pickerArea, slider, subpageTrigger } = openLiveModelPicker();
+  fireEvent.change(slider(), { target: { value: '5' } });
+  const options = openModelOptions();
+  const luna = options.getByRole('option', { name: 'gpt-6-luna' });
+  const custom = options.getByRole('option', { name: 'custom-model' });
+  expect(document.activeElement).toBe(luna);
+  expect(luna.getAttribute('title')).toBe('gpt-6-luna');
+  expect(pickerArea.queryByRole('slider', { name: '推理强度' })).toBeNull();
   fireEvent.keyDown(luna, { key: 'End' });
   expect(document.activeElement).toBe(custom);
   expect(luna.getAttribute('aria-selected')).toBe('true');
+  fireEvent.keyDown(custom, { key: 'Escape' });
+  expect(document.activeElement).toBe(subpageTrigger());
+  expect(slider().getAttribute('aria-valuetext')).toBe('最高 · max');
 
-  fireEvent.click(custom);
-  expect(radios()).toEqual(levels.map(radio));
-  expect(radios().every(option => !option.checked)).toBe(true);
-  fireEvent.click(radio('超高'));
-  fireEvent.click(luna);
-  expect(radio('最高').checked).toBe(true);
-  fireEvent.keyDown(radio('最高'), { key: 'Escape' });
+  fireEvent.click(openModelOptions().getByRole('option', { name: 'custom-model' }));
+  expect(document.activeElement).toBe(subpageTrigger());
+  expect(slider().getAttribute('aria-valuetext')).toBe('模型默认');
+  fireEvent.change(slider(), { target: { value: '4' } });
+  fireEvent.click(openModelOptions().getByRole('option', { name: 'gpt-6-luna' }));
+  expect(slider().getAttribute('aria-valuetext')).toBe('最高 · max');
+  fireEvent.click(openModelOptions().getByRole('option', { name: 'custom-model' }));
+  expect(slider().getAttribute('aria-valuetext')).toBe('超高 · xhigh');
+  fireEvent.keyDown(slider(), { key: 'Escape' });
   expect(screen.queryByRole('dialog', { name: '选择模型和推理强度' })).toBeNull();
   expect(document.activeElement).toBe(picker);
+});
 
+it('切换强度和恢复默认时，页头与请求采用提交时的选择', async () => {
+  const { connections } = mockAnswerTransport();
+  const { picker, pickerArea, slider, subpageTrigger } = openLiveModelPicker();
+  fireEvent.change(slider(), { target: { value: '5' } });
+  fireEvent.keyDown(slider(), { key: 'Escape' });
   enterQuestion('按已选强度生成');
   click('提交问题');
   expect(connections[0].request).toMatchObject({ mode: 'live', model: 'gpt-6-luna', reasoningEffort: 'max' });
@@ -576,10 +623,15 @@ it('在同一面板按模型保留推理强度，页头与请求采用提交时�
   await status('已完成');
 
   select('模型', 'custom-model');
-  const reopened = within(screen.getByRole('radiogroup', { name: '推理强度' }));
-  expect(reopened.getByRole<HTMLInputElement>('radio', { name: '超高' }).checked).toBe(true);
-  fireEvent.click(reopened.getByRole('button', { name: '恢复默认' }));
-  expect(reopened.getAllByRole<HTMLInputElement>('radio').every(option => !option.checked)).toBe(true);
+  fireEvent.change(slider(), { target: { value: '4' } });
+  expect(slider().getAttribute('aria-valuetext')).toBe('超高 · xhigh');
+  fireEvent.click(within(subpageTrigger()).getByText('超高'));
+  fireEvent.click(pickerArea.getByRole('button', { name: '使用模型默认强度' }));
+  expect(slider().getAttribute('aria-valuetext')).toBe('模型默认');
+  expect(document.activeElement).toBe(subpageTrigger());
+  fireEvent.click(within(subpageTrigger()).getByText('custom-model'));
+  expect(pickerArea.queryByRole('button', { name: '使用模型默认强度' })).toBeNull();
+  fireEvent.keyDown(pickerArea.getByRole('option', { name: 'custom-model' }), { key: 'Escape' });
   expect(within(picker).getByText('默认')).toBeTruthy();
   expect(submitted.textContent).toContain('最高');
   click('提交问题');
@@ -603,7 +655,8 @@ it('配置移除模型后还原该模型默认档位，外部点按关闭选择�
   select('回答来源', '真实模式');
   const picker = screen.getByRole('combobox', { name: '模型' });
   select('模型', 'beta');
-  fireEvent.click(screen.getByRole('radio', { name: '高' }));
+  fireEvent.keyDown(screen.getByRole('slider', { name: '推理强度' }), { key: 'Enter' });
+  expect(within(picker).getByText('高')).toBeTruthy();
   const question = screen.getByRole('textbox', { name: '问题' });
   fireEvent.pointerDown(question);
   expect(picker.getAttribute('aria-expanded')).toBe('false');
@@ -615,8 +668,7 @@ it('配置移除模型后还原该模型默认档位，外部点按关闭选择�
   rerender(<ModelPage />);
   expect(within(picker).getByText('beta')).toBeTruthy();
   select('模型', 'beta');
-  const strengths = within(screen.getByRole('radiogroup', { name: '推理强度' }));
-  expect(strengths.getAllByRole<HTMLInputElement>('radio').every(option => !option.checked)).toBe(true);
+  expect(screen.getByRole('slider', { name: '推理强度' }).getAttribute('aria-valuetext')).toBe('模型默认');
   expect(within(picker).getByText('默认')).toBeTruthy();
 });
 
