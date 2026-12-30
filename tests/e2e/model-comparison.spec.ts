@@ -146,6 +146,8 @@ test('失败保留部分原文及可操作预览，重试清除旧回答', async
   await page.keyboard.press('ArrowRight');
   await expect(slider(page)).toHaveValue('22');
   await checkRaw(page, first + partial);
+  await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue('');
+  await page.getByRole('textbox', { name: '问题' }).fill(question);
   await page.getByRole('button', { name: '提交问题', exact: true }).click();
   await checkRaw(page, retry);
   await expect(slider(page)).toHaveValue('20');

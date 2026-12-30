@@ -1,4 +1,4 @@
-import { isReasoningEffort, type ReasoningEffort } from './reasoning';
+import { defaultReasoningEffort, isReasoningEffort, type ReasoningEffort } from './reasoning';
 
 // 每批编辑目标上限，与用户可独立配置的总请求次数无关。
 export const maxRepairTargets = 3;
@@ -53,5 +53,8 @@ export function parseSettingsUpdate(value: unknown): SettingsUpdate | null {
     const item = data[key];
     if (item !== undefined && (typeof item !== 'number' || !Number.isSafeInteger(item) || item < 1 || item > max)) return null;
   }
-  return { ...data, models: [...models], repairEnabled };
+  return {
+    ...data, models: [...models], repairEnabled,
+    ...(repairModel !== undefined && { repairReasoningEffort: repairReasoningEffort ?? defaultReasoningEffort }),
+  };
 }

@@ -78,7 +78,9 @@ it.each([
   fetchMock.mockResolvedValueOnce(Response.json({ error: { param, message: `${apiKey} ${privateText}` } }, { status: 400 }));
   const error = await requestRepair(repair, apiKey, question, [expression], new AbortController().signal).catch((failure: unknown) => failure);
   expect(error).toMatchObject({ kind });
-  if (kind === 'unsupportedEffort') expect(String(error)).toContain('请在设置中');
+  if (kind === 'unsupportedEffort') {
+    expect(error).toMatchObject({ message: '修复模型不接受所选推理强度。请在设置中选择其他档位。' });
+  }
   expect(String(error)).not.toContain(apiKey);
   expect(String(error)).not.toContain(privateText);
   expect(fetchMock).toHaveBeenCalledOnce();

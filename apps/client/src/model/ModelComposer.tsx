@@ -1,7 +1,7 @@
 import { Select } from '@iui/components';
-import { isReasoningEffort, type ModelProtocol, type ModelRequest, type ReasoningEffort } from '@iui/protocol';
+import { defaultReasoningEffort, isReasoningEffort, type ModelProtocol, type ModelRequest, type ReasoningEffort } from '@iui/protocol';
 import { ArrowUp, FileUp, Info, ListChecks, RotateCcw, Settings2, Square } from 'lucide-react';
-import { memo, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import labCases from '../../../../fixtures/model-lab-cases.json';
 import { useSettings } from '../settings/context';
 import { ModelPicker } from './ModelPicker';
@@ -46,7 +46,7 @@ type Protocol = keyof typeof protocols;
 
 export type Submission = { question: string; protocol: Protocol } & (
   | { source: '离线模拟'; scenario: Scenario }
-  | { source: '真实模式'; caseTitle?: string; model?: string; reasoningEffort?: ReasoningEffort }
+  | { source: '真实模式'; caseTitle?: string; model?: string; reasoningEffort: ReasoningEffort }
 );
 
 export function modelRequest({ question, protocol, ...selection }: Submission) {
@@ -54,7 +54,7 @@ export function modelRequest({ question, protocol, ...selection }: Submission) {
   return selection.source === '离线模拟'
     ? { ...common, mode: 'mock' as const, scenario: scenarios[selection.scenario].id }
     : { ...common, mode: 'live' as const, ...(selection.model && {
-      model: selection.model, ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }),
+      model: selection.model, reasoningEffort: selection.reasoningEffort,
     }) };
 }
 
@@ -102,15 +102,15 @@ const ComposerSettings = memo(function ComposerSettings({
 }) {
   return (
     <div className="model-settings" data-mode={sources[source]} data-protocol={protocols[protocol]}>
-      <Select label="回答来源" value={source} options={sourceOptions} size="sm" disabled={running}
+      <Select motion="anchored" label="回答来源" value={source} options={sourceOptions} size="sm" disabled={running}
         onChange={value => onSource(value as QuestionMode)} />
       {source === '离线模拟' ? (
-        <Select label="模拟场景" value={scenario} groups={scenarioGroups} size="sm" disabled={running}
+        <Select motion="anchored" label="模拟场景" value={scenario} groups={scenarioGroups} size="sm" disabled={running}
           onChange={value => onScenario(value as Scenario)} />
       ) : (
-        <Select label="测试用例" value={caseName} groups={caseGroups} size="sm" disabled={running} onChange={onCase} />
+        <Select motion="anchored" label="测试用例" value={caseName} groups={caseGroups} size="sm" disabled={running} onChange={onCase} />
       )}
-      <Select label="输出协议" value={protocol} options={protocolOptions} size="sm" disabled={running}
+      <Select motion="anchored" label="输出协议" value={protocol} options={protocolOptions} size="sm" disabled={running}
         onChange={value => onProtocol(value as Protocol)} />
     </div>
   );
@@ -118,14 +118,14 @@ const ComposerSettings = memo(function ComposerSettings({
 
 type ComposerProps = {
   idle: boolean;
-  submitted?: string;
+  answerId?: string;
   running: boolean;
   onSend: (value: Submission) => boolean;
   onCancel: () => void;
   onImport: (file: File) => void;
 };
 
-export function ModelComposer({ idle, submitted, running, onSend, onCancel, onImport }: ComposerProps) {
+export function ModelComposer({ idle, answerId, running, onSend, onCancel, onImport }: ComposerProps) {
   const { settings, openSettings, refreshSettings } = useSettings();
   const [source, setSource] = useState<QuestionMode>('离线模拟');
   const [protocol, setProtocol] = useState<Protocol>('C · Custom Tools + CFG');
@@ -135,16 +135,21 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
   const [efforts, setEfforts] = useState<ReadonlyMap<string, ReasoningEffort>>(() => new Map());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const dock = useRef<HTMLDivElement>(null);
+  const sentFrom = useRef<number | null>(null);
   const questionField = useRef<HTMLTextAreaElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const mode = sources[source];
   const mock = mode === 'mock';
   const activeCase = mock ? undefined : selectedCase;
   const model = modelChoice && settings.models.includes(modelChoice) ? modelChoice : settings.models[0];
-  const reasoningEffort = model ? efforts.get(model) : undefined;
+  const reasoningEffort = efforts.get(model) ?? defaultReasoningEffort;
   const draftKey = mock ? scenarios[scenario].id : activeCase?.id ?? mode;
-  const question = drafts[draftKey] ?? (mock ? scenarios[scenario].question : activeCase?.question ?? '');
-  const edited = activeCase && question !== activeCase.question;
+  const preset = mock ? scenarios[scenario].question : activeCase?.question;
+  // 发送只清空本次输入。再次选中场景时恢复预设，未发送的空草稿也要保留。
+  const [sent, setSent] = useState(false);
+  const question = drafts[draftKey] ?? (sent ? '' : preset ?? '');
+  const canRestore = preset != null && question !== preset && (!mock || sent);
   const missingSetup = !mock && (!settings.hasApiKey || !model);
   const missingDetails = !settings.hasApiKey && !model ? '请配置 API 密钥和模型'
     : !settings.hasApiKey ? '请配置 API 密钥' : '请添加模型';
@@ -158,14 +163,9 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
     });
   }, [settings.models]);
 
-  function chooseEffort(value?: ReasoningEffort) {
-    if (!model || (value !== undefined && !isReasoningEffort(value))) return;
-    setEfforts(current => {
-      const next = new Map(current);
-      if (value) next.set(model, value);
-      else next.delete(model);
-      return next;
-    });
+  function chooseEffort(value: ReasoningEffort) {
+    if (!model || !isReasoningEffort(value)) return;
+    setEfforts(current => new Map(current).set(model, value));
   }
 
   const resetField = useCallback(() => {
@@ -174,17 +174,20 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
   }, []);
 
   const switchSource = useCallback((next: QuestionMode) => {
+    if (source !== next) setSent(false);
     setSource(next);
     resetField();
     if (source !== next && next === '真实模式') void refreshSettings();
   }, [source, resetField, refreshSettings]);
 
   const switchCase = useCallback((title: string) => {
+    setSent(false);
     setSelectedCase(labCases.find(item => item.title === title));
     resetField();
   }, [resetField]);
 
   const switchScenario = useCallback((next: Scenario) => {
+    setSent(false);
     setScenario(next);
     resetField();
   }, [resetField]);
@@ -196,8 +199,8 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
   }
 
   function restoreCase() {
-    if (running || !activeCase) return;
-    setDrafts(previous => ({ ...previous, [draftKey]: activeCase.question }));
+    if (running || !preset) return;
+    setDrafts(previous => ({ ...previous, [draftKey]: preset }));
     resetField();
     questionField.current?.focus();
   }
@@ -206,6 +209,21 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
     switchScenario(name);
     questionField.current?.focus();
   }
+
+  // 只在新回答时移动输入区。快速返回或停止不会截断位移动画。
+  useLayoutEffect(() => {
+    const start = sentFrom.current;
+    sentFrom.current = null;
+    const node = dock.current;
+    const form = questionField.current?.form;
+    if (start === null || !node || !form || !node.animate) return;
+    const offset = start - form.getBoundingClientRect().top;
+    if (Math.abs(offset) < 2) return;
+    const move = node.animate([
+      { transform: `translateY(${offset}px)` }, { transform: 'translateY(0)' },
+    ], { duration: Math.abs(offset) > 150 ? 330 : 210, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    return () => move.cancel();
+  }, [answerId]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -217,16 +235,26 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
       return;
     }
 
+    const previousTop = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ? null : event.currentTarget.getBoundingClientRect().top;
     if (onSend(source === '离线模拟'
       ? { source, protocol, question: input, scenario }
       : { source, protocol, question: input, caseTitle: activeCase?.title, model, reasoningEffort })) {
+      sentFrom.current = previousTop;
+      setDrafts(previous => {
+        if (!(draftKey in previous)) return previous;
+        const next = { ...previous };
+        delete next[draftKey];
+        return next;
+      });
+      setSent(true);
       resetField();
       questionField.current?.blur();
     }
   }
 
   return (
-    <div className="model-dock">
+    <div className="model-dock" ref={dock}>
       {idle && <h1 className="model-welcome">模型实验</h1>}
       <form className="model-form" aria-label="提交问题" onSubmit={submit}>
         <div className="model-composer" data-compact={!idle}>
@@ -239,7 +267,6 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
             aria-describedby={`model-question-length${mock ? ' model-offline-note' : ''}${formError ? ' model-question-error' : ''}`}
             aria-invalid={formError ? true : undefined}
             rows={1}
-            data-submitted={submitted === question.trim()}
             readOnly={running}
             value={question}
             placeholder={activeCase ? '输入问题，或恢复用例原文。' : undefined}
@@ -282,7 +309,7 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
         </div>
         {formError && <p id="model-question-error" className="stream-error" role="alert">{formError}</p>}
         <div className="model-hints">
-          {edited && !running && (
+          {canRestore && !running && (
             <button type="button" className="model-example" onClick={restoreCase}><RotateCcw size={14} aria-hidden="true" />恢复原文</button>
           )}
           <span id="model-question-length" title={`可输入 1–${questionMaxLength} 个字符`}>{question.trim().length} / {questionMaxLength}</span>

@@ -76,6 +76,36 @@
   visibility: hidden;
 }
 
+.iui-select-menu[data-motion='anchored'] {
+  --iui-select-transition: var(--iui-duration-fast, 140ms);
+  transform-origin: var(--iui-select-origin-x, center) top;
+  transition: opacity var(--iui-select-transition) ease-out,
+    transform var(--iui-select-transition) cubic-bezier(0.2, 0.7, 0.25, 1),
+    display var(--iui-select-transition) allow-discrete;
+}
+
+.iui-select-menu[data-motion='anchored'][data-side='top'] {
+  transform-origin: var(--iui-select-origin-x, center) bottom;
+}
+
+.iui-select-menu[data-motion='anchored'][data-open='false'] {
+  display: none;
+  pointer-events: none;
+  opacity: 0;
+  transform: var(--iui-select-start, scale(0.985));
+}
+
+@starting-style {
+  .iui-select-menu[data-motion='anchored'][data-open='true'] {
+    opacity: 0;
+    transform: var(--iui-select-start, scale(0.985));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iui-select-menu[data-motion='anchored'] { transition: none; }
+}
+
 .iui-select-group + .iui-select-group {
   margin-block-start: .375rem;
   padding-block-start: .375rem;
@@ -132,6 +162,9 @@
 }
 
 @media (pointer: coarse), (max-width: 40rem) {
+  /* 触屏只淡入淡出，保持整个过渡中的命中区域和坐标稳定。 */
+  .iui-select-menu[data-motion='anchored'] { --iui-select-start: none; }
+
   /* 优先为可点击的选项保留高度，缩减分组标题的留白。 */
   .iui-select-group-title {
     padding-block: 0.0625rem;

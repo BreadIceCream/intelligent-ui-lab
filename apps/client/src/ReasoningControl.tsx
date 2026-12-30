@@ -1,19 +1,15 @@
 import { reasoningEfforts, type ReasoningEffort } from '@iui/protocol';
-import { Sparkles } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { effortHint } from './reasoning';
 import './reasoning-control.css';
 
 type Props = {
   label: string;
-  model: string;
-  value?: ReasoningEffort;
-  onChange: (effort?: ReasoningEffort) => void;
-  disabled?: boolean;
+  value: ReasoningEffort;
+  onChange: (effort: ReasoningEffort) => void;
 };
 
 const count = reasoningEfforts.length;
-const middle = Math.ceil(count / 2);
 
 function EffortGauge({ level }: { level: number }) {
   const angle = -120 + 240 * (level - 1) / (count - 1);
@@ -27,38 +23,26 @@ function EffortGauge({ level }: { level: number }) {
   );
 }
 
-// 默认值由提供方决定。中间的中性手柄仅作起点，不会把默认值解释为 high。
-export function ReasoningControl({ label, model, value, onChange, disabled }: Props) {
-  const level = value ? reasoningEfforts.indexOf(value) + 1 : middle;
+export function ReasoningControl({ label, value, onChange }: Props) {
+  const level = reasoningEfforts.indexOf(value) + 1;
   const style = { '--level': (level - 1) / (count - 1) } as CSSProperties;
-  const hint = value ? effortHint(value) : '模型默认';
-  const choose = (input: HTMLInputElement) => {
-    const choice = reasoningEfforts[input.valueAsNumber - 1];
-    if (!disabled && model && choice && choice !== value) onChange(choice);
-  };
 
   return (
-    <div className="reasoning-control" data-auto={value === undefined} style={style}>
-      <input type="range" min={1} max={count} step={1} value={level} aria-label={label} aria-valuetext={hint}
-        title={hint} disabled={disabled || !model}
-        onChange={event => choose(event.currentTarget)}
-        // 原生滑杆点中起始位置不会派发 change。用户主动确认当前位置也应选中这一档。
-        onPointerUp={event => {
-          if (!value && event.button === 0 && event.isPrimary) choose(event.currentTarget);
+    <div className="reasoning-control" style={style}>
+      <input type="range" min={1} max={count} step={1} value={level} aria-label={label} aria-valuetext={effortHint(value)}
+        onChange={event => {
+          const next = reasoningEfforts[event.currentTarget.valueAsNumber - 1];
+          if (next && next !== value) onChange(next);
         }}
         onKeyDown={event => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          choose(event.currentTarget);
+          if (event.key === 'Enter') event.preventDefault();
         }} />
       <div className="reasoning-track" aria-hidden="true">
         <div className="reasoning-fill" />
         <div className="reasoning-stops">
           {reasoningEfforts.map(option => <i key={option} />)}
         </div>
-        <div className="reasoning-thumb">
-          {value ? <EffortGauge level={level} /> : <Sparkles size={18} strokeWidth={1.7} />}
-        </div>
+        <div className="reasoning-thumb"><EffortGauge level={level} /></div>
       </div>
     </div>
   );

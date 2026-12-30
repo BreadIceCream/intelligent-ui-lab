@@ -170,6 +170,7 @@ test('取消清除暂态正文，重提不接收旧流迟到片段', async ({ pa
   await expect(preview(page)).not.toContainText(tail);
   await expect(preview(page)).not.toContainText('正在生成…');
   await expect(slider).toHaveValue('21');
+  await page.getByRole('textbox', { name: '问题' }).fill('再次展示可交互回答。');
   await page.getByRole('button', { name: '提交问题', exact: true }).click();
   await expect(preview(page)).toContainText('新回答的独立正文');
   await release(page, 2, 0);

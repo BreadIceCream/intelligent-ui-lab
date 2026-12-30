@@ -308,7 +308,7 @@ for (const width of [1280, 375]) {
     const replay = page.getByTestId('experiment-replay');
     await expect(replay).toBeVisible({ timeout: 30000 });
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue(question);
+    await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue('');
     await expect(page.getByRole('combobox', { name: '回答来源' })).toContainText('真实模式');
     if (width === 1280) await expect(record).toBeVisible();
     else await expect(record).toBeHidden();
@@ -335,7 +335,7 @@ for (const width of [1280, 375]) {
     await expect(page.getByTestId('model-effective-source')).toContainText(fixed);
     await page.getByRole('button', { name: '关闭模型响应' }).click();
     await page.getByRole('button', { name: '关闭回放' }).click();
-    await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue(question);
+    await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue('');
     await expect(slider(page)).toHaveValue('35');
     expect(await slider(page).evaluate(el => el === (window as any).__experimentSlider)).toBe(true);
     await expect(preview(page).locator('.iui-value')).toHaveText('95 °F');
@@ -347,7 +347,7 @@ for (const width of [1280, 375]) {
       await expect(slider(page)).toBeVisible();
       await page.getByRole('button', { name: '关闭提示' }).click();
     }
-    await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue(question);
+    await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue('');
     await expect(slider(page)).toHaveValue('35');
     await expect(preview(page).locator('.iui-value')).toHaveText('95 °F');
 

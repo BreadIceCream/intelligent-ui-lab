@@ -99,10 +99,7 @@
   box-shadow: var(--iui-thumb-shadow);
 }
 
-.reasoning-control[data-auto='true'] .reasoning-fill { display: none; }
 .reasoning-control input:focus-visible + .reasoning-track { outline: var(--iui-focus-outline); outline-offset: 3px; }
-.reasoning-control input:disabled { cursor: default; }
-.reasoning-control input:disabled + .reasoning-track { opacity: var(--iui-disabled-opacity); }
 
 @media (prefers-reduced-motion: no-preference) {
   .reasoning-control input:not(:active) + .reasoning-track .reasoning-thumb {

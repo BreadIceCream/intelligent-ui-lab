@@ -1,6 +1,6 @@
 import { Select } from '@iui/components';
 import {
-  isApiKey, isModelId, isReasoningEffort, parseSettingsUpdate, reasoningEfforts,
+  defaultReasoningEffort, isApiKey, isModelId, isReasoningEffort, parseSettingsUpdate, reasoningEfforts,
   type ModelSettings, type PublicSettings, type ReasoningEffort, type SettingsUpdate,
 } from '@iui/protocol';
 import { ArrowDownToLine, Asterisk, CircleAlert, CircleCheck, LoaderCircle, Plus, X } from 'lucide-react';
@@ -38,11 +38,7 @@ const repairFields = [
 const numberFields = [...requestFields, ...repairFields];
 const modelLimit = 64;
 const storedKeyPlaceholder = '••••••••';
-const defaultEffort = 'default';
-const repairEffortOptions = [
-  { value: defaultEffort, label: '模型默认' },
-  ...reasoningEfforts.map(value => ({ value, label: effortHint(value) })),
-];
+const repairEffortOptions = reasoningEfforts.map(value => ({ value, label: effortHint(value) }));
 
 type NumberField = (typeof numberFields)[number];
 type NumberName = NumberField['name'];
@@ -67,9 +63,9 @@ function withRepairSelection(draft: Draft): Draft {
   const repairModel = draft.repairModel && models.includes(draft.repairModel)
     ? draft.repairModel : draft.repairEnabled ? models[0] : undefined;
   const effort = draft.repairReasoningEffort;
-  const repairReasoningEffort = repairModel && repairModel === draft.repairModel && isReasoningEffort(effort)
-    ? effort : undefined;
-  return { ...draft, repairModel, repairReasoningEffort };
+  const retainedEffort = repairModel === draft.repairModel && isReasoningEffort(effort)
+    ? effort : defaultReasoningEffort;
+  return { ...draft, repairModel, repairReasoningEffort: repairModel ? retainedEffort : undefined };
 }
 
 function createDraft(settings: ModelSettings): Draft {
@@ -489,7 +485,7 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
                             <input type="radio" name="repairModel" value={model} checked={draft.repairModel === model}
                               onChange={() => {
                                 clearFields('repairModel', 'repairReasoningEffort');
-                                setDraft(previous => ({ ...previous, repairModel: model, repairReasoningEffort: undefined }));
+                                setDraft(previous => ({ ...previous, repairModel: model, repairReasoningEffort: defaultReasoningEffort }));
                               }} />
                             <span>{model}</span>
                           </label>
@@ -500,13 +496,12 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
                       </p>
                     </fieldset>
                     <div className="settings-repair-effort">
-                      <Select label="修复推理强度" description="选择模型默认时，由模型决定推理强度。"
-                        options={repairEffortOptions} value={draft.repairReasoningEffort ?? defaultEffort}
+                      <Select label="修复推理强度" description="修复请求单独使用此档位。"
+                        options={repairEffortOptions} value={draft.repairReasoningEffort ?? defaultReasoningEffort}
                         disabled={!draft.repairModel || changingSettings} onChange={value => {
-                          if (value !== defaultEffort && !isReasoningEffort(value)) return;
-                          const repairReasoningEffort = value === defaultEffort ? undefined : value;
+                          if (!isReasoningEffort(value)) return;
                           clearFields('repairReasoningEffort');
-                          setDraft(previous => ({ ...previous, repairReasoningEffort }));
+                          setDraft(previous => ({ ...previous, repairReasoningEffort: value }));
                         }} />
                     </div>
                     <div className="settings-number-grid">{repairFields.map(numericField)}</div>

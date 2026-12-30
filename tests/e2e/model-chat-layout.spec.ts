@@ -32,7 +32,7 @@ async function installStream(page: Page) {
     };
   });
   await page.route('**/*', async route => {
-    if (await respondToSettingsRead(route)) return;
+    if (await respondToSettingsRead(route, ['fixture-model'])) return;
     const url = new URL(route.request().url());
     if (url.origin !== 'http://127.0.0.1:4173' || url.pathname.startsWith('/api/')) {
       blocked.push(url.href);
@@ -79,6 +79,7 @@ for (const width of [1280, 375]) {
     expect(network.requests[0]).toMatchObject({ mode: 'live', protocol: 'legacy', question });
     await expect(page.getByTestId('model-user-message')).toHaveCount(1);
     await expect(page.getByTestId('model-user-message')).toHaveText(question);
+    await expect(field).toHaveValue('');
     await expect(page.getByTestId('model-status')).toHaveText('正在生成');
     const slider = preview(page).getByRole('slider', { name: '摄氏温度' });
     await expect(slider).toHaveValue('20');
@@ -130,5 +131,52 @@ for (const width of [1280, 375]) {
     expect(network.requests).toHaveLength(1);
     expect(network.blocked).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath(`chat-${width}.png`), fullPage: true, animations: 'disabled' });
+  });
+}
+
+for (const [width, reducedMotion] of [[1280, 'no-preference'], [375, 'reduce']] as const) {
+  test(`长问题输入、消息独立滚动和即时发送 ${width}px ${reducedMotion}`, async ({ page }, info) => {
+    const network = await installStream(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion });
+    await page.goto('/#model');
+    await page.getByRole('combobox', { name: '回答来源' }).click();
+    await page.getByRole('option', { name: '真实模式', exact: true }).click();
+    const field = page.getByRole('textbox', { name: '问题' });
+    const text = Array.from({ length: 24 }, (_, i) => `第 ${i + 1} 行长问题内容。`).join('\n');
+    await field.fill(text);
+    const fieldMetrics = await field.evaluate(el => {
+      const node = el as HTMLTextAreaElement;
+      node.scrollTop = node.scrollHeight;
+      return { height: node.clientHeight, scrollHeight: node.scrollHeight, scrollTop: node.scrollTop, overflow: getComputedStyle(node).overflowY };
+    });
+    expect(fieldMetrics.scrollHeight).toBeGreaterThan(fieldMetrics.height);
+    expect(fieldMetrics.scrollTop).toBeGreaterThan(0);
+    expect(fieldMetrics.overflow).toMatch(/auto|scroll/);
+    await expect(page.getByRole('button', { name: '提交问题', exact: true })).toBeInViewport();
+    await page.screenshot({ path: info.outputPath(`long-input-${width}.png`), animations: 'disabled' });
+    await field.press('Enter');
+    await expect.poll(() => network.requests.length).toBe(1);
+    expect(network.requests[0]).toMatchObject({ question: text, reasoningEffort: 'high' });
+    await expect(field).toHaveValue('');
+    const bubble = page.getByTestId('model-user-message');
+    await expect(bubble).toHaveText(text);
+    const bubbleMetrics = await bubble.evaluate(node => {
+      const el = node as HTMLElement;
+      el.scrollTop = el.scrollHeight;
+      return { height: el.clientHeight, scrollHeight: el.scrollHeight, scrollTop: el.scrollTop, overflow: getComputedStyle(el).overflowY };
+    });
+    expect(bubbleMetrics.scrollHeight).toBeGreaterThan(bubbleMetrics.height);
+    expect(bubbleMetrics.scrollTop).toBeGreaterThan(0);
+    expect(bubbleMetrics.overflow).toMatch(/auto|scroll/);
+    await expect(preview(page).getByRole('slider', { name: '摄氏温度' })).toBeEnabled();
+    if (reducedMotion === 'reduce') {
+      expect(await bubble.evaluate(node => node.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0);
+    }
+    await page.screenshot({ path: info.outputPath(`long-bubble-${width}.png`), animations: 'disabled' });
+    await page.evaluate(() => (window as any).__releaseChat());
+    await expect(page.getByTestId('model-status')).toHaveText('已完成');
+    expect(network.requests).toHaveLength(1);
+    expect(network.blocked).toEqual([]);
   });
 }

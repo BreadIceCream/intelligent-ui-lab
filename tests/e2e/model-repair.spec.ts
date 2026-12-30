@@ -210,6 +210,8 @@ test('取消后迟到的候选不提交，新会话清除旧状态', async ({ pa
   await expandRecord(page, '运行时序');
   await expect(page.getByTestId('model-repair-status')).toHaveCount(0);
   await closeRecord(page);
+  await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue('');
+  await page.getByRole('textbox', { name: '问题' }).fill(question);
   await page.getByRole('button', { name: '提交问题', exact: true }).click();
   await expect(slider(page)).toHaveValue('20');
   await checkRaw(page, prefix);

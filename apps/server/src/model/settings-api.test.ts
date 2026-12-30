@@ -65,6 +65,7 @@ it.each([
   [{ repairReasoningEffort: 'low' }, '推理强度'],
   [{ repairModel: 'gpt-6-luna', repairReasoningEffort: 'minimal' }, '推理强度'],
   [{ repairModel: 'gpt-6-luna', repairReasoningEffort: 'unknown' }, '推理强度'],
+  [{ repairModel: 'gpt-6-luna', repairReasoningEffort: 'default' }, '低、中、高、超高或最高'],
 ] as const)('拒绝失效的修复模型或强度组合 %j', async (bad, cause) => {
   const response = await write({
     action: 'save', value: { ...defaultModelSettings(), models: ['gpt-6-luna'], apiKey: key, ...bad },

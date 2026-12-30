@@ -158,3 +158,27 @@ it('未封口正文一旦可见，后续空提交也不会再显示等待', asyn
   expect(screen.queryByText('已收到正文')).toBeNull();
   expect(screen.queryByText('正在生成')).toBeNull();
 });
+
+it('查阅后等待与源码到达分开提示，重复查阅及停止清理计时', () => {
+  const controller = createRuntime();
+  vi.useFakeTimers();
+  try {
+    const props = { controller, phase: 'running', visible: true, error: null, preview: null, afterLookup: true } as const;
+    const { rerender, container } = render(<StreamPreview {...props} />);
+    const waiting = () => container.querySelector('.model-waiting')?.textContent;
+    expect(waiting()).toContain('正在生成回答');
+    act(() => vi.advanceTimersByTime(6000));
+    expect(waiting()).toContain('6 秒');
+    rerender(<StreamPreview {...props} lookingUp />);
+    expect(waiting()).toBeUndefined();
+    rerender(<StreamPreview {...props} />);
+    expect(waiting()).not.toContain('6 秒');
+    rerender(<StreamPreview {...props} receiving />);
+    expect(waiting()).toContain('正在准备界面');
+    rerender(<StreamPreview {...props} phase="cancelled" />);
+    expect(waiting()).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -10,6 +10,8 @@
   font: var(--iui-font-body);
 }
 
+.model-waiting span { font-variant-numeric: tabular-nums; }
+
 @property --iui-ink {
   syntax: '<percentage>';
   inherits: true;

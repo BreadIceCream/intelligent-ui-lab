@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
-import { isApiKey, isModelId, maxRepairTargets, type ReasoningEffort, type SettingsUpdate } from '@iui/protocol';
+import { defaultReasoningEffort, isApiKey, isModelId, maxRepairTargets, type ReasoningEffort, type SettingsUpdate } from '@iui/protocol';
 import { createSettingsStore, type SettingsStoreOptions } from './settings-store';
 
 export { maxRepairTargets } from '@iui/protocol';
@@ -88,7 +88,7 @@ export function createModelConfigStore(options: SettingsStoreOptions) {
           ...(settings.repairEnabled && {
             repair: {
               model: settings.repairModel ?? selected,
-              ...(settings.repairReasoningEffort !== undefined && { reasoningEffort: settings.repairReasoningEffort }),
+              reasoningEffort: settings.repairReasoningEffort ?? defaultReasoningEffort,
               timeoutMs: settings.repairTimeoutMs,
               maxOutputTokens: settings.repairMaxOutputTokens,
               maxTargets: settings.repairMaxTargets ?? maxRepairTargets,

@@ -13,7 +13,7 @@ type Repair = { id: string; replacement: string | null; setup?: string | null };
 type UnitScope = NonNullable<RepairInput['scope']>;
 const messages = {
   invalidInput: '局部修复输入超出允许范围。',
-  unsupportedEffort: '修复模型不接受所选推理强度。请在设置中选择其他档位或使用默认强度。',
+  unsupportedEffort: '修复模型不接受所选推理强度。请在设置中选择其他档位。',
   refused: '模型拒绝局部修复。',
   incomplete: '模型未完成局部修复。',
   upstream: '局部修复请求失败。',

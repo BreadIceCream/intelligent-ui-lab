@@ -11,12 +11,13 @@ afterEach(() => {
 
 const drinks = ['咖啡', '热茶', '果汁'];
 
-function setup(onChange = vi.fn()) {
+function setup(motion?: 'anchored') {
+  const onChange = vi.fn();
   function Example() {
     const [value, setValue] = useState('热茶');
     return (
       <>
-        <Select label="饮品" value={value} options={drinks} onChange={option => {
+        <Select label="饮品" value={value} options={drinks} motion={motion} onChange={option => {
           onChange(option);
           setValue(option);
         }} />
@@ -129,8 +130,8 @@ describe('Select', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
-  it('靠近视口底部和右侧时翻转并限制菜单位置', () => {
-    const { trigger } = setup();
+  it.each([undefined, 'anchored'] as const)('靠近视口底部和右侧时翻转并限制菜单位置（%s）', motion => {
+    const { trigger } = setup(motion);
     const triggerTop = window.innerHeight - 44;
     vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(window.innerWidth - 100, triggerTop, 100, 32),
@@ -146,6 +147,70 @@ describe('Select', () => {
     expect(list.style.left).toBe(`${window.innerWidth - 108}px`);
     expect(list.style.top).toBe(`${triggerTop - 404}px`);
     expect(list.style.maxHeight).toBe('400px');
+    expect(list.style.getPropertyValue('--iui-select-origin-x')).toBe(motion ? '58px' : '');
+  });
+
+  it('锚定菜单关闭时立即停止交互，快速重开复用浮层，退场完成卸载', async () => {
+    const { trigger, onChange } = setup('anchored');
+    fireEvent.click(trigger);
+    const list = screen.getByRole('listbox');
+    const coffee = within(list).getByRole('option', { name: '咖啡' });
+    const removeListener = vi.spyOn(document, 'removeEventListener');
+    let finishFirstExit!: () => void;
+    let finishSecondExit!: () => void;
+    const firstExit = new Promise<void>(resolve => { finishFirstExit = resolve; });
+    const secondExit = new Promise<void>(resolve => { finishSecondExit = resolve; });
+    Object.defineProperty(list, 'getAnimations', {
+      value: vi.fn()
+        .mockReturnValueOnce([{ transitionProperty: 'opacity', finished: firstExit }])
+        .mockReturnValueOnce([{ transitionProperty: 'opacity', finished: secondExit }]),
+    });
+    expect(list.getAttribute('data-open')).toBe('true');
+
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.getAttribute('aria-activedescendant')).toBeNull();
+    expect(list.hasAttribute('inert')).toBe(true);
+    expect(list.getAttribute('data-open')).toBe('false');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(removeListener).toHaveBeenCalledWith('pointerdown', expect.any(Function), true);
+    expect(document.body.contains(list)).toBe(true);
+    fireEvent.click(coffee);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.keyDown(trigger, { key: 'Home' });
+    expect(screen.getByRole('listbox')).toBe(list);
+    expect(list.hasAttribute('inert')).toBe(false);
+    expect(trigger.getAttribute('aria-activedescendant')).toBe(coffee.id);
+    await act(async () => finishFirstExit());
+    expect(screen.getByRole('listbox')).toBe(list);
+
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    expect(onChange.mock.calls).toEqual([['咖啡']]);
+    expect(document.activeElement).toBe(trigger);
+    expect(document.body.contains(list)).toBe(true);
+    await act(async () => finishSecondExit());
+    expect(document.body.contains(list)).toBe(false);
+  });
+
+  it('从未打开的锚定菜单在重渲染及禁用时不挂载浮层', () => {
+    const control = { label: '饮品', value: '热茶', options: drinks, onChange: vi.fn(), motion: 'anchored' } as const;
+    const { rerender } = render(<Select {...control} />);
+    expect(document.querySelector('.iui-select-menu')).toBeNull();
+    rerender(<Select {...control} disabled />);
+    expect(document.querySelector('.iui-select-menu')).toBeNull();
+    rerender(<Select {...control} value="果汁" />);
+    expect(document.querySelector('.iui-select-menu')).toBeNull();
+  });
+
+  it.each([undefined, () => []])('没有退场过渡时锚定菜单即时卸载', getAnimations => {
+    const { trigger } = setup('anchored');
+    fireEvent.click(trigger);
+    const list = screen.getByRole('listbox');
+    Object.defineProperty(list, 'getAnimations', { value: getAnimations });
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(document.body.contains(list)).toBe(false);
   });
 
   it('禁用时关闭菜单并阻止指针和键盘交互', () => {

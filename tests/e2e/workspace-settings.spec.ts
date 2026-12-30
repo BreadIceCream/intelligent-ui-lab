@@ -371,6 +371,47 @@ for (const width of [1280, 375]) {
   });
 }
 
+for (const width of [1280, 375]) {
+  test(`切换回答来源时标题与输入框不移位 ${width}px`, async ({ page }) => {
+    await mockNetwork(page, reasoningSettings);
+    await page.setViewportSize({ width, height: 780 });
+    await page.goto('/');
+    const starters = page.getByRole('group', { name: '离线示例' });
+    const positions = () => page.locator('.model-welcome, .model-composer')
+      .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+    await expect(starters).toBeVisible();
+    const initial = await positions();
+    expect(initial).toHaveLength(2);
+    await select(page, '回答来源', '真实模式');
+    await expect(starters).toBeHidden();
+    expect(await positions()).toEqual(initial);
+    await select(page, '回答来源', '离线模拟');
+    await expect(starters).toBeVisible();
+    expect(await positions()).toEqual(initial);
+  });
+}
+
+test('切入模型列表的首帧及过渡中途没有横向溢出', async ({ page }) => {
+  await mockNetwork(page, reasoningSettings);
+  await page.goto('/');
+  await select(page, '回答来源', '真实模式');
+  await page.getByRole('combobox', { name: '模型', exact: true }).click();
+  const panel = page.locator('.model-picker-panel');
+  await panel.getByRole('button', { name: '选择模型', exact: true }).click();
+  await expect(panel.getByRole('listbox')).toBeVisible();
+  const overflow = await panel.evaluate(node => {
+    const animation = node.querySelector('.model-picker-view')!.getAnimations()[0];
+    if (!animation) return [node.scrollWidth - node.clientWidth];
+    animation.pause();
+    const duration = Number(animation.effect!.getTiming().duration);
+    return [0, 0.25, 0.5, 0.75, 1].map(progress => {
+      animation.currentTime = duration * progress;
+      return node.scrollWidth - node.clientWidth;
+    });
+  });
+  expect(Math.max(...overflow)).toBe(0);
+});
+
 for (const motion of ['no-preference', 'reduce'] as const) {
   test(`目录快速反向开合与动态偏好 ${motion}`, async ({ page }) => {
     await mockNetwork(page, empty);
@@ -684,7 +725,7 @@ const reasoningSettings: Settings = {
   repairModel: 'gpt-5.1', repairReasoningEffort: 'low',
 };
 
-const effortLabels = ['模型默认', '低 · low', '中 · medium', '高 · high', '超高 · xhigh', '最高 · max'];
+const effortLabels = ['低 · low', '中 · medium', '高 · high', '超高 · xhigh', '最高 · max'];
 
 async function openRepairEffort(dialog: Locator) {
   const trigger = dialog.getByRole('combobox', { name: '修复推理强度', exact: true });
@@ -734,16 +775,16 @@ for (const [width, height, theme] of [[1280, 900, 'light'], [375, 812, 'dark']] 
     await expect(slider).toHaveAttribute('type', 'range');
     await expect(slider).toHaveAttribute('min', '1');
     await expect(slider).toHaveAttribute('max', '5');
-    await expect(slider).toHaveAttribute('aria-valuetext', '模型默认');
+    await expect(slider).toHaveAttribute('aria-valuetext', '高 · high');
     await expect(panel.getByRole('button')).toHaveCount(1);
-    await expect(modelButton.locator('strong')).toHaveText('默认');
+    await expect(modelButton.locator('strong')).toHaveText(/高|high/i);
     await expect(modelButton.locator(':scope > span')).toContainText('GPT-6 Luna');
     const top = (await modelButton.locator('strong').boundingBox())!;
     const bottom = (await modelButton.locator(':scope > span').boundingBox())!;
     expect(top.y + top.height).toBeLessThanOrEqual(bottom.y + 1);
     await expect(panel.getByRole('listbox', { name: '模型' })).toHaveCount(0);
     await expect(panel.getByRole('radio')).toHaveCount(0);
-    await expect(trigger).toContainText('默认');
+    await expect(trigger).toContainText(/高|high/i);
     const bounds = await panel.boundingBox();
     expect(bounds).not.toBeNull();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
@@ -751,8 +792,9 @@ for (const [width, height, theme] of [[1280, 900, 'light'], [375, 812, 'dark']] 
     expect(bounds!.y).toBeGreaterThanOrEqual(0);
     expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(height + 1);
     const anchor = (await trigger.boundingBox())!;
-    expect(anchor.y).toBeGreaterThan(bounds!.height + 18);
-    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(anchor.y - 5);
+    const aboveGap = anchor.y - (bounds!.y + bounds!.height);
+    const belowGap = bounds!.y - (anchor.y + anchor.height);
+    expect(aboveGap >= 0 && aboveGap <= 12 || belowGap >= 0 && belowGap <= 12).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
     await page.screenshot({ path: info.outputPath(`model-default-${width}.png`), animations: 'disabled' });
     await page.mouse.move(0, 0);
@@ -779,11 +821,11 @@ for (const [width, height, theme] of [[1280, 900, 'light'], [375, 812, 'dark']] 
     await expect(trigger).toBeFocused();
     const first = await send('默认强度');
     expect(first).toMatchObject({ mode: 'live', model: 'gpt-6-luna', question: '默认强度' });
-    expect(first).not.toHaveProperty('reasoningEffort');
+    expect(first).toHaveProperty('reasoningEffort', 'high');
     expect(first).not.toHaveProperty('repairReasoningEffort');
 
     await trigger.click();
-    // 默认处于轨道中间，点按该位置仍须显式选择第三档。
+    // 初始高档与请求一致，点按中点仍保持第三档。
     await slider.click();
     await expect(slider).toHaveValue('3');
     await expect(slider).toHaveAttribute('aria-valuetext', '高 · high');
@@ -819,7 +861,7 @@ for (const [width, height, theme] of [[1280, 900, 'light'], [375, 812, 'dark']] 
 
     await trigger.click();
     const { button, listPanel, models } = await openModels(panel, page);
-    await expect(listPanel.getByRole('button', { name: '使用模型默认强度', exact: true })).toBeVisible();
+    await expect(listPanel.getByRole('button', { name: '使用模型默认强度', exact: true })).toHaveCount(0);
     await expect(models.getByRole('option')).toHaveCount(reasoningSettings.models.length);
     for (const [index, id] of reasoningSettings.models.entries()) {
       await expect(models.getByRole('option').nth(index)).toHaveAccessibleName(id);
@@ -843,7 +885,7 @@ for (const [width, height, theme] of [[1280, 900, 'light'], [375, 812, 'dark']] 
     await expect(panel).toBeVisible();
     await expect(button).toBeFocused();
     await expect(trigger).toHaveAccessibleDescription(/gpt-5\.1/);
-    await expect(slider).toHaveAttribute('aria-valuetext', '模型默认');
+    await expect(slider).toHaveAttribute('aria-valuetext', '高 · high');
     await slider.focus();
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowRight');
@@ -858,22 +900,14 @@ for (const [width, height, theme] of [[1280, 900, 'light'], [375, 812, 'dark']] 
     const again = await openModels(panel, page);
     await again.models.getByRole('option', { name: 'gpt-6-luna', exact: true }).click();
     await expect(slider).toHaveAttribute('aria-valuetext', '最高 · max');
-    const resetList = await openModels(panel, page);
-    const reset = resetList.listPanel.getByRole('button', { name: '使用模型默认强度', exact: true });
-    await reset.focus();
-    await page.keyboard.press('Enter');
-    await expect(resetList.listPanel).toBeHidden();
-    await expect(modelButton).toBeFocused();
-    await expect(slider).toHaveAttribute('aria-valuetext', '模型默认');
-    const cleared = await openModels(panel, page);
-    await expect(cleared.listPanel.getByRole('button', { name: '使用模型默认强度' })).toHaveCount(0);
+    const retainedList = await openModels(panel, page);
+    await expect(retainedList.listPanel.getByRole('button', { name: '使用模型默认强度' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(modelButton).toBeFocused();
     await page.keyboard.press('Escape');
-    const resetAnswer = await send('恢复默认强度');
-    expect(resetAnswer).toMatchObject({ mode: 'live', model: 'gpt-6-luna' });
-    expect(resetAnswer).not.toHaveProperty('reasoningEffort');
-    await expect(page.getByTestId('model-reasoning')).toContainText('默认');
+    const retained = await send('切回原模型');
+    expect(retained).toMatchObject({ mode: 'live', model: 'gpt-6-luna', reasoningEffort: 'max' });
+    await expect(page.getByTestId('model-reasoning')).toContainText(/最高|max/i);
     await select(page, '回答来源', '离线模拟');
     const offline = await send('离线不带模型参数');
     expect(offline).toMatchObject({ mode: 'mock', question: '离线不带模型参数' });
@@ -904,7 +938,7 @@ for (const [width, height, theme] of [[1280, 900, 'light'], [375, 812, 'dark']] 
     await modelOption('gpt-6-luna').focus();
     await page.keyboard.press('Space');
     await expect(modelOption('gpt-6-luna')).toBeChecked();
-    await expect(effort).toContainText('模型默认');
+    await expect(effort).toContainText('高 · high');
     const { list } = await openRepairEffort(dialog);
     await page.screenshot({ path: info.outputPath(`repair-dropdown-${width}.png`), animations: 'disabled' });
     await list.getByRole('option', { name: '最高 · max', exact: true }).click();
@@ -932,28 +966,28 @@ for (const [width, height, theme] of [[1280, 900, 'light'], [375, 812, 'dark']] 
     await expect(keyboardList).toBeVisible();
     await page.keyboard.press('Home');
     await page.keyboard.press('Enter');
-    await expect(effort).toContainText('模型默认');
+    await expect(effort).toContainText('低 · low');
     await expect(effort).toBeFocused();
     await dialog.getByRole('button', { name: '保存设置' }).click();
     await expect.poll(() => network.settingsCalls.filter(call => call.action === 'save').length).toBe(2);
     const afterReset = network.settingsCalls.filter(call => call.action === 'save')[1].value;
     expect(afterReset).toMatchObject({ repairEnabled: true, repairModel: 'gpt-6-luna' });
-    expect(afterReset).not.toHaveProperty('repairReasoningEffort');
+    expect(afterReset).toHaveProperty('repairReasoningEffort', 'low');
     await expect(dialog).toBeHidden();
     await openSettings(page);
     await modelOption('gpt-5.1').check();
-    await expect(effort).toContainText('模型默认');
+    await expect(effort).toContainText('高 · high');
     await setRepairEffort(dialog, '高 · high');
     await dialog.getByRole('button', { name: '移除模型 2', exact: true }).click();
     await expect(modelOption('gpt-5.1')).toHaveCount(0);
     await expect(modelOption('gpt-6-luna')).toBeChecked();
-    await expect(effort).toContainText('模型默认');
+    await expect(effort).toContainText('高 · high');
     await dialog.getByRole('button', { name: '保存设置' }).click();
     await expect.poll(() => network.settingsCalls.filter(call => call.action === 'save').length).toBe(3);
     const afterRemoval = network.settingsCalls.filter(call => call.action === 'save')[2].value;
     expect(afterRemoval.models).toEqual(['gpt-6-luna', longModelId]);
     expect(afterRemoval.models).toContain(afterRemoval.repairModel);
-    expect(afterRemoval).not.toHaveProperty('repairReasoningEffort');
+    expect(afterRemoval).toHaveProperty('repairReasoningEffort', 'high');
     expect(afterRemoval).not.toHaveProperty('apiKey');
     expect(network.blocked).toEqual([]);
   });
@@ -967,7 +1001,7 @@ test('未登记型号同样提供五档，旧设置不触发保存', async ({ pa
   const dialog = page.getByRole('dialog', { name: '模型设置' });
   await expect(dialog.getByRole('radiogroup', { name: '修复模型 ID' }).getByRole('radio', { name: 'unverified-model', exact: true })).toBeChecked();
   const { trigger, list } = await openRepairEffort(dialog);
-  await expect(trigger).toContainText('模型默认');
+  await expect(trigger).toContainText('高 · high');
   await expect(list).not.toContainText(/未核实|档位.*上游.*决定/);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();
@@ -977,14 +1011,14 @@ test('未登记型号同样提供五档，旧设置不触发保存', async ({ pa
   await select(page, '回答来源', '真实模式');
   await page.getByRole('combobox', { name: '模型', exact: true }).click();
   const panel = page.getByRole('dialog', { name: '选择模型和推理强度' });
-  await expect(panel.getByRole('slider', { name: '推理强度' })).toHaveAttribute('aria-valuetext', '模型默认');
+  await expect(panel.getByRole('slider', { name: '推理强度' })).toHaveAttribute('aria-valuetext', '高 · high');
   await expect(panel).not.toContainText(/未核实|档位.*上游.*决定/);
   await page.keyboard.press('Escape');
   await page.getByRole('textbox', { name: '问题' }).fill('未确认型号');
   await page.getByRole('button', { name: '提交问题' }).click();
   await expect.poll(() => network.answers.length).toBe(1);
   expect(network.answers[0]).toMatchObject({ mode: 'live', model: 'unverified-model' });
-  expect(network.answers[0]).not.toHaveProperty('reasoningEffort');
+  expect(network.answers[0]).toHaveProperty('reasoningEffort', 'high');
   expect(network.blocked).toEqual([]);
 });
 
@@ -1036,7 +1070,7 @@ test.describe('触屏强度滑杆', () => {
     await page.getByRole('combobox', { name: '模型', exact: true }).tap();
     const panel = page.getByRole('dialog', { name: '选择模型和推理强度' });
     const slider = panel.getByRole('slider', { name: '推理强度' });
-    await expect(slider).toHaveAttribute('aria-valuetext', '模型默认');
+    await expect(slider).toHaveAttribute('aria-valuetext', '高 · high');
     const box = (await slider.boundingBox())!;
     const y = box.y + box.height / 2;
     await page.touchscreen.tap(box.x + box.width / 2, y);
@@ -1060,3 +1094,47 @@ test.describe('触屏强度滑杆', () => {
     expect(network.blocked).toEqual([]);
   });
 });
+for (const [width, reducedMotion] of [[1280, 'no-preference'], [375, 'reduce']] as const) {
+  test(`模型选择器紧凑且可连续切换 ${width}px ${reducedMotion}`, async ({ page }, info) => {
+    const network = await mockNetwork(page, reasoningSettings);
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion });
+    await page.goto('/');
+    await select(page, '回答来源', '真实模式');
+    const trigger = page.getByRole('combobox', { name: '模型', exact: true });
+    const panel = page.getByRole('dialog', { name: '选择模型和推理强度' });
+    for (let i = 0; i < 3; i++) {
+      await trigger.click();
+      await expect(panel).toBeVisible();
+      const box = (await panel.boundingBox())!;
+      expect(box.width).toBeLessThan(300);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      const { listPanel, models } = await openModels(panel, page);
+      await models.getByRole('option', { name: i % 2 ? 'gpt-6-luna' : 'gpt-5.1', exact: true }).click();
+      await expect(listPanel).toBeHidden();
+      await expect(panel).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+      await expect(trigger).toBeFocused();
+    }
+    await trigger.click();
+    await expect(panel.getByRole('slider', { name: '推理强度' })).toBeEnabled();
+    const transition = await panel.evaluate(node => getComputedStyle(node).transitionProperty);
+    if (reducedMotion === 'reduce') {
+      expect(transition).toBe('none');
+      expect(await panel.evaluate(node => node.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0);
+    } else {
+      expect(transition).toContain('opacity');
+      expect(transition).toContain('display');
+      expect(transition).toContain('overlay');
+    }
+    await page.screenshot({ path: info.outputPath(`compact-model-${width}.png`), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await page.getByRole('textbox', { name: '问题' }).fill('连续切换后提交');
+    await page.getByRole('button', { name: '提交问题', exact: true }).click();
+    await expect.poll(() => network.answers.length).toBe(1);
+    expect(network.answers[0]).toMatchObject({ model: 'gpt-5.1', reasoningEffort: 'high' });
+    expect(network.blocked).toEqual([]);
+  });
+}

@@ -139,6 +139,7 @@ for (const { width, height, theme } of layouts) {
       expect.objectContaining({ mode: 'mock', scenario: 'agent', question: drafts.智能体工作流 }),
     ]);
     await expect(message).toHaveText(drafts.智能体工作流);
+    await expect(field).toHaveValue('');
     await expect(shortcuts(page)).toHaveCount(0);
 
     const progress = preview(page).getByRole('progressbar', { name: '改期处理进度' });
@@ -150,6 +151,10 @@ for (const { width, height, theme } of layouts) {
     await expect(status(page)).toHaveText('正在生成');
     const advanced = await progress.getAttribute('value');
     await expect(status(page)).toHaveText('已完成', { timeout: 30_000 });
+    await expect(field).toHaveValue('');
+    await page.getByRole('button', { name: '恢复原文' }).click();
+    await expect(field).not.toHaveValue('');
+    await expect(field).not.toHaveValue(drafts.智能体工作流);
     await expect.poll(() => progress.getAttribute('value')).toBe(advanced);
     await preview(page).getByRole('button', { name: '重置', exact: true }).click();
     await expect(progress).toHaveAttribute('value', '0');

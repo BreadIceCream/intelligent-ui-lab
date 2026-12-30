@@ -33,7 +33,7 @@ async function offlineStream(page: Page) {
     };
   });
   await page.route('**/*', async route => {
-    if (await respondToSettingsRead(route)) return;
+    if (await respondToSettingsRead(route, ['fixture-model'])) return;
     const url = new URL(route.request().url());
     if (url.origin !== 'http://127.0.0.1:4173' || url.pathname.startsWith('/api/')) {
       blocked.push(url.href);
@@ -162,15 +162,17 @@ for (const width of [1280, 375]) {
     await expect(page.getByTestId('model-status')).toHaveText('正在生成');
     await expect(selector(page)).toBeDisabled();
     await expect(question(page)).toHaveAttribute('readonly', '');
+    await expect(question(page)).toHaveValue('');
+    await expect(page.getByTestId('model-user-message')).toHaveText(`${longest.question}\n编辑后提交`);
     await expect(page.getByRole('button', { name: '恢复原文' })).toHaveCount(0);
     expect(network.requests).toHaveLength(1);
-    expect(network.requests[0]).toEqual({ mode: 'live', protocol: 'cfg', answerId: expect.any(String), question: `${longest.question}\n编辑后提交` });
+    expect(network.requests[0]).toEqual({ mode: 'live', protocol: 'cfg', answerId: expect.any(String), question: `${longest.question}\n编辑后提交`, model: 'fixture-model', reasoningEffort: 'high' });
     expect(network.blocked).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath(`case-running-${width}.png`), fullPage: true, animations: 'disabled' });
     await page.evaluate(() => (window as any).__releaseCaseAnswer());
     await expect(page.getByTestId('model-status')).toHaveText('已完成');
     await expect(selector(page)).toBeEnabled();
-    await expect(question(page)).toHaveValue(`${longest.question}\n编辑后提交`);
+    await expect(question(page)).toHaveValue('');
     await checkPopovers(page, longest.expected);
     const answerHeading = page.locator('.model-answer-heading');
     await expect(answerHeading.getByText(longest.title, { exact: true })).toBeVisible();
@@ -179,6 +181,13 @@ for (const width of [1280, 375]) {
     await expect(question(page)).toHaveValue(`${other.question}\n草稿 ${cases.indexOf(other) + 1}`);
     await expect(answerHeading.getByText(longest.title, { exact: true })).toBeVisible();
     await expect(answerHeading.getByText(other.title, { exact: true })).toHaveCount(0);
+    await selectCase(page, longest.title);
+    await expect(question(page)).toHaveValue(longest.question);
+    await question(page).fill('修改后恢复');
+    await page.getByRole('button', { name: '恢复原文' }).click();
+    await expect(question(page)).toHaveValue(longest.question);
+    await selectCase(page, other.title);
+    await expect(question(page)).toHaveValue(`${other.question}\n草稿 ${cases.indexOf(other) + 1}`);
     expect(network.blocked).toEqual([]);
   });
 }

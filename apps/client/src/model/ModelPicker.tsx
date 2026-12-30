@@ -8,10 +8,10 @@ import './model-picker.css';
 type Props = {
   models: readonly string[];
   model: string;
-  effort?: ReasoningEffort;
+  effort: ReasoningEffort;
   disabled: boolean;
   onModel: (model: string) => void;
-  onEffort: (effort?: ReasoningEffort) => void;
+  onEffort: (effort: ReasoningEffort) => void;
 };
 
 const modelAliases = /^(gpt-\d+(?:\.\d+)?)(?:-(astra|sol|luna|terra))?$/u;
@@ -32,17 +32,24 @@ function positionPanel(trigger: HTMLButtonElement, panel: HTMLDivElement, window
   const width = viewport?.width ?? window.innerWidth;
   const bottom = top + (viewport?.height ?? window.innerHeight) - 2 * gutter;
   const anchor = trigger.getBoundingClientRect();
-  if (anchor.bottom < top - gutter || anchor.top > bottom + gutter) return false;
+  if (anchor.bottom < top - gutter || anchor.top > bottom + gutter ||
+      anchor.right < left - gutter || anchor.left > left + width - gutter) return false;
 
   panel.style.maxWidth = `${Math.max(0, width - 2 * gutter)}px`;
   const above = Math.max(0, anchor.top - gap - top);
   const below = Math.max(0, bottom - anchor.bottom - gap);
-  // 优先贴着输入框向上展开，避免覆盖下方费用说明。空间不足才翻转。
-  const opensAbove = above >= panel.scrollHeight || above >= below;
-  panel.style.maxHeight = `${opensAbove ? above : below}px`;
+  const preferBelow = window.getComputedStyle(trigger).getPropertyValue('--model-picker-prefer-below').trim() === '1';
+  // 双行工具栏优先下开，留出上排入口。内页切换时使用同一条边。
+  const opensAbove = preferBelow ? below < Math.min(192, above) : above >= Math.min(192, below);
+  panel.style.setProperty('--model-picker-space', `${opensAbove ? above : below}px`);
   const panelWidth = panel.offsetWidth;
-  panel.style.left = `${Math.max(left, Math.min(anchor.right - panelWidth, left + width - 2 * gutter - panelWidth))}px`;
-  panel.style.top = `${opensAbove ? anchor.top - gap - panel.offsetHeight : anchor.bottom + gap}px`;
+  const panelLeft = Math.max(left, Math.min(anchor.right - panelWidth, left + width - 2 * gutter - panelWidth));
+  const anchorCenter = anchor.left + anchor.width / 2;
+  panel.style.left = `${panelLeft}px`;
+  panel.style.top = opensAbove ? '' : `${anchor.bottom + gap}px`;
+  panel.style.bottom = opensAbove ? `${window.innerHeight - anchor.top + gap}px` : '';
+  panel.style.transformOrigin = `${Math.max(0, Math.min(anchorCenter - panelLeft, panelWidth))}px ${opensAbove ? 'bottom' : 'top'}`;
+  panel.dataset.placement = opensAbove ? 'above' : 'below';
   return true;
 }
 
@@ -53,11 +60,17 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
   const modelSwitch = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const search = useRef({ text: '', time: 0 });
+  const [expanded, setExpanded] = useState(false);
   const [view, setView] = useState<'effort' | 'models' | null>(null);
   const [cursor, setCursor] = useState(model);
-  const open = view !== null && !disabled;
+  const open = expanded && !disabled;
   const nativePopover = typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function';
   const active = models.includes(cursor) ? cursor : model;
+
+  function showEffort() {
+    setView('effort');
+    setExpanded(true);
+  }
 
   function showModels() {
     search.current = { text: '', time: 0 };
@@ -78,12 +91,12 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
       setView('effort');
       return;
     }
-    setView(null);
+    setExpanded(false);
     trigger.current?.focus({ preventScroll: true });
   }
 
   useEffect(() => {
-    if (disabled) setView(null);
+    if (disabled) setExpanded(false);
   }, [disabled]);
 
   useLayoutEffect(() => {
@@ -96,16 +109,16 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
     popup.showPopover?.();
     const place = (event?: Event) => {
       if (event?.target instanceof Node && popup.contains(event.target)) return;
-      if (!positionPanel(button, popup, window)) setView(null);
+      if (!positionPanel(button, popup, window)) setExpanded(false);
     };
     const closeOutside = (event: Event) => {
       if (event.target instanceof Node && !button.contains(event.target) && !popup.contains(event.target)) {
-        setView(null);
+        setExpanded(false);
       }
     };
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => place()) : undefined;
     observer?.observe(button);
-    observer?.observe(popup);
+    place();
     owner.addEventListener('focusin', closeOutside);
     owner.addEventListener('pointerdown', closeOutside, true);
     window.addEventListener('scroll', place, true);
@@ -125,20 +138,29 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
   }, [open]);
 
   useLayoutEffect(() => {
-    const button = trigger.current;
     const popup = panel.current;
-    const window = button?.ownerDocument.defaultView;
-    if (!open || !button || !popup || !window) return;
-    if (!positionPanel(button, popup, window)) {
+    if (open || !popup) return;
+    const leaving = popup.getAnimations?.() ?? [];
+    if (!leaving.length) {
       setView(null);
       return;
     }
+    let cancelled = false;
+    // 退出仍保持同一张浮层；重开时取消卸载并从当前动画位置继续。
+    void Promise.allSettled(leaving.map(animation => animation.finished)).then(() => {
+      if (!cancelled) setView(null);
+    });
+    return () => { cancelled = true; };
+  }, [open, view]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
     if (view === 'effort') {
       modelSwitch.current?.focus({ preventScroll: true });
     } else {
       const selected = list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
       selected?.focus({ preventScroll: true });
-      if (selected && list.current) list.current.scrollTop = Math.max(0, selected.offsetTop - list.current.offsetTop);
+      selected?.scrollIntoView?.({ block: 'nearest' });
     }
   }, [open, view]);
 
@@ -155,7 +177,7 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
       case ' ':
         if (event.target === event.currentTarget) {
           event.preventDefault();
-          chooseModel(active);
+          if (current !== -1) chooseModel(active);
         }
         return;
       default: {
@@ -180,23 +202,27 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
       <button type="button" ref={trigger} className="model-picker-trigger" role="combobox"
         aria-label="模型" aria-describedby={`${id}-selection`} aria-haspopup="dialog"
         aria-controls={open ? `${id}-panel` : undefined} aria-expanded={open} disabled={disabled}
-        title={`${model} · 推理强度 ${effortLabel(effort)}`} onClick={() => setView(open ? null : 'effort')} onKeyDown={event => {
+        title={`${model} · 推理强度 ${effortLabel(effort)}`} onClick={() => {
+          if (open) setExpanded(false);
+          else showEffort();
+        }} onKeyDown={event => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
-            if (view === 'models') list.current?.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus();
-            else if (open) modelSwitch.current?.focus();
-            else setView('effort');
+            if (!open) showEffort();
+            else if (view === 'models') list.current?.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus();
+            else modelSwitch.current?.focus();
           } else dismiss(event);
         }}>
         <span className="model-picker-name">{modelLabel(model)}</span>
         <span className="model-picker-effort" aria-hidden="true">{effortLabel(effort)}</span>
       </button>
       <span id={`${id}-selection`} className="model-sr">{model}，推理强度 {effortLabel(effort)}</span>
-      {open && <div ref={panel} id={`${id}-panel`} className="model-picker-panel" data-view={view}
+      {view && <div ref={panel} id={`${id}-panel`} className="model-picker-panel" data-open={open} data-view={view}
         popover={nativePopover ? 'manual' : undefined}
-        role="dialog" aria-label={view === 'models' ? '选择模型' : '选择模型和推理强度'} onKeyDown={dismiss}>
+        role="dialog" aria-hidden={!open} inert={!open}
+        aria-label={view === 'models' ? '选择模型' : '选择模型和推理强度'} onKeyDown={dismiss}>
         {view === 'models' ? (
-          <>
+          <div key="models" className="model-picker-view model-picker-models">
             <div className="model-picker-list-head">
               <button type="button" className="model-picker-icon-button" aria-label="返回推理强度" title="返回推理强度" onClick={() => setView('effort')}>
                 <ChevronLeft size={17} aria-hidden="true" />
@@ -213,22 +239,16 @@ export function ModelPicker({ models, model, effort, disabled, onModel, onEffort
                 </button>
               ))}
             </div>
-            {effort !== undefined && (
-              <button type="button" className="model-picker-default" onClick={() => {
-                onEffort(undefined);
-                setView('effort');
-              }}>使用模型默认强度</button>
-            )}
-          </>
+          </div>
         ) : (
-          <>
+          <div key="effort" className="model-picker-view model-picker-strength">
             <button type="button" ref={modelSwitch} className="model-picker-switch" aria-label="选择模型"
               aria-haspopup="dialog" aria-describedby={`${id}-selection`} title={model} onClick={showModels}>
               <strong>{effortLabel(effort)}</strong>
               <span><span>{modelLabel(model)}</span><ChevronRight size={13} aria-hidden="true" /></span>
             </button>
-            <ReasoningControl label="推理强度" model={model} value={effort} onChange={onEffort} />
-          </>
+            <ReasoningControl label="推理强度" value={effort} onChange={onEffort} />
+          </div>
         )}
       </div>}
     </div>

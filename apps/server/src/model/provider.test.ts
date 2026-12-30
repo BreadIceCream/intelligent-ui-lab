@@ -220,7 +220,8 @@ it('rejects invalid direct effort settings and prepared model mismatches before 
     { ...live, model, reasoningEffort: 'minimal' },
     { ...live, model, reasoningEffort: 'none' },
   ] as const) {
-    await expect(collect(input as ModelRequest)).rejects.toMatchObject({ kind: 'invalidEffort' });
+    await expect(collect(input as ModelRequest)).rejects.toMatchObject({ kind: 'invalidEffort',
+      message: '推理强度无效。请选择低、中、高、超高或最高。' });
   }
   const stream = streamModel({ ...live, model, reasoningEffort: 'max' }, new AbortController().signal,
     { enabled: true, model: 'another-configured-model', apiKey: keyCanary });
@@ -332,7 +333,7 @@ it.each([
   const request = selected ? { ...live, model, reasoningEffort: 'max' } as const : { ...live, model };
   const error = await collect(request).catch((failure: unknown) => failure);
   expect(error).toMatchObject({ kind });
-  if (kind === 'rejectedEffort') expect(String(error)).toContain('使用默认强度');
+  if (kind === 'rejectedEffort') expect(error).toMatchObject({ message: '上游拒绝了所选推理强度。请选择其他档位。' });
   expect(String(error)).not.toContain(keyCanary);
   expect(String(error)).not.toContain(upstreamCanary);
   expect(network).toHaveBeenCalledOnce();

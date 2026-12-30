@@ -235,12 +235,32 @@ type Props = {
   controller: RuntimeController;
   phase: AnswerPhase;
   lookingUp?: boolean;
+  afterLookup?: boolean;
+  receiving?: boolean;
   visible: boolean;
   error: string | null;
   preview: { text: string; version: number } | null;
 };
 
-export const StreamPreview = memo(function StreamPreview({ controller, phase, visible, error, preview, lookingUp }: Props) {
+// 只在查阅完成至第一段可见回答之间计时，避免逐秒刷新整棵回答树。
+function PendingAnswer({ receiving }: { receiving: boolean }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <p className="model-waiting" role="status">
+      {receiving ? '已收到源码，正在准备界面' : '正在生成回答'}
+      {seconds >= 3 && <span aria-hidden="true"> · {seconds} 秒</span>}
+    </p>
+  );
+}
+
+export const StreamPreview = memo(function StreamPreview({
+  controller, phase, visible, error, preview, lookingUp, afterLookup, receiving,
+}: Props) {
   const running = phase === 'running';
   // 与 RuntimeTree 读取同一版号。控制器一提交就隐藏旧尾段，无需等下个网络帧。
   const version = useSyncExternalStore(controller.subscribe, () => controller.getSnapshot().version);
@@ -253,7 +273,9 @@ export const StreamPreview = memo(function StreamPreview({ controller, phase, vi
       <CommittedAnswer controller={controller} />
       {hasDraft && <Draft text={draft} />}
       {waiting && (running
-        ? <p className="model-waiting" aria-hidden="true">正在生成</p>
+        ? afterLookup
+          ? <PendingAnswer receiving={!!receiving} />
+          : <p className="model-waiting" aria-hidden="true">正在生成</p>
         : <p className="stream-empty">尚未收到可显示的内容。</p>)}
     </div>
   );

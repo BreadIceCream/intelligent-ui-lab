@@ -34,8 +34,8 @@
   container-type: inline-size;
 }
 .model-page[data-idle='true'] .model-chat {
-  justify-content: safe center;
-  padding-block-end: min(5dvh, 4rem);
+  /* 按视口定位标题，避免下方的离线示例和设置提示参与居中。 */
+  padding-block-start: max(0px, 50dvh - 15rem);
   overflow-y: auto;
 }
 .model-page[data-idle='true'] .model-answer, .model-answer[hidden] { display: none; }
@@ -104,12 +104,27 @@
 .model-bubble {
   padding: 0.75rem 1.125rem;
   max-inline-size: min(78%, 37rem);
+  max-block-size: min(12rem, 28dvh);
+  min-block-size: calc(1lh + 1.5rem);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
   border-radius: 1.375rem;
   background: var(--model-bubble);
   font: var(--iui-font-body);
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .model-user .model-bubble {
+    transform-origin: right bottom;
+    animation: model-send-message 280ms cubic-bezier(.2,.8,.2,1);
+  }
+  @keyframes model-send-message {
+    from { opacity: 0; transform: translateY(min(3rem, 6dvh)) scale(.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
 }
 .model-reply { margin-block-start: clamp(1.625rem, 4dvh, 2.5rem); }
 .model-preview { min-inline-size: 0; }

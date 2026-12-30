@@ -72,7 +72,7 @@ it('stays offline until the legacy settings are explicitly imported', async () =
   expect(JSON.stringify(imported)).not.toContain(key);
   expect(await store.readModelConfig()).toMatchObject({
     enabled: true, apiKey: key, model: 'model-a', maxOutputTokens: 8000, timeoutMs: 60000,
-    repair: { model: 'model-a', maxTargets: 2, maxRequests: 4, maxOutputTokens: 500, timeoutMs: 900 },
+    repair: { model: 'model-a', reasoningEffort: 'high', maxTargets: 2, maxRequests: 4, maxOutputTokens: 500, timeoutMs: 900 },
   });
   await expect(store.importSettings()).rejects.toThrow('当前无可导入的旧设置');
   expect(await readFile(legacyFile, 'utf8')).toBe(legacy);
@@ -87,14 +87,12 @@ it('selects only configured models, defaults to the first and uses independent r
   expect(await store.readModelConfig()).toMatchObject({ enabled: true, model: 'model-a' });
   expect(await store.readModelConfig('model-b')).toMatchObject({
     enabled: true, model: 'model-b', timeoutMs: 7000, maxOutputTokens: 2048,
-    repair: { model: 'model-b', timeoutMs: undefined, maxOutputTokens: undefined, maxRequests: 1, maxTargets: 3 },
+    repair: { model: 'model-b', reasoningEffort: 'high', timeoutMs: undefined, maxOutputTokens: undefined, maxRequests: 1, maxTargets: 3 },
   });
-  const fallback = await store.readModelConfig('model-b');
-  expect(fallback).not.toHaveProperty('repair.reasoningEffort');
   const models = [...baseline.models, 'repair-a'];
   await store.saveSettings({ ...baseline, models, repairEnabled: true, repairModel: 'repair-a', repairMaxRequests: 5, repairMaxTargets: 1 });
   expect(await store.readModelConfig('model-b')).toMatchObject({
-    repair: { model: 'repair-a', maxRequests: 5, maxTargets: 1 },
+    repair: { model: 'repair-a', reasoningEffort: 'high', maxRequests: 5, maxTargets: 1 },
   });
   await store.saveSettings({ ...baseline, models, repairModel: 'repair-a' });
   expect(await store.readModelConfig('model-b')).not.toHaveProperty('repair');
@@ -118,15 +116,15 @@ it('映射保存的独立修复强度，主模型切换和关停修复不会继�
   expect(await store.readSettings()).toMatchObject({ repairModel: 'gpt-6-luna', repairReasoningEffort: 'max' });
 });
 
-it('清空并重新打开设置后，主生成和修复分别省略可选 SDK 限制，修复次数仍默认一次', async () => {
+it('清空并重新打开设置后保留 SDK 可选限制的省略，修复使用高档及一次请求', async () => {
   const { store } = setup();
   const selection = { ...baseline, models: [...baseline.models, 'gpt-6-luna'], repairEnabled: true, repairModel: 'gpt-6-luna' };
   const configured = {
     maxOutputTokens: 3200, timeoutMs: 5000, repairMaxRequests: 4,
-    repairTimeoutMs: 900, repairMaxOutputTokens: 600, repairReasoningEffort: 'max' as const,
+    repairTimeoutMs: 900, repairMaxOutputTokens: 600,
   };
-  await store.saveSettings({ ...selection, ...configured, apiKey: key });
-  expect(await store.readSettings()).toMatchObject(configured);
+  await store.saveSettings({ ...selection, ...configured, repairReasoningEffort: 'max', apiKey: key });
+  expect(await store.readSettings()).toMatchObject({ ...configured, repairReasoningEffort: 'max' });
   expect(await store.readModelConfig()).toMatchObject({
     model: 'model-a', maxOutputTokens: 3200, timeoutMs: 5000,
     repair: { model: 'gpt-6-luna', maxRequests: 4, maxOutputTokens: 600, timeoutMs: 900, reasoningEffort: 'max' },
@@ -137,12 +135,12 @@ it('清空并重新打开设置后，主生成和修复分别省略可选 SDK �
   const persisted = await reopened.readSettings();
   expect(persisted).toEqual(saved);
   for (const name of Object.keys(configured)) expect(persisted).not.toHaveProperty(name);
+  expect(persisted).toMatchObject({ repairReasoningEffort: 'high' });
 
   const config = await reopened.readModelConfig();
   expect(config).toMatchObject({
-    enabled: true, model: 'model-a', repair: { model: 'gpt-6-luna', maxRequests: 1, maxTargets: 3 },
+    enabled: true, model: 'model-a', repair: { model: 'gpt-6-luna', reasoningEffort: 'high', maxRequests: 1, maxTargets: 3 },
   });
-  expect(config).not.toHaveProperty('repair.reasoningEffort');
   expect(config).not.toHaveProperty('reasoningEffort');
   if (!config.enabled || !config.repair) throw new Error('主生成与修复配置应已启用');
 
@@ -171,11 +169,9 @@ it('清空并重新打开设置后，主生成和修复分别省略可选 SDK �
     expect(outgoing).toHaveBeenCalledTimes(2);
     const [main, repair] = await Promise.all(outgoing.mock.calls.map(call => new Request(...call).json()));
     expect(main).toMatchObject({ model: 'model-a', stream: true });
-    expect(repair).toMatchObject({ model: 'gpt-6-luna', stream: false });
-    for (const body of [main, repair]) {
-      expect(body).not.toHaveProperty('max_output_tokens');
-      expect(body).not.toHaveProperty('reasoning');
-    }
+    expect(main).not.toHaveProperty('reasoning');
+    expect(repair).toMatchObject({ model: 'gpt-6-luna', stream: false, reasoning: { effort: 'high' } });
+    for (const body of [main, repair]) expect(body).not.toHaveProperty('max_output_tokens');
   } finally {
     vi.unstubAllGlobals();
   }
@@ -201,9 +197,11 @@ it('读取旧独立修复模型时补入列表，保留原文件与已配置的�
   const { store } = setup();
   const before = await writeStored({ ...baseline, repairEnabled: true, repairModel: 'old-repair' });
   expect(await store.readSettings()).toMatchObject({
-    models: ['model-a', 'model-b', 'old-repair'], repairEnabled: true, repairModel: 'old-repair', hasApiKey: true,
+    models: ['model-a', 'model-b', 'old-repair'], repairEnabled: true,
+    repairModel: 'old-repair', repairReasoningEffort: 'high', hasApiKey: true,
   });
-  expect(await store.readModelConfig()).toMatchObject({ enabled: true, model: 'model-a', repair: { model: 'old-repair' } });
+  expect(await store.readModelConfig()).toMatchObject({ enabled: true, model: 'model-a',
+    repair: { model: 'old-repair', reasoningEffort: 'high' } });
   expect(await store.readModelConfig('unknown')).toEqual({ enabled: false });
   expect(await store.readModelConfig('old-repair')).toMatchObject({ enabled: true, model: 'old-repair' });
   expect(await readFile(file, 'utf8')).toBe(before);

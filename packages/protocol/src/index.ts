@@ -1,6 +1,6 @@
 export { defaultModelSettings, maxRepairTargets, isApiKey, isModelId, parseSettingsUpdate } from './settings';
 export type { ModelSettings, SettingsUpdate, PublicSettings } from './settings';
-export { reasoningEfforts, isReasoningEffort, type ReasoningEffort } from './reasoning';
+export { defaultReasoningEffort, reasoningEfforts, isReasoningEffort, type ReasoningEffort } from './reasoning';
 export { componentMetadata, type ComponentField, type ComponentDefinition } from './component-metadata';
 export { componentGroups, componentTopics } from './component-groups';
 export { ignoredRecoveryAttributes, type ComponentFieldRecovery } from './component-metadata';

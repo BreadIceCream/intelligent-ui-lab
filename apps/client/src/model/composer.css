@@ -10,7 +10,7 @@
 .model-page[data-idle='true'] .model-dock {
   max-block-size: none;
   overflow: visible;
-  padding-block: clamp(1rem, 5dvh, 3rem);
+  padding-block: 1rem max(0.75rem, env(safe-area-inset-bottom));
 }
 
 .model-welcome {
@@ -40,8 +40,10 @@
   inline-size: 100%;
   block-size: auto;
   min-block-size: 1lh;
-  max-block-size: min(12rem, 24dvh);
-  max-block-size: max(1lh, round(down, min(12rem, 24dvh), 1lh));
+  max-block-size: min(10rem, 24dvh);
+  max-block-size: max(1lh, round(down, min(10rem, 24dvh), 1lh));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   field-sizing: content;
   margin: 0 0 0.75rem;
   padding: 0 0.625rem;
@@ -57,19 +59,14 @@
 
 .model-page[data-idle='true'] textarea {
   min-block-size: 2lh;
-  max-block-size: 45dvh;
-  max-block-size: round(down, 45dvh, 1lh);
 }
-.model-page[data-idle='true'] textarea:placeholder-shown { max-block-size: none; }
 
 /* 长示例优先使用剩余空间；短屏只滚动问题，保留来源、发送和费用说明。 */
-.model-page[data-idle='true'] .model-chat:has(textarea[data-mode='live']) { padding-block-end: 0; }
 .model-page[data-idle='true'] .model-dock:has(textarea[data-mode='live']) {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
   min-block-size: 0;
-  padding-block: 1rem max(0.75rem, env(safe-area-inset-bottom));
 }
 .model-form:has([data-mode='live']), .model-composer:has(textarea[data-mode='live']) {
   display: flex;
@@ -80,10 +77,6 @@
 .model-composer textarea[data-mode='live']:placeholder-shown { line-height: 1.45; }
 .model-composer textarea[data-mode='live']::placeholder { font-size: 0.9375rem; }
 
-.model-composer textarea[data-submitted='true']:not(:focus) {
-  max-block-size: 1lh;
-  overflow: hidden;
-}
 .model-composer textarea::placeholder { color: var(--iui-secondary); opacity: 1; }
 .model-composer textarea:focus { outline: none; }
 :root:not([data-pointer-focus]) .model-composer:has(textarea:focus-visible) { border-color: var(--iui-secondary); }
@@ -133,7 +126,7 @@
   font: var(--iui-font-small);
   font-weight: 500;
   white-space: nowrap;
-  transition: background-color var(--iui-duration-fast), color var(--iui-duration-fast);
+  transition: background-color var(--iui-duration-fast), color var(--iui-duration-fast), transform 150ms ease-out;
 }
 
 .model-settings .iui-field:first-child .iui-select-trigger {
@@ -165,7 +158,13 @@
 .model-tools .model-send svg { inline-size: 1.3125rem; block-size: 1.3125rem; }
 .model-tools .model-stop { background: var(--iui-action); color: var(--iui-on-action); }
 .model-tools .model-stop svg { inline-size: 0.875rem; block-size: 0.875rem; }
-.model-round:active { transform: scale(0.96); }
+@media (prefers-reduced-motion: no-preference) {
+  .model-tools .model-round { transition: transform 160ms ease-out, background-color 140ms ease-out; }
+  .model-round:active, .model-settings .iui-field[data-size] .iui-select-trigger:enabled:active {
+    transform: scale(0.96);
+    transition-duration: 65ms;
+  }
+}
 
 .model-hints {
   min-block-size: 2.5rem;

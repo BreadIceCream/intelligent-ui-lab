@@ -26,8 +26,8 @@ const messages = {
   sourceLimit: '原文超过 64 KiB 的 UTF-8 大小上限。',
   rejectedFormat: '上游拒绝了所选输出协议。',
   rejectedLookup: '上游拒绝了组件查阅工具或工具组合。请检查模型是否支持函数调用和所选协议。',
-  invalidEffort: '推理强度无效。请重新选择档位或恢复默认。',
-  rejectedEffort: '上游拒绝了所选推理强度。请选择其他档位或使用默认强度。',
+  invalidEffort: '推理强度无效。请选择低、中、高、超高或最高。',
+  rejectedEffort: '上游拒绝了所选推理强度。请选择其他档位。',
   cancelled: '模型请求已取消。',
 } as const;
 

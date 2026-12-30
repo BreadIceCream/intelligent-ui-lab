@@ -2,57 +2,112 @@
   --model-picker-accent: var(--effort-accent, light-dark(#563698, #c4a9ff));
   order: -1;
   min-inline-size: 0;
-  max-inline-size: 14rem;
+  max-inline-size: min(10.5rem, 34vw);
+}
+
+@container (max-width: 32rem) {
+  .model-model-picker { --model-picker-prefer-below: 1; }
 }
 
 .model-picker-trigger {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  justify-content: center;
+  gap: 0.3125rem;
   box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 0;
-  min-block-size: var(--iui-control-size);
-  padding: var(--iui-space-unit) 0.625rem;
+  min-block-size: max(2.25rem, var(--iui-control-size));
+  padding: 0.25rem 0.5rem;
   border: 0;
-  border-radius: 999px;
-  background: var(--iui-selected);
+  border-radius: 0.75rem;
+  background: transparent;
   color: var(--iui-text);
   font: var(--iui-font-small);
+  font-size: 0.8125rem;
   font-weight: 500;
+  line-height: 1.25;
   white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
-.model-picker-trigger[aria-expanded='true'] {
+.model-picker-trigger[aria-expanded='true'],
+.model-picker-trigger:enabled:active {
   background: var(--iui-active);
 }
 
 .model-picker-trigger:disabled { opacity: var(--iui-disabled-opacity); cursor: default; }
-.model-picker-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
-.model-picker-effort {
-  flex: none;
+.model-picker-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--iui-secondary);
-  font-size: 0.875em;
+}
+.model-picker-effort {
+  color: var(--model-picker-accent);
+  font-weight: 600;
+  flex: none;
+  font-size: 0.75rem;
 }
 
 .model-picker-panel {
+  --model-picker-offset: -0.25rem;
   position: fixed;
   inset: auto;
   z-index: 12;
   box-sizing: border-box;
-  inline-size: min(18.75rem, 100vw - 1.5rem);
+  inline-size: min(16.5rem, 100vw - 1.5rem);
+  max-block-size: var(--model-picker-space, 50dvh);
   margin: 0;
-  padding: 0.375rem 0.75rem 0.5rem;
-  overflow: auto;
+  /* 让两屏共用内边距，给横向入场动画留出空间。 */
+  padding: 0 0.3125rem;
+  overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   border: 1px solid var(--iui-border);
-  border-radius: 1.125rem;
+  border-radius: 1rem;
   background: var(--iui-popover);
   box-shadow: var(--iui-popover-shadow);
   color: var(--iui-text);
   font: var(--iui-font-small);
+  opacity: 0;
+  scale: 0.975;
+  translate: 0 var(--model-picker-offset);
+  transition: opacity 120ms ease-in, scale 120ms ease-in, translate 120ms ease-in,
+    display 120ms allow-discrete, overlay 120ms allow-discrete;
+}
+
+.model-picker-panel[data-placement='above'] { --model-picker-offset: 0.25rem; }
+.model-picker-panel[data-open='false'] { pointer-events: none; }
+.model-picker-panel[data-open='false']:not([popover]) { display: none; }
+.model-picker-panel[data-open='true'] {
+  opacity: 1;
+  scale: 1;
+  translate: 0 0;
+  transition: opacity 175ms ease-out, scale 175ms cubic-bezier(0.2, 0.75, 0.25, 1), translate 175ms ease-out,
+    display 175ms allow-discrete, overlay 175ms allow-discrete;
+}
+
+@starting-style {
+  .model-picker-panel[data-open='true'] {
+    opacity: 0;
+    scale: 0.975;
+    translate: 0 var(--model-picker-offset);
+  }
+}
+
+.model-picker-view {
+  animation: model-picker-view-in 150ms ease-out both;
+}
+
+.model-picker-strength { padding: 0.375rem 0.3125rem 0.4375rem; }
+.model-picker-models { padding-block: 0.3125rem; }
+.model-picker-panel[data-view='models'] { --model-picker-view-offset: 0.25rem; }
+.model-picker-panel[data-view='effort'] { --model-picker-view-offset: -0.25rem; }
+
+@keyframes model-picker-view-in {
+  from { opacity: 0.62; translate: var(--model-picker-view-offset, 0) 0; }
 }
 
 .model-picker-icon-button {
@@ -68,30 +123,26 @@
   cursor: pointer;
 }
 
-.model-picker-switch,
-.model-picker-default {
+.model-picker-switch {
   display: grid;
   place-items: center;
   box-sizing: border-box;
   max-inline-size: 100%;
   margin-inline: auto;
-  padding: var(--iui-space-unit) var(--iui-space-sm);
+  padding: 0.3125rem var(--iui-space-sm);
   border: 0;
   border-radius: var(--iui-radius-sm);
   background: transparent;
   color: var(--iui-secondary);
   font: inherit;
   cursor: pointer;
-}
-
-.model-picker-switch {
   gap: 0.0625rem;
-  margin-block-end: 0.375rem;
+  margin-block-end: 0.125rem;
   grid-template-columns: minmax(0, 1fr);
 }
 
 .model-picker-switch > strong {
-  font-size: 1.0625rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.25;
   color: var(--model-picker-accent);
@@ -107,13 +158,6 @@
 
 .model-picker-switch > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-picker-switch svg { flex: none; }
-.model-picker-default {
-  inline-size: 100%;
-  min-block-size: var(--iui-control-size);
-  margin-block-start: var(--iui-space-unit);
-}
-
-.model-picker-panel[data-view='models'] { padding: 0.375rem; }
 .model-picker-list-head {
   display: flex;
   align-items: center;
@@ -126,7 +170,7 @@
 .model-picker-list {
   display: grid;
   gap: 0.125rem;
-  max-block-size: min(23rem, 45dvh);
+  max-block-size: max(2.75rem, min(19rem, calc(var(--model-picker-space, 50dvh) - 3.5rem)));
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -154,17 +198,40 @@
   color: var(--iui-text);
 }
 
-:is(.model-picker-trigger, .model-picker-list button, .model-picker-icon-button, .model-picker-switch, .model-picker-default):focus-visible {
+:is(.model-picker-trigger, .model-picker-list button, .model-picker-icon-button, .model-picker-switch):focus-visible {
   outline: var(--iui-focus-outline);
   outline-offset: -2px;
 }
 
 @media (hover: hover) {
-  .model-picker-trigger:enabled:hover { background: var(--iui-active); }
-  :is(.model-picker-list button[aria-selected='false'], .model-picker-icon-button, .model-picker-switch, .model-picker-default):hover {
+  .model-picker-trigger:enabled:hover { background: var(--iui-hover); }
+  :is(.model-picker-list button[aria-selected='false'], .model-picker-icon-button, .model-picker-switch):hover {
     background: var(--iui-hover);
     color: var(--iui-text);
   }
+}
+
+:is(.model-picker-list button, .model-picker-icon-button, .model-picker-switch):active {
+  background: var(--iui-active);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.model-picker-trigger, .model-picker-switch, .model-picker-icon-button, .model-picker-list button) {
+    transition: transform 150ms ease-out;
+  }
+  :is(.model-picker-trigger:enabled, .model-picker-switch, .model-picker-icon-button, .model-picker-list button):active {
+    transform: scale(.97);
+    transition-duration: 70ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .model-picker-panel[data-open] {
+    scale: none;
+    translate: none;
+    transition: none;
+  }
+  .model-picker-view { animation: none; }
 }
 
 @media (forced-colors: active) {

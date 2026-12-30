@@ -222,6 +222,8 @@ test('取消后仍可操作，重新提交隔离旧流', async ({ page }) => {
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(status(page)).toHaveText('已取消');
   await drag(page, 30, 35);
+  await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue('');
+  await page.getByRole('button', { name: '恢复原文' }).click();
   const second = await submit(page);
   expect(first.postDataJSON().answerId).not.toBe(second.postDataJSON().answerId);
   await expect(slider(page)).toHaveValue('20');

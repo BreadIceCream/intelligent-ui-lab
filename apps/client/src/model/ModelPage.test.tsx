@@ -271,6 +271,7 @@ it('publishes one source update per drawing frame and flushes pending deltas on 
       step.kind === 'stream' && step.message.type === 'model.delta' ? [step.message.delta] : []);
     expect(deltas).toEqual(burst.concat(tail));
 
+    enterQuestion('展示原文');
     click('提交问题');
     await act(async () => frames[1](10));
     expect(screen.queryByTestId('model-raw')).toBeNull();
@@ -424,6 +425,8 @@ it('leaves custom live input blank and only prefills the explicitly selected eva
   expect(fetch).not.toHaveBeenCalled();
   click('提交问题');
   expect(fetch).toHaveBeenCalledTimes(1);
+  expect(field.value).toBe('');
+  expect(screen.getByTestId('model-user-message').textContent).toBe(edited);
   expect(connections[0].request).toMatchObject({ mode: 'live', protocol: 'cfg', question: edited });
   connections[0].send({ type: 'answer.start' }, { type: 'answer.complete' });
   await status('已完成');
@@ -488,6 +491,26 @@ it('submits the prefilled default scenario without manually entering a question'
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(connections[0].request).toEqual({ answerId: expect.any(String), mode: 'mock', protocol: 'cfg', scenario: 'temperature', question });
   expect(screen.getByTestId('model-user-message').textContent).toBe(question);
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' }).value).toBe('');
+});
+
+it('发送只清空当前预设，停止后可恢复，校验失败保留草稿', () => {
+  const { fetch } = mockAnswerTransport();
+  render(<ModelPage />);
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
+  const original = field.value;
+  enterQuestion('   ');
+  click('提交问题');
+  expect(field.value).toBe('   ');
+  expect(fetch).not.toHaveBeenCalled();
+  enterQuestion('发出的内容');
+  click('提交问题');
+  click('取消');
+  expect(field.value).toBe('');
+  click('恢复原文');
+  expect(field.value).toBe(original);
+  expect(screen.getByTestId('model-user-message').textContent).toBe('发出的内容');
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it('offers local setup from live mode without issuing a generation request', () => {
@@ -514,13 +537,13 @@ it('defaults to the first configured model and freezes the chosen model for the 
   select('回答来源', '真实模式');
   const picker = screen.getByRole<HTMLButtonElement>('combobox', { name: '模型' });
   expect(within(picker).getByText('first-model')).toBeTruthy();
-  expect(within(picker).getByText('默认')).toBeTruthy();
+  expect(within(picker).getByText('高')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '去设置' })).toBeNull();
   select('模型', 'second-model');
   enterQuestion('真实问题');
   expect(fetch).not.toHaveBeenCalled();
   click('提交问题');
-  expect(connections[0].request).toEqual({ answerId: expect.any(String), mode: 'live', protocol: 'cfg', question: '真实问题', model: 'second-model' });
+  expect(connections[0].request).toEqual({ answerId: expect.any(String), mode: 'live', protocol: 'cfg', question: '真实问题', model: 'second-model', reasoningEffort: 'high' });
   expect(picker.disabled).toBe(true);
   expect(screen.getByTestId('model-name').textContent).toBe('second-model');
   connections[0].send({ type: 'answer.start' }, { type: 'answer.complete' });
@@ -533,6 +556,7 @@ it('defaults to the first configured model and freezes the chosen model for the 
   select('模型', 'first-model');
   expect(screen.getByTestId('model-name').textContent).toBe('second-model');
   expect(fetch).toHaveBeenCalledTimes(1);
+  enterQuestion('真实问题');
   click('提交问题');
   expect(connections[1].request).toMatchObject({ model: 'first-model' });
   expect(screen.getByTestId('model-name').textContent).toBe('first-model');
@@ -555,10 +579,10 @@ it('强度与模型共享入口，滑杆提交五档并显示当前档位', () =
   expect(slider.min).toBe('1');
   expect(slider.max).toBe('5');
   expect(slider.step).toBe('1');
-  expect(slider.getAttribute('aria-valuetext')).toBe('模型默认');
+  expect(slider.getAttribute('aria-valuetext')).toBe('高 · high');
   expect(panel.getAllByRole('button')).toHaveLength(1);
   expect(panel.getByRole('button')).toBe(subpageTrigger);
-  expect(within(subpageTrigger).getByText('默认')).toBeTruthy();
+  expect(within(subpageTrigger).getByText('高')).toBeTruthy();
   expect(within(subpageTrigger).getByText('GPT-6 Luna')).toBeTruthy();
   expect(modelDefault()).toBeNull();
   ['低 · low', '中 · medium', '高 · high', '超高 · xhigh', '最高 · max'].forEach((label, index) => {
@@ -598,7 +622,7 @@ it('分层选择模型时可逐级返回，每个模型保留各自的滑杆档�
 
   fireEvent.click(openModelOptions().getByRole('option', { name: 'custom-model' }));
   expect(document.activeElement).toBe(subpageTrigger());
-  expect(slider().getAttribute('aria-valuetext')).toBe('模型默认');
+  expect(slider().getAttribute('aria-valuetext')).toBe('高 · high');
   fireEvent.change(slider(), { target: { value: '4' } });
   fireEvent.click(openModelOptions().getByRole('option', { name: 'gpt-6-luna' }));
   expect(slider().getAttribute('aria-valuetext')).toBe('最高 · max');
@@ -609,7 +633,7 @@ it('分层选择模型时可逐级返回，每个模型保留各自的滑杆档�
   expect(document.activeElement).toBe(picker);
 });
 
-it('切换强度和恢复默认时，页头与请求采用提交时的选择', async () => {
+it('切换强度和模型时，页头与请求采用提交时的选择', async () => {
   const { connections } = mockAnswerTransport();
   const { picker, pickerArea, slider, subpageTrigger } = openLiveModelPicker();
   fireEvent.change(slider(), { target: { value: '5' } });
@@ -626,19 +650,17 @@ it('切换强度和恢复默认时，页头与请求采用提交时的选择', a
   fireEvent.change(slider(), { target: { value: '4' } });
   expect(slider().getAttribute('aria-valuetext')).toBe('超高 · xhigh');
   fireEvent.click(within(subpageTrigger()).getByText('超高'));
-  fireEvent.click(pickerArea.getByRole('button', { name: '使用模型默认强度' }));
-  expect(slider().getAttribute('aria-valuetext')).toBe('模型默认');
-  expect(document.activeElement).toBe(subpageTrigger());
-  fireEvent.click(within(subpageTrigger()).getByText('custom-model'));
   expect(pickerArea.queryByRole('button', { name: '使用模型默认强度' })).toBeNull();
   fireEvent.keyDown(pickerArea.getByRole('option', { name: 'custom-model' }), { key: 'Escape' });
-  expect(within(picker).getByText('默认')).toBeTruthy();
+  expect(document.activeElement).toBe(subpageTrigger());
+  expect(within(picker).getByText('超高')).toBeTruthy();
   expect(submitted.textContent).toContain('最高');
+  enterQuestion('按已选强度生成');
   click('提交问题');
   expect(connections[1].request).toEqual({
-    answerId: expect.any(String), mode: 'live', model: 'custom-model', protocol: 'cfg', question: '按已选强度生成',
+    answerId: expect.any(String), mode: 'live', model: 'custom-model', reasoningEffort: 'xhigh', protocol: 'cfg', question: '按已选强度生成',
   });
-  expect(screen.getByTestId('model-reasoning').textContent).toContain('默认');
+  expect(screen.getByTestId('model-reasoning').textContent).toContain('超高');
   connections[1].send({ type: 'answer.start' }, { type: 'answer.complete' });
   await status('已完成');
 
@@ -655,8 +677,8 @@ it('配置移除模型后还原该模型默认档位，外部点按关闭选择�
   select('回答来源', '真实模式');
   const picker = screen.getByRole('combobox', { name: '模型' });
   select('模型', 'beta');
-  fireEvent.keyDown(screen.getByRole('slider', { name: '推理强度' }), { key: 'Enter' });
-  expect(within(picker).getByText('高')).toBeTruthy();
+  fireEvent.change(screen.getByRole('slider', { name: '推理强度' }), { target: { value: '1' } });
+  expect(within(picker).getByText('低')).toBeTruthy();
   const question = screen.getByRole('textbox', { name: '问题' });
   fireEvent.pointerDown(question);
   expect(picker.getAttribute('aria-expanded')).toBe('false');
@@ -668,8 +690,8 @@ it('配置移除模型后还原该模型默认档位，外部点按关闭选择�
   rerender(<ModelPage />);
   expect(within(picker).getByText('beta')).toBeTruthy();
   select('模型', 'beta');
-  expect(screen.getByRole('slider', { name: '推理强度' }).getAttribute('aria-valuetext')).toBe('模型默认');
-  expect(within(picker).getByText('默认')).toBeTruthy();
+  expect(screen.getByRole('slider', { name: '推理强度' }).getAttribute('aria-valuetext')).toBe('高 · high');
+  expect(within(picker).getByText('高')).toBeTruthy();
 });
 
 it.each(labCases)('loads the registered $title question and checks locally', item => {
@@ -827,6 +849,7 @@ it('未完成的首次工具调用中止时不展示虚假的完成信息，新�
   await screen.findByTestId('model-lookup-activity');
   click('取消');
   expect(screen.queryByTestId('model-lookup-activity')).toBeNull();
+  enterQuestion('请求文档');
   click('提交问题');
   connections[1].send({ type: 'answer.start' }, connections[1].snapshot(1), { type: 'answer.complete' });
   await status('已完成');
@@ -924,6 +947,7 @@ it.each([
   expect(screen.getByTestId('model-protocol').textContent).toBe(protocolNames[2]);
   expect(screen.queryByTestId('model-raw')?.textContent).toBe(mode === 'live' ? cfg : undefined);
 
+  enterQuestion('换算温度');
   click('提交问题');
   const [, next] = connections;
   expect(next.request).toMatchObject({ mode, protocol: 'json', question });
@@ -1052,6 +1076,7 @@ it('locates multiple diagnostics in unmodified live text and continues updating 
   expect(screen.getByTestId('model-preview').textContent).toContain('86 °F');
   expect(fetch).toHaveBeenCalledTimes(1);
 
+  enterQuestion('展示控件');
   click('提交问题');
   expect(screen.queryByTestId('model-diagnostic')).toBeNull();
   expect(screen.queryByTestId('model-raw')).toBeNull();
@@ -1456,6 +1481,7 @@ it('clears an in-flight model repair on cancel and drops later results after ret
   expect(await timeline.findByText('等待修复')).toBeDefined();
   expect(screen.getByRole('slider')).toBeDefined();
   click('源码');
+  enterQuestion('展示控件');
   click('提交问题');
   expect(screen.getByRole('button', { name: '关闭模型响应' }).getAttribute('aria-expanded')).toBe('true');
   await act(async () => connection.send(repairCandidate, { type: 'repair.records', version: 4, repairs: [modelRepair] }, connection.snapshot(4)));
@@ -1532,6 +1558,7 @@ it('retains the previous recovery when a newer snapshot is rejected and clears i
   click('取消');
   await status('已取消');
   expect(screen.getByRole('tab', { name: '有效源码' }).getAttribute('aria-selected')).toBe('true');
+  enterQuestion('展示控件');
   click('提交问题');
   expect(screen.getByRole('button', { name: '关闭模型响应' }).getAttribute('aria-expanded')).toBe('true');
   expect(screen.queryByRole('tablist')).toBeNull();
@@ -1652,6 +1679,7 @@ it('keeps the live output verbatim and isolated from the interactive preview acr
   click('取消');
   await status('已取消');
   expect(raw.textContent).toBe(prefix + '  ' + markup);
+  enterQuestion('展示温度');
   click('提交问题');
   expect(screen.queryByTestId('model-raw')).toBeNull();
   expect(screen.queryByRole('slider')).toBeNull();

@@ -43,7 +43,7 @@ const decisionReasons: Record<RepairReason, string> = {
   budget: '修复请求或批次额度不足',
   declined: '模型放弃修复',
   'invalid-edit': '修改越过授权范围',
-  'unsupported-effort': '修复模型不支持此推理强度，请在设置中改为默认',
+  'unsupported-effort': '修复模型不支持此推理强度，请在设置中选择其他档位或模型',
   stale: '建议已过期',
   validation: '服务端校验未通过',
 };
@@ -404,7 +404,7 @@ function Usage({ summary }: { summary: Summary }) {
   return (
     <section className="experiment-usage-section" aria-labelledby={heading}>
       <h4 id={heading}>
-        <Coins size={16} aria-hidden="true" /><MetricHint label="Token 用量">按回执统计输入和输出，含组件查阅及已拒绝的修复请求。实际金额以服务商账单为准。</MetricHint>
+        <Coins size={16} aria-hidden="true" /><MetricHint label="Token 用量">按回执统计，含已拒绝的修复请求。查阅轮输出含工具调用，组件文档计入下一轮输入。实际金额以服务商账单为准。</MetricHint>
         {offline && <span className="experiment-offline-note">离线不计费</span>}
         <span className="experiment-token-total">{offline ? offlineValue : totalComplete.inputTokens && totalComplete.outputTokens
           ? numberFormat.format(BigInt(total.inputTokens ?? 0) + BigInt(total.outputTokens ?? 0))

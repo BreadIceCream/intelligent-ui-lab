@@ -199,6 +199,8 @@ for (const width of [1280, 375]) {
     expect(network.forbidden).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath(`model-recovery-${width}.png`), fullPage: true, animations: 'disabled' });
 
+    await expect(page.getByRole('textbox', { name: '问题' })).toHaveValue('');
+    await page.getByRole('textbox', { name: '问题' }).fill(question);
     await page.getByRole('button', { name: '提交问题', exact: true }).click();
     await checkRaw(page, first);
     await openRunRecord(page);

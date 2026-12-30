@@ -20,9 +20,12 @@ it.each(['gpt-6-luna', 'gpt-5.1', 'gpt-4.1', 'gpt-5.4-pro', 'custom-model', 'con
   },
 );
 
-it('真实主生成和修复不能交叉传参，未设置不注入默认档位', () => {
+it('主生成和修复不能交叉传参，已选择修复模型但缺少档位的设置按高档读取', () => {
   expect(parseModelRequest(live)).toEqual(live);
   expect(parseSettingsUpdate(config)).toEqual(config);
+  expect(parseSettingsUpdate({ ...config, repairModel: model })).toEqual({
+    ...config, repairModel: model, repairReasoningEffort: 'high',
+  });
   const { model: _, ...unselected } = live;
   expect(parseModelRequest({ ...unselected, reasoningEffort: 'max' })).toBeNull();
   expect(parseModelRequest({ ...unselected, mode: 'mock', scenario: 'temperature', reasoningEffort: 'max' })).toBeNull();

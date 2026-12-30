@@ -20,7 +20,7 @@ function invalidSettingsReply(value: unknown): Reply {
       return failure(400, '修复模型必须从已添加的模型中选择。');
     }
     if (repairReasoningEffort !== undefined && parseSettingsUpdate({ ...rest, repairModel })) {
-      return failure(400, '请为已选的修复模型选择受支持的推理强度，或沿用默认强度。');
+      return failure(400, '请选择修复模型，并将推理强度设为低、中、高、超高或最高。');
     }
   }
   return failure(400, '请检查模型 ID、密钥和参数范围。');

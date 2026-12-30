@@ -11,6 +11,7 @@ type SelectProps = Pick<Extract<UINode, { type: 'Select' }>['props'], 'size' | '
   label: string;
   value: string;
   disabled?: boolean;
+  motion?: 'anchored';
   onChange: (value: string) => void;
 } & (
   | { options: Options; groups?: never }
@@ -36,9 +37,14 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement, window: 
   const alignedLeft = alignRight ? rect.right - width : rect.left;
   const safeLeft = viewportLeft + inset;
   const safeRight = viewportLeft + viewportWidth - inset;
+  const left = Math.max(safeLeft, Math.min(alignedLeft, safeRight - width));
   menu.dir = alignRight ? 'rtl' : 'ltr';
   menu.style.width = `${width}px`;
-  menu.style.left = `${Math.max(safeLeft, Math.min(alignedLeft, safeRight - width))}px`;
+  menu.style.left = `${left}px`;
+  if (menu.dataset.motion === 'anchored') {
+    const anchor = Math.max(0, Math.min(rect.left + rect.width / 2 - left, width));
+    menu.style.setProperty('--iui-select-origin-x', `${anchor}px`);
+  }
 
   const belowStart = Math.max(viewportTop + inset, rect.bottom + offset);
   const aboveEnd = Math.min(viewportBottom - inset, rect.top - offset);
@@ -54,7 +60,7 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement, window: 
   return true;
 }
 
-export function Select({ label, value, options, groups, size, disabled, description, radius, onChange }: SelectProps) {
+export function Select({ label, value, options, groups, size, disabled, description, radius, motion, onChange }: SelectProps) {
   // 所有键盘操作和事件共用连续的选项索引，组名只参与展示。
   const { choices, sections } = useMemo(() => {
     if (!groups) return { choices: choiceOptions(options) };
@@ -77,6 +83,7 @@ export function Select({ label, value, options, groups, size, disabled, descript
   }, [attachTrigger]);
   const menuRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<string | null>(null);
+  const [retainMenu, setRetainMenu] = useState(false);
   const scrollActive = useRef(true);
   const search = useRef({ letters: '', time: 0 });
   const activeIndex = choices.findIndex(option => option.value === active);
@@ -94,7 +101,7 @@ export function Select({ label, value, options, groups, size, disabled, descript
   }
 
   function commit(option: string, restoreFocus = true) {
-    if (disabled) return;
+    if (!open) return;
     close();
     if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
     if (option !== value) onChange(option);
@@ -113,7 +120,10 @@ export function Select({ label, value, options, groups, size, disabled, descript
 
     const place = (event?: Event) => {
       if (event?.target === menu) return;
-      if (!positionMenu(trigger, menu, window)) close();
+      if (!positionMenu(trigger, menu, window)) {
+        delete menu.dataset.side;
+        close();
+      }
     };
     const dismissOutside = (event: Event) => {
       const target = event.target as Node;
@@ -142,7 +152,7 @@ export function Select({ label, value, options, groups, size, disabled, descript
       viewport?.removeEventListener('resize', place);
       viewport?.removeEventListener('scroll', place);
     };
-  }, [open]);
+  }, [open, motion]);
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
@@ -153,9 +163,39 @@ export function Select({ label, value, options, groups, size, disabled, descript
     const heading = option.previousElementSibling;
     const top = heading?.classList.contains('iui-select-group-title') ?
       heading.getBoundingClientRect().top : optionRect.top;
-    if (top < listRect.top) menu.scrollTop += top - listRect.top;
-    else if (optionRect.bottom > listRect.bottom) menu.scrollTop += optionRect.bottom - listRect.bottom;
-  }, [open, activeIndex]);
+    // 动效期间的视口距离需要换算回布局坐标，才能滚到完整的选项。
+    const layoutHeight = menu.offsetHeight;
+    const scale = motion && layoutHeight && listRect.height ? listRect.height / layoutHeight : 1;
+    if (top < listRect.top) menu.scrollTop += (top - listRect.top) / scale;
+    else if (optionRect.bottom > listRect.bottom) menu.scrollTop += (optionRect.bottom - listRect.bottom) / scale;
+  }, [open, activeIndex, motion]);
+
+  useLayoutEffect(() => {
+    if (open || !motion) {
+      const retain = open && motion === 'anchored';
+      if (retain !== retainMenu) setRetainMenu(retain);
+      return;
+    }
+    if (!retainMenu) return;
+
+    const menu = menuRef.current;
+    // 收起即停止交互，只为浏览器正在播放的退场过渡暂留浮层。
+    const transitions = menu?.dataset.side ? menu.getAnimations?.().filter(animation =>
+      'transitionProperty' in animation &&
+      (animation.transitionProperty === 'opacity' || animation.transitionProperty === 'transform' ||
+        animation.transitionProperty === 'display'),
+    ) : undefined;
+    if (!transitions?.length) {
+      setRetainMenu(false);
+      return;
+    }
+
+    let interrupted = false;
+    void Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
+      if (!interrupted) setRetainMenu(false);
+    });
+    return () => { interrupted = true; };
+  }, [open, motion, retainMenu]);
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (disabled || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey) return;
@@ -224,7 +264,7 @@ export function Select({ label, value, options, groups, size, disabled, descript
         aria-selected={option === value}
         data-highlighted={index === activeIndex ? '' : undefined}
         onPointerMove={(event) => {
-          if (event.pointerType === 'mouse' && option !== active) highlight(option, true);
+          if (open && event.pointerType === 'mouse' && option !== active) highlight(option, true);
         }}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => commit(option)}
@@ -261,24 +301,29 @@ export function Select({ label, value, options, groups, size, disabled, descript
           else highlight(value);
         }}
         onBlur={(event) => {
+          if (!open) return;
           if (menuRef.current?.contains(event.relatedTarget)) {
             event.currentTarget.focus({ preventScroll: true });
-          } else if (open) close();
+          } else close();
         }}
       >
         <span>{selectedLabel}</span>
         <ChevronDown className="iui-select-chevron" aria-hidden="true" />
       </button>
       <ControlDescription id={descriptionId}>{description}</ControlDescription>
-      {open && triggerRef.current && createPortal(
+      {(open || (motion === 'anchored' && retainMenu)) && triggerRef.current && createPortal(
         <div
           ref={menuRef}
           id={listId}
           className="iui-select-menu"
           role="listbox"
           aria-labelledby={labelId}
+          aria-hidden={open ? undefined : true}
+          inert={!open}
           data-size={size}
-          tabIndex={-1}
+          data-motion={motion}
+          data-open={open}
+          tabIndex={open ? -1 : undefined}
         >
           {sections ? sections.map(({ label, start, end }) => (
             <div key={label} role="group" aria-label={label} className="iui-select-group">

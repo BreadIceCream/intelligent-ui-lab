@@ -20,7 +20,7 @@ const slider = (page: Page) => preview(page).getByRole('slider', { name: '摄氏
 
 test.use({ trace: 'on', acceptDownloads: true });
 
-async function installStream(page: Page, variant: 'complete' | 'missing' | 'legacy' | 'late') {
+async function installStream(page: Page, variant: 'complete' | 'missing' | 'legacy' | 'late' | 'waiting') {
   const blocked: string[] = [];
   const requests: string[] = [];
   await page.addInitScript(() => {
@@ -87,6 +87,12 @@ async function installStream(page: Page, variant: 'complete' | 'missing' | 'lega
       [{ type: 'model.lookup', ...second }, { type: 'model.lookup.start' }, { type: 'model.lookup', ...third },
         { type: 'model.lookup.start' }, { type: 'model.lookup', ...repeated }],
       baseParts[1], baseParts[2],
+    ] : variant === 'waiting' ? [
+      [{ type: 'answer.start' }, { type: 'model.lookup.start' }],
+      [{ type: 'model.lookup', ...first }],
+      [{ type: 'model.delta', delta: prefix }],
+      [{ type: 'program.snapshot', program: initial.snapshot }],
+      baseParts[2],
     ] : baseParts;
     await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8',
       body: parts.map(part => part.map(event).join('')).join('<!--LOOKUP-GATE-->') });
@@ -129,7 +135,7 @@ for (const width of [1280, 375]) {
     await release(page, 1);
     const summaryButton = activity.getByRole('button', { name: '已查阅 1 个组件' });
     await expect(summaryButton).toBeVisible();
-    await expect(preview(page).locator('.model-waiting')).toBeVisible();
+    await expect(preview(page).locator('.model-waiting')).toContainText('正在生成回答');
     await summaryButton.click();
     await expect(summaryButton).toHaveAttribute('aria-expanded', 'true');
     await expect(activity.getByText('Slider', { exact: true })).toBeVisible();
@@ -379,3 +385,30 @@ test('正文开始后的查阅帧被拒绝并保留已提交界面', async ({ pa
   expect(network.requests).toEqual(['/api/answer']);
   expect(network.blocked).toEqual([]);
 });
+
+for (const [width, reducedMotion] of [[1280, 'no-preference'], [375, 'reduce']] as const) {
+  test(`查阅后等待与收到源码阶段 ${width}px ${reducedMotion}`, async ({ page }, info) => {
+    const network = await installStream(page, 'waiting');
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion });
+    await start(page);
+    await expect(page.getByTestId('model-lookup-activity')).toContainText('正在查阅组件');
+    await release(page, 1);
+    const waiting = preview(page).locator('.model-waiting');
+    await expect(waiting).toContainText('正在生成回答');
+    await expect(waiting).not.toContainText(/\d+ 秒/);
+    await expect(waiting).toContainText(/· [3-9] 秒/, { timeout: 7000 });
+    await expect(page.getByRole('button', { name: '取消', exact: true })).toBeEnabled();
+    await release(page, 2);
+    await expect(waiting).toContainText('已收到源码，正在准备界面');
+    await expect(slider(page)).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(`waiting-source-${width}.png`), animations: 'disabled' });
+    await release(page, 3);
+    await expect(slider(page)).toHaveValue('20');
+    await expect(waiting).toHaveCount(0);
+    await release(page, 4);
+    await expect(page.getByTestId('model-status')).toHaveText('已完成');
+    expect(network.requests).toEqual(['/api/answer']);
+    expect(network.blocked).toEqual([]);
+  });
+}

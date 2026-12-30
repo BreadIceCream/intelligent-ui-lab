@@ -5,9 +5,9 @@ const labels = {
 } satisfies Record<ReasoningEffort, string>;
 
 export function effortLabel(value?: ReasoningEffort): string {
-  return value === undefined ? '默认' : labels[value];
+  return value === undefined ? '未记录' : labels[value];
 }
 
-export function effortHint(value?: ReasoningEffort): string {
-  return value === undefined ? '由模型决定推理强度' : `${labels[value]} · ${value}`;
+export function effortHint(value: ReasoningEffort): string {
+  return `${labels[value]} · ${value}`;
 }
