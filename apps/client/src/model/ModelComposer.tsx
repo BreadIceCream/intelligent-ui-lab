@@ -1,9 +1,10 @@
 import { Select } from '@iui/components';
-import type { ModelProtocol, ModelRequest } from '@iui/protocol';
+import { isReasoningEffort, type ModelProtocol, type ModelRequest, type ReasoningEffort } from '@iui/protocol';
 import { ArrowUp, FileUp, Info, ListChecks, RotateCcw, Settings2, Square } from 'lucide-react';
-import { memo, useCallback, useRef, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import labCases from '../../../../fixtures/model-lab-cases.json';
 import { useSettings } from '../settings/context';
+import { ModelPicker } from './ModelPicker';
 import './composer.css';
 
 const sources = { 离线模拟: 'mock', 真实模式: 'live' } satisfies Record<string, ModelRequest['mode']>;
@@ -45,14 +46,16 @@ type Protocol = keyof typeof protocols;
 
 export type Submission = { question: string; protocol: Protocol } & (
   | { source: '离线模拟'; scenario: Scenario }
-  | { source: '真实模式'; caseTitle?: string; model?: string }
+  | { source: '真实模式'; caseTitle?: string; model?: string; reasoningEffort?: ReasoningEffort }
 );
 
 export function modelRequest({ question, protocol, ...selection }: Submission) {
   const common = { question, protocol: protocols[protocol] };
   return selection.source === '离线模拟'
     ? { ...common, mode: 'mock' as const, scenario: scenarios[selection.scenario].id }
-    : { ...common, mode: 'live' as const, ...(selection.model && { model: selection.model }) };
+    : { ...common, mode: 'live' as const, ...(selection.model && {
+      model: selection.model, ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }),
+    }) };
 }
 
 const suggestions = [
@@ -129,6 +132,7 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
   const [scenario, setScenario] = useState<Scenario>('温度换算');
   const [selectedCase, setSelectedCase] = useState<(typeof labCases)[number]>();
   const [modelChoice, setModelChoice] = useState<string>();
+  const [efforts, setEfforts] = useState<ReadonlyMap<string, ReasoningEffort>>(() => new Map());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const questionField = useRef<HTMLTextAreaElement>(null);
@@ -137,12 +141,32 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
   const mock = mode === 'mock';
   const activeCase = mock ? undefined : selectedCase;
   const model = modelChoice && settings.models.includes(modelChoice) ? modelChoice : settings.models[0];
+  const reasoningEffort = model ? efforts.get(model) : undefined;
   const draftKey = mock ? scenarios[scenario].id : activeCase?.id ?? mode;
   const question = drafts[draftKey] ?? (mock ? scenarios[scenario].question : activeCase?.question ?? '');
   const edited = activeCase && question !== activeCase.question;
   const missingSetup = !mock && (!settings.hasApiKey || !model);
   const missingDetails = !settings.hasApiKey && !model ? '请配置 API 密钥和模型'
     : !settings.hasApiKey ? '请配置 API 密钥' : '请添加模型';
+
+  useEffect(() => {
+    const configured = new Set(settings.models);
+    setModelChoice(current => current && configured.has(current) ? current : undefined);
+    setEfforts(current => {
+      const retained = new Map([...current].filter(([id]) => configured.has(id)));
+      return retained.size === current.size ? current : retained;
+    });
+  }, [settings.models]);
+
+  function chooseEffort(value?: ReasoningEffort) {
+    if (!model || (value !== undefined && !isReasoningEffort(value))) return;
+    setEfforts(current => {
+      const next = new Map(current);
+      if (value) next.set(model, value);
+      else next.delete(model);
+      return next;
+    });
+  }
 
   const resetField = useCallback(() => {
     setFormError(null);
@@ -195,7 +219,7 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
 
     if (onSend(source === '离线模拟'
       ? { source, protocol, question: input, scenario }
-      : { source, protocol, question: input, caseTitle: activeCase?.title, model })) {
+      : { source, protocol, question: input, caseTitle: activeCase?.title, model, reasoningEffort })) {
       resetField();
       questionField.current?.blur();
     }
@@ -248,11 +272,8 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
             <ComposerSettings source={source} scenario={scenario} caseName={activeCase?.title ?? customQuestion}
               protocol={protocol} running={running} onSource={switchSource} onScenario={switchScenario}
               onCase={switchCase} onProtocol={setProtocol} />
-            {!mock && model && (
-              <div className="model-model-picker" title={model}>
-                <Select label="模型" value={model} options={settings.models} size="sm" disabled={running} onChange={setModelChoice} />
-              </div>
-            )}
+            {!mock && model && <ModelPicker models={settings.models} model={model} effort={reasoningEffort}
+              disabled={running} onModel={setModelChoice} onEffort={chooseEffort} />}
             <button type="button" className="model-import model-close" disabled={running}
               title="导入本地回放" aria-label="导入本地回放" onClick={() => filePicker.current?.click()}>
               <FileUp size={19} strokeWidth={1.75} aria-hidden="true" />

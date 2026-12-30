@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { ExperimentInspector } from '../experiment/ExperimentInspector';
 import { ExperimentJournal } from '../experiment/journal';
 import { ReplayAnswer, useLocalReplay } from '../experiment/LocalReplay';
+import { effortLabel } from '../reasoning';
 import { hasVisibleAnswer } from '../stream/repair-publications';
 import { sourceLineRanges, type SourceLocation } from '../stream/source-location';
 import { ModelComposer, modelRequest, type Submission } from './ModelComposer';
@@ -225,7 +226,12 @@ export function ModelPage() {
               <span className="model-answer-label" data-testid="model-source">{answerSettings?.source ?? '离线模拟'}</span>
               {answerSettings?.source === '离线模拟' && <span className="model-answer-label">{answerSettings.scenario}</span>}
               {answerSettings?.source === '真实模式' && answerSettings.model && (
-                <span className="model-answer-label model-answer-model" data-testid="model-name" title={answerSettings.model}>{answerSettings.model}</span>
+                <>
+                  <span className="model-answer-label model-answer-model" data-testid="model-name" title={answerSettings.model}>{answerSettings.model}</span>
+                  <span className="model-answer-label model-answer-effort" data-testid="model-reasoning">
+                    <span className="model-sr">推理强度 </span>{effortLabel(answerSettings.reasoningEffort)}
+                  </span>
+                </>
               )}
               {answerSettings?.source === '真实模式' && answerSettings.caseTitle && <span className="model-answer-label">{answerSettings.caseTitle}</span>}
               {answerSettings && <span className="model-answer-label model-protocol" data-testid="model-protocol">{answerSettings.protocol}</span>}

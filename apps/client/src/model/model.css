@@ -92,6 +92,7 @@
 }
 .model-answer-label + .model-answer-label { padding-inline-start: 0.625rem; border-inline-start: 1px solid var(--iui-border); }
 .model-answer-model { max-inline-size: 12rem; color: var(--iui-text); font-weight: 500; }
+.model-answer-effort { flex: none; }
 .model-chat-bar .stream-status {
   font: inherit;
   white-space: nowrap;

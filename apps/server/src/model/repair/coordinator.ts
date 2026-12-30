@@ -140,13 +140,15 @@ export class RepairCoordinator {
         const settle = received(failure?.usage ?? response?.usage);
         if (this.signal.aborted || this.#closed) return;
         const stale = this.#stopRepairs.signal.aborted;
+        const unsupported = failure?.kind === 'unsupportedEffort';
         const reason = stale ? 'rejected' : timeout?.aborted || failure?.kind === 'timeout' ? 'timeout'
-          : failure && ['invalidOutput', 'invalidInput', 'refused', 'incomplete'].includes(failure.kind) ? 'rejected' : 'failed';
+          : unsupported || failure && ['invalidOutput', 'invalidInput', 'refused', 'incomplete'].includes(failure.kind) ? 'rejected' : 'failed';
         return this.enqueue(async () => {
-          if (reason !== 'rejected') this.#halted = true;
-          else {
+          if (reason !== 'rejected' || unsupported) this.#halted = true;
+          if (reason === 'rejected') {
+            const decision = stale ? 'stale' : unsupported ? 'unsupported-effort' : failure?.kind === 'refused' ? 'declined' : 'invalid-edit';
             for (const target of targets) {
-              this.session.report(target, stale ? 'stale' : failure?.kind === 'refused' ? 'declined' : 'invalid-edit');
+              this.session.report(target, decision);
             }
             await this.flushDecisions();
           }

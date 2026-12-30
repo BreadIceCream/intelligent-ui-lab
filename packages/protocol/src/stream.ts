@@ -1,4 +1,5 @@
 import { isModelId, maxRepairTargets } from './settings';
+import { isReasoningEffort, type ReasoningEffort } from './reasoning';
 import type { ProgramSnapshot } from './types';
 import { validateProgram } from './validate-program';
 
@@ -93,7 +94,7 @@ export function isOptionRepairInput(input: RepairTargetInput): boolean {
 export const maxRepairDecisions = 128;
 const repairReasons = [
   'waiting', 'disabled', 'unavailable', 'no-safe-edit', 'budget',
-  'declined', 'invalid-edit', 'stale', 'validation',
+  'declined', 'invalid-edit', 'stale', 'validation', 'unsupported-effort',
 ] as const;
 export type RepairReason = typeof repairReasons[number];
 const repairBlockers = ['boundary', 'authority', 'effects', 'context', 'limit'] as const;
@@ -104,7 +105,7 @@ const repairStatuses = ['pending', 'candidate', 'failed', 'timeout', 'rejected']
 export type RepairStatus = typeof repairStatuses[number];
 export type ModelRequest = { answerId: string; question: string; protocol: ModelProtocol } & (
   | { mode: 'mock'; scenario: typeof modelScenarios[number] }
-  | { mode: 'live'; model?: string }
+  | { mode: 'live'; model?: string; reasoningEffort?: ReasoningEffort }
 );
 
 export type ReplayRequest = {
@@ -270,7 +271,11 @@ export function parseModelRequest(input: unknown): ModelRequest | null {
   const base = { answerId, question: question.trim(), protocol };
   if (mode === 'live') {
     if (exact(input, ...keys)) return { ...base, mode };
-    if (exact(input, ...keys, 'model') && isModelId(input.model)) return { ...base, mode, model: input.model };
+    if (!isModelId(input.model)) return null;
+    if (exact(input, ...keys, 'model')) return { ...base, mode, model: input.model };
+    if (exact(input, ...keys, 'model', 'reasoningEffort') && isReasoningEffort(input.reasoningEffort)) {
+      return { ...base, mode, model: input.model, reasoningEffort: input.reasoningEffort };
+    }
   }
   if (mode === 'mock' && member(modelScenarios, scenario) &&
       exact(input, ...keys, 'scenario')) return { ...base, mode, scenario };

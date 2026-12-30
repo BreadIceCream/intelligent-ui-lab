@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
-import { isApiKey, maxRepairTargets, type SettingsUpdate } from '@iui/protocol';
+import { isApiKey, isModelId, maxRepairTargets, type ReasoningEffort, type SettingsUpdate } from '@iui/protocol';
 import { createSettingsStore, type SettingsStoreOptions } from './settings-store';
 
 export { maxRepairTargets } from '@iui/protocol';
 
 export type RepairConfig = {
   model: string;
+  reasoningEffort?: ReasoningEffort;
   timeoutMs?: number;
   maxOutputTokens?: number;
   maxTargets: number;
@@ -33,13 +34,20 @@ function legacyInteger(raw: string | undefined) {
 function importLegacy(source: string): SettingsUpdate {
   const values = parseEnv(source);
   const model = values.OPENAI_MODEL?.trim();
+  const apiKey = values.OPENAI_API_KEY?.trim() || undefined;
+  const repairModel = values.IUI_REPAIR_MODEL?.trim() || undefined;
+  if (repairModel !== undefined && (!isModelId(repairModel) || repairModel === apiKey)) {
+    throw new Error('旧设置中的修复模型名称无效。');
+  }
+  const models = model ? [model] : [];
+  if (model && repairModel && repairModel !== model) models.push(repairModel);
   return {
-    models: model ? [model] : [],
-    apiKey: values.OPENAI_API_KEY?.trim() || undefined,
+    models,
+    apiKey,
     maxOutputTokens: legacyInteger(values.OPENAI_MAX_OUTPUT_TOKENS),
     timeoutMs: legacyInteger(values.OPENAI_TIMEOUT_MS),
-    repairEnabled: values.IUI_ENABLE_MODEL_REPAIR === '1',
-    repairModel: values.IUI_REPAIR_MODEL?.trim() || undefined,
+    repairEnabled: values.IUI_ENABLE_MODEL_REPAIR === '1' && (!repairModel || !!model),
+    repairModel: model ? repairModel : undefined,
     repairMaxRequests: legacyInteger(values.IUI_REPAIR_MAX_REQUESTS),
     repairMaxTargets: legacyInteger(values.IUI_REPAIR_MAX_TARGETS),
     repairTimeoutMs: legacyInteger(values.IUI_REPAIR_TIMEOUT_MS),
@@ -65,11 +73,12 @@ export function createModelConfigStore(options: SettingsStoreOptions) {
       try {
         const saved = await store.read();
         if (!saved) return { enabled: false };
-        const { settings } = saved;
-        const selected = model ?? settings.models[0];
-        if (!selected || !settings.models.includes(selected)) return { enabled: false };
+        const selected = model ?? saved.settings.models[0];
+        if (!selected || !(saved.legacySettings ?? saved.settings).models.includes(selected)) return { enabled: false };
         const apiKey = await store.readSecret(saved);
         if (!isApiKey(apiKey)) return { enabled: false };
+        const settings = store.projectSettings(saved, apiKey);
+        if (selected === apiKey || !settings.models.includes(selected)) return { enabled: false };
         return {
           enabled: true,
           apiKey,
@@ -79,6 +88,7 @@ export function createModelConfigStore(options: SettingsStoreOptions) {
           ...(settings.repairEnabled && {
             repair: {
               model: settings.repairModel ?? selected,
+              ...(settings.repairReasoningEffort !== undefined && { reasoningEffort: settings.repairReasoningEffort }),
               timeoutMs: settings.repairTimeoutMs,
               maxOutputTokens: settings.repairMaxOutputTokens,
               maxTargets: settings.repairMaxTargets ?? maxRepairTargets,

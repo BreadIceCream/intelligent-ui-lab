@@ -42,6 +42,7 @@ const decisionReasons: Record<RepairReason, string> = {
   budget: '修复请求或批次额度不足',
   declined: '模型放弃修复',
   'invalid-edit': '修改越过授权范围',
+  'unsupported-effort': '修复模型不支持此推理强度，请在设置中改为默认',
   stale: '建议已过期',
   validation: '服务端校验未通过',
 };

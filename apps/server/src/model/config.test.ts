@@ -2,6 +2,7 @@ import { access, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, s
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ModelSettings } from '@iui/protocol';
 import { createModelConfigStore } from './config';
 
 const key = 'fake-storage-only';
@@ -18,6 +19,13 @@ function setup() {
     unseal: vi.fn(async (stored: string) => Buffer.from(stored, 'hex').toString('utf8')),
   };
   return { store: createModelConfigStore({ directory, legacyFile, protect }), protect };
+}
+
+async function writeStored(settings: ModelSettings) {
+  await mkdir(directory, { mode: 0o700 });
+  const raw = JSON.stringify({ version: 1, settings, secret: Buffer.from(key).toString('hex') });
+  await writeFile(file, raw, { mode: 0o600 });
+  return raw;
 }
 
 beforeEach(async () => {
@@ -68,12 +76,132 @@ it('selects only configured models, defaults to the first and uses independent r
     enabled: true, model: 'model-b', timeoutMs: 7000, maxOutputTokens: 2048,
     repair: { model: 'model-b', timeoutMs: undefined, maxOutputTokens: undefined, maxRequests: 1, maxTargets: 3 },
   });
-  await store.saveSettings({ ...baseline, repairEnabled: true, repairModel: 'repair-a', repairMaxRequests: 5, repairMaxTargets: 1 });
+  const fallback = await store.readModelConfig('model-b');
+  expect(fallback).not.toHaveProperty('repair.reasoningEffort');
+  const models = [...baseline.models, 'repair-a'];
+  await store.saveSettings({ ...baseline, models, repairEnabled: true, repairModel: 'repair-a', repairMaxRequests: 5, repairMaxTargets: 1 });
   expect(await store.readModelConfig('model-b')).toMatchObject({
     repair: { model: 'repair-a', maxRequests: 5, maxTargets: 1 },
   });
-  await store.saveSettings({ ...baseline, repairModel: 'repair-a' });
+  await store.saveSettings({ ...baseline, models, repairModel: 'repair-a' });
   expect(await store.readModelConfig('model-b')).not.toHaveProperty('repair');
+});
+
+it('映射保存的独立修复强度，主模型切换和关停修复不会继承强度', async () => {
+  const { store } = setup();
+  const updates = {
+    ...baseline, models: [...baseline.models, 'gpt-6-luna'], repairEnabled: true,
+    repairModel: 'gpt-6-luna', repairReasoningEffort: 'max' as const,
+  };
+  expect(await store.saveSettings({ ...updates, apiKey: key })).toMatchObject({ repairReasoningEffort: 'max' });
+  for (const model of baseline.models) {
+    const result = await store.readModelConfig(model);
+    expect(result).toMatchObject({ enabled: true, model, repair: { model: 'gpt-6-luna', reasoningEffort: 'max' } });
+    expect(result).not.toHaveProperty('reasoningEffort');
+  }
+  expect(await store.readSettings()).toMatchObject({ repairModel: 'gpt-6-luna', repairReasoningEffort: 'max' });
+  await store.saveSettings({ ...updates, repairEnabled: false });
+  expect(await store.readModelConfig('model-b')).not.toHaveProperty('repair');
+  expect(await store.readSettings()).toMatchObject({ repairModel: 'gpt-6-luna', repairReasoningEffort: 'max' });
+});
+
+it('保存拒绝列表外修复 ID 和缺少明确模型的强度，并保留原档案', async () => {
+  const { store } = setup();
+  await store.saveSettings({ ...baseline, apiKey: key });
+  const before = await readFile(file, 'utf8');
+  for (const update of [
+    { ...baseline, repairModel: 'unknown' },
+    { ...baseline, repairEnabled: true, repairReasoningEffort: 'low' as const },
+    { models: ['model-b'], repairEnabled: true, repairModel: 'model-a', repairReasoningEffort: 'low' as const },
+  ]) {
+    await expect(store.saveSettings(update)).rejects.toThrow('模型设置格式无效');
+  }
+  expect(await readFile(file, 'utf8')).toBe(before);
+  expect(await store.readModelConfig('unknown')).toEqual({ enabled: false });
+  expect(await store.readStoredApiKey()).toBe(key);
+});
+
+it('读取旧独立修复模型时补入列表，保留原文件与已配置的默认模型', async () => {
+  const { store } = setup();
+  const before = await writeStored({ ...baseline, repairEnabled: true, repairModel: 'old-repair' });
+  expect(await store.readSettings()).toMatchObject({
+    models: ['model-a', 'model-b', 'old-repair'], repairEnabled: true, repairModel: 'old-repair', hasApiKey: true,
+  });
+  expect(await store.readModelConfig()).toMatchObject({ enabled: true, model: 'model-a', repair: { model: 'old-repair' } });
+  expect(await store.readModelConfig('unknown')).toEqual({ enabled: false });
+  expect(await store.readModelConfig('old-repair')).toMatchObject({ enabled: true, model: 'old-repair' });
+  expect(await readFile(file, 'utf8')).toBe(before);
+});
+
+it('旧模型列表已满时仍保留 64 项和原密钥，停用无法呈现的修复模型', async () => {
+  const { store } = setup();
+  const models = Array.from({ length: 64 }, (_, index) => `model-${index}`);
+  const before = await writeStored({ models, repairEnabled: true, repairModel: 'old-repair' });
+  const settings = await store.readSettings();
+  expect(settings).toMatchObject({ models, repairEnabled: false, hasApiKey: true });
+  expect(settings).not.toHaveProperty('repairModel');
+  const config = await store.readModelConfig(models[63]);
+  expect(config).toMatchObject({ enabled: true, model: models[63], apiKey: key });
+  expect(config).not.toHaveProperty('repair');
+  expect(await store.readModelConfig('old-repair')).toEqual({ enabled: false });
+  expect(await readFile(file, 'utf8')).toBe(before);
+});
+
+it('旧独立修复模型可占用第 64 个列表位置', async () => {
+  const { store } = setup();
+  const models = Array.from({ length: 63 }, (_, index) => `model-${index}`);
+  const before = await writeStored({ models, repairEnabled: true, repairModel: 'old-repair' });
+  expect(await store.readSettings()).toMatchObject({ models: [...models, 'old-repair'], repairEnabled: true, repairModel: 'old-repair' });
+  expect(await store.readModelConfig()).toMatchObject({ enabled: true, model: models[0], repair: { model: 'old-repair' } });
+  expect(await readFile(file, 'utf8')).toBe(before);
+});
+
+it('旧档的额外修复 ID 恰好等于密钥时不进入公开模型列表', async () => {
+  const { store } = setup();
+  const before = await writeStored({ ...baseline, repairEnabled: true, repairModel: key });
+  const settings = await store.readSettings();
+  expect(settings).toMatchObject({ ...baseline, hasApiKey: true });
+  expect(JSON.stringify(settings)).not.toContain(key);
+  expect(await store.readModelConfig()).not.toHaveProperty('repair');
+  expect(await store.readModelConfig(key)).toEqual({ enabled: false });
+  expect(await store.readStoredApiKey()).toBe(key);
+  expect(await readFile(file, 'utf8')).toBe(before);
+});
+
+it('兼容读取仅接受旧独立模型字段，损坏的强度配置不会被改写', async () => {
+  const { store } = setup();
+  const before = await writeStored({ ...baseline, repairEnabled: true, repairModel: 'old-repair', repairReasoningEffort: 'low' });
+  await expect(store.readSettings()).rejects.toThrow('模型设置格式无效');
+  await expect(store.saveSettings(baseline)).rejects.toThrow('模型设置格式无效');
+  expect(await readFile(file, 'utf8')).toBe(before);
+});
+
+it('显式导入旧独立修复模型会保存到列表，密钥不出现在投影中', async () => {
+  const { store } = setup();
+  const old = `OPENAI_API_KEY=${key}\nOPENAI_MODEL=model-a\nIUI_ENABLE_MODEL_REPAIR=1\nIUI_REPAIR_MODEL=old-repair\n`;
+  await writeFile(legacyFile, old);
+  expect(await store.readSettings()).toMatchObject({ models: [], canImport: true });
+  const imported = await store.importSettings();
+  expect(imported).toMatchObject({ models: ['model-a', 'old-repair'], repairModel: 'old-repair', hasApiKey: true });
+  expect(JSON.stringify(imported)).not.toContain(key);
+  expect(await store.readModelConfig()).toMatchObject({ enabled: true, model: 'model-a', repair: { model: 'old-repair' } });
+  expect(await readFile(legacyFile, 'utf8')).toBe(old);
+});
+
+it.each(['旧档', '显式导入'] as const)('%s只有修复模型时保留密钥，主生成仍未配置', async kind => {
+  const { store } = setup();
+  if (kind === '旧档') {
+    await writeStored({ models: [], repairEnabled: true, repairModel: 'old-repair' });
+  } else {
+    await writeFile(legacyFile, `OPENAI_API_KEY=${key}\nIUI_ENABLE_MODEL_REPAIR=1\nIUI_REPAIR_MODEL=old-repair\n`);
+    await store.importSettings();
+  }
+  const settings = await store.readSettings();
+  expect(settings).toMatchObject({ models: [], repairEnabled: false, hasApiKey: true });
+  expect(settings).not.toHaveProperty('repairModel');
+  expect(await store.readModelConfig()).toEqual({ enabled: false });
+  expect(await store.readModelConfig('old-repair')).toEqual({ enabled: false });
+  expect(await store.readStoredApiKey()).toBe(key);
 });
 
 it('retains omitted credentials, supports changing and clearing them, and serializes updates', async () => {

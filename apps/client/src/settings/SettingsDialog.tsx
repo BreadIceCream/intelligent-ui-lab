@@ -1,9 +1,10 @@
 import {
-  isApiKey, isModelId, parseSettingsUpdate,
-  type ModelSettings, type PublicSettings, type SettingsUpdate,
+  isApiKey, isModelId, isReasoningEffort, parseSettingsUpdate,
+  type ModelSettings, type PublicSettings, type ReasoningEffort, type SettingsUpdate,
 } from '@iui/protocol';
 import { ArrowDownToLine, Asterisk, CircleAlert, CircleCheck, LoaderCircle, Plus, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { ReasoningControl } from '../ReasoningControl';
 import './settings-dialog.css';
 
 type Props = {
@@ -37,24 +38,41 @@ type Draft = {
   models: ModelRow[];
   limits: Record<NumberName, string>;
   repairEnabled: boolean;
-  repairModel: string;
+  repairModel?: string;
+  repairReasoningEffort?: ReasoningEffort;
 };
 type Notice = { kind: 'success' | 'error'; text: string; field?: string };
 type TestNotice = { state: 'pending' } | ({ state: 'settled' } & Notice);
 type Action = 'save' | 'import';
 
+function validModels(rows: readonly ModelRow[]): string[] {
+  return [...new Set(rows.map(({ value }) => value.trim()).filter(isModelId))];
+}
+
+function withRepairSelection(draft: Draft): Draft {
+  const models = validModels(draft.models);
+  const repairModel = draft.repairModel && models.includes(draft.repairModel)
+    ? draft.repairModel : draft.repairEnabled ? models[0] : undefined;
+  const effort = draft.repairReasoningEffort;
+  const repairReasoningEffort = repairModel && repairModel === draft.repairModel && isReasoningEffort(effort)
+    ? effort : undefined;
+  return { ...draft, repairModel, repairReasoningEffort };
+}
+
 function createDraft(settings: ModelSettings): Draft {
-  return {
+  return withRepairSelection({
     models: (settings.models.length ? settings.models : ['']).map((value, id) => ({ id, value })),
     limits: Object.fromEntries(numberFields.map(({ name }) => [name, String(settings[name] ?? '')])) as Draft['limits'],
     repairEnabled: settings.repairEnabled,
-    repairModel: settings.repairModel ?? '',
-  };
+    repairModel: settings.repairModel,
+    repairReasoningEffort: settings.repairReasoningEffort,
+  });
 }
 
 function sameSettings(left: PublicSettings, right: PublicSettings) {
   return left === right || left.hasApiKey === right.hasApiKey && left.repairEnabled === right.repairEnabled &&
-    left.repairModel === right.repairModel && left.models.length === right.models.length &&
+    left.repairModel === right.repairModel && left.repairReasoningEffort === right.repairReasoningEffort &&
+    left.models.length === right.models.length &&
     left.models.every((model, index) => model === right.models[index]) &&
     numberFields.every(({ name }) => left[name] === right[name]);
 }
@@ -136,6 +154,7 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
     setTests({});
   }
   const changingSettings = action !== null;
+  const repairModels = validModels(draft.models);
 
   useLayoutEffect(() => {
     const checks = inFlight.current;
@@ -199,29 +218,32 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
     if (control instanceof HTMLElement) control.focus();
   }
 
-  function clearField(field: string) {
-    setNotice(previous => previous?.field === field ? null : previous);
+  function clearFields(...fields: string[]) {
+    setNotice(previous => previous?.field && fields.includes(previous.field) ? null : previous);
   }
 
   function addModel() {
     if (draft.models.length >= modelLimit) return;
     const id = nextModel.current++;
     focusAfterEdit.current = `model-${id}`;
+    clearFields('add-model');
     setDraft(previous => ({ ...previous, models: [...previous.models, { id, value: '' }] }));
   }
 
   function removeModel(id: number, index: number) {
     const neighbor = draft.models[index + 1] ?? draft.models[index - 1];
     focusAfterEdit.current = neighbor ? `model-${neighbor.id}` : 'add-model';
-    clearField(`model-${id}`);
-    setDraft(previous => ({ ...previous, models: previous.models.filter(row => row.id !== id) }));
+    clearFields(`model-${id}`, 'repairModel', 'repairReasoningEffort');
+    setDraft(previous => withRepairSelection({ ...previous, models: previous.models.filter(row => row.id !== id) }));
     cancelRow(id);
   }
 
   function changeModel(id: number, value: string) {
-    clearField(`model-${id}`);
+    clearFields(`model-${id}`, 'repairModel', 'repairReasoningEffort', 'add-model');
     cancelRow(id);
-    setDraft(previous => ({ ...previous, models: previous.models.map(row => row.id === id ? { id, value } : row) }));
+    setDraft(previous => withRepairSelection({
+      ...previous, models: previous.models.map(row => row.id === id ? { id, value } : row),
+    }));
   }
 
   async function testModel({ id, value }: ModelRow) {
@@ -261,8 +283,12 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
     }
     const apiKey = removeKey ? null : keyInput.current?.value.trim() || undefined;
     if (apiKey && !isApiKey(apiKey)) return invalid('请输入有效的 API 密钥。', 'apiKey');
-    const repairModel = draft.repairEnabled ? draft.repairModel.trim() || undefined : settings.repairModel;
-    if (repairModel && !isModelId(repairModel)) return invalid('请输入有效的修复模型 ID。', 'repairModel');
+    const { repairModel, repairReasoningEffort } = draft;
+    if (draft.repairEnabled && !repairModel) return invalid('启用自动修复需要至少一个有效的模型 ID。', 'add-model');
+    if (repairModel && !models.has(repairModel)) return invalid('请选择列表中的修复模型。', 'repairModel');
+    if (repairReasoningEffort !== undefined && (!repairModel || !isReasoningEffort(repairReasoningEffort))) {
+      return invalid('请选择低、中、高、超高或最高推理强度。', 'repairReasoningEffort');
+    }
     const limits: Partial<Pick<ModelSettings, NumberName>> = {};
     for (const field of numberFields) {
       if (!draft.repairEnabled && field.name.startsWith('repair')) {
@@ -282,7 +308,8 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
       if (raw) limits[field.name] = numeric;
     }
     const update = parseSettingsUpdate({ models: [...models], repairEnabled: draft.repairEnabled, ...limits,
-      ...(repairModel && { repairModel }), ...(apiKey !== undefined && { apiKey }) });
+      ...(repairModel && { repairModel }), ...(repairReasoningEffort && { repairReasoningEffort }),
+      ...(apiKey !== undefined && { apiKey }) });
     if (!update) return invalid('请检查模型设置及密钥后重试。');
     if (!begin('save')) return;
     try {
@@ -330,7 +357,7 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
             aria-invalid={notice?.field === field.name || undefined}
             onChange={event => {
               const value = event.currentTarget.value;
-              clearField(field.name);
+              clearFields(field.name);
               setDraft(previous => ({ ...previous, limits: { ...previous.limits, [field.name]: value } }));
             }} />
           {'unit' in field && <span id={`${id}-unit`}>{field.unit}</span>}
@@ -368,13 +395,13 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
                       autoCapitalize="none" spellCheck={false} maxLength={2048} readOnly={removeKey}
                       aria-describedby={`${scope}-real-required ${scope}-key-help`} aria-invalid={notice?.field === 'apiKey' || undefined}
                       placeholder={settings.hasApiKey ? storedKeyPlaceholder : '输入 API 密钥'}
-                      onChange={() => { clearField('apiKey'); cancelTests(); }} />
+                      onChange={() => { clearFields('apiKey'); cancelTests(); }} />
                     {settings.hasApiKey && (
                       <button className="settings-button settings-key-remove" data-kind={removeKey ? 'quiet' : 'danger'} type="button"
                         onClick={() => {
                           if (keyInput.current) keyInput.current.value = '';
                           setRemoveKey(!removeKey);
-                          clearField('apiKey');
+                          clearFields('apiKey');
                           cancelTests();
                         }}>
                         {removeKey ? '撤销移除' : '移除密钥'}
@@ -433,24 +460,37 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
                   <input type="checkbox" role="switch" checked={draft.repairEnabled}
                     aria-describedby={`${scope}-repair-help`} onChange={event => {
                       const repairEnabled = event.currentTarget.checked;
-                      setDraft(previous => ({ ...previous, repairEnabled }));
+                      setDraft(previous => withRepairSelection({ ...previous, repairEnabled }));
                       setNotice(null);
                     }} />
                 </label>
                 <p className="settings-help" id={`${scope}-repair-help`}>出错时可再次调用模型，可能产生额外费用。</p>
                 {draft.repairEnabled && (
                   <div className="settings-repair-fields">
-                    <div className="settings-field">
-                      <label htmlFor={`${scope}-repair-model`}>修复模型 ID</label>
-                      <input id={`${scope}-repair-model`} name="repairModel" type="text" maxLength={128}
-                        autoCapitalize="none" spellCheck={false} placeholder="默认使用当前模型" value={draft.repairModel}
-                        aria-invalid={notice?.field === 'repairModel' || undefined}
-                        onChange={event => {
-                          const repairModel = event.currentTarget.value;
-                          clearField('repairModel');
-                          setDraft(previous => ({ ...previous, repairModel }));
-                        }} />
-                    </div>
+                    <fieldset className="settings-repair-model" role="radiogroup" aria-labelledby={`${scope}-repair-model`}
+                      aria-describedby={`${scope}-repair-model-help`} aria-invalid={notice?.field === 'repairModel' || undefined}>
+                      <legend id={`${scope}-repair-model`}>修复模型 ID</legend>
+                      {repairModels.length > 0 && <div className="settings-repair-options">
+                        {repairModels.map(model => (
+                          <label className="settings-repair-option" key={model}>
+                            <input type="radio" name="repairModel" value={model} checked={draft.repairModel === model}
+                              onChange={() => {
+                                clearFields('repairModel', 'repairReasoningEffort');
+                                setDraft(previous => ({ ...previous, repairModel: model, repairReasoningEffort: undefined }));
+                              }} />
+                            <span>{model}</span>
+                          </label>
+                        ))}
+                      </div>}
+                      <p className="settings-help" id={`${scope}-repair-model-help`}>
+                        {repairModels.length ? '从上方已添加的模型中选择。' : '请先在上方添加有效的模型 ID。'}
+                      </p>
+                    </fieldset>
+                    <ReasoningControl label="修复推理强度" name="repairReasoningEffort" model={draft.repairModel}
+                      value={draft.repairReasoningEffort} onChange={repairReasoningEffort => {
+                        clearFields('repairReasoningEffort');
+                        setDraft(previous => ({ ...previous, repairReasoningEffort }));
+                      }} />
                     <div className="settings-number-grid">{repairFields.map(numericField)}</div>
                     <p className="settings-help">每次请求最多修复 3 处。</p>
                   </div>

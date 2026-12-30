@@ -9,6 +9,7 @@ export const repairDecisionKinds: Record<RepairReason, 'skipped' | 'declined' | 
   budget: 'skipped',
   declined: 'declined',
   'invalid-edit': 'rejected',
+  'unsupported-effort': 'rejected',
   stale: 'rejected',
   validation: 'rejected',
 };

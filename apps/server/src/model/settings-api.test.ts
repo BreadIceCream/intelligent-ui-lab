@@ -37,7 +37,11 @@ afterEach(async () => {
 });
 
 it('只允许本机同源写入和测试，保存后绝不回传密钥', async () => {
-  const value = { ...defaultModelSettings(), models: ['demo'], apiKey: key };
+  const settings = {
+    ...defaultModelSettings(), models: ['demo', 'gpt-6-luna'], repairEnabled: true,
+    repairModel: 'gpt-6-luna', repairReasoningEffort: 'max' as const,
+  };
+  const value = { ...settings, apiKey: key };
   for (const source of [null, 'null', 'http://example.invalid']) {
     expect((await write({ action: 'save', value }, source)).status).toBe(403);
     expect((await write({ action: 'test', model: 'demo', apiKey: key }, source)).status).toBe(403);
@@ -49,9 +53,28 @@ it('只允许本机同源写入和测试，保存后绝不回传密钥', async (
   for (const input of [{ action: 'save', value }, { action: 'read' }]) {
     const response = await write(input);
     expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(await response.json()).toEqual({ ...defaultModelSettings(), models: ['demo'], hasApiKey: true, canImport: false });
+    expect(await response.json()).toEqual({ ...settings, hasApiKey: true, canImport: false });
   }
   expect(saveSettings).toHaveBeenCalledWith(value);
+  expect(remote).not.toHaveBeenCalled();
+});
+
+it.each([
+  [{ repairModel: 'private-unlisted-model' }, '已添加的模型'],
+  [{ repairModel: 'private-unlisted-model', repairReasoningEffort: 'low' }, '已添加的模型'],
+  [{ repairReasoningEffort: 'low' }, '推理强度'],
+  [{ repairModel: 'gpt-6-luna', repairReasoningEffort: 'minimal' }, '推理强度'],
+  [{ repairModel: 'gpt-6-luna', repairReasoningEffort: 'unknown' }, '推理强度'],
+] as const)('拒绝失效的修复模型或强度组合 %j', async (bad, cause) => {
+  const response = await write({
+    action: 'save', value: { ...defaultModelSettings(), models: ['gpt-6-luna'], apiKey: key, ...bad },
+  });
+  expect(response.status).toBe(400);
+  const message = await response.text();
+  expect(message).toContain(cause);
+  expect(message).not.toContain(key);
+  expect(message).not.toContain('private-unlisted-model');
+  expect(saveSettings).not.toHaveBeenCalled();
   expect(remote).not.toHaveBeenCalled();
 });
 it('查询模型元数据只使用一次 GET，无生成、重定向、重试或自动保存', async () => {

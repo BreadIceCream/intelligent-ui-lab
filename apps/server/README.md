@@ -10,10 +10,10 @@
 { "answerId": "demo-1", "mode": "mock", "protocol": "cfg", "scenario": "temperature", "question": "请帮我换算温度" }
 ```
 
-真实模式省略 `scenario`，可用 `model` 选择已保存的模型。仅接受本机回环连接。
+真实模式省略 `scenario`，可用 `model` 选择已保存的模型。仅在明确选择模型后才能附加 `reasoningEffort`。仅接受本机回环连接。
 
 ```json
-{ "answerId": "demo-2", "mode": "live", "protocol": "cfg", "model": "example-model", "question": "请做一个摄氏度转华氏度的工具" }
+{ "answerId": "demo-2", "mode": "live", "protocol": "cfg", "model": "gpt-6-luna", "reasoningEffort": "max", "question": "请做一个摄氏度转华氏度的工具" }
 ```
 
 `question` 最多 500 个 UTF-16 代码单元，须含非空白字符，服务端去掉首尾空白后再处理。请求必须指定 `protocol`。缺失、未知值及额外字段均返回 `400`。服务端限制模型范围，管理凭据并固定上游地址、工具和文法。模型页默认使用离线模拟和 C 组，其他协议可在提交前选择。
@@ -55,7 +55,7 @@ C 组校验工具名、条目、输入增量、完成输入和最终输出，直
 | 设置 | 规则 |
 | --- | --- |
 | API 密钥 | 全部模型共用一把密钥。密码框的固定圆点仅表示已保存。留空保留原值，输入新值可替换，点击「移除密钥」并保存后删除本机副本 |
-| 模型 ID | 最多 64 个不重复的 ID，每个 1–128 个字符。首项作为默认模型。真实模式可切换，CLI 和未指定模型的请求使用首项。未知 ID 会在访问上游前被拒绝 |
+| 模型 ID | 最多 64 个不重复的 ID，每个 1–128 个字符。首项作为默认模型。未指定模型的请求使用首项。未配置的 ID 会在访问上游前被拒绝 |
 | 最大输出 Token | 默认留空，省略 `max_output_tokens`。显式设置为正安全整数 |
 | 请求超时 | 默认留空，省略 SDK 超时选项，服务端总时限为 120 秒。填写 1–2147483647 毫秒时同时设置两者 |
 
@@ -63,12 +63,17 @@ C 组校验工具名、条目、输入增量、完成输入和最终输出，直
 
 「测试连通」使用 [OpenAI SDK 的模型查询](https://developers.openai.com/api/reference/resources/models/methods/retrieve/)，请求 `GET /v1/models/{model}`。可测试未保存的模型和新密钥。每行独立检测，按钮原位显示结果。检测时仍可修改其他设置或保存，可同时查询其他模型，本机服务最多并行三次查询。修改模型 ID 或删除行会取消该行检测，修改密钥、保存、导入或关闭弹窗会取消在途检测。已过期的结果不会写回。只发一次元数据请求，12 秒超时，不跟随重定向、不发题目、不自动保存。密钥可能只获准生成而没有读取模型信息的权限。测试通过也不能保证配额或生成协议可用。
 
+真实模式的模型菜单可同时选择推理强度。主生成的选择按模型保留在当前页面，修复模型和强度在设置里独立保存。两处都只提供 **低、中、高、超高、最高** 五档，依次对应 `low`、`medium`、`high`、`xhigh`、`max`。例如，「最高」会发送 `reasoning: { effort: "max" }`。初始不选，点击「恢复默认」后同样省略这个参数。更高的强度可能需要更多时间和 Token。[推理参数说明](https://developers.openai.com/api/docs/guides/reasoning/)
+
+模型查询不提供可用档位。Client 和 Server 只校验[统一五档](../../packages/protocol/src/reasoning.ts)。[GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) 支持 `max`，其他型号的实际支持范围取决于上游。系统不会发送付费请求探测能力。上游明确拒绝所选强度时，页面提示调整。修复请求被拒会在运行记录中注明，并停止本轮剩余的模型修复，不自动降档重试。
+
 模型需支持流式 Responses。C 组还需自定义工具与 CFG，B 组需 Structured Outputs。真实回答发往 `https://api.openai.com/v1/responses`，请求携带密钥做认证。若上游拒绝协议，当前流报告错误，不自动回退。
 
 ### 存储与迁移
 
 - 设置文件为 `intelligent-ui-lab/<工作副本标识>/model-settings.json`，标识取仓库规范路径 SHA-256 的前 24 位。移动或重新克隆后要单独配置。不会修改系统环境变量。使用同一云端项目的不同副本仍可能共用预算与速率限制。
 - Windows 保存在 `%LOCALAPPDATA%` 下，[通过 DPAPI](src/model/dpapi.ts) 以当前用户身份加密密钥。macOS 使用 `~/Library/Application Support`，其他系统使用 `~/.config`。非 Windows 平台使用用户专属目录 0700、文件 0600，密钥在文件内为明文。保护好操作系统账户和备份。
+- 旧设置里的独立修复 ID 若不在列表内，读取时会在有主模型和空位的情况下补到列表末尾。仅查看不改写文件。列表已满或没有主模型时保留原有模型和密钥，暂停这项旧修复设置，等待重新选择。
 - 尚未保存本机设置且根目录有旧 `.env` 时，点击「导入旧设置」立即导入并保存。服务端只在显式导入时读取旧文件内容，不沿用旧的真实模式总开关。旧文件可能仍含明文密钥，验证迁移后请妥善处理。日常配置只使用设置页。
 - `POST /api/settings` 仅接受回环地址和本机同源页面的 JSON，最多 16 KiB。`action` 支持 `read`、`save`（`value` 为完整配置）、`import` 和 `test`（`model` 及可选新 `apiKey`）。保存时省略 `apiKey` 表示保留，`null` 表示删除。密钥永不回传，响应禁止缓存。参见[共享字段](../../packages/protocol/src/settings.ts)和[接口处理](src/model/settings-api.ts)。不要将此本机服务通过公网代理暴露。
 
@@ -84,7 +89,8 @@ C 组校验工具名、条目、输入增量、完成输入和最终输出，直
 
 | 字段 | 规则与默认值 |
 | --- | --- |
-| 修复模型 ID | 模型标识为 1 至 128 个字符，以字母或数字开头，后续可包含字母、数字、`.`、`_`、`:`、`-`。留空时使用主模型 |
+| 修复模型 ID | 从已添加的模型中单选，初始选中首项。旧设置未指定 ID 时仍按该次主模型运行，直至重新保存 |
+| 修复推理强度 | 只对修复请求生效。默认由修复模型决定。设置中的 `repairReasoningEffort` 必须与列表中的 `repairModel` 一同使用 |
 | 最多修复请求 | 每条回答允许的额外请求数，须为正安全整数。留空时为 1，初始填写 3 |
 | 每批修复目标 | 单次目标数，须为 1 至 3 的整数，留空时为 3 |
 | 修复超时 | 单批可选时限，须为 1 至 2147483647 毫秒的整数。留空时省略该选项，整条回答的时限和取消仍适用 |
@@ -116,7 +122,7 @@ SSE 中 `repair.decision` 记录等待、未启用、无安全修改、预算不
 
 | 路径 | 请求体 | 成功响应 |
 | --- | --- | --- |
-| `/api/answer` | `answerId`、`mode`、`protocol`、`question`，模拟模式还需要 `scenario`，真实模式可指定 `model` | `200` SSE |
+| `/api/answer` | `answerId`、`mode`、`protocol`、`question`，模拟模式还需要 `scenario`，真实模式可指定 `model`，并可选 `reasoningEffort` | `200` SSE |
 | `/api/replay` | `{ "answerId": "replay-1", "scenario": "temperature", "mode": "byte" }` | `200` SSE |
 | `/api/resume` | `{ "answerId": "replay-1" }` | `204`，原回放连接继续发送 |
 

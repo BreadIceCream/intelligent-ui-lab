@@ -29,6 +29,19 @@ afterEach(() => {
 
 const input = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 const change = (label: string, value: string) => fireEvent.change(input(label), { target: { value } });
+const group = (name: string) => within(screen.getByRole('radiogroup', { name }));
+const radio = (name: string, option: string) => group(name).getByRole<HTMLInputElement>('radio', { name: option });
+const choose = (name: string, option: string) => fireEvent.click(radio(name, option));
+const effortChoices = [['低', 'low'], ['中', 'medium'], ['高', 'high'], ['超高', 'xhigh'], ['最高', 'max']] as const;
+function expectEffortChoices(selected?: string, disabled = false) {
+  expect(group('修复推理强度').getAllByRole<HTMLInputElement>('radio').map(option => option.value))
+    .toEqual(effortChoices.map(([, value]) => value));
+  for (const [label, value] of effortChoices) {
+    const option = radio('修复推理强度', label);
+    expect(option.checked).toBe(value === selected);
+    expect(option.disabled).toBe(disabled);
+  }
+}
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
 const settings = (overrides: Partial<PublicSettings> = {}): PublicSettings => ({
   ...defaultModelSettings(), hasApiKey: false, canImport: false, ...overrides,
@@ -46,9 +59,16 @@ function mount(overrides: Partial<Props> = {}) {
 it('已保存的空修复预算再次打开时仍为空，保存不会无意增加调用次数', async () => {
   const { onSave } = mount({ settings: settings({ models: ['demo'], repairEnabled: true, repairMaxRequests: undefined }) });
   expect(input('最多修复请求').value).toBe('');
+  expect(radio('修复模型 ID', 'demo').checked).toBe(true);
+  expectEffortChoices();
+  choose('修复推理强度', '中');
+  expectEffortChoices('medium');
+  fireEvent.click(group('修复推理强度').getByRole('button', { name: '恢复默认' }));
+  expectEffortChoices();
   fireEvent.click(button('保存设置'));
   await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
   expect(vi.mocked(onSave).mock.calls.flat()[0]).not.toHaveProperty('repairMaxRequests');
+  expect(vi.mocked(onSave).mock.calls.flat()[0]).not.toHaveProperty('repairReasoningEffort');
 });
 
 it('标记真实模式的密钥和模型要求，仍允许保存部分设置', async () => {
@@ -144,7 +164,7 @@ it('保存时区分省略和移除密钥，并拒绝使用正在移除的密钥�
 
 it('管理多个模型并校验重复模型和单批修复目标', async () => {
   const { onSave, onClose } = mount();
-  expect(screen.queryByLabelText('修复模型 ID')).toBeNull();
+  expect(screen.queryByRole('radiogroup', { name: '修复模型 ID' })).toBeNull();
   change('模型 ID 1', 'example-main');
   fireEvent.click(button('添加模型'));
   expect(document.activeElement).toBe(input('模型 ID 2'));
@@ -169,7 +189,110 @@ it('管理多个模型并校验重复模型和单批修复目标', async () => {
   fireEvent.click(button('保存设置'));
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   expect(onSave).toHaveBeenCalledWith({ models: ['example-alternate'], timeoutMs: 12000,
-    repairEnabled: true, repairMaxRequests: 3, repairMaxTargets: 2 });
+    repairEnabled: true, repairModel: 'example-alternate', repairMaxRequests: 3, repairMaxTargets: 2 });
+});
+
+it('修复限选已添加模型，保留开关前的选择，切换模型后重新选择强度', async () => {
+  const { onSave, onClose } = mount({ settings: settings({ models: ['gpt-6-luna', 'gpt-4o', 'unverified-model'] }) });
+  const toggle = screen.getByRole('switch', { name: '启用自动修复' });
+  fireEvent.click(toggle);
+  expect(group('修复模型 ID').getAllByRole<HTMLInputElement>('radio').map(option => option.value))
+    .toEqual(['gpt-6-luna', 'gpt-4o', 'unverified-model']);
+  expect(group('修复模型 ID').queryByRole('radio', { name: 'outside-list' })).toBeNull();
+  expect(radio('修复模型 ID', 'gpt-6-luna').checked).toBe(true);
+  expectEffortChoices();
+  choose('修复推理强度', '最高');
+  choose('修复模型 ID', 'gpt-6-luna');
+  expect(radio('修复推理强度', '最高').checked).toBe(true);
+
+  fireEvent.click(toggle);
+  expect(screen.queryByRole('radiogroup', { name: '修复推理强度' })).toBeNull();
+  fireEvent.click(toggle);
+  expect(radio('修复模型 ID', 'gpt-6-luna').checked).toBe(true);
+  expect(radio('修复推理强度', '最高').checked).toBe(true);
+
+  choose('修复模型 ID', 'gpt-4o');
+  expectEffortChoices();
+  choose('修复推理强度', '最高');
+  expectEffortChoices('max');
+  choose('修复模型 ID', 'unverified-model');
+  expectEffortChoices();
+  choose('修复推理强度', '低');
+  fireEvent.click(button('保存设置'));
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+    repairEnabled: true, repairModel: 'unverified-model', repairReasoningEffort: 'low',
+  }));
+});
+
+it('保存禁用状态后再次开启时保留选中的有效模型和强度', async () => {
+  const initial = settings({ models: ['first', 'second'], repairEnabled: true, repairModel: 'second', repairReasoningEffort: 'high' });
+  const onSave = vi.fn<Props['onSave']>(async () => {});
+  mount({ settings: initial, onSave });
+  fireEvent.click(screen.getByRole('switch', { name: '启用自动修复' }));
+  fireEvent.click(button('保存设置'));
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  const saved = onSave.mock.calls[0][0];
+  expect(saved).toMatchObject({ repairEnabled: false, repairModel: 'second', repairReasoningEffort: 'high' });
+
+  cleanup();
+  mount({ settings: settings(saved) });
+  fireEvent.click(screen.getByRole('switch', { name: '启用自动修复' }));
+  expect(radio('修复模型 ID', 'second').checked).toBe(true);
+  expect(radio('修复推理强度', '高').checked).toBe(true);
+});
+
+it('无可用模型时提示修复配置不完整，填入有效 ID 后可保存', async () => {
+  const { onSave } = mount();
+  fireEvent.click(screen.getByRole('switch', { name: '启用自动修复' }));
+  change('模型 ID 1', 'invalid id');
+  expect(group('修复模型 ID').queryAllByRole('radio')).toHaveLength(0);
+  expectEffortChoices(undefined, true);
+  expect(screen.getByText('请先在上方添加有效的模型 ID。')).toBeDefined();
+
+  change('模型 ID 1', '');
+  fireEvent.click(button('保存设置'));
+  expect(screen.getByRole('alert').textContent).toMatch(/需要至少一个有效的模型 ID/);
+  expect(onSave).not.toHaveBeenCalled();
+
+  change('模型 ID 1', 'usable-model');
+  expect(radio('修复模型 ID', 'usable-model').checked).toBe(true);
+  expectEffortChoices();
+  fireEvent.click(button('保存设置'));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+    repairEnabled: true, models: ['usable-model'], repairModel: 'usable-model',
+  })));
+});
+
+it('改名及禁用后删除所选模型时清理过期引用和强度', async () => {
+  const { onSave } = mount({ settings: settings({
+    models: ['first', 'second'], repairEnabled: true, repairModel: 'second', repairReasoningEffort: 'high',
+  }) });
+  expect(radio('修复推理强度', '高').checked).toBe(true);
+  change('模型 ID 2', 'renamed');
+  expect(radio('修复模型 ID', 'first').checked).toBe(true);
+  expectEffortChoices();
+  expect(group('修复模型 ID').queryByRole('radio', { name: 'second' })).toBeNull();
+  choose('修复模型 ID', 'renamed');
+  choose('修复推理强度', '高');
+
+  fireEvent.click(screen.getByRole('switch', { name: '启用自动修复' }));
+  fireEvent.click(button('移除模型 2'));
+  fireEvent.click(button('保存设置'));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(), models: ['first'] }));
+});
+
+it('旧设置的列表外修复模型可打开，保存时选实际模型且不覆盖已保存密钥', async () => {
+  const { onSave } = mount({ settings: settings({
+    hasApiKey: true, models: ['current'], repairEnabled: true, repairModel: 'legacy-repair', repairReasoningEffort: 'low',
+  }) });
+  expect(group('修复模型 ID').getAllByRole<HTMLInputElement>('radio').map(option => option.value)).toEqual(['current']);
+  expectEffortChoices();
+  expect(input('API 密钥').placeholder).toBe('••••••••');
+  fireEvent.click(button('保存设置'));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(),
+    repairEnabled: true, models: ['current'], repairModel: 'current',
+  }));
 });
 
 it('缺少密钥时不检测，异步失败后保留表单并隐藏意外回传的草稿密钥', async () => {
@@ -252,14 +375,14 @@ it('每行独立检测，其他输入和保存保持可用', async () => {
   expect(input('请求超时').matches(':disabled')).toBe(false);
   change('请求超时', '23000');
   fireEvent.click(screen.getByRole('switch'));
-  change('修复模型 ID', 'repair');
+  choose('修复模型 ID', 'second');
   fireEvent.click(second);
   expect(pending).toHaveLength(2);
   await act(async () => pending[1].done());
   expect(first.dataset.state).toBe('pending');
   expect(second.dataset.state).toBe('success');
   fireEvent.click(button('保存设置'));
-  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 23000, repairEnabled: true, repairModel: 'repair' }));
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 23000, repairEnabled: true, repairModel: 'second' }));
   expect(pending[0].signal.aborted).toBe(true);
   await act(async () => pending[0].fail());
   expect(screen.queryByText('旧结果')).toBeNull();

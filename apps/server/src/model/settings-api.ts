@@ -8,9 +8,22 @@ const failure = (status: number, error: string): Reply => ({ status, body: { err
 // Only return the public projection, even if the persistence adapter later adds private fields.
 function publicReply(settings: PublicSettings): Reply {
   const { hasApiKey, canImport, models, maxOutputTokens, timeoutMs, repairEnabled, repairModel,
-    repairMaxRequests, repairMaxTargets, repairTimeoutMs, repairMaxOutputTokens } = settings;
+    repairReasoningEffort, repairMaxRequests, repairMaxTargets, repairTimeoutMs, repairMaxOutputTokens } = settings;
   return { status: 200, body: { hasApiKey, canImport, models, maxOutputTokens, timeoutMs, repairEnabled,
-    repairModel, repairMaxRequests, repairMaxTargets, repairTimeoutMs, repairMaxOutputTokens } };
+    repairModel, repairReasoningEffort, repairMaxRequests, repairMaxTargets, repairTimeoutMs, repairMaxOutputTokens } };
+}
+
+function invalidSettingsReply(value: unknown): Reply {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const { repairModel, repairReasoningEffort, ...rest } = value as Record<string, unknown>;
+    if (repairModel !== undefined && parseSettingsUpdate(rest) && !parseSettingsUpdate({ ...rest, repairModel })) {
+      return failure(400, '修复模型必须从已添加的模型中选择。');
+    }
+    if (repairReasoningEffort !== undefined && parseSettingsUpdate({ ...rest, repairModel })) {
+      return failure(400, '请为已选的修复模型选择受支持的推理强度，或沿用默认强度。');
+    }
+  }
+  return failure(400, '请检查模型 ID、密钥和参数范围。');
 }
 
 async function testAccess(model: string, apiKey: string, signal: AbortSignal): Promise<Reply> {
@@ -43,7 +56,7 @@ export async function handleSettings(input: unknown, signal: AbortSignal): Promi
     if (action === 'import' && count === 1) return publicReply(await importSettings());
     if (action === 'save' && count === 2) {
       const parsed = parseSettingsUpdate(value);
-      return parsed ? publicReply(await saveSettings(parsed)) : invalid;
+      return parsed ? publicReply(await saveSettings(parsed)) : invalidSettingsReply(value);
     }
     if (action === 'test' && isModelId(model) && count === (apiKey === undefined ? 2 : 3)) {
       const key = apiKey === undefined ? await readStoredApiKey() : apiKey;

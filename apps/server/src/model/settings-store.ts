@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
-import { defaultModelSettings, isApiKey, parseSettingsUpdate, type ModelSettings, type PublicSettings, type SettingsUpdate } from '@iui/protocol';
+import { defaultModelSettings, isApiKey, isModelId, parseSettingsUpdate, type ModelSettings, type PublicSettings, type SettingsUpdate } from '@iui/protocol';
 import { localProtection, type SecretProtection } from './dpapi';
 
 type StoredSettings = { version: 1; settings: ModelSettings; secret?: string };
+type LoadedSettings = StoredSettings & { legacySettings?: ModelSettings };
 
 export type SettingsStoreOptions = {
   directory: string;
@@ -30,14 +31,38 @@ function publicSettings(saved: StoredSettings | undefined, canImport: boolean): 
   return { ...(saved?.settings ?? defaultModelSettings()), hasApiKey: Boolean(saved?.secret), canImport };
 }
 
-function readStoredSettings(raw: string): StoredSettings {
+function readStoredSettings(raw: string): LoadedSettings {
   const data = JSON.parse(raw) as Partial<StoredSettings> | null;
   if (data?.version !== 1 || (data.secret !== undefined && (typeof data.secret !== 'string' || !data.secret))) {
     throw new Error('模型设置格式无效。');
   }
   const settings = parseSettingsUpdate(data.settings);
-  if (!settings || settings.apiKey !== undefined) throw new Error('模型设置格式无效。');
-  return { version: 1, settings, secret: data.secret };
+  if (settings && settings.apiKey === undefined) return { version: 1, settings, secret: data.secret };
+
+  const previous = data.settings;
+  if (!previous || typeof previous !== 'object' || Array.isArray(previous) || Object.hasOwn(previous, 'repairReasoningEffort')) {
+    throw new Error('模型设置格式无效。');
+  }
+  const { repairModel, ...rest } = previous;
+  const baseline = parseSettingsUpdate(rest);
+  if (!baseline || baseline.apiKey !== undefined || !isModelId(repairModel) || baseline.models.includes(repairModel)) {
+    throw new Error('模型设置格式无效。');
+  }
+
+  // 只处理旧记录中允许独立存在的修复 ID。列表满时保留已有模型及密钥，等待用户重新选择。
+  const legacySettings = baseline.models.length
+    ? parseSettingsUpdate({ ...baseline, models: [...baseline.models, repairModel], repairModel }) ?? undefined
+    : undefined;
+  return {
+    version: 1, settings: { ...baseline, repairEnabled: false }, secret: data.secret, legacySettings,
+  };
+}
+
+function projectSettings(saved: LoadedSettings, key: string | undefined): ModelSettings {
+  const { settings, secret, legacySettings } = saved;
+  if (!legacySettings || (secret && !isApiKey(key))) return settings;
+  if (key !== undefined && settings.models.includes(key)) throw new Error('模型设置格式无效。');
+  return key === legacySettings.repairModel ? settings : legacySettings;
 }
 
 export function createSettingsStore({ directory, legacyFile, protect = localProtection, projectRoot }: SettingsStoreOptions) {
@@ -128,8 +153,13 @@ export function createSettingsStore({ directory, legacyFile, protect = localProt
 
   return {
     read,
+    projectSettings,
     async readSettings() {
       const saved = await read();
+      if (saved?.legacySettings) {
+        const key = await readSecret(saved).catch(() => undefined);
+        return publicSettings({ ...saved, settings: projectSettings(saved, key) }, false);
+      }
       return publicSettings(saved, !saved && await legacyAvailable());
     },
     saveSettings: (value: SettingsUpdate) => update(async () => persist(value, await read())),

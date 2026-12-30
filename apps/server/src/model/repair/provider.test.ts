@@ -51,6 +51,39 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it('uses the repair model and its own explicit reasoning effort', async () => {
+  const repair = { ...config, model: 'gpt-6-luna', reasoningEffort: 'low' } as const;
+  fetchMock.mockResolvedValueOnce(successfulText(JSON.stringify({ repairs: [repaired] })));
+  await expect(requestRepair(repair, apiKey, question, [expression], new AbortController().signal)).resolves.toMatchObject({ repairs: [repaired] });
+  expect(fetchMock).toHaveBeenCalledOnce();
+  const body = await new Request(...fetchMock.mock.calls[0]).json();
+  expect(body).toMatchObject({ model: repair.model, reasoning: { effort: 'low' }, store: false, stream: false });
+  expect(JSON.parse(body.input)).not.toHaveProperty('reasoningEffort');
+});
+
+it('preflights the configured repair effort without sending an incompatible request', async () => {
+  const repair = { ...config, model: 'gpt-6-luna', reasoningEffort: 'minimal' } as unknown as RepairConfig;
+  expect(canRequestRepair(repair, apiKey, question, [expression])).toBe(false);
+  await expect(requestRepair(repair, apiKey, question, [expression], new AbortController().signal))
+    .rejects.toMatchObject({ kind: 'unsupportedEffort' });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['reasoning.effort', true, 'unsupportedEffort'],
+  ['reasoning.effort', false, 'upstream'],
+  ['text.format', true, 'upstream'],
+] as const)('classifies rejected repair effort from structured upstream errors (%s, %s)', async (param, selected, kind) => {
+  const repair = { ...config, model: 'gpt-6-luna', ...(selected && { reasoningEffort: 'low' as const }) };
+  fetchMock.mockResolvedValueOnce(Response.json({ error: { param, message: `${apiKey} ${privateText}` } }, { status: 400 }));
+  const error = await requestRepair(repair, apiKey, question, [expression], new AbortController().signal).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ kind });
+  if (kind === 'unsupportedEffort') expect(String(error)).toContain('请在设置中');
+  expect(String(error)).not.toContain(apiKey);
+  expect(String(error)).not.toContain(privateText);
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
 it.each([{}, { timeoutMs: 1000 }, { maxOutputTokens: 500 }] as const)(
   'accepts optional SDK limits %o', async limits => {
     fetchMock.mockResolvedValueOnce(response([message(outputText(JSON.stringify({ repairs: [repaired] })))]));
@@ -81,6 +114,7 @@ it('uses a dedicated SDK request with an exact target schema and only the requir
   expect(sent.headers.get('x-secret')).toBeNull();
   const data = await sent.json();
   expect(data).toMatchObject({ model: 'repair-model', store: false, stream: false, max_output_tokens: 852 });
+  expect(data).not.toHaveProperty('reasoning');
   expect(data).not.toHaveProperty('tools');
   expect(data).not.toHaveProperty('previous_response_id');
   expect(data.instructions).toContain('不可信数据');

@@ -1,0 +1,103 @@
+.reasoning-control {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.375rem;
+  color: var(--iui-text);
+  font: var(--iui-font-small);
+}
+
+.reasoning-heading {
+  min-block-size: 1.75rem;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--iui-space-sm);
+  align-items: center;
+}
+
+.reasoning-heading strong { font-weight: 600; }
+.reasoning-heading span, .reasoning-heading button {
+  margin: 0;
+  color: var(--iui-secondary);
+  font: var(--iui-font-caption);
+}
+.reasoning-heading button {
+  min-block-size: 1.75rem;
+  padding: 0 0.375rem;
+  border-radius: var(--iui-radius-sm);
+  border: 0;
+  color: var(--iui-accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+.reasoning-heading button:focus-visible {
+  outline: var(--iui-focus-outline);
+  outline-offset: -2px;
+}
+
+.reasoning-options {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--iui-space-unit);
+}
+
+.reasoning-options label { position: relative; min-inline-size: 0; container-type: inline-size; }
+.reasoning-options small { font: 400 0.6875rem / 0.875rem var(--iui-font-sans); color: var(--iui-secondary); }
+.reasoning-options input:checked + span small { color: inherit; }
+@container (width < 3.25rem) {
+  .reasoning-options small { display: none; }
+}
+.reasoning-options input[type='radio'] {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.reasoning-options span {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-block-size: var(--iui-control-size);
+  padding: var(--iui-space-unit) 0.125rem;
+  border: 1px solid var(--iui-border);
+  border-radius: var(--iui-radius-sm);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.reasoning-options input:checked + span {
+  border-color: var(--iui-accent);
+  background: var(--iui-accent-soft);
+  color: var(--iui-accent);
+  font-weight: 600;
+}
+
+.reasoning-options input:focus-visible + span {
+  outline: var(--iui-focus-outline);
+  outline-offset: -2px;
+}
+
+.reasoning-options input:disabled { cursor: default; }
+.reasoning-options input:disabled + span {
+  border-color: var(--iui-border);
+  color: var(--iui-secondary);
+  background: var(--iui-subtle-surface);
+}
+
+@media (hover: hover) {
+  .reasoning-heading button:enabled:hover { background: var(--iui-accent-soft); }
+  .reasoning-options input:enabled:hover:not(:checked) + span { background: var(--iui-hover); }
+}
+
+@media (forced-colors: active) {
+  .reasoning-options input:checked + span {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .reasoning-options input:focus-visible + span { outline: 2px solid CanvasText; }
+}

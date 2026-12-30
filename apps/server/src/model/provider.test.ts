@@ -197,6 +197,56 @@ it('uses the selected configured model and never transmits the model roster', as
   expect(request.headers.get('authorization')).toBe('Bearer ' + keyCanary);
 });
 
+it('sends only the explicit effort of the selected live model', async () => {
+  const model = 'gpt-6-luna';
+  await enableLive(model);
+  network.mockImplementation(async () => sse(event('response.completed', { response: { status: 'completed', output: [] } })));
+  await collect({ ...live, model, reasoningEffort: 'max' });
+  await collect({ ...live, model, reasoningEffort: 'xhigh' });
+  await collect({ ...live, model });
+  const bodies = await Promise.all(network.mock.calls.map(async call => new Request(...call).json()));
+  expect(bodies.map(body => body.model)).toEqual([model, model, model]);
+  expect(bodies[0].reasoning).toEqual({ effort: 'max' });
+  expect(bodies[1].reasoning).toEqual({ effort: 'xhigh' });
+  expect(bodies[2]).not.toHaveProperty('reasoning');
+});
+
+it('rejects invalid direct effort settings and prepared model mismatches before transport', async () => {
+  const model = 'gpt-6-luna';
+  for (const input of [
+    { ...live, reasoningEffort: 'max' },
+    { ...live, model: 'provider-alias', reasoningEffort: 'maximum' },
+    { ...live, model, reasoningEffort: 'minimal' },
+    { ...live, model, reasoningEffort: 'none' },
+  ] as const) {
+    await expect(collect(input as ModelRequest)).rejects.toMatchObject({ kind: 'invalidEffort' });
+  }
+  const stream = streamModel({ ...live, model, reasoningEffort: 'max' }, new AbortController().signal,
+    { enabled: true, model: 'another-configured-model', apiKey: keyCanary });
+  await expect(stream.next()).rejects.toMatchObject({ kind: 'configuration' });
+  expect(config).not.toHaveBeenCalled();
+  expect(network).not.toHaveBeenCalled();
+});
+
+it('keeps direct mock calls isolated from live-only fields', async () => {
+  const requests: Request[] = [];
+  mockFetch.mockImplementation((scenario, protocol) => {
+    const respond = actualMock.createMockFetch(scenario, protocol, 1);
+    return (input, init) => {
+      requests.push(new Request(input, init));
+      return respond(input, init);
+    };
+  });
+  const mock = { ...base, mode: 'mock', scenario: 'temperature', model: 'gpt-6-luna', reasoningEffort: 'max' } as const;
+  await expect(collect(mock as unknown as ModelRequest)).resolves.toEqual(temperatureParts);
+  expect(requests).toHaveLength(1);
+  const body = await requests[0].json();
+  expect(body.model).toBe('iui-offline');
+  expect(body).not.toHaveProperty('reasoning');
+  expect(network).not.toHaveBeenCalled();
+  expect(config).not.toHaveBeenCalled();
+});
+
 it('omits a blank output limit and serializes only the current numeric override', async () => {
   vi.stubEnv('OPENAI_MAX_OUTPUT_TOKENS', '777');
   network.mockImplementation(async () => sse(event('response.completed', { response: { status: 'completed', output: [] } })));
@@ -265,6 +315,25 @@ it.each([
   expect(String(error)).not.toContain(upstreamCanary);
   expect(error).not.toHaveProperty('cause');
   expect(network).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['reasoning.effort', true, 'rejectedEffort'],
+  ['reasoning', true, 'rejectedEffort'],
+  ['reasoning[effort]', true, 'rejectedEffort'],
+  ['reasoning.effort', false, 'upstream'],
+  ['max_output_tokens', true, 'upstream'],
+] as const)('classifies an explicit upstream effort rejection only from a matching field (%s, %s)', async (param, selected, kind) => {
+  const model = 'gpt-6-luna';
+  await enableLive(model);
+  network.mockResolvedValueOnce(Response.json({ error: { param, message: `${keyCanary} ${upstreamCanary}` } }, { status: 400 }));
+  const request = selected ? { ...live, model, reasoningEffort: 'max' } as const : { ...live, model };
+  const error = await collect(request).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ kind });
+  if (kind === 'rejectedEffort') expect(String(error)).toContain('使用默认强度');
+  expect(String(error)).not.toContain(keyCanary);
+  expect(String(error)).not.toContain(upstreamCanary);
+  expect(network).toHaveBeenCalledOnce();
 });
 
 it('does not retry HTTP errors and suppresses their body', async () => {

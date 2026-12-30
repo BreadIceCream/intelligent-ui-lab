@@ -1,8 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 type Settings = {
   models: string[]; hasApiKey: boolean; canImport: boolean; repairEnabled: boolean;
   repairMaxRequests?: number; repairMaxTargets?: number; maxOutputTokens?: number;
+  repairModel?: string; repairReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 };
 
 // 所有 API 都在浏览器进程内替身；不会读取或写入用户设置。
@@ -10,6 +11,7 @@ async function mockNetwork(page: Page, initial: Settings) {
   let settings = { ...initial, models: [...initial.models] };
   const settingsCalls: any[] = [], answers: any[] = [], blocked: string[] = [];
   let failTest = false;
+  let answerFailure: string | undefined;
   let gate: Promise<void> | null = null;
   let release: (() => void) | undefined;
   const modelGates = new Map<string, { promise: Promise<void>; release: () => void }>();
@@ -43,7 +45,9 @@ async function mockNetwork(page: Page, initial: Settings) {
     if (url.pathname === '/api/answer' && req.method() === 'POST') {
       const body = req.postDataJSON();
       answers.push(body);
-      const messages = [{ type: 'answer.start' }, { type: 'answer.complete' }];
+      const terminal = answerFailure ? { type: 'answer.error', message: answerFailure } : { type: 'answer.complete' };
+      answerFailure = undefined;
+      const messages = [{ type: 'answer.start' }, terminal];
       const stream = messages.map(message => `data: ${JSON.stringify({ schemaVersion: 1, answerId: body.answerId, ...message })}\n\n`).join('');
       return route.fulfill({ contentType: 'text/event-stream; charset=utf-8', body: stream });
     }
@@ -55,6 +59,7 @@ async function mockNetwork(page: Page, initial: Settings) {
   });
   return {
     settingsCalls, answers, blocked, settledTests, failTest: () => { failTest = true; },
+    failNextAnswer: (message: string) => { answerFailure = message; },
     holdTest: () => { gate = new Promise<void>(resolve => { release = resolve; }); },
     releaseTest: () => { release?.(); gate = null; release = undefined; },
     holdModel: (model: string) => {
@@ -71,7 +76,9 @@ const empty: Settings = { models: [], hasApiKey: false, canImport: false, repair
 
 async function select(page: Page, label: string, option: string) {
   await page.getByRole('combobox', { name: label, exact: true }).click();
-  await page.getByRole('option', { name: option, exact: true }).click();
+  const scope = label === '模型' ? page.getByRole('dialog', { name: '选择模型和推理强度' }) : page;
+  await scope.getByRole('option', { name: option, exact: true }).click();
+  if (label === '模型') await page.keyboard.press('Escape');
 }
 
 async function openSettings(page: Page) {
@@ -140,7 +147,7 @@ test('设置保存、测试失败、移除密钥和修复参数均由显式操�
   await dialog.getByRole('button', { name: '测试连通' }).first().click();
   await expect(dialog).toContainText('模拟连接失败');
   await dialog.getByRole('switch', { name: '启用自动修复' }).check();
-  await dialog.getByLabel('修复模型 ID').fill('model-beta');
+  await dialog.getByRole('radiogroup', { name: '修复模型 ID' }).getByRole('radio', { name: 'model-beta', exact: true }).check();
   await dialog.getByRole('button', { name: '移除密钥' }).click();
   await page.screenshot({ path: info.outputPath('settings.png') });
   await dialog.getByRole('button', { name: '保存设置' }).click();
@@ -436,7 +443,7 @@ test('独立连通：一行等待时仍可编辑并并行测试其他模型', as
     await expect(dialog.getByLabel('请求超时')).toBeEditable();
     await dialog.getByLabel('请求超时').fill('8000');
     await dialog.getByRole('switch', { name: '启用自动修复' }).check();
-    await dialog.getByLabel('修复模型 ID').fill('model-beta');
+    await dialog.getByRole('radiogroup', { name: '修复模型 ID' }).getByRole('radio', { name: 'model-beta', exact: true }).check();
     await expect(second).toBeEnabled();
     await second.click();
     await expect(second).toHaveAttribute('data-state', 'pending');
@@ -567,3 +574,273 @@ for (const [width, height] of [[1280, 900], [375, 812]]) {
     expect(network.blocked).toEqual([]);
   });
 }
+
+const longModelId = 'unverified-model-with-a-long-descriptive-identifier-for-layout-check';
+const reasoningSettings: Settings = {
+  ...configured, models: ['gpt-6-luna', 'gpt-5.1', longModelId], repairEnabled: true,
+  repairModel: 'gpt-5.1', repairReasoningEffort: 'low',
+};
+
+async function expectEffortChoices(group: Locator, disabled = false) {
+  const names = ['低', '中', '高', '超高', '最高'];
+  const values = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const radios = group.getByRole('radio');
+  await expect(radios).toHaveCount(5);
+  for (let index = 0; index < names.length; index++) {
+    const choice = group.getByRole('radio', { name: names[index], exact: true });
+    await expect(choice).toHaveCount(1);
+    await expect(choice).toHaveValue(values[index]);
+    if (disabled) await expect(choice).toBeDisabled();
+    else await expect(choice).toBeEnabled();
+  }
+  expect(await radios.evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))).toEqual(values);
+}
+
+async function expectDefaultEffort(group: Locator, hint = '模型默认') {
+  await expect(group.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(group.getByText(hint, { exact: true })).toBeVisible();
+}
+
+for (const [width, height, theme] of [[1280, 900, 'light'], [375, 812, 'dark']] as const) {
+  test(`主模型和推理强度共用面板并独立提交 ${width}px ${theme}`, async ({ page }, info) => {
+    const network = await mockNetwork(page, reasoningSettings);
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto('/');
+    await select(page, '回答来源', '真实模式');
+    const question = page.getByRole('textbox', { name: '问题', exact: true });
+    const send = async (text: string) => {
+      const previous = network.answers.length;
+      await question.fill(text);
+      await page.getByRole('button', { name: '提交问题', exact: true }).click();
+      await expect.poll(() => network.answers.length).toBe(previous + 1);
+      await expect(page.getByTestId('model-status')).toHaveText('已完成');
+      return network.answers.at(-1);
+    };
+    const trigger = page.getByRole('combobox', { name: '模型', exact: true });
+    const panel = page.getByRole('dialog', { name: '选择模型和推理强度' });
+    const models = panel.getByRole('listbox', { name: '模型', exact: true });
+    const effort = panel.getByRole('radiogroup', { name: '推理强度' });
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await expect(panel).toBeVisible();
+    await expect(models.getByRole('option')).toHaveText(reasoningSettings.models);
+    await expect(models.getByRole('option', { name: longModelId, exact: true })).toBeVisible();
+    await expectEffortChoices(effort);
+    await expectDefaultEffort(effort);
+    await expect(trigger).toContainText('默认');
+    await expect(effort.getByRole('radio', { name: '最高', exact: true })).toBeVisible();
+    const bounds = await panel.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
+    expect(bounds!.y).toBeGreaterThanOrEqual(0);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(height + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await page.screenshot({ path: info.outputPath(`model-reasoning-${width}.png`), animations: 'disabled' });
+    await effort.scrollIntoViewIfNeeded();
+    await expect(effort).toBeInViewport({ ratio: 0.9 });
+    await page.screenshot({ path: info.outputPath(`model-reasoning-effort-${width}.png`), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(trigger).toBeFocused();
+    const first = await send('默认强度');
+    expect(first).toMatchObject({ mode: 'live', model: 'gpt-6-luna', question: '默认强度' });
+    expect(first).not.toHaveProperty('reasoningEffort');
+    expect(first).not.toHaveProperty('repairReasoningEffort');
+
+    await trigger.click();
+    const highest = effort.getByRole('radio', { name: '最高', exact: true });
+    await highest.focus();
+    await page.keyboard.press('Space');
+    await expect(highest).toBeChecked();
+    await expect(panel).toBeVisible();
+    await page.keyboard.press('Escape');
+    const max = await send('最高强度');
+    expect(max).toMatchObject({ mode: 'live', model: 'gpt-6-luna', reasoningEffort: 'max' });
+    expect(max).not.toHaveProperty('repairReasoningEffort');
+    await expect(page.getByTestId('model-reasoning')).toContainText(/最高|max/i);
+
+    await trigger.click();
+    await models.focus();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(panel).toBeVisible();
+    await expect(models.getByRole('option', { name: 'gpt-5.1', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expectEffortChoices(effort);
+    await expectDefaultEffort(effort);
+    await effort.getByRole('radio', { name: '高', exact: true }).check();
+    await page.keyboard.press('Escape');
+    const high = await send('另一模型高强度');
+    expect(high).toMatchObject({ mode: 'live', model: 'gpt-5.1', reasoningEffort: 'high' });
+    expect(high).not.toHaveProperty('repairReasoningEffort');
+
+    await trigger.click();
+    await models.getByRole('option', { name: 'gpt-6-luna', exact: true }).click();
+    await expect(effort.getByRole('radio', { name: '最高', exact: true })).toBeChecked();
+    const resetMain = effort.getByRole('button', { name: '恢复默认', exact: true });
+    await resetMain.focus();
+    await page.keyboard.press('Enter');
+    await expect(resetMain).toHaveCount(0);
+    await expect(effort.getByRole('radio', { name: '最高', exact: true })).toBeFocused();
+    await expectDefaultEffort(effort);
+    await page.keyboard.press('Escape');
+    const reset = await send('恢复默认强度');
+    expect(reset).toMatchObject({ mode: 'live', model: 'gpt-6-luna' });
+    expect(reset).not.toHaveProperty('reasoningEffort');
+    await expect(page.getByTestId('model-reasoning')).toContainText('默认');
+    await select(page, '回答来源', '离线模拟');
+    const offline = await send('离线不带模型参数');
+    expect(offline).toMatchObject({ mode: 'mock', question: '离线不带模型参数' });
+    expect(offline).not.toHaveProperty('model');
+    expect(offline).not.toHaveProperty('reasoningEffort');
+    expect(offline).not.toHaveProperty('repairReasoningEffort');
+    expect(network.settingsCalls.filter(call => call.action === 'save')).toHaveLength(0);
+    expect(network.blocked).toEqual([]);
+  });
+
+  test(`修复模型从已登记列表选择并独立保存强度 ${width}px ${theme}`, async ({ page }, info) => {
+    const network = await mockNetwork(page, reasoningSettings);
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto('/');
+    await openSettings(page);
+    const dialog = page.getByRole('dialog', { name: '模型设置' });
+    const model = dialog.getByRole('radiogroup', { name: '修复模型 ID', exact: true });
+    const effort = dialog.getByRole('radiogroup', { name: '修复推理强度', exact: true });
+    const modelOption = (name: string) => model.getByRole('radio', { name, exact: true });
+    const effortOption = (name: string) => effort.getByRole('radio', { name, exact: true });
+    const enabled = dialog.getByRole('switch', { name: '启用自动修复' });
+    await expect(enabled).toBeChecked();
+    await expect(model).toBeVisible();
+    await expect(effort).toBeVisible();
+    await expect(modelOption('gpt-5.1')).toBeChecked();
+    await expect(effortOption('低')).toBeChecked();
+    await expectEffortChoices(effort);
+    await expect(model.getByRole('radio')).toHaveCount(reasoningSettings.models.length);
+    for (const id of reasoningSettings.models) await expect(modelOption(id)).toBeVisible();
+    await modelOption('gpt-6-luna').focus();
+    await page.keyboard.press('Space');
+    await expect(modelOption('gpt-6-luna')).toBeChecked();
+    await expectEffortChoices(effort);
+    await expectDefaultEffort(effort);
+    await effortOption('最高').check();
+    await enabled.uncheck();
+    await enabled.check();
+    await expect(modelOption('gpt-6-luna')).toBeChecked();
+    await expect(effortOption('最高')).toBeChecked();
+    await model.scrollIntoViewIfNeeded();
+    await expect(model).toBeInViewport({ ratio: 0.9 });
+    await page.screenshot({ path: info.outputPath(`repair-model-${width}.png`), animations: 'disabled' });
+    await effort.scrollIntoViewIfNeeded();
+    await expect(effort).toBeInViewport({ ratio: 0.9 });
+    await page.screenshot({ path: info.outputPath(`repair-reasoning-${width}.png`), animations: 'disabled' });
+    await dialog.getByRole('button', { name: '保存设置' }).click();
+    await expect.poll(() => network.settingsCalls.filter(call => call.action === 'save').length).toBe(1);
+    const saved = network.settingsCalls.filter(call => call.action === 'save')[0].value;
+    expect(saved).toMatchObject({ repairEnabled: true, repairModel: 'gpt-6-luna', repairReasoningEffort: 'max' });
+    expect(saved).not.toHaveProperty('apiKey');
+    await expect(dialog).toBeHidden();
+    await openSettings(page);
+    await expect(modelOption('gpt-6-luna')).toBeChecked();
+    await expect(effortOption('最高')).toBeChecked();
+    const resetRepair = effort.getByRole('button', { name: '恢复默认', exact: true });
+    await resetRepair.focus();
+    await page.keyboard.press('Enter');
+    await expect(resetRepair).toHaveCount(0);
+    await expect(effortOption('最高')).toBeFocused();
+    await expectDefaultEffort(effort);
+    await dialog.getByRole('button', { name: '保存设置' }).click();
+    await expect.poll(() => network.settingsCalls.filter(call => call.action === 'save').length).toBe(2);
+    const afterReset = network.settingsCalls.filter(call => call.action === 'save')[1].value;
+    expect(afterReset).toMatchObject({ repairEnabled: true, repairModel: 'gpt-6-luna' });
+    expect(afterReset).not.toHaveProperty('repairReasoningEffort');
+    await expect(dialog).toBeHidden();
+    await openSettings(page);
+    await modelOption('gpt-5.1').check();
+    await expectEffortChoices(effort);
+    await expectDefaultEffort(effort);
+    await effortOption('高').check();
+    await dialog.getByRole('button', { name: '移除模型 2', exact: true }).click();
+    await expect(modelOption('gpt-5.1')).toHaveCount(0);
+    await expect(modelOption('gpt-6-luna')).toBeChecked();
+    await expectDefaultEffort(effort);
+    await dialog.getByRole('button', { name: '保存设置' }).click();
+    await expect.poll(() => network.settingsCalls.filter(call => call.action === 'save').length).toBe(3);
+    const afterRemoval = network.settingsCalls.filter(call => call.action === 'save')[2].value;
+    expect(afterRemoval.models).toEqual(['gpt-6-luna', longModelId]);
+    expect(afterRemoval.models).toContain(afterRemoval.repairModel);
+    expect(afterRemoval).not.toHaveProperty('repairReasoningEffort');
+    expect(afterRemoval).not.toHaveProperty('apiKey');
+    expect(network.blocked).toEqual([]);
+  });
+}
+
+test('未登记型号同样提供五档，旧设置不触发保存', async ({ page }) => {
+  const legacy: Settings = { ...configured, models: ['unverified-model'], repairEnabled: true };
+  const network = await mockNetwork(page, legacy);
+  await page.goto('/');
+  await openSettings(page);
+  const dialog = page.getByRole('dialog', { name: '模型设置' });
+  await expect(dialog.getByRole('radiogroup', { name: '修复模型 ID' }).getByRole('radio', { name: 'unverified-model', exact: true })).toBeChecked();
+  const repairEffort = dialog.getByRole('radiogroup', { name: '修复推理强度' });
+  await expectEffortChoices(repairEffort);
+  await expectDefaultEffort(repairEffort);
+  await expect(repairEffort).not.toContainText(/未核实|档位.*上游.*决定/);
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  expect(network.settingsCalls.filter(call => call.action === 'save')).toHaveLength(0);
+  await select(page, '回答来源', '真实模式');
+  await page.getByRole('combobox', { name: '模型', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: '选择模型和推理强度' });
+  const effort = panel.getByRole('radiogroup', { name: '推理强度' });
+  await expectEffortChoices(effort);
+  await expectDefaultEffort(effort);
+  await expect(effort).not.toContainText(/未核实|档位.*上游.*决定/);
+  await page.keyboard.press('Escape');
+  await page.getByRole('textbox', { name: '问题' }).fill('未确认型号');
+  await page.getByRole('button', { name: '提交问题' }).click();
+  await expect.poll(() => network.answers.length).toBe(1);
+  expect(network.answers[0]).toMatchObject({ mode: 'live', model: 'unverified-model' });
+  expect(network.answers[0]).not.toHaveProperty('reasoningEffort');
+  expect(network.blocked).toEqual([]);
+});
+
+test('无登记模型时不能保存启用的修复配置', async ({ page }) => {
+  const network = await mockNetwork(page, empty);
+  await page.goto('/');
+  await openSettings(page);
+  const dialog = page.getByRole('dialog', { name: '模型设置' });
+  await dialog.getByRole('switch', { name: '启用自动修复' }).check();
+  const models = dialog.getByRole('radiogroup', { name: '修复模型 ID' });
+  const effort = dialog.getByRole('radiogroup', { name: '修复推理强度' });
+  await expect(models).toBeVisible();
+  await expect(models.getByRole('radio')).toHaveCount(0);
+  await expect(models).toContainText('请先在上方添加有效的模型 ID');
+  await expect(effort).toBeVisible();
+  await expectEffortChoices(effort, true);
+  await expectDefaultEffort(effort, '请先选择模型');
+  const save = dialog.getByRole('button', { name: '保存设置' });
+  if (await save.isEnabled()) await save.click();
+  await expect(dialog).toBeVisible();
+  expect(network.settingsCalls.filter(call => call.action === 'save')).toHaveLength(0);
+  expect(network.blocked).toEqual([]);
+});
+
+test('上游拒绝所选强度时提示错误，不降档或额外重试', async ({ page }) => {
+  const network = await mockNetwork(page, reasoningSettings);
+  network.failNextAnswer('该模型不支持所选推理强度，请选择其他档位。');
+  await page.goto('/');
+  await select(page, '回答来源', '真实模式');
+  await page.getByRole('combobox', { name: '模型', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: '选择模型和推理强度' });
+  await panel.getByRole('radio', { name: '最高', exact: true }).check();
+  await page.keyboard.press('Escape');
+  await page.getByRole('textbox', { name: '问题' }).fill('检查上游拒绝');
+  await page.getByRole('button', { name: '提交问题' }).click();
+  await expect(page.getByTestId('model-status')).toHaveText('生成失败');
+  await expect(page.getByTestId('model-error')).toContainText('该模型不支持所选推理强度');
+  expect(network.answers).toHaveLength(1);
+  expect(network.answers[0]).toMatchObject({ model: 'gpt-6-luna', reasoningEffort: 'max' });
+  expect(network.blocked).toEqual([]);
+});

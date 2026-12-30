@@ -1,10 +1,11 @@
 import { componentMetadata, isOptionRepairInput, isReservedStateName, maxRepairTargets, maxUnitSetupLength,
-  maxUnitSourceLength, nativeGlobalNames, type RepairTargetInput } from '@iui/protocol';
+  maxUnitSourceLength, nativeGlobalNames, isReasoningEffort, type RepairTargetInput } from '@iui/protocol';
 import OpenAI from 'openai';
 import { scopedCatalog } from '../catalog';
 import type { RepairConfig } from '../config';
 import { completedOutput, ModelOutputError } from '../output-items';
 import type { ModelUsage } from '../provider';
+import { rejectedReasoningEffort } from '../reasoning';
 
 export type RepairInput = RepairTargetInput;
 
@@ -12,6 +13,7 @@ type Repair = { id: string; replacement: string | null; setup?: string | null };
 type UnitScope = NonNullable<RepairInput['scope']>;
 const messages = {
   invalidInput: '局部修复输入超出允许范围。',
+  unsupportedEffort: '修复模型不接受所选推理强度。请在设置中选择其他档位或使用默认强度。',
   refused: '模型拒绝局部修复。',
   incomplete: '模型未完成局部修复。',
   upstream: '局部修复请求失败。',
@@ -182,6 +184,9 @@ function projectUnitScope({ scope, available, required, source, problem }: Repai
 }
 
 function requestInput(config: RepairConfig, apiKey: string, question: string, targets: readonly RepairInput[]) {
+  if (config.reasoningEffort !== undefined && !isReasoningEffort(config.reasoningEffort)) {
+    throw new RepairProviderError('unsupportedEffort');
+  }
   if (!apiKey.trim() || /[\r\n]/u.test(apiKey) || !config.model.trim() || hasCredential(config.model, apiKey)
     || (config.timeoutMs !== undefined &&
       (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 2_147_483_647))
@@ -394,6 +399,7 @@ export async function requestRepair(
     const response = await client.responses.create({
       model: config.model, input: JSON.stringify(context), instructions: repairInstructions, text: format(context.targets),
       store: false, stream: false,
+      ...(config.reasoningEffort !== undefined ? { reasoning: { effort: config.reasoningEffort } } : {}),
       ...(config.maxOutputTokens !== undefined ? { max_output_tokens: config.maxOutputTokens } : {}),
     }, { signal });
     usage = readUsage(response.usage);
@@ -416,6 +422,9 @@ export async function requestRepair(
     }
     if (error instanceof RepairProviderError) throw new RepairProviderError(error.kind, usage);
     if (error instanceof ModelOutputError) throw new RepairProviderError(error.kind === 'refusal' ? 'refused' : 'invalidOutput', usage);
+    if (config.reasoningEffort !== undefined && rejectedReasoningEffort(error)) {
+      throw new RepairProviderError('unsupportedEffort', usage);
+    }
     if (error instanceof OpenAI.APIConnectionTimeoutError) throw new RepairProviderError('timeout', usage);
     throw new RepairProviderError('upstream', usage);
   }

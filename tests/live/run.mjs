@@ -84,7 +84,7 @@ const sdkVersion = baseline ? createRequire(resolve('apps/server/package.json'))
 const instructionsHash = hash(instructions);
 const formatHash = hash(JSON.stringify(format));
 const allowedMainFields = new Set(['model', 'input', 'instructions', 'stream', 'store', 'max_output_tokens', ...Object.keys(format)]);
-const allowedRepairFields = new Set(['model', 'input', 'instructions', 'text', 'stream', 'store', 'max_output_tokens']);
+const allowedRepairFields = new Set(['model', 'input', 'instructions', 'text', 'stream', 'store', 'max_output_tokens', 'reasoning']);
 
 function safeBaselineConfig(settings) {
   const safeModel = model => typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(model) &&
@@ -96,7 +96,8 @@ function safeBaselineConfig(settings) {
   return { model: settings.model, timeoutMs: settings.timeoutMs ?? defaultLiveTimeoutMs,
     sdkTimeoutMs: settings.timeoutMs ?? null, maxOutputTokens: settings.maxOutputTokens ?? null, store: false, maxRetries: 0,
     maxMainRequests: 1, sampling: 'provider-default',
-    repair: { model: repair.model, timeoutMs: repair.timeoutMs ?? null, maxOutputTokens: repair.maxOutputTokens ?? null,
+    repair: { model: repair.model, reasoningEffort: repair.reasoningEffort ?? null,
+      timeoutMs: repair.timeoutMs ?? null, maxOutputTokens: repair.maxOutputTokens ?? null,
       maxTargets: repair.maxTargets, maxRequests: repair.maxRequests ?? 1 } };
 }
 
@@ -225,7 +226,9 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
         meta.repair.calls < (meta.repair.config.maxRequests ?? 1)) {
       const payload = JSON.parse(request.input);
       const schema = request.text?.format;
-      if (request.model !== meta.repair.config.model || request.store !== false || request.tools ||
+      const effort = meta.repair.config.reasoningEffort;
+      if (!isDeepStrictEqual(request.reasoning, effort ? { effort } : undefined) ||
+          request.model !== meta.repair.config.model || request.store !== false || request.tools ||
           request.previous_response_id || schema?.name !== 'ui_repairs' || !schema.strict ||
           payload.question !== question || !Array.isArray(payload.targets) || !payload.targets.length ||
           payload.targets.length > meta.repair.config.maxTargets) throw Error('unexpected repair request');
@@ -236,7 +239,8 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
       meta.repair.calls++;
       const attempt = { batch: meta.repair.calls, usage: null };
       meta.repair.requests.push(attempt);
-      record('repair-request', { batch: attempt.batch, model: request.model, targets: payload.targets,
+      record('repair-request', { batch: attempt.batch, model: request.model, reasoningEffort: effort ?? null,
+        targets: payload.targets,
         schemaHash: hash(JSON.stringify(schema)), instructionsHash: hash(request.instructions) });
       try {
         const response = await local(input, options);

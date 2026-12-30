@@ -1,3 +1,5 @@
+import { isReasoningEffort, type ReasoningEffort } from './reasoning';
+
 // 每批编辑目标上限，与用户可独立配置的总请求次数无关。
 export const maxRepairTargets = 3;
 
@@ -7,6 +9,7 @@ export type ModelSettings = {
   timeoutMs?: number;
   repairEnabled: boolean;
   repairModel?: string;
+  repairReasoningEffort?: ReasoningEffort;
   repairMaxRequests?: number;
   repairMaxTargets?: number;
   repairTimeoutMs?: number;
@@ -34,16 +37,17 @@ const limits = {
   repairMaxRequests: Number.MAX_SAFE_INTEGER, repairMaxTargets: maxRepairTargets,
   repairTimeoutMs: 2147483647, repairMaxOutputTokens: Number.MAX_SAFE_INTEGER,
 };
-const fields = new Set(['models', 'apiKey', 'repairEnabled', 'repairModel', ...Object.keys(limits)]);
+const fields = new Set(['models', 'apiKey', 'repairEnabled', 'repairModel', 'repairReasoningEffort', ...Object.keys(limits)]);
 
 export function parseSettingsUpdate(value: unknown): SettingsUpdate | null {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).some(key => !fields.has(key))) return null;
   const data = value as Record<string, unknown>;
-  const { models, apiKey, repairEnabled, repairModel } = data;
+  const { models, apiKey, repairEnabled, repairModel, repairReasoningEffort } = data;
   if (!Array.isArray(models) || models.length > 64 || !models.every(isModelId) ||
       new Set(models).size !== models.length || typeof repairEnabled !== 'boolean' ||
-      (repairModel !== undefined && !isModelId(repairModel)) ||
+      (repairModel !== undefined && (!isModelId(repairModel) || !models.includes(repairModel))) ||
+      (repairReasoningEffort !== undefined && (!repairModel || !isReasoningEffort(repairReasoningEffort))) ||
       (apiKey != null && (!isApiKey(apiKey) || models.includes(apiKey) || apiKey === repairModel))) return null;
   for (const [key, max] of Object.entries(limits)) {
     const item = data[key];

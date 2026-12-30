@@ -1,10 +1,11 @@
-import type { ModelProtocol, ModelRequest } from '@iui/protocol';
+import { isReasoningEffort, type ModelProtocol, type ModelRequest } from '@iui/protocol';
 import OpenAI from 'openai';
 import { readModelConfig, type ModelConfig } from './config';
 import { renderToolName, requestFormat } from './formats';
 import { createMockFetch } from './mock';
 import { ModelOutputError, ModelOutputItems, type IndexedOutput, type ModelOutputBoundary } from './output-items';
 import { buildInstructions } from './prompt';
+import { rejectedReasoningEffort } from './reasoning';
 
 const baseURL = 'https://api.openai.com/v1';
 const mockApiKey = 'iui-offline-placeholder';
@@ -22,6 +23,8 @@ const messages = {
   protocol: '模型输出与所选协议不符。',
   sourceLimit: '原文超过 64 KiB 的 UTF-8 大小上限。',
   rejectedFormat: '上游拒绝了所选输出协议。',
+  invalidEffort: '推理强度无效。请重新选择档位或恢复默认。',
+  rejectedEffort: '上游拒绝了所选推理强度。请选择其他档位或使用默认强度。',
   cancelled: '模型请求已取消。',
 } as const;
 
@@ -110,13 +113,18 @@ export async function* streamModel(
   onBoundary?: (boundary: ModelOutputBoundary) => void,
 ): AsyncGenerator<string> {
   const { protocol } = request;
+  const effort = request.mode === 'live' ? request.reasoningEffort : undefined;
   try {
     signal.throwIfAborted();
+    if (request.mode === 'live' && effort !== undefined &&
+        (!request.model || !isReasoningEffort(effort))) throw new ModelError('invalidEffort');
     const config = request.mode === 'live' ? settings ?? await readModelConfig(request.model) : undefined;
     if (config && !config.enabled) throw new ModelError(config.reason ?? 'disabled');
-    const apiKey = config?.apiKey ?? mockApiKey;
-    const model = config?.model ?? mockModel;
-    if (!apiKey || !model) throw new ModelError('configuration');
+    const apiKey = config ? config.apiKey : mockApiKey;
+    const model = config ? config.model : mockModel;
+    if (!apiKey || !model || request.mode === 'live' && request.model !== undefined && request.model !== model) {
+      throw new ModelError('configuration');
+    }
     const toolStream = protocol === 'cfg' ? new RenderToolStream() : undefined;
     const items = new ModelOutputItems(request.mode === 'live', !toolStream, onBoundary);
 
@@ -141,6 +149,7 @@ export async function* streamModel(
       store: false,
       stream: true,
       ...requestFormat(protocol),
+      ...(effort !== undefined ? { reasoning: { effort } } : {}),
       ...(config?.maxOutputTokens !== undefined ? { max_output_tokens: config.maxOutputTokens } : {}),
     }, { signal });
 
@@ -219,6 +228,7 @@ export async function* streamModel(
     if (signal.aborted) throw new ModelError('cancelled');
     if (error instanceof ModelError) throw error;
     if (error instanceof ModelOutputError) throw new ModelError(error.kind);
+    if (effort !== undefined && rejectedReasoningEffort(error)) throw new ModelError('rejectedEffort');
     if (rejectedFormat(error, protocol)) throw new ModelError('rejectedFormat');
     throw new ModelError('upstream');
   }

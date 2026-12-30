@@ -925,6 +925,31 @@ it('halts the remaining batch budget after an upstream request fails', async () 
   expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
 });
 
+it('reports a rejected repair effort for its targets and halts the remaining budget', async () => {
+  const request = { ...live, model: 'gpt-5.2', reasoningEffort: 'high' } as const;
+  const repair = { ...batchSettings.repair, model: 'gpt-6-luna', reasoningEffort: 'low' } as const;
+  vi.mocked(readModelConfig).mockResolvedValue({ ...batchSettings, model: request.model, repair });
+  const out = channel();
+  vi.mocked(streamModel).mockImplementation(async function* () {
+    yield prefix + batched.slice(0, 2).map(target => target.source).join('');
+    yield tail;
+  });
+  vi.mocked(requestRepair).mockRejectedValue(new RepairProviderError('unsupportedEffort'));
+  await runAnswer(request, out);
+  expect(vi.mocked(streamModel).mock.calls[0][0]).toEqual(request);
+  expect(requestRepair).toHaveBeenCalledOnce();
+  expect(vi.mocked(requestRepair).mock.calls[0][0]).toEqual(repair);
+  const status = out.log.filter(message => message.type === 'repair.status');
+  const decisions = out.log.filter(message => message.type === 'repair.decision' && message.reason === 'unsupported-effort');
+  expect(status).toMatchObject([{ status: 'pending', model: repair.model }, { status: 'rejected' }]);
+  expect(decisions).toHaveLength(1);
+  expect(out.log.indexOf(decisions[0])).toBeGreaterThan(out.log.indexOf(status[0]));
+  expect(out.log.indexOf(decisions[0])).toBeLessThan(out.log.indexOf(status[1]));
+  expect(out.log.filter(message => message.type === 'program.snapshot').at(-1)?.program.root.children?.map(node => node.type))
+    .toEqual(['Slider', 'Text']);
+  expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+});
+
 it('cancels an unlimited repair when the main answer expires', async () => {
   const out = channel();
   vi.mocked(readModelConfig).mockResolvedValue({ ...settings, repair: { model: 'offline', maxTargets: 3 } });
