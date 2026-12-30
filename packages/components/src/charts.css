@@ -1,5 +1,6 @@
 .iui-chart {
   --iui-chart-ink: var(--iui-accent);
+  container: iui-chart / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--iui-space-md);
@@ -28,11 +29,17 @@
 }
 
 .iui-chart-baseline {
-  stroke: var(--iui-field-border);
+  stroke: var(--iui-indicator-border);
+  stroke-opacity: 0.65;
 }
 
 .iui-chart-bar {
   fill: var(--iui-chart-ink);
+  fill-opacity: 0.78;
+}
+
+.iui-chart-bar[data-active] {
+  fill-opacity: 1;
 }
 
 .iui-chart-line {
@@ -40,7 +47,7 @@
   stroke: var(--iui-chart-ink);
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 2.25px;
+  stroke-width: 2.5px;
 }
 
 .iui-chart-point {
@@ -54,6 +61,11 @@
 .iui-chart .iui-scatter-point {
   fill: var(--iui-chart-ink);
   stroke: var(--iui-surface);
+}
+
+.iui-chart .iui-scatter-point[data-active],
+.iui-chart-point[data-active] {
+  stroke-width: 2px;
 }
 
 .iui-chart-gridline,
@@ -72,8 +84,14 @@
 
 .iui-chart-data > div {
   min-inline-size: 0;
-  padding-block-start: var(--iui-space-sm);
-  border-block-start: 1px solid var(--iui-border);
+  padding: var(--iui-space-sm) 0.75rem;
+  border: 1px solid var(--iui-border);
+  border-radius: var(--iui-radius-sm);
+}
+
+.iui-chart-data > div[data-active] {
+  background: var(--iui-subtle-surface);
+  border-color: var(--iui-chart-ink);
 }
 
 .iui-chart-data dt {
@@ -119,6 +137,27 @@
   font-variant-numeric: tabular-nums;
 }
 
+.iui-scatter-target {
+  display: block;
+  min-inline-size: 0;
+  inline-size: 100%;
+  min-block-size: var(--iui-control-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--iui-radius-md);
+  background: var(--iui-subtle-surface);
+  cursor: crosshair;
+}
+
+.iui-scatter-guide {
+  fill: none;
+  stroke: var(--iui-chart-ink);
+  stroke-dasharray: 2 3;
+  stroke-opacity: 0.7;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
 .iui-scatter-y-title {
   grid-column: 1 / -1;
 }
@@ -137,6 +176,7 @@
 
 .iui-scatter-y-range {
   flex-direction: column;
+  padding-block: 0.2em;
   text-align: end;
 }
 
@@ -152,6 +192,14 @@
 
 .iui-scatter-x-range > :last-child {
   text-align: end;
+}
+
+.iui-scatter-x-range > span,
+.iui-scatter-y-range > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .iui-scatter-plot :is(.iui-scatter-x-range, .iui-scatter-y-range):has(> :only-child) {
@@ -176,8 +224,10 @@
   }
 
   .iui-chart-gridline,
-  .iui-chart-baseline {
+  .iui-chart-baseline,
+  .iui-scatter-guide {
     stroke: GrayText;
+    stroke-opacity: 1;
   }
 
   .iui-chart-point[data-active],
@@ -185,6 +235,10 @@
   .iui-chart .iui-scatter-point {
     fill: var(--iui-chart-ink);
     stroke: Canvas;
+  }
+
+  .iui-chart .iui-scatter-point[data-active] {
+    stroke: Highlight;
   }
 
   .iui-chart-area {

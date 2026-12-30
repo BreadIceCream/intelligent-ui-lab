@@ -8,7 +8,7 @@
   min-block-size: var(--iui-field-control-height);
   padding: var(--iui-space-unit) var(--iui-control-inline-padding, 0.75rem);
   border: 1px solid var(--iui-field-border);
-  border-radius: 100vmax;
+  border-radius: var(--iui-radius-field);
   background: var(--iui-surface);
   color: var(--iui-text);
   font: var(--iui-font-small);
@@ -18,7 +18,8 @@
   text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
-  transition: border-color var(--iui-duration-fast) ease;
+  touch-action: manipulation;
+  transition: background-color var(--iui-duration-fast) ease, border-color var(--iui-duration-fast) ease;
 }
 
 .iui-date-picker-trigger > svg,
@@ -28,9 +29,10 @@
   block-size: var(--iui-control-glyph-size, 1rem);
 }
 
+.iui-date-picker-trigger > svg { color: var(--iui-secondary); }
+
 .iui-date-picker-chevron {
   margin-inline-start: auto;
-  color: var(--iui-secondary);
   transition: transform var(--iui-duration-fast) ease;
 }
 
@@ -46,10 +48,11 @@
   border-color: var(--iui-field-border-hover);
 }
 
-.iui-date-picker-trigger:focus-visible,
-.iui-date-picker-trigger[aria-expanded='true'] {
+.iui-date-picker-trigger:enabled:active { background-color: var(--iui-active); }
+
+.iui-date-picker-trigger:focus-visible {
   outline: var(--iui-focus-outline);
-  outline-offset: -0.0625rem;
+  outline-offset: 0.125rem;
 }
 
 .iui-date-picker-calendar {
@@ -57,7 +60,7 @@
   z-index: 10;
   box-sizing: border-box;
   inline-size: 18rem;
-  padding: 0.625rem;
+  padding: var(--iui-space-sm);
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--iui-border);
@@ -76,13 +79,14 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.375rem;
-  margin-block-end: 0.4375rem;
+  gap: var(--iui-space-sm);
+  margin-block-end: var(--iui-space-unit);
 }
 
 .iui-date-picker-month-bar h2 {
   margin: 0;
-  font: var(--iui-font-body);
+  font: var(--iui-font-small);
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   text-align: center;
   overflow-wrap: anywhere;
@@ -95,11 +99,13 @@
   background: transparent;
   color: inherit;
   font: inherit;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .iui-date-picker-calendar button:disabled {
-  opacity: 0.45;
+  opacity: var(--iui-disabled-opacity);
   cursor: not-allowed;
 }
 
@@ -111,8 +117,8 @@
 .iui-date-picker-month-bar button {
   display: grid;
   place-items: center;
-  inline-size: 2.125rem;
-  block-size: 2.125rem;
+  inline-size: var(--iui-control-size);
+  block-size: var(--iui-control-size);
   color: var(--iui-secondary);
 }
 
@@ -124,7 +130,7 @@
 }
 
 .iui-date-picker-grid th {
-  padding: 0.125rem 0 0.375rem;
+  padding: var(--iui-space-unit) 0;
   color: var(--iui-secondary);
   font: var(--iui-font-caption);
   overflow-wrap: anywhere;
@@ -141,19 +147,18 @@
   inline-size: 100%;
   max-inline-size: 2.25rem;
   aspect-ratio: 1;
-  font-variant-numeric: tabular-nums;
   vertical-align: top;
 }
 
 .iui-date-picker-day[aria-current='date']::after {
   position: absolute;
-  inset-block-end: 0.25rem;
-  inset-inline-start: 50%;
+  inset-block-end: var(--iui-space-unit);
+  inset-inline: 0;
   inline-size: 0.1875rem;
   block-size: 0.1875rem;
+  margin-inline: auto;
   border-radius: 50%;
   background: currentColor;
-  transform: translateX(-50%);
   content: '';
 }
 
@@ -163,28 +168,31 @@
   font-weight: 600;
 }
 
+.iui-date-picker-calendar button:enabled:active {
+  background-color: var(--iui-active);
+}
+
+.iui-date-picker-grid [aria-selected='true'] > button:enabled:active {
+  background-color: var(--iui-action-active);
+}
+
 @media (hover: hover) {
   .iui-date-picker-trigger:enabled:hover {
     border-color: var(--iui-field-border-hover);
   }
 
-  .iui-date-picker-calendar :is(.iui-date-picker-month-bar, td[aria-selected='false']) > button:enabled:hover {
+  .iui-date-picker-calendar :is(.iui-date-picker-month-bar, td[aria-selected='false']) > button:enabled:hover:not(:active) {
     background: var(--iui-hover);
   }
 }
 
 @media (pointer: coarse), (max-width: 40rem) {
   .iui-date-picker-calendar {
-    inline-size: 20.75rem;
+    inline-size: 20.5rem;
   }
 
   .iui-date-picker-day {
     max-inline-size: 2.75rem;
-  }
-
-  .iui-date-picker-month-bar button {
-    inline-size: 2.75rem;
-    block-size: 2.75rem;
   }
 }
 
@@ -194,8 +202,7 @@
   }
 
   .iui-date-picker-calendar button:focus-visible,
-  .iui-date-picker-trigger:focus-visible,
-  .iui-date-picker-trigger[aria-expanded='true'] {
+  .iui-date-picker-trigger:focus-visible {
     outline-color: Highlight;
   }
 }

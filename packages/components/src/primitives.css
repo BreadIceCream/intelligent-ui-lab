@@ -13,10 +13,11 @@
   text-decoration: none;
   overflow-wrap: anywhere;
   box-sizing: border-box;
+  touch-action: manipulation;
   transition: color var(--iui-duration-fast, 140ms) ease, background-color var(--iui-duration-fast, 140ms) ease;
 }
 .iui-link :is(span, bdi) { min-inline-size: 0; }
-.iui-link span { text-decoration: underline dotted var(--iui-secondary); text-underline-offset: 0.24em; }
+.iui-link span { text-decoration: underline; text-decoration-color: var(--iui-secondary); text-underline-offset: 0.2em; }
 .iui-link bdi { font-size: 0.875em; color: var(--iui-secondary); }
 .iui-link svg { flex: none; }
 .iui-link[data-variant="outline"] { border: 1px solid var(--iui-field-border); padding-inline: 0.75rem; border-radius: var(--iui-radius-field); }
@@ -25,16 +26,13 @@
 .iui-link[data-size="lg"], .iui-formula[data-size="lg"] { font-size: 1.125rem; }
 .iui-formula { display: block; min-inline-size: 0; max-inline-size: 100%; overflow: auto; color: var(--iui-text); }
 .iui-formula[data-inline="true"] { display: inline-block; vertical-align: middle; }
-.iui-copy { position: relative; display: inline-flex; flex-wrap: wrap; gap: var(--iui-space-sm); align-items: center; min-inline-size: 0; }
+.iui-copy { position: relative; display: inline-flex; flex-wrap: wrap; gap: var(--iui-space-sm); align-items: center; min-inline-size: 0; max-inline-size: 100%; }
 .iui-copy [role="status"] {
   color: var(--iui-success);
-  background: var(--iui-success-soft);
-  border-radius: var(--iui-radius-sm);
-  padding: var(--iui-space-unit) var(--iui-space-sm);
   font: var(--iui-font-small);
 }
-.iui-copy [data-error="true"] { color: var(--iui-danger); background: var(--iui-danger-soft); }
-.iui-copy [role="status"]:empty { position: absolute; padding: 0; }
+.iui-copy [data-error="true"] { color: var(--iui-danger); }
+.iui-copy [role="status"]:empty { position: absolute; }
 
 .iui-carousel {
   --slide-gap: var(--iui-space-sm);
@@ -46,7 +44,7 @@
 .iui-carousel[data-gap="md"] { --slide-gap: var(--iui-space-md); }
 .iui-carousel[data-gap="lg"] { --slide-gap: var(--iui-space-lg); }
 .iui-carousel-header { display: flex; flex-wrap: wrap; gap: var(--iui-space-sm); align-items: center; margin-block-end: 0.75rem; }
-.iui-carousel-header strong { flex: 1 1 7rem; min-inline-size: 0; font: var(--iui-font-section-heading, var(--iui-font-heading-md)); }
+.iui-carousel-header strong { flex: 1 1 7rem; min-inline-size: 0; font: var(--iui-font-section-heading, var(--iui-font-heading-md)); text-wrap: pretty; }
 .iui-carousel-controls { display: flex; flex-wrap: wrap; gap: var(--iui-space-unit); margin-inline-start: auto; }
 .iui-carousel-header button {
   border-radius: 50%;
@@ -57,12 +55,17 @@
   block-size: var(--iui-field-height);
   flex: none;
   cursor: pointer;
+  touch-action: manipulation;
   display: grid;
   place-items: center;
   transition: background-color var(--iui-duration-fast, 140ms) ease, border-color var(--iui-duration-fast, 140ms) ease;
 }
 .iui-carousel-header button:disabled { opacity: var(--iui-disabled-opacity); cursor: default; }
-.iui-link:focus-visible, .iui-carousel :focus-visible { outline: var(--iui-focus-outline); outline-offset: 2px; }
+:is(.iui-link, .iui-carousel-header button, .iui-carousel-track):focus-visible {
+  outline: var(--iui-focus-outline);
+  outline-offset: var(--iui-focus-offset);
+}
+.iui-carousel-track:focus-visible { outline-offset: -0.125rem; }
 .iui-carousel-track {
   display: grid;
   grid-auto-flow: column;
@@ -74,13 +77,16 @@
   scrollbar-width: thin;
   padding-block: 0.25rem;
 }
-.iui-carousel-track > * { scroll-snap-align: start; min-width: 0; }
+.iui-carousel-track > * { scroll-snap-align: start; min-inline-size: 0; }
 
 @media (hover: hover) {
   .iui-link:hover { color: var(--iui-link); }
+  .iui-link:hover span { text-decoration-color: currentColor; }
   .iui-link[data-variant="outline"]:hover { background: var(--iui-hover); }
   .iui-carousel-header button:enabled:hover { background: var(--iui-hover); border-color: var(--iui-field-border-hover); }
 }
+.iui-link[data-variant="outline"]:active, .iui-carousel-header button:enabled:active { background: var(--iui-active); }
+
 @media (prefers-reduced-motion: no-preference) {
   .iui-carousel-track { scroll-behavior: smooth; }
 }

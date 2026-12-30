@@ -121,8 +121,60 @@ describe('图形数据', () => {
     );
     expect(container.querySelectorAll('.iui-diagram-edge')).toHaveLength(3);
     expect(screen.getByText('查看连线')).toBeTruthy();
-    expect(screen.getByText('准备 → 核对').tagName).toBe('LI');
-    expect(screen.getByText('计数').getAttribute('data-node-name')).toBe('计数');
+    fireEvent.click(screen.getByText('查看连线'));
+    // 关系分列后，整项的可读文本和按钮名称都应完整，不能依赖直接文本节点或 CSS 生成内容。
+    const relation = screen.getByRole('button', { name: '在图中标记 准备 → 核对' });
+    expect(relation.closest('li')?.textContent).toBe('准备 → 核对');
+    expect(relation.textContent).toBe('准备 → 核对');
+    expect(container.querySelector('[data-node-name="计数"]')?.textContent).toBe('计数');
+  });
+
+  it('连线详情的指针与键盘预览标记同一条边，点按可固定与解除', async () => {
+    const { container } = render(
+      <Diagram
+        label="步骤"
+        levels={[['准备'], ['拣货', '盘点'], ['核对']]}
+        edges={[['准备', '拣货'], ['准备', '核对'], ['盘点', '核对']]}
+      />,
+    );
+    const summary = screen.getByText('查看连线').closest('summary')!;
+    const details = summary.closest('details')!;
+    expect(summary.querySelector('.iui-chart-count')?.textContent).toBe('3');
+    expect(details.open).toBe(false);
+    fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    const skip = screen.getByRole('button', { name: '在图中标记 准备 → 核对' });
+    const branch = screen.getByRole('button', { name: '在图中标记 准备 → 拣货' });
+    const endpoints = () => Array.from(container.querySelectorAll<HTMLElement>('[data-endpoint]'), (node) => [
+      node.dataset.endpoint, node.dataset.nodeName,
+    ]);
+
+    fireEvent.pointerEnter(skip, { pointerType: 'touch' });
+    expect(endpoints()).toEqual([]);
+    fireEvent.click(skip);
+    expect(skip.getAttribute('aria-pressed')).toBe('true');
+    expect(endpoints()).toEqual([['source', '准备'], ['target', '核对']]);
+    const markedPath = container.querySelector('.iui-diagram-edge[data-active]');
+    expect(markedPath).not.toBeNull();
+
+    fireEvent.pointerEnter(branch, { pointerType: 'mouse' });
+    expect(endpoints()).toEqual([['source', '准备'], ['target', '拣货']]);
+    expect(container.querySelector('.iui-diagram-edge[data-active]')).not.toBe(markedPath);
+    fireEvent.pointerLeave(branch, { pointerType: 'mouse' });
+    expect(container.querySelector('.iui-diagram-edge[data-active]')).toBe(markedPath);
+
+    act(() => branch.focus());
+    expect(endpoints()).toEqual([['source', '准备'], ['target', '拣货']]);
+    act(() => branch.blur());
+    expect(endpoints()).toEqual([['source', '准备'], ['target', '核对']]);
+    fireEvent.click(skip);
+    expect(skip.getAttribute('aria-pressed')).toBe('false');
+    expect(endpoints()).toEqual([]);
+
+    fireEvent.click(skip);
+    fireEvent.click(summary);
+    expect(details.open).toBe(false);
+    await waitFor(() => expect(endpoints()).toEqual([]));
   });
 
   it('离线地图按经纬度投影，并按相同顺序列出读数', async () => {

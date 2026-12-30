@@ -160,11 +160,15 @@ const keepPickerOpenOnInputPress: NonNullable<BaseCombobox.Input.Props['onMouseD
   if (event.currentTarget.getAttribute('aria-expanded') === 'true') event.preventBaseUIHandler();
 };
 
-function ChoicePopup({ label, container }: { label: string; container: HTMLElement | ShadowRoot | undefined }) {
+function ChoicePopup({ label, size, container }: {
+  label: string;
+  size?: ComboboxProps['size'];
+  container: HTMLElement | ShadowRoot | undefined;
+}) {
   return (
     <BaseCombobox.Portal container={container} data-iui-layer-scope="">
       <BaseCombobox.Positioner className="iui-combobox-positioner" positionMethod="fixed" align="start" sideOffset={4} collisionPadding={8}>
-        <BaseCombobox.Popup className="iui-combobox-popup">
+        <BaseCombobox.Popup className="iui-combobox-popup" data-size={size}>
           <BaseCombobox.Empty className="iui-combobox-empty">没有匹配的选项。</BaseCombobox.Empty>
           <BaseCombobox.List className="iui-combobox-list" aria-label={label}>
             {(option: ChoiceOption) => (
@@ -200,7 +204,7 @@ export function Combobox({ label, value, options, placeholder, size, disabled, o
           <ChoiceTrigger label={label} />
         </BaseCombobox.InputGroup>
       </div>
-      <ChoicePopup label={label} container={container} />
+      <ChoicePopup label={label} size={size} container={container} />
     </BaseCombobox.Root>
   );
 }
@@ -238,7 +242,7 @@ export function MultiSelect({ label, value, options, placeholder, size, disabled
           <ChoiceTrigger label={label} />
         </BaseCombobox.InputGroup>
       </div>
-      <ChoicePopup label={label} container={container} />
+      <ChoicePopup label={label} size={size} container={container} />
     </BaseCombobox.Root>
   );
 }

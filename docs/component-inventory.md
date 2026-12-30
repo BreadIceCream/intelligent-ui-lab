@@ -88,6 +88,17 @@
 
 每深入一层折叠面板，默认标题超出 16px 正文的字号增量减半。独立 Markdown 的六级标题依次为 24、22、20、19、18、17，折叠区域内按所在层级缩小增量。有标题的嵌套卡片也逐级减小标题。窄屏按内容重排，表格、图集和代码在组件内滚动。[排版实现](../packages/components/src/styles.css) · [卡片、折叠和表格样式](../packages/components/src/content.css)
 
+### 圆角与间距
+
+默认根字号下，输入、选择、步进和日期字段使用 10px 圆角。操作按钮与字段通过轮廓区分。外层卡片和菜单为 16px，内层卡片为 12px。未指定底色和边框的嵌套卡片用浅底分组。摘要读数可在窄屏并排，放大文字或空间不足时换行。滑块用填色标明范围，键盘焦点只标在读数上。
+
+### 阅读图表
+
+- 趋势图和超过四项的柱状图直接给出当前读数，点按或悬停查看指定值。短柱图直接显示全部读数。键盘可用方向键、Home 和 End 浏览。
+- 散点图将焦点保留在图上，读数显示点名和两轴数值。指针预览最近点，点按可保留读数。展开“查看数据”可以逐条核对。图形内的选择不触发业务事件。
+- 流程图的“查看连线”按起点和终点列出关系。悬停或用 Tab 聚焦可在图上定位，点击或按 Enter 固定标记，再次激活解除。收起后清除标记。密集图形可在图内滚动。
+- 环形图保留零值分类，地图的编号对应下方地点和坐标。图表与表格共享回答中的最新业务数据。[图表实现](../packages/components/src/charts.tsx) · [流程图实现](../packages/components/src/diagram.tsx)
+
 ## Select 的展开态
 
 参考 [Select 的选项样式](https://github.com/openai/apps-sdk-ui/blob/main/src/components/Select/Select.module.css)、[菜单令牌](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-components.css)和 [WAI-ARIA 单选组合框示例](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/examples/combobox-select-only/)。项目保留字符串选项和 `select` 事件，使用页面内弹层控制展开时的实际外观。

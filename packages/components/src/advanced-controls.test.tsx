@@ -97,7 +97,8 @@ it('搜索框用中文标签筛选，以键盘提交实际值并保留原控件�
   const onChange = vi.fn();
   function Example() {
     const [value, setValue] = useState('60');
-    return <Combobox label="车次" options={trains} value={value} onChange={next => { onChange(next); setValue(next); }} />;
+    return <Combobox label="车次" options={trains} value={value} size="lg"
+      onChange={next => { onChange(next); setValue(next); }} />;
   }
   const { unmount } = render(<Example />);
   const field = screen.getByRole<HTMLInputElement>('combobox', { name: '车次' });
@@ -105,6 +106,7 @@ it('搜索框用中文标签筛选，以键盘提交实际值并保留原控件�
   act(() => field.focus());
   fireEvent.input(field, { inputType: 'insertText', target: { value: '高铁' } });
   const list = await screen.findByRole('listbox', { name: '车次' });
+  expect(list.closest('.iui-combobox-popup')?.getAttribute('data-size')).toBe('lg');
   expect(within(list).getAllByRole('option').map(item => item.textContent)).toEqual(['高铁 30 分钟']);
   fireEvent.keyDown(field, { key: 'ArrowDown' });
   fireEvent.keyDown(field, { key: 'Enter' });
@@ -129,7 +131,7 @@ it('多选提交真实值数组，可移除已选项，也可清空', async () =
   const onChange = vi.fn();
   function Example() {
     const [value, setValue] = useState(['60']);
-    return <MultiSelect label="车次" options={trains} value={value} placeholder="搜列车"
+    return <MultiSelect label="车次" options={trains} value={value} size="sm" placeholder="搜列车"
       onChange={next => { onChange(next); setValue(next); }} />;
   }
   render(<Example />);
@@ -138,6 +140,7 @@ it('多选提交真实值数组，可移除已选项，也可清空', async () =
   act(() => field.focus());
   fireEvent.input(field, { inputType: 'insertText', target: { value: '30 分钟' } });
   const list = await screen.findByRole('listbox', { name: '车次' });
+  expect(list.closest('.iui-combobox-popup')?.getAttribute('data-size')).toBe('sm');
   expect(list.getAttribute('aria-multiselectable')).toBe('true');
   expect(within(list).getAllByRole('option')).toHaveLength(2);
   fireEvent.click(within(list).getByRole('option', { name: '高铁 30 分钟' }));

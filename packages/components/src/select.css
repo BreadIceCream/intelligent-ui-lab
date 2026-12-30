@@ -9,19 +9,24 @@
   min-block-size: var(--iui-field-control-height);
   padding: var(--iui-space-unit) var(--iui-control-inline-padding, 0.75rem);
   border: 1px solid var(--iui-field-border);
-  border-radius: 9999px;
+  border-radius: var(--iui-radius-field);
   background: var(--iui-surface);
   color: var(--iui-text);
   font: var(--iui-font-small);
   text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
-  transition: border-color var(--iui-duration-fast) ease;
+  touch-action: manipulation;
+  transition: background-color var(--iui-duration-fast) ease, border-color var(--iui-duration-fast) ease;
 }
 
 .iui-select-trigger[aria-expanded='true'],
 .iui-select-trigger:enabled:active {
   border-color: var(--iui-field-border-hover);
+}
+
+.iui-select-trigger:enabled:active {
+  background-color: var(--iui-active);
 }
 
 .iui-select-trigger:focus-visible {
@@ -78,7 +83,7 @@
 }
 
 .iui-select-group-title {
-  padding: .25rem .625rem .375rem;
+  padding: var(--iui-space-unit) var(--iui-space-sm);
   color: var(--iui-secondary);
   font: var(--iui-font-caption);
   font-weight: 500;
@@ -91,9 +96,10 @@
   box-sizing: border-box;
   min-block-size: 2rem;
   padding: var(--iui-space-unit) 0.625rem;
-  border-radius: 0.625rem;
+  border-radius: var(--iui-radius-field);
   overflow-wrap: anywhere;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .iui-select-option > :last-child {
@@ -102,13 +108,17 @@
 
 .iui-select-option[aria-selected='true'] {
   background-color: var(--iui-selected);
-  font-weight: 600;
 }
 
-.iui-select-option[data-highlighted]:not([aria-selected='true']) {
+.iui-select-indicator { color: var(--iui-accent); }
+
+.iui-select-option[data-highlighted]:where(:not([aria-selected='true'])) {
   background-color: var(--iui-hover);
-  outline: 1px solid var(--iui-field-border);
-  outline-offset: -1px;
+}
+
+.iui-select-option[data-highlighted]:not(:hover) {
+  outline: var(--iui-focus-outline);
+  outline-offset: -0.125rem;
 }
 
 .iui-select-option:active {
@@ -132,13 +142,15 @@
     padding-block-start: 0.25rem;
   }
   .iui-select-option {
-    min-block-size: 2.75rem;
+    min-block-size: var(--iui-control-size);
   }
 }
 
 @media (forced-colors: active) {
-  .iui-select-option[data-highlighted] {
-    outline: 1px solid Highlight;
-    outline-offset: -1px;
+  .iui-select-indicator {
+    forced-color-adjust: none;
+    color: Highlight;
   }
+
+  .iui-select-option[data-highlighted]:not(:hover) { outline-color: Highlight; }
 }

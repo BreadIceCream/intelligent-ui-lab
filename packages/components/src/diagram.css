@@ -1,0 +1,212 @@
+.iui-diagram {
+  --iui-diagram-active-ink: var(--iui-accent);
+  --iui-diagram-active-surface: var(--iui-accent-soft);
+}
+
+.iui-diagram-viewport {
+  container-type: inline-size;
+  overflow-x: auto;
+  min-inline-size: 0;
+  border-radius: var(--iui-radius-md);
+}
+
+.iui-diagram-viewport:focus-visible {
+  outline: var(--iui-focus-outline);
+  outline-offset: -2px;
+}
+
+.iui-diagram-canvas {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  box-sizing: border-box;
+  min-inline-size: calc(
+    var(--iui-diagram-columns) * min(5rem, 26cqi) +
+    (var(--iui-diagram-columns) + 1) * var(--iui-space-sm) + var(--iui-diagram-gutter)
+  );
+  gap: 2rem;
+  padding: var(--iui-space-sm);
+  padding-right: calc(var(--iui-space-sm) + var(--iui-diagram-gutter));
+}
+
+.iui-diagram-level {
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  gap: var(--iui-space-sm);
+}
+
+.iui-diagram-node {
+  flex: 1 1 0;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  max-inline-size: 14rem;
+  padding: var(--iui-space-sm) min(0.75rem, 3cqi);
+  border: 1px solid color-mix(in srgb, var(--iui-chart-ink) 36%, var(--iui-surface));
+  border-radius: var(--iui-radius-md);
+  background: color-mix(in srgb, var(--iui-chart-ink) 6%, var(--iui-surface));
+  overflow-wrap: anywhere;
+  text-align: center;
+  color: var(--iui-text);
+  font: var(--iui-font-small);
+  font-weight: 600;
+}
+
+.iui-diagram:not([data-tone='neutral']) .iui-diagram-level:first-of-type {
+  --iui-chart-ink: var(--iui-progress-neutral);
+}
+
+.iui-diagram:not([data-tone='neutral']) .iui-diagram-level:has(> :nth-child(2)) {
+  --iui-chart-ink: var(--iui-progress-violet);
+}
+
+.iui-diagram:not([data-tone='neutral']) .iui-diagram-level:last-of-type:not(:first-of-type) {
+  --iui-chart-ink: var(--iui-progress-success);
+}
+
+.iui-diagram-node[data-endpoint] {
+  background: var(--iui-diagram-active-surface);
+  border-color: var(--iui-diagram-active-ink);
+  outline: 1px solid var(--iui-diagram-active-ink);
+  outline-offset: -2px;
+}
+
+.iui-diagram-edges {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+.iui-diagram-edge {
+  fill: none;
+  stroke: var(--iui-track-fill);
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.iui-diagram-edge[data-active] {
+  stroke: var(--iui-diagram-active-ink);
+  stroke-width: 2.5px;
+}
+
+.iui-diagram .iui-chart-details {
+  --iui-diagram-link-columns: minmax(0, 1fr) 1.125rem minmax(0, 1fr);
+}
+
+.iui-diagram-link-labels,
+.iui-diagram-link {
+  display: grid;
+  grid-template-columns: var(--iui-diagram-link-columns);
+  column-gap: var(--iui-space-sm);
+  padding-inline: var(--iui-space-md);
+}
+
+.iui-diagram-link-labels {
+  padding-block: var(--iui-space-unit);
+  border-block-end: 1px solid var(--iui-border);
+  color: var(--iui-secondary);
+  font: var(--iui-font-caption);
+  font-weight: 600;
+}
+
+.iui-diagram-link-labels > :last-child {
+  grid-column: 3;
+}
+
+.iui-diagram-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.iui-diagram-links > li {
+  border-block-end: 1px solid var(--iui-border);
+}
+
+.iui-diagram-link {
+  position: relative;
+  box-sizing: border-box;
+  align-items: start;
+  inline-size: 100%;
+  min-block-size: var(--iui-control-size);
+  align-content: center;
+  padding-block: var(--iui-space-sm);
+  border: 0;
+  background: transparent;
+  color: var(--iui-text);
+  font: var(--iui-font-small);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.iui-diagram-direction {
+  justify-self: center;
+  color: var(--iui-secondary);
+  font: var(--iui-font-body);
+  line-height: 1.25rem;
+}
+
+.iui-diagram-link[data-active] {
+  background: var(--iui-diagram-active-surface);
+}
+
+.iui-diagram-link[data-active] .iui-diagram-direction {
+  color: var(--iui-diagram-active-ink);
+}
+
+.iui-diagram-link[aria-pressed='true']::after {
+  position: absolute;
+  inset-block: var(--iui-space-unit);
+  inset-inline-start: var(--iui-space-unit);
+  border-inline-start: 2px solid var(--iui-diagram-active-ink);
+  border-radius: 1px;
+  content: '';
+}
+
+.iui-diagram-link:focus-visible {
+  z-index: 1;
+  border-radius: var(--iui-radius-sm);
+  outline: var(--iui-focus-outline);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .iui-diagram {
+    --iui-diagram-active-ink: Highlight;
+    --iui-diagram-active-surface: Canvas;
+  }
+
+  .iui-diagram-node {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+
+  .iui-diagram-edge { stroke: CanvasText; }
+  .iui-diagram-edge[data-active] {
+    forced-color-adjust: none;
+    stroke: Highlight;
+  }
+
+  .iui-diagram-node[data-endpoint] {
+    forced-color-adjust: none;
+    color: CanvasText;
+    border-color: Highlight;
+    outline-color: Highlight;
+  }
+
+  .iui-diagram-link:focus-visible {
+    outline-color: Highlight;
+  }
+
+  .iui-diagram-link[aria-pressed='true']::after {
+    forced-color-adjust: none;
+    border-color: Highlight;
+  }
+}

@@ -33,6 +33,9 @@
   --iui-track-fill-hover: light-dark(#5d5d5d, #9f9f9f);
   --iui-track-fill-active: light-dark(#4f4f4f, #afafaf);
   --iui-quiet-track: light-dark(#f0f0f2, #303033);
+  --iui-neutral-fill: light-dark(#dce0e5, #464951);
+  --iui-thumb-surface: light-dark(#fff, #f0f0f2);
+  --iui-thumb-shadow: 0 1px 2px rgb(0 0 0 / 12%), 0 2px 5px rgb(0 0 0 / 7%);
   --iui-progress-neutral: light-dark(#77869a, #9aa8bd);
   --iui-progress-success: light-dark(#13833e, #5ac589);
   --iui-progress-warning: light-dark(#a46a16, #f4bb60);
@@ -50,12 +53,14 @@
   --iui-disabled-opacity: 0.55;
   --iui-space-unit: 0.25rem;
   --iui-space-sm: 0.5rem;
+  --iui-space-3: 0.75rem;
   --iui-space-md: 1rem;
   --iui-space-lg: 1.5rem;
   --iui-radius-sm: 0.5rem;
   --iui-radius-field: 0.625rem;
   --iui-radius-md: 0.75rem;
   --iui-radius-lg: 1rem;
+  --iui-radius-pill: 9999px;
   --iui-control-size: 2.25rem;
   --iui-field-height: max(2.5rem, var(--iui-control-size));
   /* Windows 上先匹配中文界面字体，避免通用字体回退到宋体。 */
@@ -103,6 +108,7 @@
     --iui-indicator-border: var(--iui-text);
     --iui-switch-thumb: var(--iui-text);
     --iui-track-edge: var(--iui-secondary);
+    --iui-neutral-fill: var(--iui-track-fill);
     --iui-selection-edge: var(--iui-text);
   }
 }

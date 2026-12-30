@@ -1,4 +1,4 @@
-:where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size='sm'] {
+:where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu, .iui-advanced-control, .iui-combobox-popup)[data-size='sm'] {
   --iui-control-size: 1.75rem;
   --iui-touch-control-size: 2.75rem;
   --iui-control-font-size: 0.75rem;
@@ -10,7 +10,7 @@
   --iui-range-thumb-size: 0.9375rem;
 }
 
-:where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size='md'] {
+:where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu, .iui-advanced-control, .iui-combobox-popup)[data-size='md'] {
   --iui-control-size: 2.25rem;
   --iui-touch-control-size: 3rem;
   --iui-control-font-size: 0.875rem;
@@ -22,7 +22,7 @@
   --iui-range-thumb-size: 1.25rem;
 }
 
-:where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size='lg'] {
+:where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu, .iui-advanced-control, .iui-combobox-popup)[data-size='lg'] {
   --iui-control-size: 2.75rem;
   --iui-touch-control-size: 3.25rem;
   --iui-control-font-size: 1rem;
@@ -34,8 +34,8 @@
   --iui-range-thumb-size: 1.5rem;
 }
 
-:is(.iui-button, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size],
-.iui-field[data-size] :is(input, .iui-textarea, .iui-select-trigger),
+:is(.iui-button, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu, .iui-advanced-control, .iui-combobox-popup)[data-size],
+.iui-field[data-size] :is(input, .iui-textarea, .iui-select-trigger, .iui-date-picker-trigger),
 .iui-slider[data-size] .iui-slider-header {
   font-size: var(--iui-control-font-size);
   line-height: var(--iui-control-line-height);
@@ -53,7 +53,8 @@
 .iui-choice[data-segmented='false'][data-size] input,
 .iui-stepper[data-size] button svg,
 .iui-field[data-size] .iui-select-chevron,
-.iui-select-menu[data-size] :is(.iui-select-indicator, .iui-select-indicator svg) {
+.iui-select-menu[data-size] :is(.iui-select-indicator, .iui-select-indicator svg),
+.iui-combobox-popup[data-size] :is(.iui-combobox-indicator, .iui-combobox-indicator svg) {
   inline-size: var(--iui-control-glyph-size);
   block-size: var(--iui-control-glyph-size);
 }
@@ -128,19 +129,15 @@
   inline-size: 100%;
 }
 
-.iui-select-menu[data-size] .iui-select-option {
+.iui-select-menu[data-size] .iui-select-option,
+.iui-combobox-popup[data-size] .iui-combobox-option {
   min-block-size: var(--iui-control-size);
   padding-block: var(--iui-space-unit);
   padding-inline: var(--iui-control-inline-padding);
 }
 
-.iui-stepper[data-size] .iui-stepper-control {
-  box-sizing: border-box;
-  grid-template-columns: var(--iui-control-size) minmax(0, auto) var(--iui-control-size);
-}
-
 @media (pointer: coarse), (max-width: 40rem) {
-  :where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu)[data-size] {
+  :where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu, .iui-advanced-control, .iui-combobox-popup)[data-size] {
     --iui-control-size: var(--iui-touch-control-size);
   }
 

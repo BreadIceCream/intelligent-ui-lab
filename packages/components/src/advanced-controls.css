@@ -1,6 +1,6 @@
 .iui-advanced-control {
   --iui-advanced-size: var(--iui-field-height);
-  --iui-advanced-thumb: 1.25rem;
+  --iui-advanced-thumb: var(--iui-range-thumb-size, 1.25rem);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
@@ -11,22 +11,11 @@
   overflow-wrap: anywhere;
 }
 
-.iui-advanced-control[data-size='sm'] {
-  --iui-advanced-size: 1.75rem;
-  --iui-advanced-thumb: 1rem;
-  font: var(--iui-font-caption);
-}
-
-.iui-advanced-control[data-size='md'] { --iui-advanced-size: var(--iui-control-size); }
-
-.iui-advanced-control[data-size='lg'] {
-  --iui-advanced-size: 2.75rem;
-  --iui-advanced-thumb: 1.375rem;
-  font: var(--iui-font-body);
-}
+.iui-advanced-control[data-size] { --iui-advanced-size: var(--iui-control-size); }
 
 .iui-advanced-label {
   color: var(--iui-secondary);
+  font: var(--iui-font-small);
   font-weight: 500;
 }
 
@@ -91,8 +80,8 @@
 .iui-combobox-remove svg,
 .iui-combobox-search,
 .iui-combobox-indicator svg {
-  inline-size: 1em;
-  block-size: 1em;
+  inline-size: var(--iui-control-glyph-size, 1rem);
+  block-size: var(--iui-control-glyph-size, 1rem);
 }
 
 .iui-number-entry {
@@ -100,7 +89,7 @@
   align-items: center;
   gap: var(--iui-space-unit);
   min-inline-size: 0;
-  padding-inline: 0.625rem;
+  padding-inline: var(--iui-control-inline-padding, 0.75rem);
   border-inline: 1px solid var(--iui-border);
   color: var(--iui-secondary);
   font-variant-numeric: tabular-nums;
@@ -130,6 +119,8 @@
 .iui-number-entry .iui-number-entry-field {
   align-self: stretch;
   padding-inline: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
   text-align: end;
 }
 
@@ -164,7 +155,7 @@
   font-weight: 600;
   text-align: end;
 }
-.iui-range-unit { color: var(--iui-secondary); font-size: 0.875em; font-weight: 500; }
+.iui-range-unit { color: var(--iui-secondary); font-size: max(0.75rem, 0.875em); font-weight: 500; }
 
 .iui-range-track-control {
   display: flex;
@@ -184,8 +175,8 @@
   background: var(--iui-track);
   box-shadow: inset 0 0 0 1px var(--iui-track-edge, transparent);
 }
-.iui-range-indicator { background: var(--iui-track-fill); }
-.iui-range-control[data-tone='accent'] .iui-range-indicator { background: var(--iui-accent); }
+.iui-range-indicator { background: var(--iui-range-fill, var(--iui-track-fill)); }
+.iui-range-control[data-tone='accent'] { --iui-range-fill: var(--iui-accent); }
 
 .iui-range-thumb {
   box-sizing: border-box;
@@ -193,13 +184,17 @@
   block-size: var(--iui-advanced-thumb);
   border: 1px solid var(--iui-indicator-border);
   border-radius: 50%;
-  background: light-dark(#fff, #e6e6e6);
+  background: light-dark(#fff, #f1f1f1);
   box-shadow: 0 1px 3px light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 36%));
   cursor: grab;
 }
 
 .iui-range-thumb:has(:focus-visible) { z-index: 1; }
-.iui-range-thumb[data-dragging] { cursor: grabbing; }
+.iui-range-thumb[data-dragging] {
+  border-color: var(--iui-secondary);
+  background: light-dark(#f7f7f8, #e6e6e6);
+  cursor: grabbing;
+}
 .iui-range-track-control[data-disabled],
 .iui-range-track-control[data-disabled] .iui-range-thumb { cursor: not-allowed; }
 
@@ -214,7 +209,7 @@
   align-items: center;
   gap: var(--iui-space-unit);
   min-inline-size: 0;
-  padding-inline-start: 0.625rem;
+  padding-inline-start: var(--iui-control-inline-padding, 0.75rem);
   border-radius: var(--iui-radius-field);
 }
 
@@ -252,11 +247,11 @@
 .iui-combobox-chip {
   display: flex;
   align-items: center;
-  gap: var(--iui-space-unit);
   box-sizing: border-box;
   max-inline-size: 100%;
   min-block-size: 1.75rem;
   padding-inline-start: var(--iui-space-sm);
+  border: 1px solid var(--iui-selection-edge, transparent);
   border-radius: var(--iui-radius-sm);
   background: var(--iui-selected);
   line-height: 1.25;
@@ -290,27 +285,27 @@
 
 .iui-combobox-option {
   display: grid;
-  grid-template-columns: 1.125rem minmax(0, 1fr);
+  grid-template-columns: var(--iui-control-glyph-size, 1rem) minmax(0, 1fr);
   align-items: center;
   gap: var(--iui-space-unit);
   box-sizing: border-box;
-  min-block-size: var(--iui-control-size);
-  padding: var(--iui-space-unit) var(--iui-space-sm);
-  border-radius: var(--iui-radius-sm);
-  font-weight: 500;
+  min-block-size: 2rem;
+  padding: var(--iui-space-unit) 0.625rem;
+  border-radius: var(--iui-radius-field);
+  font-weight: 400;
   cursor: pointer;
   touch-action: manipulation;
 }
 
 .iui-combobox-option > :last-child { grid-column: 2; min-inline-size: 0; }
 .iui-combobox-option[data-selected] { background: var(--iui-selected); }
-.iui-combobox-option[data-highlighted] {
-  background: var(--iui-hover);
+.iui-combobox-option[data-highlighted]:where(:not([data-selected])) { background: var(--iui-hover); }
+.iui-combobox-option[data-highlighted]:not(:hover) {
   outline: var(--iui-focus-outline);
   outline-offset: -0.125rem;
 }
 .iui-combobox-option:active { background: var(--iui-active); }
-.iui-combobox-indicator { display: grid; place-items: center; }
+.iui-combobox-indicator { display: grid; place-items: center; color: var(--iui-accent); }
 
 .iui-tabs-list {
   display: flex;
@@ -349,7 +344,7 @@
 }
 
 .iui-tabs[data-variant='pill'] .iui-tab[data-active] {
-  border-color: var(--iui-selection-edge, var(--iui-border));
+  border-color: var(--iui-selection-edge, var(--iui-field-border));
   background: var(--iui-selected);
 }
 
@@ -359,7 +354,7 @@
   :is(.iui-number-group, .iui-combobox-group):not(:has(input:disabled)):hover {
     border-color: var(--iui-field-border-hover);
   }
-  .iui-advanced-control :is(.iui-tab, .iui-combobox-trigger, .iui-combobox-remove, .iui-number-step):not(:disabled):not([data-disabled]):hover,
+  .iui-advanced-control :is(.iui-tab, .iui-combobox-trigger, .iui-combobox-remove, .iui-number-step):not(:disabled, [data-disabled], [data-active], :active):hover,
   .iui-combobox-option:not([data-selected]):not(:active):hover { background-color: var(--iui-hover); }
 }
 
@@ -369,14 +364,20 @@
 }
 
 @media (pointer: coarse), (max-width: 40rem) {
-  .iui-advanced-control[data-size] { --iui-advanced-size: max(2.75rem, var(--iui-control-size)); }
-  .iui-advanced-control :is(.iui-combobox-input, .iui-number-entry-field) { font-size: 1rem; }
+  .iui-advanced-control :is(.iui-combobox-input, .iui-number-entry-field) {
+    font-size: max(1rem, var(--iui-control-font-size, 0.875rem));
+    line-height: max(1.5rem, var(--iui-control-line-height, 1.25rem));
+  }
+  .iui-combobox-option { min-block-size: var(--iui-control-size); }
   .iui-combobox-remove { min-inline-size: 2.75rem; min-block-size: 2.75rem; }
 }
 
 @media (forced-colors: active) {
-  .iui-range-track, .iui-range-thumb { border: 1px solid ButtonText; }
+  .iui-range-track, .iui-range-thumb, .iui-range-thumb[data-dragging] { border: 1px solid ButtonText; }
   .iui-range-indicator { forced-color-adjust: none; background: Highlight; }
   .iui-tabs[data-variant] .iui-tab[data-active] { border-block-end-color: Highlight; }
-  .iui-combobox-option:is([data-highlighted], [data-selected]) { outline: 1px solid Highlight; outline-offset: -1px; }
+  .iui-tabs[data-variant='pill'] .iui-tab[data-active] { border-color: Highlight; }
+  .iui-combobox-chip { border-color: ButtonText; }
+  .iui-combobox-indicator { forced-color-adjust: none; color: Highlight; }
+  .iui-combobox-option[data-highlighted]:not(:hover) { outline-color: Highlight; }
 }

@@ -102,6 +102,12 @@
 .iui-grid:is([data-columns='3'], [data-columns='4']):has(> :is(.iui-card, .iui-field, .iui-advanced-control)) {
   --iui-grid-min: 11rem;
 }
+/* 仅包含摘要读数的卡片可以并排，正文、表单与图形仍沿用较宽的列。 */
+.iui-grid:has(> .iui-card > .iui-value[data-emphasis='true']):not(:has(
+  > :not(.iui-card), > .iui-card > :not(.iui-text, .iui-heading, .iui-value, .iui-badge, .iui-progress)
+)) {
+  --iui-grid-min: 9.5rem;
+}
 .iui-grid[data-gap='none'] { --iui-grid-column-gap: 0px; }
 .iui-grid[data-gap='lg'] { --iui-grid-column-gap: var(--iui-space-lg); }
 
@@ -139,6 +145,7 @@
   color: var(--iui-surface-text, var(--iui-text));
   font: var(--iui-font-body);
   white-space: pre-wrap;
+  text-wrap: pretty;
   overflow-wrap: anywhere;
 }
 
@@ -197,7 +204,7 @@
 .iui-value-unit {
   color: var(--iui-secondary);
   font-family: var(--iui-font-sans);
-  font-size: 0.75em;
+  font-size: max(0.75rem, 0.75em);
   font-weight: 500;
   letter-spacing: normal;
   word-break: keep-all;
@@ -369,18 +376,21 @@
   text-align: end;
 }
 
-.iui-slider-header label { font-weight: 600; }
+.iui-slider-header label,
+.iui-progress-header label {
+  font-weight: 500;
+  color: var(--iui-secondary);
+}
 
 .iui-slider input[type='range'] {
   --iui-slider-direction: to right;
-  --iui-slider-thumb-border: var(--iui-indicator-border);
   /* 滑块中心的行程比轨道短一个手柄宽度。填色终点要随手柄尺寸变化。 */
   --iui-slider-progress: calc(
     (100% - var(--iui-slider-thumb-size)) * var(--iui-slider-ratio) + var(--iui-slider-thumb-size) / 2
   );
   --iui-slider-track-fill: linear-gradient(
     var(--iui-slider-direction),
-    var(--iui-slider-fill-color, var(--iui-quiet-track)) 0 var(--iui-slider-progress),
+    var(--iui-slider-fill-color, var(--iui-neutral-fill)) 0 var(--iui-slider-progress),
     var(--iui-quiet-track) var(--iui-slider-progress) 100%
   );
   --iui-slider-track-size: 1.5rem;
@@ -393,7 +403,7 @@
   padding: 0;
   appearance: none;
   background: transparent;
-  border-radius: 9999px;
+  border-radius: var(--iui-radius-pill);
   cursor: grab;
 }
 
@@ -402,14 +412,14 @@
 
 .iui-slider input[type='range']::-webkit-slider-runnable-track {
   block-size: var(--iui-slider-track-size);
-  border-radius: 9999px;
+  border-radius: var(--iui-radius-pill);
   background: var(--iui-slider-track-fill);
   box-shadow: inset 0 0 0 1px var(--iui-track-edge, transparent);
 }
 
 .iui-slider input[type='range']::-moz-range-track {
   block-size: var(--iui-slider-track-size);
-  border-radius: 9999px;
+  border-radius: var(--iui-radius-pill);
   background: var(--iui-slider-track-fill);
   box-shadow: inset 0 0 0 1px var(--iui-track-edge, transparent);
 }
@@ -420,20 +430,20 @@
   block-size: var(--iui-slider-thumb-size);
   margin-block-start: calc((var(--iui-slider-track-size) - var(--iui-slider-thumb-size)) / 2);
   appearance: none;
-  border: 1px solid var(--iui-slider-thumb-border);
+  border: 1px solid var(--iui-slider-thumb-border, var(--iui-indicator-border));
   border-radius: 50%;
-  background: light-dark(#fff, #e6e6e6);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+  background: var(--iui-thumb-surface);
+  box-shadow: var(--iui-thumb-shadow);
 }
 
 .iui-slider input[type='range']::-moz-range-thumb {
   box-sizing: border-box;
   inline-size: var(--iui-slider-thumb-size);
   block-size: var(--iui-slider-thumb-size);
-  border: 1px solid var(--iui-slider-thumb-border);
+  border: 1px solid var(--iui-slider-thumb-border, var(--iui-indicator-border));
   border-radius: 50%;
-  background: light-dark(#fff, #e6e6e6);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+  background: var(--iui-thumb-surface);
+  box-shadow: var(--iui-thumb-shadow);
 }
 
 .iui-slider-range {
@@ -449,7 +459,7 @@
 .iui-progress progress {
   display: block;
   inline-size: 100%;
-  block-size: 0.625rem;
+  block-size: 0.5rem;
   appearance: none;
   overflow: hidden;
   border: 0;
@@ -458,14 +468,17 @@
 }
 
 .iui-progress-header + progress { margin-block-start: var(--iui-space-sm); }
-.iui-progress-header span { font-weight: 500; }
+.iui-progress-header span {
+  margin-inline-start: auto;
+  font-weight: 600;
+}
 
 .iui-progress progress::-webkit-progress-bar {
   background: var(--iui-quiet-track);
 }
 
 .iui-progress[data-size='sm'] progress { block-size: 0.375rem; }
-.iui-progress[data-size='lg'] progress { block-size: 1.25rem; }
+.iui-progress[data-size='lg'] progress { block-size: 0.875rem; }
 .iui-progress[data-tone='accent'] { --iui-progress-color: var(--iui-accent); }
 .iui-progress[data-tone='success'] { --iui-progress-color: var(--iui-progress-success); }
 .iui-progress[data-tone='warning'] { --iui-progress-color: var(--iui-progress-warning); }
@@ -486,9 +499,10 @@
   box-sizing: border-box;
   max-inline-size: 100%;
   min-block-size: var(--iui-control-size);
-  padding: var(--iui-space-unit) 1rem;
+  padding: var(--iui-space-unit) var(--iui-space-md);
   border: 1px solid transparent;
-  border-radius: 9999px;
+  border-radius: calc(var(--iui-control-size) / 2);
+  text-wrap: balance;
   background: var(--iui-action);
   color: var(--iui-on-action);
   font: var(--iui-font-small);
@@ -525,9 +539,9 @@
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: var(--iui-field-control-height);
-  padding: var(--iui-space-unit) var(--iui-control-inline-padding, 0.75rem);
+  padding: var(--iui-space-unit) var(--iui-control-inline-padding, var(--iui-space-3));
   border: 1px solid var(--iui-field-border);
-  border-radius: 9999px;
+  border-radius: var(--iui-radius-field);
   background: var(--iui-surface);
   color: var(--iui-text);
   font: var(--iui-font-small);
@@ -651,13 +665,12 @@
   }
 
   .iui-checkbox:hover input:enabled:not(:checked) {
+    background-color: var(--iui-hover);
     border-color: var(--iui-secondary);
   }
-}
 
-@media (prefers-reduced-motion: no-preference) {
-  .iui-button:enabled:active {
-    translate: 0 1px;
+  .iui-slider:has(input:enabled:hover) {
+    --iui-slider-thumb-border: var(--iui-secondary);
   }
 }
 

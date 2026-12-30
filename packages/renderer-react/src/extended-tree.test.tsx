@@ -113,7 +113,10 @@ describe('Extended tree rendering', () => {
     const lineChart = screen.getByRole('figure', { name: '路线里程' });
     expect(lineChart.getAttribute('data-kind')).toBe('line');
     const line = within(lineChart);
-    expect(line.getByText('起点')).toBeTruthy();
+    // 同一标签也出现在横轴与当前读数中。展开明细后逐个核对标签、读数与对应单位。
+    expect(line.getByRole('button', { name: '起点，主序列 0 公里' })).toBeTruthy();
+    fireEvent.click(line.getByText('查看数据'));
+    expect(line.getByText('起点', { selector: 'dt' }).nextElementSibling?.textContent).toBe('0 公里');
     expect(line.getByText('0', { selector: 'dd' }).textContent).toBe('0 公里');
   });
 

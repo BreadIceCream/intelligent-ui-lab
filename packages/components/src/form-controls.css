@@ -50,8 +50,9 @@
   aspect-ratio: 1;
   border-radius: 50%;
   background: var(--iui-switch-thumb);
+  box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 12%), rgb(0 0 0 / 24%));
   content: '';
-  transition: transform var(--iui-duration-fast) ease-out;
+  transition: transform var(--iui-duration-fast) ease-out, background-color var(--iui-duration-fast) ease;
 }
 
 .iui-switch input:checked + .iui-switch-track {
@@ -66,6 +67,11 @@
 
 .iui-switch input:enabled:active:not(:checked) + .iui-switch-track {
   border-color: var(--iui-text);
+}
+
+.iui-switch input:enabled:active:checked + .iui-switch-track {
+  border-color: var(--iui-action-active);
+  background: var(--iui-action-active);
 }
 
 .iui-field .iui-textarea {
@@ -85,7 +91,6 @@
 
 .iui-field .iui-textarea[data-monospace='true'] {
   resize: vertical;
-  border-radius: var(--iui-radius-md);
   background: var(--iui-code-surface);
   font-family: var(--iui-font-mono);
   tab-size: 4;
@@ -146,6 +151,9 @@
   box-sizing: border-box;
   gap: var(--iui-space-unit);
   max-inline-size: 100%;
+  padding: var(--iui-space-unit);
+  border-radius: var(--iui-radius-md);
+  background: var(--iui-subtle-surface);
 }
 
 .iui-choice[data-segmented='true'] label {
@@ -163,18 +171,18 @@
   min-block-size: var(--iui-control-size);
   padding: var(--iui-space-unit) 1rem;
   border: 1px solid transparent;
-  border-radius: 9999px;
+  border-radius: var(--iui-radius-sm);
   color: var(--iui-secondary);
+  font-weight: 500;
   text-align: center;
   overflow-wrap: anywhere;
   transition: background-color var(--iui-duration-fast) ease, color var(--iui-duration-fast) ease;
 }
 
 .iui-choice[data-segmented='true'] input:checked + span {
-  border-color: var(--iui-selection-edge, transparent);
-  background: var(--iui-selected);
+  border-color: var(--iui-selection-edge, var(--iui-field-border));
+  background: var(--iui-surface);
   color: var(--iui-text);
-  font-weight: 500;
 }
 
 .iui-stepper {
@@ -191,24 +199,25 @@
 
 .iui-stepper-control {
   display: inline-grid;
-  grid-template-columns: var(--iui-control-size) minmax(1.75rem, auto) var(--iui-control-size);
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, var(--iui-control-size)) minmax(0, auto) minmax(0, var(--iui-control-size));
   align-items: center;
   justify-items: stretch;
   min-inline-size: 0;
   max-inline-size: 100%;
-  padding: 0.125rem;
-  border: 1px solid var(--iui-border);
-  border-radius: 9999px;
+  border: 1px solid var(--iui-field-border);
+  border-radius: var(--iui-radius-field);
   background: var(--iui-surface);
 }
 
 .iui-stepper button {
   display: grid;
   place-items: center;
+  inline-size: 100%;
   min-block-size: var(--iui-control-size);
   padding: 0;
   border: 0;
-  border-radius: 9999px;
+  border-radius: var(--iui-radius-sm);
   background: transparent;
   color: var(--iui-text);
   cursor: pointer;
@@ -221,7 +230,8 @@
 }
 
 .iui-stepper output {
-  padding-inline: var(--iui-space-unit);
+  min-inline-size: 0;
+  padding-inline: var(--iui-space-sm);
   text-align: center;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -234,7 +244,8 @@
   outline-offset: var(--iui-focus-offset);
 }
 
-.iui-choice[data-segmented='true'] input:focus-visible + span {
+.iui-choice[data-segmented='true'] input:focus-visible + span,
+.iui-stepper button:focus-visible {
   outline-offset: -0.125rem;
 }
 
@@ -261,12 +272,12 @@
     border-color: var(--iui-field-border-hover);
   }
 
-  .iui-choice[data-segmented='true'] label:hover input:enabled:not(:checked) + span,
-  .iui-stepper button:enabled:hover {
+  .iui-choice[data-segmented='true'] label:hover input:enabled:not(:checked, :active) + span,
+  .iui-stepper button:enabled:hover:not(:active) {
     background: var(--iui-hover);
   }
 
-  .iui-switch input:enabled:hover:not(:checked) + .iui-switch-track {
+  .iui-switch input:enabled:hover:not(:checked, :active) + .iui-switch-track {
     border-color: var(--iui-secondary);
   }
 }
@@ -274,6 +285,10 @@
 .iui-choice[data-segmented='true'] input:enabled:active + span,
 .iui-stepper button:enabled:active {
   background: var(--iui-active);
+}
+
+.iui-choice[data-segmented='true'] input:enabled:active + span {
+  color: var(--iui-text);
 }
 
 @media (pointer: coarse), (max-width: 40rem) {
@@ -284,7 +299,8 @@
 }
 
 @media (forced-colors: active) {
-  .iui-switch-track {
+  .iui-switch-track,
+  .iui-switch input:enabled:is(:active, :hover):not(:checked) + .iui-switch-track {
     forced-color-adjust: none;
     border-color: ButtonText;
     background: Canvas;
@@ -292,9 +308,11 @@
 
   .iui-switch-track::after {
     background: ButtonText;
+    box-shadow: none;
   }
 
-  .iui-switch input:checked + .iui-switch-track {
+  .iui-switch input:checked + .iui-switch-track,
+  .iui-switch input:enabled:active:checked + .iui-switch-track {
     border-color: Highlight;
     background: Highlight;
   }
