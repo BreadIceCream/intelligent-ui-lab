@@ -1,0 +1,41 @@
+/* 仅显式设置的边角参与覆盖。容器、字段和浮层省略时继续采用各自的形状。 */
+[data-radius='none'] { --iui-radius-override: 0px; }
+[data-radius='sm'] { --iui-radius-override: var(--iui-radius-sm); }
+[data-radius='md'] { --iui-radius-override: var(--iui-radius-md); }
+[data-radius='lg'] { --iui-radius-override: var(--iui-radius-lg); }
+[data-radius='xl'] { --iui-radius-override: var(--iui-radius-xl); }
+
+:root :is([class*='iui-'], .iui-field *)[data-radius] { border-radius: var(--iui-radius-override); }
+:root :is([class*='iui-'], .iui-field *)[data-radius='none'] { border-radius: 0; }
+
+/* 同一语义色分别用于前景、浅底及实底上的文字，亮暗模式共用组件规则。 */
+[data-tone='neutral'] {
+  --iui-tone-ink: var(--iui-action);
+  --iui-tone-soft: var(--iui-selected);
+  --iui-tone-contrast: var(--iui-on-action);
+}
+[data-tone='accent'] {
+  --iui-tone-ink: var(--iui-accent);
+  --iui-tone-soft: var(--iui-accent-soft);
+  --iui-tone-contrast: var(--iui-on-accent);
+}
+[data-tone='success'] {
+  --iui-tone-ink: var(--iui-success);
+  --iui-tone-soft: var(--iui-success-soft);
+  --iui-tone-contrast: var(--iui-on-accent);
+}
+[data-tone='warning'] {
+  --iui-tone-ink: var(--iui-warning);
+  --iui-tone-soft: var(--iui-warning-soft);
+  --iui-tone-contrast: var(--iui-on-accent);
+}
+[data-tone='info'] {
+  --iui-tone-ink: var(--iui-info);
+  --iui-tone-soft: var(--iui-info-soft);
+  --iui-tone-contrast: var(--iui-on-accent);
+}
+[data-tone='danger'] {
+  --iui-tone-ink: var(--iui-danger);
+  --iui-tone-soft: var(--iui-danger-soft);
+  --iui-tone-contrast: var(--iui-on-accent);
+}

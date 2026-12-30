@@ -1,7 +1,19 @@
 .iui-diagram {
   --iui-diagram-active-ink: var(--iui-accent);
   --iui-diagram-active-surface: var(--iui-accent-soft);
+  --iui-diagram-node-gap: var(--iui-space-sm);
 }
+
+.iui-diagram[data-tone]:not([data-tone='accent'], [data-tone='neutral']) {
+  --iui-diagram-active-ink: var(--iui-tone-ink, var(--iui-accent));
+  --iui-diagram-active-surface: var(--iui-tone-soft, var(--iui-accent-soft));
+}
+
+.iui-diagram[data-gap='none'] { --iui-diagram-node-gap: 0rem; }
+.iui-diagram[data-gap='xs'] { --iui-diagram-node-gap: var(--iui-space-unit); }
+.iui-diagram[data-gap='md'] { --iui-diagram-node-gap: var(--iui-space-md); }
+.iui-diagram[data-gap='lg'] { --iui-diagram-node-gap: var(--iui-space-lg); }
+.iui-diagram[data-gap='xl'] { --iui-diagram-node-gap: var(--iui-space-xl); }
 
 .iui-diagram-viewport {
   container-type: inline-size;
@@ -22,9 +34,10 @@
   box-sizing: border-box;
   min-inline-size: calc(
     var(--iui-diagram-columns) * min(5rem, 26cqi) +
-    (var(--iui-diagram-columns) + 1) * var(--iui-space-sm) + var(--iui-diagram-gutter)
+    (var(--iui-diagram-columns) - 1) * var(--iui-diagram-node-gap) +
+    2 * var(--iui-space-sm) + var(--iui-diagram-gutter)
   );
-  gap: 2rem;
+  row-gap: calc(1.5rem + var(--iui-diagram-node-gap));
   padding: var(--iui-space-sm);
   padding-right: calc(var(--iui-space-sm) + var(--iui-diagram-gutter));
 }
@@ -33,7 +46,7 @@
   z-index: 1;
   display: flex;
   justify-content: center;
-  gap: var(--iui-space-sm);
+  gap: var(--iui-diagram-node-gap);
 }
 
 .iui-diagram-node {
@@ -46,7 +59,7 @@
   max-inline-size: 14rem;
   padding: var(--iui-space-sm) min(0.75rem, 3cqi);
   border: 1px solid color-mix(in srgb, var(--iui-chart-ink) 36%, var(--iui-surface));
-  border-radius: var(--iui-radius-md);
+  border-radius: var(--iui-radius-override, var(--iui-radius-md));
   background: color-mix(in srgb, var(--iui-chart-ink) 6%, var(--iui-surface));
   overflow-wrap: anywhere;
   text-align: center;
@@ -55,15 +68,15 @@
   font-weight: 600;
 }
 
-.iui-diagram:not([data-tone='neutral']) .iui-diagram-level:first-of-type {
+.iui-diagram:is(:not([data-tone]), [data-tone='accent']) .iui-diagram-level:first-of-type {
   --iui-chart-ink: var(--iui-progress-neutral);
 }
 
-.iui-diagram:not([data-tone='neutral']) .iui-diagram-level:has(> :nth-child(2)) {
+.iui-diagram:is(:not([data-tone]), [data-tone='accent']) .iui-diagram-level:has(> :nth-child(2)) {
   --iui-chart-ink: var(--iui-progress-violet);
 }
 
-.iui-diagram:not([data-tone='neutral']) .iui-diagram-level:last-of-type:not(:first-of-type) {
+.iui-diagram:is(:not([data-tone]), [data-tone='accent']) .iui-diagram-level:last-of-type:not(:first-of-type) {
   --iui-chart-ink: var(--iui-progress-success);
 }
 
@@ -178,7 +191,8 @@
 }
 
 @media (forced-colors: active) {
-  .iui-diagram {
+  .iui-diagram,
+  .iui-diagram[data-tone]:not([data-tone='accent'], [data-tone='neutral']) {
     --iui-diagram-active-ink: Highlight;
     --iui-diagram-active-surface: Canvas;
   }

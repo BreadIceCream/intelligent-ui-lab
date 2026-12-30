@@ -4,10 +4,11 @@ import { Slider as BaseSlider } from '@base-ui/react/slider';
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import { choiceOptions, effectiveSliderStep, sliderStepAlignment, type ChoiceOption, type UINode } from '@iui/protocol';
 import { Check, ChevronDown, Minus, Plus, Search, X } from 'lucide-react';
-import { useId, useMemo, type ReactElement } from 'react';
+import { useMemo, type ReactElement } from 'react';
 import { useLayerContainer } from './layer-container';
 import { formatNumber } from './format-number';
 import { useCopyEntryRef } from './copy-scope';
+import { ControlDescription, useControlDescription } from './control-description';
 import './advanced-controls.css';
 
 type NodeProps<Type extends UINode['type']> = Extract<UINode, { type: Type }>['props'];
@@ -37,8 +38,13 @@ function isAllowedNumber(value: number, min: number, max: number, step?: number)
     (step === undefined || sliderStepAlignment(min, max, value, step).value);
 }
 
-export function NumberInput({ label, value, size, disabled, onChange, min, max, step, unit, prefix }: NumberInputProps) {
-  const id = useId();
+export function NumberInput(props: NumberInputProps) {
+  return <NumberInputField {...props} />;
+}
+
+function NumberInputField({ label, value, size, disabled, onChange, min, max, step, unit, prefix,
+  description, describedBy, radius }: NumberInputProps & { describedBy?: string }) {
+  const { id, descriptionId } = useControlDescription(description);
   const copyRef = useCopyEntryRef<HTMLInputElement>(value);
   const largeStep = step === undefined || !Number.isFinite(step * 10) ? step : step * 10;
   return (
@@ -49,13 +55,14 @@ export function NumberInput({ label, value, size, disabled, onChange, min, max, 
         if (!disabled && next !== null && !Object.is(next, value) && isAllowedNumber(next, min, max, step)) onChange(next);
       }}>
       <label className="iui-advanced-label" htmlFor={id}>{label}</label>
-      <NumberField.Group className="iui-number-group">
+      <NumberField.Group className="iui-number-group" data-radius={radius}>
         <NumberField.Decrement className="iui-number-step" aria-label={`减少${label}`}>
           <Minus aria-hidden="true" />
         </NumberField.Decrement>
         <div className="iui-number-entry">
           {prefix && <span aria-hidden="true">{prefix}</span>}
           <NumberField.Input ref={copyRef} className="iui-number-entry-field" role="spinbutton" aria-roledescription="数值输入"
+            aria-describedby={descriptionId ?? describedBy}
             aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
             aria-valuetext={unit || prefix ? numericLabel(value, prefix, unit) : undefined} />
           {unit && <span aria-hidden="true">{unit}</span>}
@@ -64,6 +71,7 @@ export function NumberInput({ label, value, size, disabled, onChange, min, max, 
           <Plus aria-hidden="true" />
         </NumberField.Increment>
       </NumberField.Group>
+      <ControlDescription id={descriptionId}>{description}</ControlDescription>
     </NumberField.Root>
   );
 }
@@ -74,8 +82,8 @@ function decimalPlaces(value: number) {
 }
 
 export function RangeSlider({ label, value, size, disabled, onChange, min, max, step, unit, prefix,
-  tone, showBounds = true }: RangeSliderProps) {
-  const id = useId();
+  tone, description, showBounds = true }: RangeSliderProps) {
+  const { id, descriptionId } = useControlDescription(description);
   const [low, high] = value;
   const readings = useMemo(() => [{ value: low, unit, prefix }, { value: high, unit, prefix }], [low, high, unit, prefix]);
   const copyRef = useCopyEntryRef<HTMLOutputElement>(readings);
@@ -89,7 +97,7 @@ export function RangeSlider({ label, value, size, disabled, onChange, min, max, 
   const describeValue = (_formatted: string, amount: number) => numericLabel(amount, prefix, unit);
 
   return (
-    <div className="iui-advanced-control iui-range-control" role="group" aria-labelledby={id}
+    <div className="iui-advanced-control iui-range-control" role="group" aria-labelledby={id} aria-describedby={descriptionId}
       data-size={size} data-tone={tone} data-disabled={disabled}>
       <div className="iui-range-heading">
         <span id={id} className="iui-advanced-label">{label}</span>
@@ -110,22 +118,27 @@ export function RangeSlider({ label, value, size, disabled, onChange, min, max, 
           <BaseSlider.Control className="iui-range-track-control">
             <BaseSlider.Track className="iui-range-track">
               <BaseSlider.Indicator className="iui-range-indicator" />
-              <BaseSlider.Thumb className="iui-range-thumb" index={0} aria-label={`${label}下限`} getAriaValueText={describeValue} />
-              <BaseSlider.Thumb className="iui-range-thumb" index={1} aria-label={`${label}上限`} getAriaValueText={describeValue} />
+              <BaseSlider.Thumb className="iui-range-thumb" index={0} aria-label={`${label}下限`}
+                aria-describedby={descriptionId} getAriaValueText={describeValue} />
+              <BaseSlider.Thumb className="iui-range-thumb" index={1} aria-label={`${label}上限`}
+                aria-describedby={descriptionId} getAriaValueText={describeValue} />
             </BaseSlider.Track>
           </BaseSlider.Control>
         </BaseSlider.Root>
       ) : (
         <div className="iui-range-entries">
-          <NumberInput label={`${label}下限`} value={low} min={min} max={high} step={inputStep} {...{ disabled, size, unit, prefix }}
+          <NumberInputField label={`${label}下限`} value={low} min={min} max={high} step={inputStep} {...{ disabled, size, unit, prefix }}
+            describedBy={descriptionId}
             onChange={next => onChange([next, high])} />
-          <NumberInput label={`${label}上限`} value={high} min={low} max={max} step={inputStep} {...{ disabled, size, unit, prefix }}
+          <NumberInputField label={`${label}上限`} value={high} min={low} max={max} step={inputStep} {...{ disabled, size, unit, prefix }}
+            describedBy={descriptionId}
             onChange={next => onChange([low, next])} />
         </div>
       )}
       {showBounds && (
         <div className="iui-range-bounds" aria-hidden="true"><span>{formatNumber(min)}</span><span>{formatNumber(max)}</span></div>
       )}
+      <ControlDescription id={descriptionId}>{description}</ControlDescription>
     </div>
   );
 }
@@ -186,8 +199,8 @@ function ChoicePopup({ label, size, container }: {
   );
 }
 
-export function Combobox({ label, value, options, placeholder, size, disabled, onChange }: ComboboxProps) {
-  const id = useId();
+export function Combobox({ label, value, options, placeholder, size, disabled, description, radius, onChange }: ComboboxProps) {
+  const { id, descriptionId } = useControlDescription(description);
   const { items, labels } = usePickerOptions(options);
   const { container, attachTrigger } = useLayerContainer();
   return (
@@ -197,20 +210,25 @@ export function Combobox({ label, value, options, placeholder, size, disabled, o
       }}>
       <div className="iui-advanced-control iui-combobox" data-size={size} data-disabled={disabled}>
         <label className="iui-advanced-label" htmlFor={id}>{label}</label>
-        <BaseCombobox.InputGroup className="iui-combobox-group">
+        <BaseCombobox.InputGroup className="iui-combobox-group" data-radius={radius}>
           <Search className="iui-combobox-search" aria-hidden="true" />
           <BaseCombobox.Input ref={attachTrigger} className="iui-combobox-input" id={id} placeholder={placeholder ?? '搜索选项'}
+            aria-describedby={descriptionId}
             onMouseDown={keepPickerOpenOnInputPress} onKeyDown={dismissClosedPicker} />
           <ChoiceTrigger label={label} />
         </BaseCombobox.InputGroup>
+        <ControlDescription id={descriptionId}>{description}</ControlDescription>
       </div>
       <ChoicePopup label={label} size={size} container={container} />
     </BaseCombobox.Root>
   );
 }
 
-export function MultiSelect({ label, value, options, placeholder, size, disabled, onChange }: MultiSelectProps) {
-  const id = useId();
+export function MultiSelect({ label, value, options, placeholder, size, disabled, description, radius, onChange }: MultiSelectProps) {
+  const { id, descriptionId } = useControlDescription(description);
+  const instructions = value.length ? `已选 ${value.length} 项。从输入开头按向左键可操作已选项。` : undefined;
+  const instructionsId = descriptionId && instructions ? `${id}-instructions` : undefined;
+  const describedBy = instructionsId ? `${descriptionId} ${instructionsId}` : descriptionId;
   const { items, labels } = usePickerOptions(options);
   const { container, attachTrigger } = useLayerContainer();
   return (
@@ -221,7 +239,7 @@ export function MultiSelect({ label, value, options, placeholder, size, disabled
       onValueChange={next => { if (!disabled) onChange(next); }}>
       <div className="iui-advanced-control iui-combobox" data-size={size} data-disabled={disabled}>
         <label className="iui-advanced-label" htmlFor={id}>{label}</label>
-        <BaseCombobox.InputGroup className="iui-combobox-group">
+        <BaseCombobox.InputGroup className="iui-combobox-group" data-radius={radius}>
           <BaseCombobox.Chips className="iui-combobox-chips" aria-label={`已选${label}`}>
             {value.map(selected => {
               const optionLabel = labels.get(selected) ?? selected;
@@ -237,27 +255,31 @@ export function MultiSelect({ label, value, options, placeholder, size, disabled
             })}
             <BaseCombobox.Input ref={attachTrigger} className="iui-combobox-input" id={id} placeholder={placeholder ?? '搜索选项'}
               onMouseDown={keepPickerOpenOnInputPress} onKeyDown={dismissClosedPicker}
-              aria-description={value.length ? `已选 ${value.length} 项。从输入开头按向左键可操作已选项。` : undefined} />
+              aria-describedby={describedBy} aria-description={descriptionId ? undefined : instructions} />
           </BaseCombobox.Chips>
           <ChoiceTrigger label={label} />
         </BaseCombobox.InputGroup>
+        <ControlDescription id={descriptionId}>{description}</ControlDescription>
+        {instructionsId && <span id={instructionsId} hidden>{instructions}</span>}
       </div>
       <ChoicePopup label={label} size={size} container={container} />
     </BaseCombobox.Root>
   );
 }
 
-export function Tabs({ label, value, options, children, size, disabled, onChange, variant = 'line' }: TabsProps) {
-  const id = useId();
+export function Tabs({ label, value, options, children, size, disabled, description, fullWidth, onChange, variant = 'line' }: TabsProps) {
+  const { id, descriptionId } = useControlDescription(description);
   const choices = choiceOptions(options);
   const index = choices.findIndex(option => option.value === value);
   return (
     <BaseTabs.Root className="iui-advanced-control iui-tabs" value={value} data-size={size} data-variant={variant}
+      data-full-width={fullWidth}
       onValueChange={(next, details) => {
         if (!disabled && details.reason === 'none' && typeof next === 'string' && next !== value) onChange(next);
       }}>
       <span className="iui-advanced-label" id={id}>{label}</span>
-      <BaseTabs.List className="iui-tabs-list" aria-labelledby={id}>
+      <ControlDescription id={descriptionId}>{description}</ControlDescription>
+      <BaseTabs.List className="iui-tabs-list" aria-labelledby={id} aria-describedby={descriptionId}>
         {choices.map(option => (
           <BaseTabs.Tab className="iui-tab" key={option.value} value={option.value} disabled={disabled}>{option.label}</BaseTabs.Tab>
         ))}

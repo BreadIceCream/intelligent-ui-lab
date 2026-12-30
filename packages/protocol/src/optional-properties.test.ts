@@ -104,6 +104,16 @@ function node(type: keyof typeof cases, props: Record<string, unknown>) {
 }
 
 describe('可选语义属性', () => {
+  test.each([
+    ['Row', { gap: 'xl' }], ['Box', { padding: 'xl' }],
+    ['Text', { weight: 'bold' }], ['Text', { color: 'danger' }],
+    ['Badge', { tone: 'accent' }], ['Badge', { variant: 'solid' }],
+    ['BarChart', { tone: 'warning' }],
+  ] as const)('%s 新增枚举在严格入口保留 %j', (type, values) => {
+    const input = node(type, { ...cases[type].base, ...values });
+    expect(validateTree(input)).toMatchObject({ ok: true, tree: { type, props: values } });
+  });
+
   test('卡片标题和弹出层标题使用同一个非空文本契约', () => {
     expect(componentMetadata.Card.fields.title).toEqual(componentMetadata.Popover.fields.title);
     expect(componentMetadata.Card.fields.title).toMatchObject({ kind: 'string', required: false, target: 'string' });
@@ -150,8 +160,8 @@ describe('可选语义属性', () => {
     { type: 'Grid', field: 'columns', value: '3', cause: '1 或 2 或 3 或 4' },
     { type: 'Grid', field: 'align', value: 'center', cause: '未声明' },
     { type: 'Text', field: 'size', value: '14px', cause: 'sm 或 md 或 lg' },
-    { type: 'Text', field: 'weight', value: 'bold', cause: 'normal 或 medium 或 semibold' },
-    { type: 'Text', field: 'color', value: 'danger', cause: 'primary 或 secondary 或 accent 或 success 或 warning' },
+    { type: 'Text', field: 'weight', value: 'extrabold', cause: 'normal 或 medium 或 semibold' },
+    { type: 'Text', field: 'color', value: 'fatal', cause: 'primary 或 secondary 或 accent 或 success 或 warning' },
     { type: 'Heading', field: 'level', value: 'h3', cause: '1 或 2 或 3' },
     { type: 'Heading', field: 'level', value: 1.5, cause: '1 或 2 或 3' },
     { type: 'Markdown', field: 'density', value: 'cozy', cause: 'compact 或 regular' },
@@ -162,12 +172,12 @@ describe('可选语义属性', () => {
     { type: 'Image', field: 'width', value: '35%', cause: 'full 或 half 或 third' },
     { type: 'Icon', field: 'color', value: 'red', cause: 'primary 或 secondary' },
     { type: 'Avatar', field: 'shape', value: 'oval', cause: 'circle 或 square' },
-    { type: 'Badge', field: 'tone', value: 'accent', cause: 'neutral 或 success 或 warning' },
-    { type: 'Badge', field: 'variant', value: 'solid', cause: 'soft 或 outline' },
+    { type: 'Badge', field: 'tone', value: 'blue', cause: 'neutral 或 success 或 warning' },
+    { type: 'Badge', field: 'variant', value: 'gradient', cause: 'soft 或 outline' },
     { type: 'CodeBlock', field: 'wrap', value: 1, cause: '布尔值' },
     { type: 'Table', field: 'striped', value: null, cause: '布尔值' },
     { type: 'LineChart', field: 'showGrid', value: undefined, cause: '布尔值' },
-    { type: 'BarChart', field: 'tone', value: 'warning', cause: 'neutral 或 accent' },
+    { type: 'BarChart', field: 'tone', value: 'orange', cause: 'neutral 或 accent' },
     { type: 'Button', field: 'variant', value: 'danger', cause: 'primary 或 secondary 或 ghost' },
     { type: 'Button', field: 'icon', value: 'https://example.invalid/icon.svg', cause: 'calendar' },
     { type: 'Button', field: 'fullWidth', value: 'yes', cause: '布尔值' },

@@ -1,15 +1,15 @@
 import { choiceOptions, type ChoiceOption, type UINode } from '@iui/protocol';
 import { Check, ChevronDown } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { ControlDescription, useControlDescription } from './control-description';
 import { useLayerContainer } from './layer-container';
 import './select.css';
 
 type Options = readonly string[] | readonly ChoiceOption[];
-type SelectProps = {
+type SelectProps = Pick<Extract<UINode, { type: 'Select' }>['props'], 'size' | 'description' | 'radius'> & {
   label: string;
   value: string;
-  size?: Extract<UINode, { type: 'Select' }>['props']['size'];
   disabled?: boolean;
   onChange: (value: string) => void;
 } & (
@@ -54,7 +54,7 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement, window: 
   return true;
 }
 
-export function Select({ label, value, options, groups, size, disabled, onChange }: SelectProps) {
+export function Select({ label, value, options, groups, size, disabled, description, radius, onChange }: SelectProps) {
   // 所有键盘操作和事件共用连续的选项索引，组名只参与展示。
   const { choices, sections } = useMemo(() => {
     if (!groups) return { choices: choiceOptions(options) };
@@ -66,7 +66,7 @@ export function Select({ label, value, options, groups, size, disabled, onChange
     });
     return { choices, sections };
   }, [options, groups]);
-  const id = useId();
+  const { id, descriptionId } = useControlDescription(description);
   const listId = `${id}-listbox`;
   const labelId = `${id}-label`;
   const { container, attachTrigger } = useLayerContainer();
@@ -245,8 +245,10 @@ export function Select({ label, value, options, groups, size, disabled, onChange
         id={id}
         className="iui-select-trigger"
         type="button"
+        data-radius={radius}
         role="combobox"
         aria-labelledby={labelId}
+        aria-describedby={descriptionId}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
@@ -267,6 +269,7 @@ export function Select({ label, value, options, groups, size, disabled, onChange
         <span>{selectedLabel}</span>
         <ChevronDown className="iui-select-chevron" aria-hidden="true" />
       </button>
+      <ControlDescription id={descriptionId}>{description}</ControlDescription>
       {open && triggerRef.current && createPortal(
         <div
           ref={menuRef}

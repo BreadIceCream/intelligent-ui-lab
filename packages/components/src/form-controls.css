@@ -23,6 +23,12 @@
   cursor: inherit;
 }
 
+.iui-switch-copy {
+  display: grid;
+  gap: 0.125rem;
+  min-inline-size: 0;
+}
+
 .iui-switch-track {
   --switch-width: calc(2 * var(--iui-control-glyph-size, 1rem));
   --switch-height: calc(var(--iui-control-glyph-size, 1rem) + 0.1875rem);
@@ -235,6 +241,10 @@
   text-align: center;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.iui-stepper > .iui-control-description {
+  flex: 0 0 100%;
 }
 
 :is(.iui-field .iui-textarea, .iui-choice input, .iui-stepper button):focus-visible,

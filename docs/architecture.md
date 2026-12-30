@@ -96,6 +96,7 @@ const [c, setC] = useState(20);
 - Shared 从同一份声明派生两套字段视图。`fields` 描述静态树，`jsxFields` 供模型目录、普通与动态 JSX、模板校验和局部恢复共用。大部分组件共用同一对象。静态 `Value` 可引用控件，JSX 使用 `value` 表达式，不开放 `source`。
 - 字段必填性只决定输入是否合法。局部修复默认保留叶节点，`preserveText` 标记需要保留的文字。对于显式允许装饰用途的组件，只有没有文案、动态依赖和交互的静态子节点可以合并。模型收到的最低保留数量和本地复核取自同一份分析结果。
 - 修改颜色、圆角或焦点样式通常只需改 Client。扩展契约时同步元数据、校验、模型指令、注册表、[预设](../fixtures/README.md#自定义属性)和生成参考。[字段一致性测试](../packages/protocol/src/component-field-consistency.test.ts)检查取值和例外，[指令示例测试](../fixtures/prompt-execution.test.ts)用真实引擎核对计算结果。
+- [树校验](../packages/protocol/src/validate-tree.ts)从字段域生成读取计划。普通标量按类型和枚举校验，日期、链接、表格与数值边界另查结构和关联条件。[React 注册器](../packages/renderer-react/src/tree-renderer.tsx)仅选取相应类型已登记的自有数据属性。事件标识通过适配层转换，受信组件显式构造宿主属性。组件的颜色与圆角默认由主题决定，未声明的样式不进入视图。
 
 ### 组件默认视觉规范
 

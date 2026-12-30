@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { componentMetadata, type ComponentDefinition, type ComponentField } from './component-metadata';
 import {
-  alertTones, badgeTones, badgeVariants, disclosureVariants, dividerVariants, dividerWeights, iconNames, linkVariants,
+  alertTones, badgeTones, badgeVariants, disclosureVariants, dividerVariants, dividerWeights, flexAlignments, iconNames, linkVariants,
   orientations, progressTones, sizes, tabVariants, valueTones, type UINode,
 } from './types';
 
@@ -23,6 +23,7 @@ const boundFamilies = [
 
 // 未列出的组件始终进入默认家族，包括今后新增的组件。例外只说明词义和受影响的字段。
 const semanticFamilies: Readonly<Record<string, readonly SemanticFamily[]>> = {
+  align: [{ components: ['Row', 'Stack'], values: flexAlignments, reason: '弹性布局的交叉轴可拉伸或对齐基线，文字和表格对齐没有这些含义。' }],
   weight: [{ components: ['Divider'], values: dividerWeights, reason: '分隔线按笔画宽度选择，文字按字重选择。' }],
   value: [
     { components: ['Slider', 'NumberInput'], kind: 'number', reason: '数值输入受上下界及所选步长约束。' },
@@ -57,13 +58,15 @@ const semanticFamilies: Readonly<Record<string, readonly SemanticFamily[]>> = {
   rows: [{ components: ['Textarea'], kind: 'number', reason: '多行输入指定可见高度行数；表格使用二维数据行。' }],
 };
 
-const comparedFields = ['kind', 'values', 'description', 'rule', 'target', 'required', 'defaultValue', 'recovery'] as const;
+const comparedFields = ['domain', 'kind', 'values', 'description', 'rule', 'target', 'required', 'defaultValue', 'recovery'] as const;
 const declarationVariations: readonly {
   component: Component; prop: string; field: 'required' | 'defaultValue'; value: ComponentField['defaultValue']; reason: string;
 }[] = [
   { component: 'CopyButton', prop: 'label', field: 'required', value: false, reason: '标签可省略，由复制控件提供默认文案。' },
   { component: 'CopyButton', prop: 'disabled', field: 'defaultValue', value: undefined, reason: '省略时按可用绘制，校验器无需补出 false。' },
   { component: 'Carousel', prop: 'columns', field: 'defaultValue', value: 3, reason: '轮播显式默认三列，网格的缺省列数由布局决定。' },
+  { component: 'Spacer', prop: 'grow', field: 'defaultValue', value: false, reason: '占位默认按固定尺寸保留，布局容器省略时沿用父级排版。' },
+  { component: 'Disclosure', prop: 'defaultOpen', field: 'defaultValue', value: false, reason: '折叠面板有明确初值。图表省略初值时可依据数据量决定是否内联。' },
   { component: 'Spacer', prop: 'size', field: 'defaultValue', value: 'md', reason: '固定占位缺省使用中等间距。' },
   { component: 'Dialog', prop: 'size', field: 'defaultValue', value: 'md', reason: '对话框缺省使用中等宽度。' },
   { component: 'Spinner', prop: 'size', field: 'defaultValue', value: 'md', reason: '旋转指示器缺省使用中等尺寸。' },

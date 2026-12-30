@@ -102,8 +102,8 @@ it('lists the full shared registry exactly once and documents compilable propert
 it('includes shared defaults, allowed values and the distinction between event and property binding', () => {
   const prompt = buildInstructions('legacy', 'expanded');
   expect(prompt).toMatch(/^Slider .*value\* 数值，min\? 数值（默认 0），max\? 数值（默认 100）/mu);
-  expect(prompt).toMatch(/^Image .*aspectRatio\?\* 16:9\/4:3\/1:1（默认 "16:9"），fit\?\* cover\/contain（默认 "cover"）/mu);
-  expect(prompt).toMatch(/^Badge .*tone\?\* neutral\/success\/warning\/info（默认 "neutral"）/mu);
+  expect(prompt).toMatch(/^Image .*aspectRatio\?\* 16:9\/4:3\/1:1\/3:2\/2:3\/3:4\/9:16（默认 "16:9"），fit\?\* cover\/contain（默认 "cover"）/mu);
+  expect(prompt).toMatch(/^Badge .*tone\?\* neutral\/success\/warning\/info\/danger\/accent（默认 "neutral"）/mu);
   expect(prompt).toMatch(/^Button .*onClick setter 回调，disabled\?\* 布尔（默认 false）/mu);
   expect(prompt).toMatch(/^Checkbox .*onChange 与 checked 对应的 setter/mu);
   expect(prompt).toMatch(/^Value .*scale\? 数值（默认 1），offset\? 数值（默认 0），precision\?\* .*默认 2/mu);

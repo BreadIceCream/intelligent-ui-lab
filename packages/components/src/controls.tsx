@@ -1,12 +1,13 @@
 import { effectiveSliderStep, type UINode } from '@iui/protocol';
 import { formatNumber } from './format-number';
 import { useCopyEntryRef, useCopyNumberRef } from './copy-scope';
-import { useId, type CSSProperties } from 'react';
+import type { CSSProperties } from 'react';
 import { IconGlyph } from './content';
+import { ControlDescription, useControlDescription } from './control-description';
 import './control-variants.css';
 
 type SliderAppearance = Pick<Extract<UINode, { type: 'Slider' }>['props'],
-  'size' | 'tone' | 'step' | 'prefix' | 'unit' | 'showBounds'>;
+  'size' | 'tone' | 'step' | 'prefix' | 'unit' | 'showBounds' | 'description'>;
 type ControlSize = SliderAppearance['size'];
 
 type SliderProps = SliderAppearance & {
@@ -18,8 +19,8 @@ type SliderProps = SliderAppearance & {
   onChange: (value: number) => void;
 };
 
-export function Slider({ label, min, max, value, size, tone, step, prefix, unit, showBounds = true, disabled, onChange }: SliderProps) {
-  const id = useId();
+export function Slider({ label, min, max, value, size, tone, step, prefix, unit, showBounds = true, disabled, description, onChange }: SliderProps) {
+  const { id, descriptionId } = useControlDescription(description);
   const copyRef = useCopyNumberRef<HTMLOutputElement>(value, undefined, unit, prefix);
   const span = max - min;
   const progress = Number.isFinite(span)
@@ -43,6 +44,7 @@ export function Slider({ label, min, max, value, size, tone, step, prefix, unit,
         max={max}
         step={inputStep}
         value={value}
+        aria-describedby={descriptionId}
         aria-valuetext={prefix || unit || !Number.isInteger(value) ? displayValue : undefined}
         disabled={disabled}
         style={style}
@@ -56,11 +58,12 @@ export function Slider({ label, min, max, value, size, tone, step, prefix, unit,
           <span>{formatNumber(max)}</span>
         </div>
       )}
+      <ControlDescription id={descriptionId}>{description}</ControlDescription>
     </div>
   );
 }
 
-type ButtonAppearance = Pick<Extract<UINode, { type: 'Button' }>['props'], 'size' | 'variant' | 'icon' | 'fullWidth'>;
+type ButtonAppearance = Pick<Extract<UINode, { type: 'Button' }>['props'], 'size' | 'variant' | 'icon' | 'fullWidth' | 'tone' | 'radius'>;
 
 type ButtonProps = ButtonAppearance & {
   label: string;
@@ -68,7 +71,7 @@ type ButtonProps = ButtonAppearance & {
   onClick: () => void;
 };
 
-export function Button({ label, size, variant, icon, fullWidth, disabled, onClick }: ButtonProps) {
+export function Button({ label, size, variant, icon, fullWidth, tone, radius, disabled, onClick }: ButtonProps) {
   return (
     <button
       type="button"
@@ -77,6 +80,8 @@ export function Button({ label, size, variant, icon, fullWidth, disabled, onClic
       data-variant={variant}
       data-icon={icon}
       data-full-width={fullWidth}
+      data-tone={tone}
+      data-radius={radius}
       disabled={disabled}
       onClick={() => onClick()}
     >
@@ -85,7 +90,7 @@ export function Button({ label, size, variant, icon, fullWidth, disabled, onClic
   );
 }
 
-type InputProps = {
+type InputProps = Pick<Extract<UINode, { type: 'Input' }>['props'], 'description' | 'inputMode' | 'radius'> & {
   label: string;
   value: string;
   size?: ControlSize;
@@ -94,8 +99,8 @@ type InputProps = {
   onChange: (value: string) => void;
 };
 
-export function Input({ label, value, size, placeholder, disabled, onChange }: InputProps) {
-  const id = useId();
+export function Input({ label, value, size, placeholder, disabled, description, inputMode, radius, onChange }: InputProps) {
+  const { id, descriptionId } = useControlDescription(description);
   const copyRef = useCopyEntryRef<HTMLInputElement>(value);
 
   return (
@@ -103,8 +108,12 @@ export function Input({ label, value, size, placeholder, disabled, onChange }: I
       <label htmlFor={id}>{label}</label>
       <input
         ref={copyRef}
+        className="iui-input"
         id={id}
         type="text"
+        inputMode={inputMode}
+        data-radius={radius}
+        aria-describedby={descriptionId}
         value={value}
         placeholder={placeholder}
         disabled={disabled}
@@ -112,6 +121,7 @@ export function Input({ label, value, size, placeholder, disabled, onChange }: I
           if (!disabled) onChange(event.currentTarget.value);
         }}
       />
+      <ControlDescription id={descriptionId}>{description}</ControlDescription>
     </div>
   );
 }
@@ -125,9 +135,8 @@ type CheckboxProps = Pick<Extract<UINode, { type: 'Checkbox' }>['props'], 'descr
 };
 
 export function Checkbox({ label, checked, size, disabled, onChange, description, strikeThrough }: CheckboxProps) {
-  const id = useId();
+  const { id, descriptionId } = useControlDescription(description);
   const labelId = `${id}-label`;
-  const descriptionId = `${id}-description`;
 
   return (
     <label className="iui-checkbox" data-size={size} data-disabled={disabled} data-strike-through={strikeThrough}>
@@ -137,7 +146,7 @@ export function Checkbox({ label, checked, size, disabled, onChange, description
           checked={checked}
           disabled={disabled}
           aria-labelledby={labelId}
-          aria-describedby={description ? descriptionId : undefined}
+          aria-describedby={descriptionId}
           onChange={(event) => {
             if (!disabled) onChange(event.currentTarget.checked);
           }}

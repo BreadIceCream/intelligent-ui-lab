@@ -56,10 +56,12 @@
   --iui-space-3: 0.75rem;
   --iui-space-md: 1rem;
   --iui-space-lg: 1.5rem;
+  --iui-space-xl: 2rem;
   --iui-radius-sm: 0.5rem;
   --iui-radius-field: 0.625rem;
   --iui-radius-md: 0.75rem;
   --iui-radius-lg: 1rem;
+  --iui-radius-xl: 1.5rem;
   --iui-radius-pill: 9999px;
   --iui-control-size: 2.25rem;
   --iui-field-height: max(2.5rem, var(--iui-control-size));

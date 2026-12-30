@@ -1,3 +1,15 @@
+.iui-control-description {
+  display: block;
+  min-inline-size: 0;
+  color: var(--iui-secondary);
+  font: var(--iui-font-caption);
+  overflow-wrap: anywhere;
+}
+
+:is(.iui-slider, .iui-choice) > .iui-control-description {
+  margin-block-start: var(--iui-space-unit);
+}
+
 :where(.iui-button, .iui-slider, .iui-field, .iui-checkbox, .iui-switch, .iui-choice, .iui-stepper, .iui-select-menu, .iui-advanced-control, .iui-combobox-popup)[data-size='sm'] {
   --iui-control-size: 1.75rem;
   --iui-touch-control-size: 2.75rem;
@@ -100,13 +112,40 @@
   }
 }
 
+.iui-button[data-tone]:not([data-tone='neutral'], [data-variant='secondary'], [data-variant='ghost']) {
+  background-color: var(--iui-tone-ink);
+  color: var(--iui-tone-contrast);
+}
+
+.iui-button[data-tone]:not([data-tone='neutral']):is([data-variant='secondary'], [data-variant='ghost']) {
+  color: var(--iui-tone-ink);
+}
+
+.iui-button[data-tone]:not([data-tone='neutral'], [data-variant='secondary'], [data-variant='ghost']):enabled:active {
+  background-color: color-mix(in srgb, var(--iui-tone-ink) 82%, var(--iui-text));
+}
+
+.iui-button[data-tone]:not([data-tone='neutral']):is([data-variant='secondary'], [data-variant='ghost']):enabled:active {
+  background-color: var(--iui-tone-soft);
+}
+
+@media (hover: hover) {
+  .iui-button[data-tone]:not([data-tone='neutral'], [data-variant='secondary'], [data-variant='ghost']):enabled:hover:not(:active) {
+    background-color: color-mix(in srgb, var(--iui-tone-ink) 92%, var(--iui-text));
+  }
+
+  .iui-button[data-tone]:not([data-tone='neutral']):is([data-variant='secondary'], [data-variant='ghost']):enabled:hover:not(:active) {
+    background-color: color-mix(in srgb, var(--iui-tone-soft) 72%, var(--iui-surface));
+  }
+}
+
 .iui-slider[data-size] input[type='range'] {
   --iui-slider-track-size: var(--iui-range-track-size);
   --iui-slider-thumb-size: var(--iui-range-thumb-size);
 }
 
-.iui-slider[data-tone='accent'] {
-  --iui-slider-fill-color: var(--iui-accent);
+.iui-slider[data-tone]:not([data-tone='neutral']) {
+  --iui-slider-fill-color: var(--iui-tone-ink);
 }
 
 .iui-field[data-size] .iui-textarea,

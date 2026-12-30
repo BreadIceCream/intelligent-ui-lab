@@ -66,7 +66,7 @@ describe('扩展节点契约', () => {
 
   test.each([
     { input: leaf('Grid', {}), path: '$.children', message: '数组' },
-    { input: { ...leaf('Row', { gap: 'xl' }), children: [] }, path: '$.props.gap', message: 'sm 或 md' },
+    { input: { ...leaf('Row', { gap: 'xxl' }), children: [] }, path: '$.props.gap', message: 'sm 或 md' },
     { input: leaf('Heading', { content: 1 }), path: '$.props.content', message: '字符串' },
     { input: { ...leaf('Heading', { content: '标题' }), children: [] }, path: '$.children', message: '可以包含子节点' },
     { input: leaf('Divider', { color: 'primary' }), path: '$.props.color', message: '未声明' },

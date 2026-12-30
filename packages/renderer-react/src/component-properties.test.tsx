@@ -121,6 +121,20 @@ describe('Component property mappings', () => {
     if ('onClick' in sample.props) expect(view.props).toMatchObject({ onClick: expect.any(Function) });
   });
 
+  it.each(componentTypes)('projects every declared option in the custom %s sample without reading extra getters', type => {
+    const sample = customPrimitive(type);
+    const node = prepareValidTree(sample);
+    const read = vi.fn(() => 'untrusted');
+    Object.defineProperty(node.props, 'onInput', { get: read, enumerable: true });
+    const element = registryElement(node);
+    expect(read).not.toHaveBeenCalled();
+    expect(element.props).not.toHaveProperty('onInput');
+    for (const key of Object.keys(sample.props)) {
+      if (key === componentMetadata[type].control?.event) continue;
+      expect(element.props, type).toHaveProperty(key, Reflect.get(node.props, key));
+    }
+  });
+
   it('projects only the declared control fields into the component', () => {
     const slider = prepareValidTree(primitives.Slider);
     if (slider.type !== 'Slider') throw new Error('预期样本根节点为 Slider');

@@ -9,7 +9,7 @@ type DiagramProps = Omit<Extract<UINode, { type: 'Diagram' }>['props'], 'levels'
 
 type DiagramPath = { key: string; d: string };
 
-export function Diagram({ label, levels, edges, tone }: DiagramProps) {
+export function Diagram({ label, levels, edges, tone, gap, radius, defaultOpen }: DiagramProps) {
   const titleId = useId();
   const diagramId = useId();
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -18,6 +18,7 @@ export function Diagram({ label, levels, edges, tone }: DiagramProps) {
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
   const [selected, setSelected] = useState<string>();
+  const [detailsOpen, setDetailsOpen] = useState(defaultOpen ?? false);
   const { connections, gutter } = useMemo(() => {
     const levelByNode = new Map(levels.flatMap((nodes, level) => nodes.map((name) => [name, level] as const)));
     let lanes = 0;
@@ -87,10 +88,10 @@ export function Diagram({ label, levels, edges, tone }: DiagramProps) {
     observer.observe(canvas);
     for (const node of nodes) observer.observe(node);
     return () => observer.disconnect();
-  }, [connections, gutter]);
+  }, [connections, gutter, gap]);
 
   return (
-    <figure className="iui-chart iui-diagram" aria-labelledby={titleId} data-tone={tone}>
+    <figure className="iui-chart iui-diagram" aria-labelledby={titleId} data-tone={tone} data-gap={gap}>
       <figcaption id={titleId}>{label}</figcaption>
       {columns === 0 ? <p className="iui-chart-empty">暂无节点</p> : (
         <div id={diagramId} className="iui-diagram-viewport" role="region" aria-labelledby={titleId} tabIndex={scrollable ? 0 : undefined}>
@@ -114,6 +115,7 @@ export function Diagram({ label, levels, edges, tone }: DiagramProps) {
                     className="iui-diagram-node"
                     data-node-name={name}
                     data-endpoint={name === activeConnection?.from ? 'source' : name === activeConnection?.to ? 'target' : undefined}
+                    data-radius={radius}
                     key={name}
                   >{name}</div>
                 ))}
@@ -123,8 +125,10 @@ export function Diagram({ label, levels, edges, tone }: DiagramProps) {
         </div>
       )}
       {connections.length > 0 && (
-        <details className="iui-chart-details" onToggle={(event) => {
-          if (event.currentTarget.open) return;
+        <details className="iui-chart-details" open={detailsOpen} onToggle={(event) => {
+          const open = event.currentTarget.open;
+          setDetailsOpen(open);
+          if (open) return;
           setHovered(undefined);
           setFocused(undefined);
           setSelected(undefined);

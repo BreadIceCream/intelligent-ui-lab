@@ -1,4 +1,5 @@
 import './styles.css';
+import './appearance.css';
 
 export { Box, Row, Grid, Text, Heading, Divider, Value, Progress } from './layout';
 export { Markdown } from './markdown';

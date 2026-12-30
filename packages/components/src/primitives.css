@@ -27,6 +27,7 @@
 .iui-formula { display: block; min-inline-size: 0; max-inline-size: 100%; overflow: auto; color: var(--iui-text); }
 .iui-formula[data-inline="true"] { display: inline-block; vertical-align: middle; }
 .iui-copy { position: relative; display: inline-flex; flex-wrap: wrap; gap: var(--iui-space-sm); align-items: center; min-inline-size: 0; max-inline-size: 100%; }
+.iui-copy[data-full-width='true'] { display: flex; inline-size: 100%; }
 .iui-copy [role="status"] {
   color: var(--iui-success);
   font: var(--iui-font-small);
@@ -41,8 +42,10 @@
   overflow-wrap: anywhere;
 }
 .iui-carousel[data-gap="none"] { --slide-gap: 0rem; }
+.iui-carousel[data-gap="xs"] { --slide-gap: var(--iui-space-unit); }
 .iui-carousel[data-gap="md"] { --slide-gap: var(--iui-space-md); }
 .iui-carousel[data-gap="lg"] { --slide-gap: var(--iui-space-lg); }
+.iui-carousel[data-gap="xl"] { --slide-gap: var(--iui-space-xl); }
 .iui-carousel-header { display: flex; flex-wrap: wrap; gap: var(--iui-space-sm); align-items: center; margin-block-end: 0.75rem; }
 .iui-carousel-header strong { flex: 1 1 7rem; min-inline-size: 0; font: var(--iui-font-section-heading, var(--iui-font-heading-md)); text-wrap: pretty; }
 .iui-carousel-controls { display: flex; flex-wrap: wrap; gap: var(--iui-space-unit); margin-inline-start: auto; }

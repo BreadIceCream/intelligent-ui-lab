@@ -119,7 +119,7 @@ describe('整树诊断', () => {
     { name: '未知节点字段', input: { ...slider(), title: '自定义' }, path: '$.title', cause: '未声明' },
     { name: '任意 CSS', input: slider({ style: { color: 'red' } }), path: '$.props.style', cause: '未声明' },
     { name: '未知控件属性', input: slider({ stepSize: 1 }), path: '$.props.stepSize', cause: '未声明' },
-    { name: '非法间距', input: { ...box('box', []), props: { padding: 'xl' } }, path: '$.props.padding', cause: 'sm 或 md' },
+    { name: '非法间距', input: { ...box('box', []), props: { padding: 'xxl' } }, path: '$.props.padding', cause: 'sm 或 md' },
     { name: '非法颜色', input: { type: 'Text', id: 'text', props: { content: '文字', color: 'red' } }, path: '$.props.color', cause: 'primary 或 secondary' },
     { name: '空控件标签', input: slider({ label: '  ' }), path: '$.props.label', cause: '非空字符串' },
     { name: '空禁用值', input: slider({ disabled: undefined }), path: '$.props.disabled', cause: '布尔值' },

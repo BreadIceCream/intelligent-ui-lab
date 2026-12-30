@@ -176,7 +176,7 @@
   box-shadow: inset 0 0 0 1px var(--iui-track-edge, transparent);
 }
 .iui-range-indicator { background: var(--iui-range-fill, var(--iui-track-fill)); }
-.iui-range-control[data-tone='accent'] { --iui-range-fill: var(--iui-accent); }
+.iui-range-control[data-tone]:not([data-tone='neutral']) { --iui-range-fill: var(--iui-tone-ink); }
 
 .iui-range-thumb {
   box-sizing: border-box;
@@ -312,6 +312,13 @@
   flex-wrap: wrap;
   gap: var(--iui-space-unit);
   border-block-end: 1px solid var(--iui-border);
+}
+
+.iui-tabs[data-full-width='true'] { inline-size: 100%; }
+
+.iui-tabs[data-full-width='true'] > .iui-tabs-list > .iui-tab {
+  flex: 1 1 auto;
+  text-align: center;
 }
 
 .iui-tabs .iui-tab {

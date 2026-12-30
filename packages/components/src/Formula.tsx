@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 
 type Props = Extract<UINode, { type: 'Formula' }>['props'];
 
-export function Formula({ expression, inline = false, size }: Props) {
+export function Formula({ expression, inline = false, size, color }: Props) {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const host = ref.current!;
@@ -23,5 +23,5 @@ export function Formula({ expression, inline = false, size }: Props) {
     return () => { active = false; };
   }, [expression, inline]);
 
-  return <span className="iui-formula" data-inline={inline} data-size={size} ref={ref} />;
+  return <span className="iui-formula" data-inline={inline} data-size={size} data-color={color} ref={ref} />;
 }

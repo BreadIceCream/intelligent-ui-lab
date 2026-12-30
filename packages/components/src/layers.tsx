@@ -10,7 +10,7 @@ import './foundations.css';
 type Props<Type extends UINode['type']> = Extract<UINode, { type: Type }>['props'];
 type Container<Type extends UINode['type']> = Props<Type> & { children: ReactNode };
 
-export function Tooltip({ label, content, placement = 'top' }: Props<'Tooltip'>) {
+export function Tooltip({ label, content, placement = 'top', radius }: Props<'Tooltip'>) {
   const triggerId = useId();
   const tooltipId = useId();
   const [open, setOpen] = useState(false);
@@ -26,7 +26,7 @@ export function Tooltip({ label, content, placement = 'top' }: Props<'Tooltip'>)
       <TooltipPrimitive.Portal container={container} className="iui-layer-portal" data-iui-layer-scope="">
         <TooltipPrimitive.Positioner className="iui-layer-positioner" positionMethod="fixed"
           side={placement} sideOffset={6} collisionPadding={8}>
-          <TooltipPrimitive.Popup className="iui-tooltip-panel" role="tooltip" id={tooltipId}>
+          <TooltipPrimitive.Popup className="iui-tooltip-panel" role="tooltip" id={tooltipId} data-radius={radius}>
             {content}
           </TooltipPrimitive.Popup>
         </TooltipPrimitive.Positioner>
@@ -35,7 +35,7 @@ export function Tooltip({ label, content, placement = 'top' }: Props<'Tooltip'>)
   );
 }
 
-export function Popover({ label, title, placement = 'bottom', children }: Container<'Popover'>) {
+export function Popover({ label, title, placement = 'bottom', radius, children }: Container<'Popover'>) {
   const { container, attachTrigger } = useLayerContainer();
   return (
     <PopoverPrimitive.Root>
@@ -45,7 +45,7 @@ export function Popover({ label, title, placement = 'bottom', children }: Contai
       <PopoverPrimitive.Portal container={container} className="iui-layer-portal" data-iui-layer-scope="">
         <PopoverPrimitive.Positioner className="iui-layer-positioner" positionMethod="fixed"
           side={placement} sideOffset={6} collisionPadding={8}>
-          <PopoverPrimitive.Popup className="iui-popover-panel" aria-label={title ? undefined : label}>
+          <PopoverPrimitive.Popup className="iui-popover-panel" aria-label={title ? undefined : label} data-radius={radius}>
             <div className="iui-layer-heading">
               {title && <PopoverPrimitive.Title className="iui-layer-title">{title}</PopoverPrimitive.Title>}
               <PopoverPrimitive.Close type="button" aria-label="关闭浮层" className="iui-layer-close">
@@ -60,7 +60,7 @@ export function Popover({ label, title, placement = 'bottom', children }: Contai
   );
 }
 
-export function Dialog({ label, title, description, size = 'md', children }: Container<'Dialog'>) {
+export function Dialog({ label, title, description, size = 'md', radius, children }: Container<'Dialog'>) {
   const { container, attachTrigger } = useLayerContainer();
   return (
     <DialogPrimitive.Root>
@@ -70,7 +70,7 @@ export function Dialog({ label, title, description, size = 'md', children }: Con
       <DialogPrimitive.Portal container={container} className="iui-layer-portal" data-iui-layer-scope="">
         <DialogPrimitive.Backdrop className="iui-dialog-backdrop" />
         <DialogPrimitive.Viewport className="iui-dialog-viewport">
-          <DialogPrimitive.Popup className="iui-dialog-panel" data-size={size} aria-modal="true">
+          <DialogPrimitive.Popup className="iui-dialog-panel" data-size={size} data-radius={radius} aria-modal="true">
             <div className="iui-layer-heading">
               <DialogPrimitive.Title className="iui-layer-title">{title}</DialogPrimitive.Title>
               <DialogPrimitive.Close type="button" aria-label="关闭对话框" className="iui-layer-close">

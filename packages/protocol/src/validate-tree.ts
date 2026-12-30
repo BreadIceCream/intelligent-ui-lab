@@ -1,14 +1,8 @@
 import { isCalendarDate } from './calendar-date';
 import { choiceOptions, readChoiceOptions } from './choice-options';
-import { componentMetadata } from './component-metadata';
-import {
-  alertTones, alignments, avatarShapes, badgeTones, badgeVariants, buttonVariants, componentTypes, densities, disclosureVariants,
-  dividerVariants, dividerWeights, gridColumns, headingLevels, iconNames, imageAspectRatios, imageAssets, imageFits,
-  imageLoadings, imageWidths, justifications, linkVariants, listMarkers, orientations, placements, progressTones, radii,
-  sizes, skeletonLines, spacing, stackDirections, surfaces, tabVariants, textColors, tones, valueTones, weights,
-  type UINode, type ValidationResult,
-} from './types';
+import { componentMetadata, type ComponentField } from './component-metadata';
 import { sliderStepAlignment } from './slider-step';
+import { alignments, componentTypes, type UINode, type ValidationResult } from './types';
 import {
   ValidationError, atField, atIndex, checkFields, fail, readArray, readEventId, readNonEmptyString, readObject, readString,
   type DataObject, type Site,
@@ -26,100 +20,173 @@ type TreeContext = {
   projectedControls?: ReadonlyMap<string, ReadonlySet<string>>;
 };
 
-function readOptionalString(props: DataObject, key: string, site: Site): string | undefined {
-  return Object.hasOwn(props, key) ? readString(props[key], atField(site, key)) : undefined;
-}
-
 function readBoolean(value: unknown, site: Site): boolean {
-  if (typeof value !== 'boolean') {
-    fail(site, '必须是布尔值');
-  }
+  if (typeof value !== 'boolean') fail(site, '必须是布尔值');
   return value;
-}
-
-function readChangeProps(props: DataObject, site: Site) {
-  return {
-    label: readNonEmptyString(props.label, atField(site, 'label')),
-    disabled: readBoolean(props.disabled, atField(site, 'disabled')),
-    onChange: readEventId(props.onChange, atField(site, 'onChange')),
-  };
-}
-
-function readNumber(props: DataObject, key: string, site: Site): number {
-  return readFiniteNumber(props[key], atField(site, key));
 }
 
 function readFiniteNumber(value: unknown, site: Site): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    fail(site, '必须是有限数值');
-  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) fail(site, '必须是有限数值');
   return value;
 }
 
-function readSafeInteger(props: DataObject, key: string, site: Site): number {
-  const value = readNumber(props, key, site);
-  if (!Number.isSafeInteger(value)) {
-    fail(atField(site, key), '必须是安全整数');
-  }
+function readInteger(value: unknown, site: Site, message = '必须是整数'): number {
+  const number = readFiniteNumber(value, site);
+  if (!Number.isInteger(number)) fail(site, message);
+  return number;
+}
+
+function readSafeInteger(value: unknown, site: Site): number {
+  const number = readFiniteNumber(value, site);
+  if (!Number.isSafeInteger(number)) fail(site, '必须是安全整数');
+  return number;
+}
+
+function enumReader(choices: readonly (string | number)[]) {
+  return (value: unknown, site: Site) => {
+    const choice = choices.find(allowed => allowed === value);
+    if (choice === undefined) fail(site, `必须是 ${choices.join(' 或 ')} 中的一项`);
+    return choice;
+  };
+}
+
+function readItems<Item>(value: unknown, site: Site, readItem: (item: unknown, site: Site) => Item): Item[] {
+  return readArray(value, site).map((item, index) => readItem(item, atIndex(site, index)));
+}
+
+function readStrings(value: unknown, site: Site): string[] {
+  return readItems(value, site, readString);
+}
+
+function readNumbers(value: unknown, site: Site): number[] {
+  return readItems(value, site, readFiniteNumber);
+}
+
+function readMatrix(value: unknown, site: Site): string[][] {
+  return readItems(value, site, readStrings);
+}
+
+function readLabels(value: unknown, site: Site): string[] {
+  const labels = readArray(value, site);
+  if (labels.length === 0) fail(site, '数组至少要有一项');
+  return labels.map((label, index) => readNonEmptyString(label, atIndex(site, index)));
+}
+
+function readDate(value: unknown, site: Site): string {
+  if (!isCalendarDate(value)) fail(site, '必须是 0001–9999 年内格式为 YYYY-MM-DD 的有效公历日期');
   return value;
 }
 
-function readChoice<Choice extends string | number>(value: unknown, choices: readonly Choice[], site: Site): Choice {
-  const choice = choices.find((allowed) => allowed === value);
-  if (choice === undefined) {
-    fail(site, `必须是 ${choices.join(' 或 ')} 中的一项`);
+function checkHttpsLink(href: string, site: Site): void {
+  const authority = /^https:\/\/([^/?#]+)/i.exec(href)?.[1];
+  if (!authority || authority.includes('@') || /[\s\\\u0000-\u001f\u007f]/u.test(href)) {
+    fail(site, '必须是显式指定主机、无凭据的 HTTPS 链接，不能含空白或反斜杠');
   }
-  return choice;
-}
-
-function choice<Choice extends string | number>(choices: readonly Choice[]) {
-  return (value: unknown, site: Site): Choice => readChoice(value, choices, site);
-}
-
-type PropertyReaders = Record<string, (value: unknown, site: Site) => unknown>;
-
-function readOptionalProps<Readers extends PropertyReaders>(
-  props: DataObject, site: Site, readers: Readers,
-): { [Key in keyof Readers]?: ReturnType<Readers[Key]> } {
-  const entries = Object.entries(readers)
-    .filter(([key]) => Object.hasOwn(props, key))
-    .map(([key, reader]) => [key, reader(props[key], atField(site, key))] as const);
-  return Object.fromEntries(entries) as { [Key in keyof Readers]?: ReturnType<Readers[Key]> };
-}
-
-const size = choice(sizes);
-const align = choice(alignments);
-const weight = choice(weights);
-const radius = choice(radii);
-const tone = choice(tones);
-const density = choice(densities);
-const spacingChoice = choice(spacing);
-const layout = { padding: spacingChoice, gap: spacingChoice };
-
-function readTextareaRows(value: unknown, site: Site): number {
-  const rows = readFiniteNumber(value, site);
-  if (!Number.isInteger(rows) || rows < 2 || rows > 12) {
-    fail(site, '必须是 2 到 12 之间的整数');
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    fail(site, '必须是有效的 HTTPS 链接');
   }
-  return rows;
+  if (!url.hostname) fail(site, 'HTTPS 链接必须有主机名');
 }
 
-function readStep(value: unknown, site: Site): number {
-  const step = readFiniteNumber(value, site);
-  if (step <= 0) {
-    fail(site, '步长必须大于 0');
-  }
-  return step;
+export function readHttpsLink(value: unknown, site: Site): string {
+  const href = readString(value, site);
+  checkHttpsLink(href, site);
+  return href;
 }
 
-function readSingleChoice(props: DataObject, site: Site, projected: boolean) {
-  const valueSite = atField(site, 'value');
-  const value = readString(props.value, valueSite);
-  const options = readChoiceOptions(props.options, atField(site, 'options'));
-  if (!projected && !choiceOptions(options).some(option => option.value === value)) {
-    fail(valueSite, '当前值必须与一个选项匹配');
+function boundedInteger(min: number, max: number, message: string) {
+  return (value: unknown, site: Site) => {
+    const number = readInteger(value, site, message);
+    if (number < min || number > max) fail(site, message);
+    return number;
+  };
+}
+
+function readRangeEndpoints(value: unknown, site: Site): number[] {
+  const items = readArray(value, site);
+  if (items.length !== 2) fail(site, '区间必须有两个端点');
+  return items.map((item, index) => readFiniteNumber(item, atIndex(site, index)));
+}
+
+function readDiagramLevels(value: unknown, site: Site): string[][] {
+  const rows = readArray(value, site);
+  if (rows.length === 0) fail(site, '至少要有一层节点');
+  return rows.map((row, index) => readLabels(row, atIndex(site, index)));
+}
+
+function readDiagramEdges(value: unknown, site: Site): string[][] {
+  return readItems(value, site, (item, edgeSite) => {
+    const edge = readArray(item, edgeSite);
+    if (edge.length !== 2) fail(edgeSite, '每条边必须包含来源和目标两个节点名');
+    return edge.map((name, index) => readNonEmptyString(name, atIndex(edgeSite, index)));
+  });
+}
+
+type FieldReader = (value: unknown, site: Site) => unknown;
+type BaseDomain = Exclude<ComponentField['domain'], 'enum'>;
+
+const domainReaders: Record<BaseDomain, FieldReader> = {
+  text: readString,
+  nonEmpty: readNonEmptyString,
+  event: readEventId,
+  numeric: readFiniteNumber,
+  integer: readInteger,
+  safeInteger: readSafeInteger,
+  flag: readBoolean,
+  strings: readStrings,
+  nonEmptyStrings: readLabels,
+  matrix: readMatrix,
+  numbers: readNumbers,
+  options: readChoiceOptions,
+};
+
+const columnIndexMessage = '必须是从 0 起的有效列索引';
+const readAlignment = enumReader(alignments);
+
+// 仅在基础域之外补充结构和范围，跨字段约束留在读取之后。
+const specializedReaders: Partial<Record<UINode['type'], Readonly<Record<string, FieldReader>>>> = {
+  DatePicker: { min: readDate, max: readDate, value: readDate },
+  Textarea: { rows: boundedInteger(2, 12, '必须是 2 到 12 之间的整数') },
+  Value: { precision: boundedInteger(0, 6, '必须是 0 到 6 之间的整数') },
+  RangeSlider: { value: readRangeEndpoints },
+  Diagram: { levels: readDiagramLevels, edges: readDiagramEdges },
+  Table: {
+    columnAligns: (value, site) => readItems(value, site, readAlignment),
+    emphasisColumn: boundedInteger(0, Infinity, columnIndexMessage),
+  },
+};
+
+const fieldPlans = Object.fromEntries(componentTypes.map(type => {
+  const { fields } = componentMetadata[type];
+  const readers = Object.entries(fields).map(([key, field]) => {
+    const read = field.domain === 'enum'
+      ? enumReader(field.values!)
+      : specializedReaders[type]?.[key] ?? domainReaders[field.domain];
+    return { key, read, required: field.required, defaultValue: field.defaultValue };
+  });
+  return [type, readers] as const;
+}));
+
+function readProps(type: UINode['type'], input: DataObject, site: Site): DataObject {
+  const { fields } = componentMetadata[type];
+  for (const key of Object.keys(input)) {
+    if (!Object.hasOwn(fields, key)) fail(atField(site, key), '未声明的字段');
   }
-  return { value, options };
+
+  // 有显式值时执行原域校验，只有缺省的字段才可取默认值或跳过。
+  const props: DataObject = {};
+  for (const { key, read, required, defaultValue } of fieldPlans[type]) {
+    let value = input[key];
+    if (value === undefined && !Object.hasOwn(input, key)) {
+      value = defaultValue;
+      if (value === undefined && !required) continue;
+    }
+    props[key] = read(value, atField(site, key));
+  }
+  return props;
 }
 
 function checkNumericBounds(min: number, max: number, hasExplicitMax: boolean, site: Site): void {
@@ -130,6 +197,10 @@ function checkInRange(value: number, min: number, max: number, site: Site): void
   if (value < min || value > max) fail(site, `当前值必须在 ${min} 到 ${max} 之间`);
 }
 
+function checkPositiveStep(step: number | undefined, site: Site): void {
+  if (step !== undefined && step <= 0) fail(atField(site, 'step'), '步长必须大于 0');
+}
+
 function checkStepAlignment(min: number, max: number, value: number, step: number, site: Site, valueSite: Site, projected: boolean): void {
   const aligned = sliderStepAlignment(min, max, value, step);
   if (!aligned.max) fail(atField(site, 'max'), '最大值必须能从最小值按步长到达');
@@ -137,16 +208,12 @@ function checkStepAlignment(min: number, max: number, value: number, step: numbe
 }
 
 function checkValueResult(value: number, scale: number, offset: number, site: Site): void {
-  if (!Number.isFinite(value * scale + offset)) {
-    fail(site, '换算结果必须是有限数值');
-  }
+  if (!Number.isFinite(value * scale + offset)) fail(site, '换算结果必须是有限数值');
 }
 
 function checkValueSources({ ids, numericRanges, valueSources }: TreeContext): void {
   for (const { source, scale, offset, site } of valueSources) {
-    if (!ids.has(source)) {
-      fail(site, '引用的节点不存在');
-    }
+    if (!ids.has(source)) fail(site, '引用的节点不存在');
     const range = numericRanges.get(source);
     if (range === undefined) {
       fail(site, '必须引用同一棵树中的 Slider、Stepper 或 NumberInput 节点');
@@ -163,509 +230,205 @@ function readChildren(value: unknown, site: Site, context: TreeContext, depth: n
   );
 }
 
-function readLabels(value: unknown, site: Site): string[] {
-  const labels = readArray(value, site);
-  if (labels.length === 0) {
-    fail(site, '数组至少要有一项');
-  }
-  return labels.map((label, index) => readNonEmptyString(label, atIndex(site, index)));
+function checkSeriesLength(values: readonly number[], length: number, site: Site): void {
+  if (values.length !== length) fail(site, '数值的数量必须与数据标签一致');
 }
 
-function readDate(value: unknown, site: Site): string {
-  if (!isCalendarDate(value)) {
-    fail(site, '必须是 0001–9999 年内格式为 YYYY-MM-DD 的有效公历日期');
-  }
-  return value;
-}
-
-export function readHttpsLink(value: unknown, site: Site): string {
-  const href = readString(value, site);
-  const authority = /^https:\/\/([^/?#]+)/i.exec(href)?.[1];
-  if (!authority || authority.includes('@') || /[\s\\\u0000-\u001f\u007f]/u.test(href)) {
-    fail(site, '必须是显式指定主机、无凭据的 HTTPS 链接，不能含空白或反斜杠');
-  }
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
-    fail(site, '必须是有效的 HTTPS 链接');
-  }
-  if (!url.hostname) fail(site, 'HTTPS 链接必须有主机名');
-  return href;
-}
-
-function readSeries(input: unknown, site: Site, length: number, bounds?: [number, number]): number[] {
-  const items = readArray(input, site);
-  if (items.length !== length) {
-    fail(site, '数值的数量必须与数据标签一致');
-  }
+function checkSeries(values: readonly number[], length: number, site: Site, bounds?: [number, number]): void {
+  checkSeriesLength(values, length, site);
   const [min, max] = bounds ?? [0, Infinity];
-  return items.map((item, index) => {
-    const itemSite = atIndex(site, index);
-    const value = readFiniteNumber(item, itemSite);
+  for (const [index, value] of values.entries()) {
     if (value < min || value > max) {
-      fail(itemSite, bounds ? `必须是 ${min} 到 ${max} 之间的数值` : '必须是非负数值');
+      fail(atIndex(site, index), bounds ? `必须是 ${min} 到 ${max} 之间的数值` : '必须是非负数值');
     }
-    return value;
-  });
+  }
 }
 
-function readDiagram(props: DataObject, site: Site) {
-  const levelsSite = atField(site, 'levels');
-  const rows = readArray(props.levels, levelsSite);
-  if (rows.length === 0) fail(levelsSite, '至少要有一层节点');
+function checkDiagram({ levels, edges }: Extract<UINode, { type: 'Diagram' }>['props'], site: Site): void {
   const nodeLevels = new Map<string, number>();
-  const levels = rows.map((row, index) => {
-    const rowSite = atIndex(levelsSite, index);
-    const names = readLabels(row, rowSite);
+  const levelsSite = atField(site, 'levels');
+  for (const [index, names] of levels.entries()) {
     for (const [position, name] of names.entries()) {
-      if (nodeLevels.has(name)) fail(atIndex(rowSite, position), '图中节点名不能重复');
+      if (nodeLevels.has(name)) fail(atIndex(atIndex(levelsSite, index), position), '图中节点名不能重复');
       nodeLevels.set(name, index);
     }
-    return names;
-  });
-
+  }
   const edgesSite = atField(site, 'edges');
-  const edges = readArray(props.edges, edgesSite).map((item, index) => {
+  for (const [index, [from, to]] of edges.entries()) {
     const edgeSite = atIndex(edgesSite, index);
-    const edge = readArray(item, edgeSite);
-    if (edge.length !== 2) fail(edgeSite, '每条边必须包含来源和目标两个节点名');
-    const fromSite = atIndex(edgeSite, 0);
-    const toSite = atIndex(edgeSite, 1);
-    const from = readNonEmptyString(edge[0], fromSite);
-    const to = readNonEmptyString(edge[1], toSite);
     const fromLevel = nodeLevels.get(from);
     const toLevel = nodeLevels.get(to);
-    if (fromLevel === undefined) fail(fromSite, '来源节点不存在');
-    if (toLevel === undefined) fail(toSite, '目标节点不存在');
-    if (fromLevel >= toLevel) fail(toSite, '目标节点必须在来源节点下方');
-    return [from, to];
-  });
-  return { levels, edges };
+    if (fromLevel === undefined) fail(atIndex(edgeSite, 0), '来源节点不存在');
+    if (toLevel === undefined) fail(atIndex(edgeSite, 1), '目标节点不存在');
+    if (fromLevel >= toLevel) fail(atIndex(edgeSite, 1), '目标节点必须在来源节点下方');
+  }
 }
 
-function readNode(input: unknown, path: string, context: TreeContext, depth: number): UINode {
-  if (depth > maxDepth) {
-    fail({ path }, `节点层级不能超过 ${maxDepth} 层`);
+function checkTable({ columns, rows, columnAligns, emphasisColumn }: Extract<UINode, { type: 'Table' }>['props'], site: Site): void {
+  for (const [index, row] of rows.entries()) {
+    if (row.length !== columns.length) {
+      fail(atIndex(atField(site, 'rows'), index), '每行的单元格数量必须与列标题数量一致');
+    }
   }
-  const data = readObject(input, { path });
-  const id = readNonEmptyString(data.id, { path: `${path}.id` });
-  const site = { path, nodeId: id };
-  if (context.ids.has(id)) {
-    fail(atField(site, 'id'), '同一棵树中存在重复的节点 ID');
+  if (columnAligns !== undefined && columnAligns.length !== columns.length) {
+    fail(atField(site, 'columnAligns'), '对齐方式数量必须与列标题数量一致');
   }
-  context.ids.add(id);
+  if (emphasisColumn !== undefined && emphasisColumn >= columns.length) {
+    fail(atField(site, 'emphasisColumn'), columnIndexMessage);
+  }
+}
 
-  const type = componentTypes.find((allowed) => allowed === data.type);
-  if (type === undefined) {
-    fail(atField(site, 'type'), '组件类型缺失或未知');
-  }
-  if (Object.hasOwn(data, 'children') && !containerTypes.some((containerType) => containerType === type)) {
-    fail(atField(site, 'children'), `只有 ${containerTypes.join('、')} 可以包含子节点`);
-  }
-  checkFields(data, ['id', 'type', 'props', 'children'], site);
-  const propSite = atField(site, 'props');
-  const props = readObject(data.props, propSite);
-  const hasExplicitMax = Object.hasOwn(props, 'max');
-  const { fields, control } = componentMetadata[type];
-  const projected = control?.event === 'onChange' && context.projectedControls?.get(id)?.has(control.prop) === true;
-  checkFields(props, Object.keys(fields), propSite);
-  for (const [key, field] of Object.entries(fields)) {
-    if (!Object.hasOwn(props, key) && field.defaultValue !== undefined) props[key] = field.defaultValue;
-  }
+function checkComponentProps(node: UINode, site: Site, context: TreeContext, hasExplicitMax: boolean): void {
+  const control = componentMetadata[node.type].control;
+  const projected = control?.event === 'onChange' && context.projectedControls?.get(node.id)?.has(control.prop) === true;
 
-  switch (type) {
-    case 'Stack': {
-      const style = readOptionalProps(props, propSite, { ...layout, align, justify: choice(justifications), wrap: readBoolean });
-      const direction = readChoice(props.direction, stackDirections, atField(propSite, 'direction'));
-      return { id, type, props: { ...style, direction }, children: readChildren(data.children, site, context, depth) };
-    }
-    case 'Spacer': {
-      const style = readOptionalProps(props, propSite, { size, orientation: choice(orientations), grow: readBoolean });
-      return { id, type, props: style };
-    }
-    case 'ScrollArea': {
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const height = size(props.height, atField(propSite, 'height'));
-      return { id, type, props: { label, height }, children: readChildren(data.children, site, context, depth) };
-    }
-    case 'AspectRatio': {
-      const ratio = readChoice(props.ratio, imageAspectRatios, atField(propSite, 'ratio'));
-      return { id, type, props: { ratio }, children: readChildren(data.children, site, context, depth) };
-    }
-    case 'Popover': {
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const style = readOptionalProps(props, propSite, { title: readNonEmptyString, placement: choice(placements) });
-      return { id, type, props: { label, ...style }, children: readChildren(data.children, site, context, depth) };
-    }
-    case 'Dialog': {
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const title = readNonEmptyString(props.title, atField(propSite, 'title'));
-      const style = readOptionalProps(props, propSite, { description: readString, size });
-      return { id, type, props: { label, title, ...style }, children: readChildren(data.children, site, context, depth) };
-    }
-    case 'Tooltip': {
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const content = readString(props.content, atField(propSite, 'content'));
-      const style = readOptionalProps(props, propSite, { placement: choice(placements) });
-      return { id, type, props: { label, content, ...style } };
-    }
-    case 'Spinner': {
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const style = readOptionalProps(props, propSite, { size, tone });
-      return { id, type, props: { label, ...style } };
-    }
-    case 'Skeleton': {
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const style = readOptionalProps(props, propSite, { lines: choice(skeletonLines), size, animate: readBoolean });
-      return { id, type, props: { label, ...style } };
-    }
-    case 'Alert': {
-      const content = readString(props.content, atField(propSite, 'content'));
-      const style = readOptionalProps(props, propSite, { title: readNonEmptyString, tone: choice(alertTones) });
-      return { id, type, props: { content, ...style } };
-    }
-    case 'Box':
-    case 'Row':
-    case 'Card':
-    case 'Grid': {
-      const layoutProps = type === 'Grid'
-        ? readOptionalProps(props, propSite, { ...layout, columns: choice(gridColumns) })
-        : type === 'Row'
-          ? readOptionalProps(props, propSite, { ...layout, align, justify: choice(justifications), wrap: readBoolean })
-          : readOptionalProps(props, propSite, { ...layout, align, radius, surface: choice(surfaces), border: readBoolean });
-      const children = readChildren(data.children, site, context, depth);
-      const titledProps = type === 'Card' ? readOptionalProps(props, propSite, { title: readNonEmptyString }) : {};
-      return { id, type, props: { ...layoutProps, ...titledProps }, children };
-    }
-    case 'List': {
-      const style = readOptionalProps(props, propSite, { density, marker: choice(listMarkers) });
-      const ordered = readBoolean(props.ordered, atField(propSite, 'ordered'));
-      const children = readChildren(data.children, site, context, depth);
-      return { id, type, props: { ordered, ...style }, children };
-    }
-    case 'Disclosure': {
-      const style = readOptionalProps(props, propSite, { variant: choice(disclosureVariants), size });
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const defaultOpen = readBoolean(props.defaultOpen, atField(propSite, 'defaultOpen'));
-      const children = readChildren(data.children, site, context, depth);
-      return { id, type, props: { label, defaultOpen, ...style }, children };
-    }
-    case 'Show': {
-      const when = readBoolean(props.when, atField(propSite, 'when'));
-      const children = readChildren(data.children, site, context, depth);
-      return { id, type, props: { when }, children };
-    }
-    case 'Carousel': {
-      const style = readOptionalProps(props, propSite, { columns: choice(gridColumns), gap: spacingChoice });
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const children = readChildren(data.children, site, context, depth);
-      return { id, type, props: { label, ...style }, children };
-    }
-    case 'Text': {
-      const style = readOptionalProps(props, propSite, { color: choice(textColors), size, weight, align });
-      const content = readString(props.content, atField(propSite, 'content'));
-      return { id, type, props: { content, ...style } };
-    }
-    case 'Markdown':
-    case 'Heading': {
-      const style = type === 'Heading'
-        ? readOptionalProps(props, propSite, { level: choice(headingLevels), align })
-        : readOptionalProps(props, propSite, { density });
-      const content = readString(props.content, atField(propSite, 'content'));
-      return { id, type, props: { content, ...style } };
-    }
+  switch (node.type) {
     case 'Slider':
     case 'NumberInput':
     case 'Stepper': {
-      const extras = type === 'Slider'
-        ? readOptionalProps(props, propSite, {
-          size, tone, step: readStep, prefix: readString, unit: readString, showBounds: readBoolean,
-        })
-        : type === 'NumberInput'
-          ? readOptionalProps(props, propSite, { size, step: readStep, prefix: readString, unit: readString })
-          : readOptionalProps(props, propSite, { size });
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const readRangeNumber = type === 'Stepper' ? readSafeInteger : readNumber;
-      const value = readRangeNumber(props, 'value', propSite);
-      const min = readRangeNumber(props, 'min', propSite);
-      const max = readRangeNumber(props, 'max', propSite);
-      checkNumericBounds(min, max, hasExplicitMax, propSite);
-      const valueSite = atField(propSite, 'value');
+      const { min, max, value } = node.props;
+      const step = node.type === 'Stepper' ? undefined : node.props.step;
+      checkPositiveStep(step, site);
+      checkNumericBounds(min, max, hasExplicitMax, site);
+      const valueSite = atField(site, 'value');
       if (!projected) checkInRange(value, min, max, valueSite);
-      if ('step' in extras && typeof extras.step === 'number') {
-        checkStepAlignment(min, max, value, extras.step, propSite, valueSite, projected);
-      }
-      const disabled = readBoolean(props.disabled, atField(propSite, 'disabled'));
-      const onChange = readEventId(props.onChange, atField(propSite, 'onChange'));
-      context.numericRanges.set(id, { min, max });
-      return { id, type, props: { label, value, min, max, disabled, onChange, ...extras } };
+      if (step !== undefined) checkStepAlignment(min, max, value, step, site, valueSite, projected);
+      context.numericRanges.set(node.id, { min, max });
+      break;
     }
     case 'RangeSlider': {
-      const common = readChangeProps(props, propSite);
-      const extras = readOptionalProps(props, propSite, { size, tone, step: readStep, prefix: readString, unit: readString, showBounds: readBoolean });
-      const min = readNumber(props, 'min', propSite);
-      const max = readNumber(props, 'max', propSite);
-      checkNumericBounds(min, max, hasExplicitMax, propSite);
-      const valueSite = atField(propSite, 'value');
-      const items = readArray(props.value, valueSite);
-      if (items.length !== 2) fail(valueSite, '区间必须有两个端点');
-      const value = items.map((item, index) => {
+      const { min, max, value, step } = node.props;
+      checkPositiveStep(step, site);
+      checkNumericBounds(min, max, hasExplicitMax, site);
+      const valueSite = atField(site, 'value');
+      for (const [index, endpoint] of value.entries()) {
         const itemSite = atIndex(valueSite, index);
-        const endpoint = readFiniteNumber(item, itemSite);
         if (!projected) checkInRange(endpoint, min, max, itemSite);
-        if (extras.step !== undefined) checkStepAlignment(min, max, endpoint, extras.step, propSite, itemSite, projected);
-        return endpoint;
-      });
-      if (!projected && value[0] > value[1]) fail(valueSite, '区间端点须按从小到大排列');
-      return { id, type, props: { ...common, min, max, value, ...extras } };
-    }
-    case 'Button': {
-      const style = readOptionalProps(props, propSite, {
-        size, variant: choice(buttonVariants), icon: choice(iconNames), fullWidth: readBoolean,
-      });
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const disabled = readBoolean(props.disabled, atField(propSite, 'disabled'));
-      const onClick = readEventId(props.onClick, atField(propSite, 'onClick'));
-      return { id, type, props: { label, disabled, onClick, ...style } };
-    }
-    case 'CopyButton': {
-      const style = readOptionalProps(props, propSite, {
-        label: readNonEmptyString, size, variant: choice(buttonVariants), icon: choice(iconNames), disabled: readBoolean,
-      });
-      const text = readString(props.text, atField(propSite, 'text'));
-      return { id, type, props: { text, ...style } };
-    }
-    case 'Link': {
-      const style = readOptionalProps(props, propSite, { size, variant: choice(linkVariants) });
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const href = readHttpsLink(props.href, atField(propSite, 'href'));
-      return { id, type, props: { label, href, ...style } };
-    }
-    case 'Divider': {
-      const style = readOptionalProps(props, propSite, { variant: choice(dividerVariants), weight: choice(dividerWeights) });
-      return { id, type, props: style };
-    }
-    case 'Progress': {
-      const style = readOptionalProps(props, propSite, { size, tone: choice(progressTones), showLabel: readBoolean });
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const value = readNumber(props, 'value', propSite);
-      if (value < 0 || value > 100) {
-        fail(atField(propSite, 'value'), '当前值必须在 0 到 100 之间');
+        if (step !== undefined) checkStepAlignment(min, max, endpoint, step, site, itemSite, projected);
       }
-      return { id, type, props: { label, value, ...style } };
+      if (!projected && value[0] > value[1]) fail(valueSite, '区间端点须按从小到大排列');
+      break;
     }
-    case 'Input':
-    case 'Textarea': {
-      const style = type === 'Textarea'
-        ? readOptionalProps(props, propSite, { size, rows: readTextareaRows, monospace: readBoolean })
-        : readOptionalProps(props, propSite, { size });
-      const common = readChangeProps(props, propSite);
-      const value = readString(props.value, atField(propSite, 'value'));
-      const placeholder = readOptionalString(props, 'placeholder', propSite);
-      return { id, type, props: { ...common, value, ...style, ...(placeholder === undefined ? {} : { placeholder }) } };
-    }
-    case 'Checkbox':
-    case 'Switch': {
-      const style = type === 'Checkbox'
-        ? readOptionalProps(props, propSite, { size, description: readString, strikeThrough: readBoolean })
-        : readOptionalProps(props, propSite, { size });
-      const common = readChangeProps(props, propSite);
-      const checked = readBoolean(props.checked, atField(propSite, 'checked'));
-      return { id, type, props: { ...common, checked, ...style } };
-    }
+    case 'Link':
+      checkHttpsLink(node.props.href, atField(site, 'href'));
+      break;
+    case 'Progress':
+      checkInRange(node.props.value, 0, 100, atField(site, 'value'));
+      break;
     case 'Select':
     case 'RadioGroup':
     case 'SegmentedControl':
-    case 'Combobox': {
-      const style = type === 'RadioGroup'
-        ? readOptionalProps(props, propSite, { size, orientation: choice(orientations) })
-        : type === 'SegmentedControl'
-          ? readOptionalProps(props, propSite, { size, fullWidth: readBoolean })
-          : type === 'Combobox'
-            ? readOptionalProps(props, propSite, { size, placeholder: readString })
-            : readOptionalProps(props, propSite, { size });
-      const common = readChangeProps(props, propSite);
-      return { id, type, props: { ...common, ...readSingleChoice(props, propSite, projected), ...style } };
+    case 'Combobox':
+    case 'Tabs': {
+      const { options, value } = node.props;
+      if (!projected && !choiceOptions(options).some(option => option.value === value)) {
+        fail(atField(site, 'value'), '当前值必须与一个选项匹配');
+      }
+      break;
     }
     case 'MultiSelect': {
-      const common = readChangeProps(props, propSite);
-      const style = readOptionalProps(props, propSite, { size, placeholder: readString });
-      const options = readChoiceOptions(props.options, atField(propSite, 'options'));
+      if (projected) break;
+      const { options, value } = node.props;
       const allowed = new Set(choiceOptions(options).map(option => option.value));
       const selected = new Set<string>();
-      const valueSite = atField(propSite, 'value');
-      const value = readArray(props.value, valueSite).map((item, index) => {
-        const itemSite = atIndex(valueSite, index);
-        const entry = readString(item, itemSite);
-        if (!projected && !allowed.has(entry)) fail(itemSite, '当前值必须与一个选项匹配');
-        if (!projected && selected.has(entry)) fail(itemSite, '已选值不能重复');
+      const valueSite = atField(site, 'value');
+      for (const [index, entry] of value.entries()) {
+        if (!allowed.has(entry)) fail(atIndex(valueSite, index), '当前值必须与一个选项匹配');
+        if (selected.has(entry)) fail(atIndex(valueSite, index), '已选值不能重复');
         selected.add(entry);
-        return entry;
-      });
-      return { id, type, props: { ...common, value, options, ...style } };
-    }
-    case 'Tabs': {
-      const common = readChangeProps(props, propSite);
-      const style = readOptionalProps(props, propSite, { size, variant: choice(tabVariants) });
-      const selection = readSingleChoice(props, propSite, projected);
-      const children = readChildren(data.children, site, context, depth);
-      if (children.length !== selection.options.length) fail(atField(site, 'children'), '面板数必须与选项数一致');
-      return { id, type, props: { ...common, ...selection, ...style }, children };
+      }
+      break;
     }
     case 'DatePicker': {
-      const style = readOptionalProps(props, propSite, { size, min: readDate, max: readDate });
-      const common = readChangeProps(props, propSite);
-      const valueSite = atField(propSite, 'value');
-      const value = readDate(props.value, valueSite);
-      const { min, max } = style;
+      const { min, max, value } = node.props;
       if (min !== undefined && max !== undefined && min > max) {
-        fail(atField(propSite, 'max'), '最大日期不能早于最小日期');
+        fail(atField(site, 'max'), '最大日期不能早于最小日期');
       }
-      if (!projected && min !== undefined && value < min) fail(valueSite, `当前日期不能早于最小日期 ${min}`);
-      if (!projected && max !== undefined && value > max) fail(valueSite, `当前日期不能晚于最大日期 ${max}`);
-      return { id, type, props: { ...common, value, ...style } };
+      if (!projected && min !== undefined && value < min) fail(atField(site, 'value'), `当前日期不能早于最小日期 ${min}`);
+      if (!projected && max !== undefined && value > max) fail(atField(site, 'value'), `当前日期不能晚于最大日期 ${max}`);
+      break;
     }
-    case 'Image': {
-      const style = readOptionalProps(props, propSite, { radius, width: choice(imageWidths), loading: choice(imageLoadings) });
-      const asset = readChoice(props.asset, imageAssets, atField(propSite, 'asset'));
-      const alt = readString(props.alt, atField(propSite, 'alt'));
-      const aspectRatio = readChoice(props.aspectRatio, imageAspectRatios, atField(propSite, 'aspectRatio'));
-      const fit = readChoice(props.fit, imageFits, atField(propSite, 'fit'));
-      return { id, type, props: { asset, alt, aspectRatio, fit, ...style } };
-    }
-    case 'Icon': {
-      const style = readOptionalProps(props, propSite, { size, color: choice(textColors), tile: readBoolean });
-      const name = readChoice(props.name, iconNames, atField(propSite, 'name'));
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      return { id, type, props: { name, label, ...style } };
-    }
-    case 'Avatar': {
-      const style = readOptionalProps(props, propSite, { size, shape: choice(avatarShapes) });
-      const name = readNonEmptyString(props.name, atField(propSite, 'name'));
-      return { id, type, props: { name, ...style } };
-    }
-    case 'Badge': {
-      const style = readOptionalProps(props, propSite, { size, variant: choice(badgeVariants), dot: readBoolean });
-      const content = readString(props.content, atField(propSite, 'content'));
-      const tone = readChoice(props.tone, badgeTones, atField(propSite, 'tone'));
-      return { id, type, props: { content, tone, ...style } };
-    }
-    case 'CodeBlock': {
-      const style = readOptionalProps(props, propSite, { wrap: readBoolean, size });
-      const code = readString(props.code, atField(propSite, 'code'));
-      const language = readOptionalString(props, 'language', propSite);
-      return { id, type, props: { code, ...style, ...(language === undefined ? {} : { language }) } };
-    }
-    case 'Formula': {
-      const style = readOptionalProps(props, propSite, { size, inline: readBoolean });
-      const expression = readString(props.expression, atField(propSite, 'expression'));
-      return { id, type, props: { expression, ...style } };
-    }
-    case 'Table': {
-      const style = readOptionalProps(props, propSite, { density, striped: readBoolean, sortable: readBoolean, align });
-      const caption = readNonEmptyString(props.caption, atField(propSite, 'caption'));
-      const columns = readLabels(props.columns, atField(propSite, 'columns'));
-      const rowsSite = atField(propSite, 'rows');
-      const rows = readArray(props.rows, rowsSite).map((row, rowIndex) => {
-        const rowSite = atIndex(rowsSite, rowIndex);
-        const cells = readArray(row, rowSite);
-        if (cells.length !== columns.length) {
-          fail(rowSite, '每行的单元格数量必须与列标题数量一致');
-        }
-        return cells.map((cell, index) => readString(cell, atIndex(rowSite, index)));
-      });
-      const columnStyle = readOptionalProps(props, propSite, {
-        columnAligns(value, site) {
-          const items = readArray(value, site);
-          if (items.length !== columns.length) fail(site, '对齐方式数量必须与列标题数量一致');
-          return items.map((item, index) => align(item, atIndex(site, index)));
-        },
-        emphasisColumn(value, site) {
-          const index = readFiniteNumber(value, site);
-          if (!Number.isInteger(index) || index < 0 || index >= columns.length) fail(site, '必须是从 0 起的有效列索引');
-          return index;
-        },
-      });
-      return { id, type, props: { caption, columns, rows, ...style, ...columnStyle } };
-    }
+    case 'Table':
+      checkTable(node.props, site);
+      break;
     case 'BarChart':
     case 'AreaChart':
     case 'DonutChart':
     case 'LineChart': {
-      const style = type === 'DonutChart'
-        ? readOptionalProps(props, propSite, { size, unit: readString })
-        : readOptionalProps(props, propSite, { tone, showGrid: readBoolean, unit: readString });
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const labels = readLabels(props.labels, atField(propSite, 'labels'));
-      const values = readSeries(props.values, atField(propSite, 'values'), labels.length);
-      const chart = { label, labels, values, ...style };
-      if (type !== 'LineChart') return { id, type, props: chart };
-
-      const compare = readOptionalProps(props, propSite, {
-        seriesName: readNonEmptyString,
-        compareName: readNonEmptyString,
-        compareValues: (value, site) => readSeries(value, site, labels.length),
-      });
-      if ((compare.compareName === undefined) !== (compare.compareValues === undefined)) {
-        const missing = compare.compareName === undefined ? 'compareName' : 'compareValues';
-        fail(atField(propSite, missing), 'compareName 和 compareValues 必须同时提供');
+      const { labels, values } = node.props;
+      checkSeries(values, labels.length, atField(site, 'values'));
+      if (node.type === 'LineChart') {
+        const { compareName, compareValues } = node.props;
+        if (compareValues !== undefined) checkSeries(compareValues, labels.length, atField(site, 'compareValues'));
+        if ((compareName === undefined) !== (compareValues === undefined)) {
+          const missing = compareName === undefined ? 'compareName' : 'compareValues';
+          fail(atField(site, missing), 'compareName 和 compareValues 必须同时提供');
+        }
       }
-      return { id, type, props: { ...chart, ...compare } };
+      break;
     }
     case 'ScatterChart': {
-      const style = readOptionalProps(props, propSite, { tone, showGrid: readBoolean, xLabel: readNonEmptyString, yLabel: readNonEmptyString });
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const labels = readLabels(props.labels, atField(propSite, 'labels'));
-      const xValues = readSeries(props.xValues, atField(propSite, 'xValues'), labels.length, [-Infinity, Infinity]);
-      const yValues = readSeries(props.yValues, atField(propSite, 'yValues'), labels.length, [-Infinity, Infinity]);
-      return { id, type, props: { label, labels, xValues, yValues, ...style } };
+      const { labels, xValues, yValues } = node.props;
+      checkSeriesLength(xValues, labels.length, atField(site, 'xValues'));
+      checkSeriesLength(yValues, labels.length, atField(site, 'yValues'));
+      break;
     }
-    case 'Diagram': {
-      const style = readOptionalProps(props, propSite, { tone });
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      return { id, type, props: { label, ...readDiagram(props, propSite), ...style } };
-    }
+    case 'Diagram':
+      checkDiagram(node.props, site);
+      break;
     case 'GeoMap': {
-      const style = readOptionalProps(props, propSite, { tone });
-      const label = readNonEmptyString(props.label, atField(propSite, 'label'));
-      const labels = readLabels(props.labels, atField(propSite, 'labels'));
-      const latitudes = readSeries(props.latitudes, atField(propSite, 'latitudes'), labels.length, [-90, 90]);
-      const longitudes = readSeries(props.longitudes, atField(propSite, 'longitudes'), labels.length, [-180, 180]);
-      return { id, type, props: { label, labels, latitudes, longitudes, ...style } };
+      const { labels, latitudes, longitudes } = node.props;
+      checkSeries(latitudes, labels.length, atField(site, 'latitudes'), [-90, 90]);
+      checkSeries(longitudes, labels.length, atField(site, 'longitudes'), [-180, 180]);
+      break;
     }
     case 'Value': {
-      const style = readOptionalProps(props, propSite, {
-        size, weight, prefix: readString, unit: readString, tone: choice(valueTones), emphasis: readBoolean,
-      });
-      const scale = readNumber(props, 'scale', propSite);
-      const offset = readNumber(props, 'offset', propSite);
-      const result = { scale, offset, ...style };
-      if (Object.hasOwn(props, 'precision')) {
-        const precision = readNumber(props, 'precision', propSite);
-        if (!Number.isInteger(precision) || precision < 0 || precision > 6) {
-          fail(atField(propSite, 'precision'), '必须是 0 到 6 之间的整数');
-        }
-        Object.assign(result, { precision });
-      }
-      if (Object.hasOwn(props, 'source')) {
-        const sourceSite = atField(propSite, 'source');
-        if (Object.hasOwn(props, 'value')) {
-          fail(sourceSite, '只能提供 value 或 source 其中之一');
-        }
-        const source = readNonEmptyString(props.source, sourceSite);
+      const { source, value, scale, offset } = node.props;
+      if (source !== undefined) {
+        const sourceSite = atField(site, 'source');
+        if (value !== undefined) fail(sourceSite, '只能提供 value 或 source 其中之一');
         context.valueSources.push({ source, scale, offset, site: sourceSite });
-        return { id, type, props: { ...result, source } };
+      } else {
+        const valueSite = atField(site, 'value');
+        if (value === undefined) fail(valueSite, '必须提供 value 或 source');
+        checkValueResult(value, scale, offset, valueSite);
       }
-      const valueSite = atField(propSite, 'value');
-      if (!Object.hasOwn(props, 'value')) {
-        fail(valueSite, '必须提供 value 或 source');
-      }
-      const value = readNumber(props, 'value', propSite);
-      checkValueResult(value, scale, offset, valueSite);
-      return { id, type, props: { ...result, value } };
+      break;
     }
   }
+}
+
+function readNode(input: unknown, path: string, context: TreeContext, depth: number): UINode {
+  if (depth > maxDepth) fail({ path }, `节点层级不能超过 ${maxDepth} 层`);
+  const data = readObject(input, { path });
+  const id = readNonEmptyString(data.id, { path: `${path}.id` });
+  const site = { path, nodeId: id };
+  if (context.ids.has(id)) fail(atField(site, 'id'), '同一棵树中存在重复的节点 ID');
+  context.ids.add(id);
+
+  if (typeof data.type !== 'string' || !Object.hasOwn(componentMetadata, data.type)) {
+    fail(atField(site, 'type'), '组件类型缺失或未知');
+  }
+  const type = data.type as UINode['type'];
+  const { container } = componentMetadata[type];
+  if (Object.hasOwn(data, 'children') && !container) {
+    fail(atField(site, 'children'), `只有 ${containerTypes.join('、')} 可以包含子节点`);
+  }
+  checkFields(data, ['id', 'type', 'props', 'children'], site);
+  const propSite = atField(site, 'props');
+  const inputProps = readObject(data.props, propSite);
+  const props = readProps(type, inputProps, propSite);
+  // 字段计划保证组件属性类型，容器的必需子节点在返回前从普通数据读取。
+  const node = { id, type, props } as UINode;
+  checkComponentProps(node, propSite, context, Object.hasOwn(inputProps, 'max'));
+  if (container) {
+    const children = readChildren(data.children, site, context, depth);
+    if (node.type === 'Tabs' && children.length !== node.props.options.length) {
+      fail(atField(site, 'children'), '面板数必须与选项数一致');
+    }
+    node.children = children;
+  }
+  return node;
 }
 
 export function validateTemplateTree(

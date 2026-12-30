@@ -1,13 +1,13 @@
 import type { UINode } from '@iui/protocol';
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { ControlDescription, useControlDescription } from './control-description';
 import './date-picker.css';
 
-type DatePickerProps = {
+type DatePickerProps = Pick<Extract<UINode, { type: 'DatePicker' }>['props'], 'size' | 'description' | 'radius'> & {
   label: string;
   value: string;
-  size?: Extract<UINode, { type: 'Input' }>['props']['size'];
   disabled?: boolean;
   min?: string;
   max?: string;
@@ -88,8 +88,8 @@ function positionCalendar(trigger: HTMLButtonElement, calendar: HTMLDivElement, 
   return true;
 }
 
-export function DatePicker({ label, value, size, disabled, min, max, onChange }: DatePickerProps) {
-  const id = useId();
+export function DatePicker({ label, value, size, disabled, min, max, description, radius, onChange }: DatePickerProps) {
+  const { id, descriptionId } = useControlDescription(description);
   const labelId = `${id}-label`;
   const valueId = `${id}-value`;
   const dialogId = `${id}-calendar`;
@@ -236,7 +236,9 @@ export function DatePicker({ label, value, size, disabled, min, max, onChange }:
         id={id}
         className="iui-date-picker-trigger"
         type="button"
+        data-radius={radius}
         aria-labelledby={`${labelId} ${valueId}`}
+        aria-describedby={descriptionId}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? dialogId : undefined}
@@ -254,6 +256,7 @@ export function DatePicker({ label, value, size, disabled, min, max, onChange }:
         <span id={valueId}>{value}</span>
         <ChevronDown className="iui-date-picker-chevron" aria-hidden="true" />
       </button>
+      <ControlDescription id={descriptionId}>{description}</ControlDescription>
       {open && triggerRef.current && createPortal(
         <div
           ref={calendarRef}

@@ -13,6 +13,10 @@
   --iui-chart-ink: var(--iui-track-fill);
 }
 
+.iui-chart[data-tone]:not([data-tone='neutral']) {
+  --iui-chart-ink: var(--iui-tone-ink, var(--iui-accent));
+}
+
 .iui-chart > figcaption {
   color: var(--iui-text);
   font: var(--iui-font-section-heading, var(--iui-font-heading-sm));
@@ -47,7 +51,7 @@
   stroke: var(--iui-chart-ink);
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 2.5px;
+  stroke-width: var(--iui-chart-line-width, 2.5px);
 }
 
 .iui-chart-point {
@@ -211,7 +215,8 @@
 }
 
 @media (forced-colors: active) {
-  .iui-chart {
+  .iui-chart,
+  .iui-chart[data-tone]:not([data-tone='neutral']) {
     --iui-chart-ink: LinkText;
   }
 

@@ -17,7 +17,9 @@ type WithChildren<Props> = Props & { children: ReactNode };
 const cardHeadingTags = ['h2', 'h3', 'h4', 'h5', 'h6'] as const;
 const CardHeadingDepth = createContext(0);
 
-export function Card({ children, padding, gap, align, radius, surface, border, title }: WithChildren<NodeProps<'Card'>>) {
+export function Card({
+  children, padding, paddingX, paddingY, gap, align, radius, surface, border, grow, title,
+}: WithChildren<NodeProps<'Card'>>) {
   const depth = useContext(CardHeadingDepth);
   const Title = cardHeadingTags[depth];
   const childDepth = title === undefined ? depth : Math.min(depth + 1, cardHeadingTags.length - 1);
@@ -25,11 +27,14 @@ export function Card({ children, padding, gap, align, radius, surface, border, t
     <div
       className="iui-box iui-card"
       data-padding={padding}
+      data-padding-x={paddingX}
+      data-padding-y={paddingY}
       data-gap={gap}
       data-align={align}
       data-radius={radius}
       data-surface={surface}
       data-border={border}
+      data-grow={grow}
     >
       {title !== undefined && <Title className="iui-heading iui-card-title" data-level={depth + 2}>{title}</Title>}
       <CardHeadingDepth value={childDepth}>{children}</CardHeadingDepth>
@@ -37,19 +42,19 @@ export function Card({ children, padding, gap, align, radius, surface, border, t
   );
 }
 
-export function List({ ordered, density, marker, children }: WithChildren<NodeProps<'List'>>) {
+export function List({ ordered, density, marker, gap, children }: WithChildren<NodeProps<'List'>>) {
   const Element = ordered ? 'ol' : 'ul';
 
   return (
-    <Element className="iui-list" data-density={density} data-marker={marker} role={marker === 'none' ? 'list' : undefined}>
+    <Element className="iui-list" data-density={density} data-marker={marker} data-gap={gap} role={marker === 'none' ? 'list' : undefined}>
       {Children.map(children, (child) => <li>{child}</li>)}
     </Element>
   );
 }
 
-export function Disclosure({ label, defaultOpen, variant, size, children }: WithChildren<NodeProps<'Disclosure'>>) {
+export function Disclosure({ label, defaultOpen, variant, size, radius, children }: WithChildren<NodeProps<'Disclosure'>>) {
   return (
-    <details className="iui-disclosure" data-variant={variant} data-size={size} open={defaultOpen}>
+    <details className="iui-disclosure" data-variant={variant} data-size={size} data-radius={radius} open={defaultOpen}>
       <summary>
         <span>{label}</span>
         <ChevronDown aria-hidden="true" focusable="false" />
@@ -64,7 +69,7 @@ const imageSources = {
   coast: new URL('./assets/coast.svg', import.meta.url).href,
 } satisfies Record<ImageAsset, string>;
 
-export function Image({ asset, alt, aspectRatio, fit, radius, width, loading }: NodeProps<'Image'>) {
+export function Image({ asset, alt, aspectRatio, fit, radius, width, loading, border }: NodeProps<'Image'>) {
   const source = Object.hasOwn(imageSources, asset) ? imageSources[asset] : undefined;
   const [request, setRequest] = useState({ source, failed: false });
   if (request.source !== source) setRequest({ source, failed: false });
@@ -74,6 +79,7 @@ export function Image({ asset, alt, aspectRatio, fit, radius, width, loading }: 
     'data-fit': fit,
     'data-radius': radius,
     'data-width': width,
+    'data-border': border,
   };
   if (!source || (request.source === source && request.failed)) {
     return (
@@ -179,25 +185,25 @@ function getInitials(name: string): string {
     .toLocaleUpperCase();
 }
 
-export function Avatar({ name, size, shape }: NodeProps<'Avatar'>) {
+export function Avatar({ name, size, shape, tone }: NodeProps<'Avatar'>) {
   return (
-    <span className="iui-avatar" role="img" aria-label={name} data-size={size} data-shape={shape}>
+    <span className="iui-avatar" role="img" aria-label={name} data-size={size} data-shape={shape} data-tone={tone}>
       <span aria-hidden="true">{getInitials(name)}</span>
     </span>
   );
 }
 
-export function Badge({ content, tone, size, variant, dot }: NodeProps<'Badge'>) {
+export function Badge({ content, tone, size, variant, dot, radius }: NodeProps<'Badge'>) {
   return (
-    <span className="iui-badge" data-tone={tone} data-size={size} data-variant={variant} data-dot={dot}>
+    <span className="iui-badge" data-tone={tone} data-size={size} data-variant={variant} data-dot={dot} data-radius={radius}>
       {content}
     </span>
   );
 }
 
-export function CodeBlock({ code, language, size, wrap }: NodeProps<'CodeBlock'>) {
+export function CodeBlock({ code, language, size, wrap, radius }: NodeProps<'CodeBlock'>) {
   return (
-    <div className="iui-code-block" data-size={size} data-wrap={wrap}>
+    <div className="iui-code-block" data-size={size} data-wrap={wrap} data-radius={radius}>
       {language && <span className="iui-code-language"><IconGlyph name="code" />{language}</span>}
       <pre role="region" aria-label={language ? `${language} 代码` : '代码'} tabIndex={0}>
         <code>{code}</code>
@@ -243,7 +249,9 @@ function tableRows(rows: TableProps['rows'], sort: TableSort | null) {
   });
 }
 
-export function Table({ caption, columns, rows, density, striped, align, columnAligns, emphasisColumn, sortable }: TableProps) {
+export function Table({
+  caption, columns, rows, density, striped, align, columnAligns, emphasisColumn, sortable, radius, border, verticalAlign,
+}: TableProps) {
   const [sort, setSort] = useState<TableSort | null>(null);
   const activeSort = sortable && sort && columns[sort.column] === sort.label ? sort : null;
 
@@ -256,13 +264,13 @@ export function Table({ caption, columns, rows, density, striped, align, columnA
   }
 
   return (
-    <div className="iui-table-scroll" role="region" aria-label={caption} tabIndex={0}>
+    <div className="iui-table-scroll" role="region" aria-label={caption} tabIndex={0} data-radius={radius} data-border={border}>
       {sortable && (
         <span className="iui-table-sort-status" role="status">
           {activeSort ? `已按${activeSort.label}${activeSort.direction === 'ascending' ? '升序' : '降序'}排列` : '当前按原始顺序排列'}
         </span>
       )}
-      <table className="iui-table" data-density={density} data-striped={striped} data-align={align}>
+      <table className="iui-table" data-density={density} data-striped={striped} data-align={align} data-vertical-align={verticalAlign}>
         <caption>{caption}</caption>
         <thead>
           <tr>

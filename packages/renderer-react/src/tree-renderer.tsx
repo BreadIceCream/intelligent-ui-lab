@@ -6,7 +6,7 @@ import {
   Alert, AreaChart, AspectRatio, Combobox, Dialog, MultiSelect, NumberInput, Popover, RangeSlider,
   ScatterChart, ScrollArea, Skeleton, Spacer, Spinner, Stack, Tabs, Tooltip,
 } from '@iui/components';
-import { componentMetadata, type UIEvent, type UINode } from '@iui/protocol';
+import { componentMetadata, componentTypes, type UIEvent, type UINode } from '@iui/protocol';
 import { Component, createContext, memo, use, useMemo, type ReactElement } from 'react';
 
 type EventHandler = (event: UIEvent) => void;
@@ -44,52 +44,18 @@ function renderChildren(children: UINode[], { onEvent }: RenderContext) {
   return children.map((child) => <RenderNode key={child.id} node={child} onEvent={onEvent} />);
 }
 
-function panelProps({ padding, gap, align, radius, surface, border }: NodeOfType<'Box'>['props']) {
-  return { padding, gap, align, radius, surface, border };
-}
+// 注册器也可单独调用。只读取 Shared 对该类型声明的自有数据属性，不遍历调用者给出的额外键。
+const declaredKeys = Object.fromEntries(componentTypes.map(type => [
+  type, Object.keys(componentMetadata[type].fields),
+])) as Record<NodeType, string[]>;
 
-function numericControlProps({ id, props }: NodeOfType<'Slider' | 'Stepper' | 'NumberInput'>, { onEvent }: RenderContext) {
-  return {
-    label: props.label,
-    min: props.min,
-    max: props.max,
-    value: props.value,
-    disabled: props.disabled,
-    size: props.size,
-    onChange: (value: number) => onEvent({ type: 'change', nodeId: id, eventId: props.onChange, value }),
-  };
-}
-
-function textControlProps({ id, props }: NodeOfType<'Input' | 'Textarea'>, { onEvent }: RenderContext) {
-  return {
-    label: props.label,
-    value: props.value,
-    placeholder: props.placeholder,
-    disabled: props.disabled,
-    size: props.size,
-    onChange: (value: string) => onEvent({ type: 'input', nodeId: id, eventId: props.onChange, value }),
-  };
-}
-
-function booleanControlProps({ id, props }: NodeOfType<'Checkbox' | 'Switch'>, { onEvent }: RenderContext) {
-  return {
-    checked: props.checked, label: props.label, disabled: props.disabled, size: props.size,
-    onChange: (value: boolean) => onEvent({ type: 'check', nodeId: id, eventId: props.onChange, value }),
-  };
-}
-
-function choiceControlProps(
-  { id, props }: NodeOfType<'Select' | 'RadioGroup' | 'SegmentedControl' | 'Combobox' | 'Tabs'>,
-  { onEvent }: RenderContext,
-) {
-  return {
-    label: props.label,
-    value: props.value,
-    options: props.options,
-    disabled: props.disabled,
-    size: props.size,
-    onChange: (value: string) => onEvent({ type: 'select', nodeId: id, eventId: props.onChange, value }),
-  };
+function projectProps<P extends UINode['props']>(type: NodeType, props: P): P {
+  const projected: Record<string, unknown> = {};
+  for (const key of declaredKeys[type]) {
+    const entry = Object.getOwnPropertyDescriptor(props, key);
+    if (entry?.enumerable && Object.hasOwn(entry, 'value')) projected[key] = entry.value;
+  }
+  return projected as P;
 }
 
 type ValueProps = NodeOfType<'Value'>['props'];
@@ -97,18 +63,7 @@ type ValueProps = NodeOfType<'Value'>['props'];
 function renderValue({ props, value }: { props: ValueProps; value: number | undefined }) {
   if (value === undefined) throw new Error('Value 缺少已校验的数值来源');
 
-  return (
-    <Value
-      value={value * props.scale + props.offset}
-      unit={props.unit}
-      precision={props.precision}
-      tone={props.tone}
-      prefix={props.prefix}
-      emphasis={props.emphasis}
-      size={props.size}
-      weight={props.weight}
-    />
-  );
+  return <Value {...props} value={value * props.scale + props.offset} />;
 }
 
 const NumericReadout = memo(renderValue);
@@ -116,171 +71,122 @@ const NumericReadout = memo(renderValue);
 function ValueNode({ node }: { node: NodeOfType<'Value'> }) {
   // 数值来源可能位于另一棵未改变的子树中。
   const { props } = node;
+  const displayProps = useMemo(() => projectProps('Value', props), [props]);
   const value = props.source === undefined ? props.value : use(NumericValues).get(props.source);
   return (
     <DisplayBoundary node={node} sourceValue={value}>
-      <NumericReadout props={props} value={value} />
+      <NumericReadout props={displayProps} value={value} />
     </DisplayBoundary>
   );
 }
 
-export const rendererRegistry: RendererRegistry = {
+// 属性已在树入口校验。这里只注册受信组件，各组件单独构造宿主属性。
+// 状态事件需要把函数和事件标识适配，其他外观字段无须二次枚举。
+const views: RendererRegistry = {
+  Box: ({ props, children }, context) =>
+    <Box {...props}>{renderChildren(children, context)}</Box>,
+  Row: ({ props, children }, context) =>
+    <Row {...props}>{renderChildren(children, context)}</Row>,
+  Grid: ({ props, children }, context) =>
+    <Grid {...props}>{renderChildren(children, context)}</Grid>,
+  Card: ({ props, children }, context) =>
+    <Card {...props}>{renderChildren(children, context)}</Card>,
+  List: ({ props, children }, context) =>
+    <List {...props}>{renderChildren(children, context)}</List>,
+  Disclosure: ({ props, children }, context) =>
+    <Disclosure {...props}>{renderChildren(children, context)}</Disclosure>,
+  Show: ({ props, children }, context) =>
+    <Show {...props}>{renderChildren(children, context)}</Show>,
+  Carousel: ({ props, children }, context) =>
+    <Carousel {...props}>{renderChildren(children, context)}</Carousel>,
   Stack: ({ props, children }, context) =>
-    <Stack direction={props.direction} gap={props.gap} padding={props.padding} align={props.align} justify={props.justify} wrap={props.wrap}>{renderChildren(children, context)}</Stack>,
+    <Stack {...props}>{renderChildren(children, context)}</Stack>,
   ScrollArea: ({ props, children }, context) =>
-    <ScrollArea label={props.label} height={props.height}>{renderChildren(children, context)}</ScrollArea>,
+    <ScrollArea {...props}>{renderChildren(children, context)}</ScrollArea>,
   AspectRatio: ({ props, children }, context) =>
-    <AspectRatio ratio={props.ratio}>{renderChildren(children, context)}</AspectRatio>,
-  Spacer: ({ props }) => <Spacer size={props.size} orientation={props.orientation} grow={props.grow} />,
+    <AspectRatio {...props}>{renderChildren(children, context)}</AspectRatio>,
   Popover: ({ props, children }, context) =>
-    <Popover label={props.label} title={props.title} placement={props.placement}>{renderChildren(children, context)}</Popover>,
+    <Popover {...props}>{renderChildren(children, context)}</Popover>,
   Dialog: ({ props, children }, context) =>
-    <Dialog label={props.label} title={props.title} description={props.description} size={props.size}>{renderChildren(children, context)}</Dialog>,
-  Tooltip: ({ props }) => <Tooltip label={props.label} content={props.content} placement={props.placement} />,
-  Alert: ({ props }) => <Alert content={props.content} title={props.title} tone={props.tone} />,
-  Spinner: ({ props }) => <Spinner label={props.label} size={props.size} tone={props.tone} />,
-  Skeleton: ({ props }) =>
-    <Skeleton label={props.label} lines={props.lines} size={props.size} animate={props.animate} />,
-  AreaChart: ({ props }) =>
-    <AreaChart label={props.label} labels={props.labels} values={props.values} unit={props.unit} tone={props.tone} showGrid={props.showGrid} />,
-  ScatterChart: ({ props }) =>
-    <ScatterChart label={props.label} labels={props.labels} xValues={props.xValues} yValues={props.yValues} xLabel={props.xLabel} yLabel={props.yLabel} tone={props.tone} showGrid={props.showGrid} />,
-  Carousel: ({ props, children }, context) => (
-    <Carousel label={props.label} columns={props.columns} gap={props.gap}>{renderChildren(children, context)}</Carousel>
-  ),
-  Show: ({ props, children }, context) => <Show when={props.when}>{renderChildren(children, context)}</Show>,
-  CopyButton: ({ props }) => <CopyButton text={props.text} label={props.label} size={props.size}
-      variant={props.variant} icon={props.icon} disabled={props.disabled} />,
-  Link: ({ props }) => <Link href={props.href} label={props.label} size={props.size}
-      variant={props.variant} />,
-  Formula: ({ props }) => <Formula expression={props.expression} inline={props.inline} size={props.size} />,
-  DonutChart: ({ props }) => <DonutChart label={props.label} labels={props.labels} values={props.values}
-      unit={props.unit} size={props.size} />,
-  Diagram: ({ props }) => <Diagram label={props.label} levels={props.levels} edges={props.edges}
-      tone={props.tone} />,
-  GeoMap: ({ props }) => <GeoMap label={props.label} labels={props.labels} latitudes={props.latitudes}
-      longitudes={props.longitudes} tone={props.tone} />,
-  DatePicker: ({ id, props }, { onEvent }) => (
-    <DatePicker label={props.label} value={props.value} min={props.min}
-      max={props.max} size={props.size} disabled={props.disabled} onChange={(value) => onEvent({ type: 'input', nodeId: id, eventId: props.onChange, value })} />
-  ),
-  Box: ({ props, children }, context) => <Box {...panelProps(props)}>{renderChildren(children, context)}</Box>,
-  Card: ({ props, children }, context) => (
-    <Card {...panelProps(props)} title={props.title}>{renderChildren(children, context)}</Card>
-  ),
-  Row: ({ props, children }, context) => (
-    <Row padding={props.padding} gap={props.gap} align={props.align} justify={props.justify} wrap={props.wrap}>
-      {renderChildren(children, context)}
-    </Row>
-  ),
-  Grid: ({ props, children }, context) => (
-    <Grid padding={props.padding} gap={props.gap} columns={props.columns}>
-      {renderChildren(children, context)}
-    </Grid>
-  ),
-  List: ({ props, children }, context) => (
-    <List ordered={props.ordered} density={props.density} marker={props.marker}>
-      {renderChildren(children, context)}
-    </List>
-  ),
-  Disclosure: ({ props, children }, context) => (
-    <Disclosure label={props.label} defaultOpen={props.defaultOpen} variant={props.variant} size={props.size}>
-      {renderChildren(children, context)}
-    </Disclosure>
-  ),
-  Text: ({ props }) => (
-    <Text content={props.content} color={props.color} size={props.size} weight={props.weight} align={props.align} />
-  ),
-  Markdown: ({ props }) => <Markdown content={props.content} density={props.density} />,
-  Heading: ({ props }) => <Heading content={props.content} level={props.level} align={props.align} />,
-  Divider: ({ props }) => <Divider variant={props.variant} weight={props.weight} />,
-  Progress: ({ props }) => <Progress label={props.label} value={props.value} size={props.size}
-      tone={props.tone} showLabel={props.showLabel} />,
-  Image: ({ props }) => (
-    <Image
-      asset={props.asset}
-      alt={props.alt}
-      aspectRatio={props.aspectRatio}
-      fit={props.fit}
-      loading={props.loading}
-      radius={props.radius}
-      width={props.width}
-    />
-  ),
-  Icon: ({ props }) => <Icon name={props.name} label={props.label} color={props.color}
-      size={props.size} tile={props.tile} />,
-  Avatar: ({ props }) => <Avatar name={props.name} size={props.size} shape={props.shape} />,
-  Badge: ({ props }) => <Badge content={props.content} tone={props.tone} variant={props.variant}
-      size={props.size} dot={props.dot} />,
-  CodeBlock: ({ props }) => (
-    <CodeBlock code={props.code} language={props.language} wrap={props.wrap} size={props.size} />
-  ),
-  Table: ({ props }) => <Table caption={props.caption} columns={props.columns} rows={props.rows}
-      density={props.density} striped={props.striped} align={props.align}
-      columnAligns={props.columnAligns} emphasisColumn={props.emphasisColumn} sortable={props.sortable} />,
-  BarChart: ({ props }) => (
-    <BarChart
-      label={props.label}
-      labels={props.labels}
-      values={props.values}
-      unit={props.unit}
-      tone={props.tone}
-      showGrid={props.showGrid}
-    />
-  ),
-  LineChart: ({ props }) => <LineChart label={props.label} labels={props.labels} values={props.values}
-      unit={props.unit} tone={props.tone} showGrid={props.showGrid}
-      seriesName={props.seriesName} compareName={props.compareName} compareValues={props.compareValues} />,
+    <Dialog {...props}>{renderChildren(children, context)}</Dialog>,
+
+  Spacer: ({ props }) => <Spacer {...props} />,
+  Text: ({ props }) => <Text {...props} />,
+  Markdown: ({ props }) => <Markdown {...props} />,
+  CopyButton: ({ props }) => <CopyButton {...props} />,
+  Link: ({ props }) => <Link {...props} />,
+  Heading: ({ props }) => <Heading {...props} />,
+  Divider: ({ props }) => <Divider {...props} />,
+  Progress: ({ props }) => <Progress {...props} />,
+  Image: ({ props }) => <Image {...props} />,
+  Icon: ({ props }) => <Icon {...props} />,
+  Avatar: ({ props }) => <Avatar {...props} />,
+  Badge: ({ props }) => <Badge {...props} />,
+  CodeBlock: ({ props }) => <CodeBlock {...props} />,
+  Formula: ({ props }) => <Formula {...props} />,
+  Tooltip: ({ props }) => <Tooltip {...props} />,
+  Spinner: ({ props }) => <Spinner {...props} />,
+  Skeleton: ({ props }) => <Skeleton {...props} />,
+  Alert: ({ props }) => <Alert {...props} />,
+  Table: ({ props }) => <Table {...props} />,
+  BarChart: ({ props }) => <BarChart {...props} />,
+  AreaChart: ({ props }) => <AreaChart {...props} />,
+  LineChart: ({ props }) => <LineChart {...props} />,
+  ScatterChart: ({ props }) => <ScatterChart {...props} />,
+  DonutChart: ({ props }) => <DonutChart {...props} />,
+  Diagram: ({ props }) => <Diagram {...props} />,
+  GeoMap: ({ props }) => <GeoMap {...props} />,
   Value: ({ props }, { numericValues }) => renderValue({
     props,
     value: props.source === undefined ? props.value : numericValues?.get(props.source),
   }),
-  Slider: (node, context) => (
-    <Slider {...numericControlProps(node, context)} tone={node.props.tone} step={node.props.step}
-      prefix={node.props.prefix} unit={node.props.unit} showBounds={node.props.showBounds} />
-  ),
-  Stepper: (node, context) => <Stepper {...numericControlProps(node, context)} />,
-  NumberInput: (node, context) => (
-    <NumberInput {...numericControlProps(node, context)} step={node.props.step} prefix={node.props.prefix} unit={node.props.unit} />
-  ),
-  RangeSlider: ({ id, props }, { onEvent }) => (
-    <RangeSlider min={props.min} max={props.max} step={props.step} value={props.value} disabled={props.disabled}
-      label={props.label} size={props.size} tone={props.tone} showBounds={props.showBounds} unit={props.unit} prefix={props.prefix}
-      onChange={value => onEvent({ type: 'range', nodeId: id, eventId: props.onChange, value })} />
-  ),
-  MultiSelect: ({ id, props }, { onEvent }) => (
-    <MultiSelect label={props.label} options={props.options} value={props.value} size={props.size}
-      disabled={props.disabled} placeholder={props.placeholder}
-      onChange={value => onEvent({ type: 'multiSelect', nodeId: id, eventId: props.onChange, value })} />
-  ),
-  Combobox: (node, context) => (
-    <Combobox {...choiceControlProps(node, context)} placeholder={node.props.placeholder} />
-  ),
-  Tabs: (node, context) => (
-    <Tabs {...choiceControlProps(node, context)} variant={node.props.variant}>{renderChildren(node.children, context)}</Tabs>
-  ),
-  Button: ({ id, props }, { onEvent }) => (
-    <Button
-      label={props.label}
-      disabled={props.disabled}
-      size={props.size}
-      variant={props.variant}
-      icon={props.icon}
-      fullWidth={props.fullWidth}
-      onClick={() => onEvent({ type: 'click', nodeId: id, eventId: props.onClick })}
-    />
-  ),
-  Input: (node, context) => <Input {...textControlProps(node, context)} />,
-  Textarea: (node, context) => <Textarea {...textControlProps(node, context)} rows={node.props.rows} monospace={node.props.monospace} />,
-  Checkbox: (node, context) => <Checkbox {...booleanControlProps(node, context)}
-    description={node.props.description} strikeThrough={node.props.strikeThrough} />,
-  Switch: (node, context) => <Switch {...booleanControlProps(node, context)} />,
-  Select: (node, context) => <Select {...choiceControlProps(node, context)} />,
-  RadioGroup: (node, context) => <RadioGroup {...choiceControlProps(node, context)} orientation={node.props.orientation} />,
-  SegmentedControl: (node, context) => (
-    <SegmentedControl {...choiceControlProps(node, context)} fullWidth={node.props.fullWidth} />
+
+  Button: ({ id, props }, { onEvent }) =>
+    <Button {...props} onClick={() => onEvent({ type: 'click', nodeId: id, eventId: props.onClick })} />,
+  Slider: ({ id, props }, { onEvent }) =>
+    <Slider {...props} onChange={value => onEvent({ type: 'change', nodeId: id, eventId: props.onChange, value })} />,
+  Stepper: ({ id, props }, { onEvent }) =>
+    <Stepper {...props} onChange={value => onEvent({ type: 'change', nodeId: id, eventId: props.onChange, value })} />,
+  NumberInput: ({ id, props }, { onEvent }) =>
+    <NumberInput {...props} onChange={value => onEvent({ type: 'change', nodeId: id, eventId: props.onChange, value })} />,
+  RangeSlider: ({ id, props }, { onEvent }) =>
+    <RangeSlider {...props} onChange={value => onEvent({ type: 'range', nodeId: id, eventId: props.onChange, value })} />,
+  Input: ({ id, props }, { onEvent }) =>
+    <Input {...props} onChange={value => onEvent({ type: 'input', nodeId: id, eventId: props.onChange, value })} />,
+  Textarea: ({ id, props }, { onEvent }) =>
+    <Textarea {...props} onChange={value => onEvent({ type: 'input', nodeId: id, eventId: props.onChange, value })} />,
+  DatePicker: ({ id, props }, { onEvent }) =>
+    <DatePicker {...props} onChange={value => onEvent({ type: 'input', nodeId: id, eventId: props.onChange, value })} />,
+  Checkbox: ({ id, props }, { onEvent }) =>
+    <Checkbox {...props} onChange={value => onEvent({ type: 'check', nodeId: id, eventId: props.onChange, value })} />,
+  Switch: ({ id, props }, { onEvent }) =>
+    <Switch {...props} onChange={value => onEvent({ type: 'check', nodeId: id, eventId: props.onChange, value })} />,
+  Select: ({ id, props }, { onEvent }) =>
+    <Select {...props} onChange={value => onEvent({ type: 'select', nodeId: id, eventId: props.onChange, value })} />,
+  RadioGroup: ({ id, props }, { onEvent }) =>
+    <RadioGroup {...props} onChange={value => onEvent({ type: 'select', nodeId: id, eventId: props.onChange, value })} />,
+  SegmentedControl: ({ id, props }, { onEvent }) =>
+    <SegmentedControl {...props} onChange={value => onEvent({ type: 'select', nodeId: id, eventId: props.onChange, value })} />,
+  Combobox: ({ id, props }, { onEvent }) =>
+    <Combobox {...props} onChange={value => onEvent({ type: 'select', nodeId: id, eventId: props.onChange, value })} />,
+  MultiSelect: ({ id, props }, { onEvent }) =>
+    <MultiSelect {...props} onChange={value => onEvent({ type: 'multiSelect', nodeId: id, eventId: props.onChange, value })} />,
+  Tabs: ({ id, props, children }, context) => (
+    <Tabs {...props} onChange={value => context.onEvent({ type: 'select', nodeId: id, eventId: props.onChange, value })}>
+      {renderChildren(children, context)}
+    </Tabs>
   ),
 };
+
+function register<Type extends NodeType>(type: Type) {
+  const view = views[type];
+  return (node: NodeOfType<Type>, context: RenderContext) =>
+    view({ ...node, props: projectProps(type, node.props) }, context);
+}
+
+export const rendererRegistry = Object.fromEntries(
+  componentTypes.map(type => [type, register(type)]),
+) as RendererRegistry;
 
 function renderNode<Type extends NodeType>(
   node: NodeOfType<Type> & { type: Type },

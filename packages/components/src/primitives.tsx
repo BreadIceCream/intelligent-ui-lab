@@ -24,7 +24,9 @@ export function Link({ href, label, size, variant }: Props<'Link'>) {
   );
 }
 
-export function CopyButton({ text, label = '复制', variant = 'secondary', icon = 'copy', size, disabled }: Props<'CopyButton'>) {
+export function CopyButton({
+  text, label = '复制', variant = 'secondary', icon = 'copy', size, disabled, tone, radius, fullWidth,
+}: Props<'CopyButton'>) {
   const businessText = useBusinessCopy();
   const [feedback, setFeedback] = useState<'已复制' | '复制失败'>();
   const pending = useRef(0);
@@ -49,9 +51,9 @@ export function CopyButton({ text, label = '复制', variant = 'secondary', icon
   }
 
   return (
-    <span className="iui-copy">
+    <span className="iui-copy" data-full-width={fullWidth}>
       <Button onClick={copy} label={label} icon={feedback === '已复制' ? 'check' : icon}
-        variant={variant} disabled={disabled} size={size} />
+        variant={variant} disabled={disabled} size={size} tone={tone} radius={radius} fullWidth={fullWidth} />
       <span role="status" data-error={feedback === '复制失败'}>{feedback}</span>
     </span>
   );

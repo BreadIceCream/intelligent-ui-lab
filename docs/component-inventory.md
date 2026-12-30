@@ -92,6 +92,21 @@
 
 默认根字号下，输入、选择、步进和日期字段使用 10px 圆角。操作按钮与字段通过轮廓区分。外层卡片和菜单为 16px，内层卡片为 12px。未指定底色和边框的嵌套卡片用浅底分组。摘要读数可在窄屏并排，放大文字或空间不足时换行。滑块用填色标明范围，键盘焦点只标在读数上。
 
+### 自定义外观
+
+从默认值开始，只传达布局或含义确实需要改变的部分。下表给出通用规则，具体可用字段以[组件参考](component-reference.md)为准。
+
+| 目标 | 可用设置 | 省略时的行为 |
+| --- | --- | --- |
+| 分别调整两轴 | `paddingX`、`paddingY` 覆盖 `padding` 的对应轴，`rowGap`、`columnGap` 覆盖 `gap` 的对应轴 | 保留其余轴。间距依次为 none、xs、sm、md、lg、xl，对应默认根字号下的 0、4、8、16、24、32px |
+| 分配剩余空间 | 弹性布局子项设置 `grow`。Row 与 Stack 还可以按基线对齐、拉伸或用 `justify` 分散排列 | 各组件保留自身宽高和换行规则 |
+| 强调或辨认状态 | 标题和正文支持字重与主题色，正文可用 `italic` 和 `decoration`。按钮可分别设置 `tone` 与 `variant` | 保持语义字号和主题对比度。外观颜色不改变权限、交互或状态 |
+| 指定圆角 | `radius` 的 none、sm、md、lg、xl 分别对应 0、8、12、16、24px | 按角色决定，包括嵌套卡片、字段和菜单各自的默认形状 |
+| 补充输入信息 | `description` 放置说明。Input 和 Textarea 的 `inputMode` 提示系统使用数字、邮箱等键盘 | 仍返回字符串。需要数值时使用 NumberInput |
+| 比较与核对数据 | Table 可设 `border` 和 `verticalAlign`。横向柱用 `orientation="horizontal"`。趋势图可改 `showDots`、`strokeWidth`，散点图可改 `pointSize` | 保持图表和表格的数据顺序与数值。支持明细的组件可用 `defaultOpen` 设置初始状态，后续开合由用户决定 |
+
+布局词汇参考 [Radix Flex](https://www.radix-ui.com/themes/docs/components/flex) 和 [Chakra 间距](https://www.chakra-ui.com/docs/styling/style-props/spacing)。项目使用有限的选项，不能传任意 CSS、HTML、类名或浏览器事件。
+
 ### 阅读图表
 
 - 趋势图和超过四项的柱状图直接给出当前读数，点按或悬停查看指定值。短柱图直接显示全部读数。键盘可用方向键、Home 和 End 浏览。

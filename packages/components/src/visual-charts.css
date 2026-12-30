@@ -71,6 +71,39 @@
   container: iui-line-plot / inline-size;
 }
 
+.iui-chart[data-orientation='horizontal'] .iui-chart-graph {
+  display: grid;
+  grid-template-columns: fit-content(32%) minmax(0, 1fr);
+  gap: var(--iui-space-sm);
+  direction: ltr;
+}
+
+.iui-bar-categories {
+  display: grid;
+  grid-auto-rows: var(--iui-control-size);
+  align-items: center;
+  min-inline-size: 0;
+  padding-block: calc(var(--iui-control-size) / 4);
+  color: var(--iui-secondary);
+  font: var(--iui-font-caption);
+  text-align: right;
+}
+
+.iui-bar-categories > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iui-chart[data-orientation='horizontal'] .iui-line-plot > svg {
+  block-size: calc((var(--iui-chart-row-count) + 0.5) * var(--iui-control-size));
+}
+
+.iui-chart[data-orientation='horizontal'] .iui-line-targets {
+  flex-direction: column;
+  inset-block: var(--iui-chart-vertical-inset);
+}
+
 .iui-chart[data-compare='true'] {
   --iui-line-axis-width: 3.25rem;
 }
@@ -258,7 +291,7 @@
   align-self: center;
   inline-size: 1rem;
   block-size: 0;
-  border-block-start: 2px solid var(--iui-chart-ink);
+  border-block-start: var(--iui-chart-line-width, 2px) solid var(--iui-chart-ink);
   border-radius: 0;
   background: none;
 }
