@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { batchFile, createBatchOutput, readBatch } from '../batch-paths.mjs';
 import { captureModelInspector } from '../model-inspector.mjs';
 import { readResults, recordPreviewErrors, waitForControls } from '../replay-controls.mjs';
@@ -13,16 +14,24 @@ import { isProgramFrame, withAnswerId } from '../program-frames.mjs';
 // 仅重放已有的下游消息，任何非本地请求均被拦截。
 const [batch, ...ids] = process.argv.slice(2);
 if (!batch) throw new Error('用法：node tests/live/generalization/browser.mjs <batch> [G01R1 ...]');
+const suite = ids[0] === '--suite';
+if (suite) ids.shift();
 const foundations = ids[0] === '--foundations';
 if (foundations) ids.shift();
-const registered = foundations
+const batchRoot = readBatch(batch);
+const manifest = suite ? JSON.parse(await readFile(batchFile(batchRoot, 'manifest.json'), 'utf8')) : null;
+if (suite && (!['test', 'validation'].includes(manifest.split) || ids.length)) throw new Error('套件回放要求清单中的有效分组和完整登记题目');
+const suiteRegistry = suite ? await import('../suite/cases.mjs') : null;
+const registered = suite ? suiteRegistry.casesFor(manifest.split).map((item, index) => ({ ...item, index: index + 1, round: 1 })) : foundations
   ? JSON.parse(await readFile(new URL('../foundations.json', import.meta.url), 'utf8'))
     .map(item => ({ ...item, interactive: true, holdout: false }))
   : generalizationCases;
+if (suite && (manifest.kind !== 'independent-evaluation' || manifest.protocol !== 'cfg' ||
+    manifest.casesHash !== createHash('sha256').update(JSON.stringify(suiteRegistry.suiteCases)).digest('hex') ||
+    JSON.stringify(manifest.slots) !== JSON.stringify(registered.map(item => item.id)))) throw new Error('套件清单与登记不一致');
 const known = new Map(registered.map(item => [item.id, item]));
 if (new Set(ids).size !== ids.length || ids.some(id => !known.has(id))) throw new Error('题号未知或重复');
 const cases = ids.length ? ids.map(id => known.get(id)) : registered;
-const batchRoot = readBatch(batch);
 const output = createBatchOutput(batchRoot, 'browser');
 const labels = { cfg: 'C · Custom Tools + CFG', legacy: 'A · 现有 Markdown', json: 'B · Structured Outputs' };
 const { createServer } = createRequire(resolve('apps/client/package.json'))('vite');
@@ -42,10 +51,13 @@ try {
     const result = report[id] = {
       id, index, round, interactive, holdout, rawEqualsDeltas: false, hasUI: false,
       terminal: null, attempts: [], controls: [], observations: {}, errors: [], blocked: [],
+      ...(suite && { lookupMatches: false, recordHash: null }),
     };
     let context, page;
     try {
-      const record = JSON.parse(await readFile(batchFile(batchRoot, `${id}.json`), 'utf8'));
+      const recordBytes = await readFile(batchFile(batchRoot, `${id}.json`));
+      if (suite) result.recordHash = createHash('sha256').update(recordBytes).digest('hex');
+      const record = JSON.parse(recordBytes.toString('utf8'));
       if (!record.meta || !Array.isArray(record.events)) throw new Error('记录缺少 meta 或 events 数组');
       if (record.meta.id !== id || record.meta.question !== item.question) throw new Error('记录题号或题干与预登记不一致');
       const protocol = record.meta.protocol;
@@ -105,6 +117,10 @@ try {
       await page.waitForFunction(() => /^(已完成|部分完成|生成失败|已中断|已取消)$/.test(document.querySelector('[data-testid="model-status"]')?.textContent?.trim() ?? ''), null, { timeout: 90_000 });
       result.terminal = (await page.getByTestId('model-status').innerText()).trim();
       const preview = page.getByTestId('model-preview');
+      if (suite) {
+        const { verifyLookup } = await import('../suite/browser-checks.mjs');
+        result.lookupMatches = await verifyLookup(page, messages);
+      }
       const { raw, diagnostics, uiErrors, runErrors } = await captureModelInspector(page).catch(error => {
         result.errors.push(`检查回答失败：${error.message}`);
         return { raw: null, diagnostics: null, uiErrors: null, runErrors: null };
@@ -134,12 +150,22 @@ try {
         return info;
       };
       const initial = await snapshot('initial');
-      result.hasUI = initial.componentNames.length > 0;
+      if (suite) {
+        // 编译器总会生成根 Box；只有 Markdown 子节点时这层不是额外界面。
+        const root = messages.filter(isProgramFrame).at(-1)?.program?.root;
+        const markdownOnly = root?.type === 'Box' && Array.isArray(root.children) &&
+          root.children.every(child => child.type === 'Markdown');
+        result.hasUI = !markdownOnly && await preview.locator('[class*="iui-"]:not(.iui-markdown):not(.iui-markdown *)').count() > 0;
+      } else result.hasUI = initial.componentNames.length > 0;
       result.controls = initial.controls;
       result.observations.initialText = initial.text;
       result.observations.componentNames = initial.componentNames;
       result.observations.visibleControlCount = initial.controls.length;
-      if (interactive) {
+      if (suite) {
+        const { evaluateSuite } = await import('../suite/browser-checks.mjs');
+        result.suite = await evaluateSuite(page, item, async index => snapshot(`step-${index}`),
+          async index => page.screenshot({ path: resolve(caseRoot, `step-${index}-unobserved.png`), fullPage: true, animations: 'disabled' }));
+      } else if (interactive) {
         const candidates = [
           ['slider', 'input[type="range"]'],
           ['number', 'input[type="number"], input[role="spinbutton"]'],
@@ -234,6 +260,7 @@ try {
       result.observations.noPageErrors = !result.errors.some(error => /^(?:pageerror|asset):/.test(error));
     } catch (error) {
       result.errors.push(error instanceof Error ? error.message : String(error));
+      if (suite && !result.suite) result.suite = { pass: null, steps: [], reason: 'evidence-unavailable' };
       if (page) await page.screenshot({ path: resolve(caseRoot, 'error.png'), fullPage: true, animations: 'disabled' }).catch(() => {});
       else result.observations.evidenceUnavailable = '记录无法读取或校验，未创建浏览器页面，因此没有截图、DOM 或轨迹。';
     } finally {
@@ -243,7 +270,7 @@ try {
       }
       await writeFile(resolve(caseRoot, 'report.json'), JSON.stringify(result, null, 2), 'utf8');
       await save();
-      console.log(`${id}: ${result.terminal ?? '未完成'}，原文${result.rawEqualsDeltas ? '一致' : '未确认'}，${result.observations.interaction ?? '未完成界面检查'}`);
+      console.log(suite && manifest.split === 'validation' ? `${id}: 已处理` : `${id}: ${result.terminal ?? '未完成'}，原文${result.rawEqualsDeltas ? '一致' : '未确认'}，${result.observations.interaction ?? '已完成界面检查'}`);
     }
   }
 } finally {

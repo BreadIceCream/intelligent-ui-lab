@@ -4,10 +4,14 @@ const optionFields = new Map([
   ['--model', 'model'], ['--effort', 'effort'], ['--repair-model', 'repairModel'],
   ['--repair-effort', 'repairEffort'], ['--timeout-ms', 'timeoutMs'],
 ]);
+const suiteDefaults = { model: 'gpt-6-luna', effort: 'max', repairModel: 'gpt-6-luna', repairEffort: 'max' };
+
+export class ValidationPreflightFailure extends EvaluationFailure {}
 
 export const captureUsage = '用法：node tests/live/run.mjs --offline|--live <批次名> --protocol cfg|legacy|json [--natural] [--browser] <题号...>。'
   + '真实评测可指定 --model、--effort、--repair-model、--repair-effort、--timeout-ms。'
-  + '非浏览器模式可加 --workers 3。泛化基线：--protocol cfg --baseline [--resume] [G01R1 ...]。';
+  + '非浏览器模式可加 --workers 3。泛化基线：--protocol cfg --baseline [--resume] [G01R1 ...]。'
+  + '独立评测：--suite test|validation [--resume]，默认 C 协议，真实验证须加 --from-test <测试批次名>。';
 
 export function parseCaptureArguments([mode, run, ...args], limit) {
   const live = mode === '--live';
@@ -16,7 +20,7 @@ export function parseCaptureArguments([mode, run, ...args], limit) {
   const requestedIds = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (optionFields.has(arg) || arg === '--protocol' || arg === '--workers') {
+    if (optionFields.has(arg) || ['--protocol', '--workers', '--suite', '--from-test'].includes(arg)) {
       const value = args[++i];
       if (!value || value.startsWith('--') || values.has(arg)) throw new Error(captureUsage);
       values.set(arg, value);
@@ -26,30 +30,46 @@ export function parseCaptureArguments([mode, run, ...args], limit) {
     } else if (arg.startsWith('--')) throw new Error(captureUsage);
     else requestedIds.push(arg);
   }
-  const protocol = values.get('--protocol');
-  const workerArg = values.get('--workers') ?? '1';
+  const suite = values.get('--suite');
+  const fromTest = values.get('--from-test');
+  const protocol = values.get('--protocol') ?? (suite && 'cfg');
+  const assigned = flags.has('--assigned-slot');
+  const workerArg = values.get('--workers') ?? (suite && !assigned ? '3' : '1');
   const workers = /^[1-9]\d*$/u.test(workerArg) ? Number(workerArg) : 0;
   const baseline = flags.has('--baseline');
   const resume = flags.has('--resume');
-  const assigned = flags.has('--assigned-slot');
   const natural = flags.has('--natural');
   const withBrowser = flags.has('--browser');
   const overrideFlags = [...values].filter(([key]) => optionFields.has(key));
-  const overrides = Object.fromEntries(overrideFlags.map(([key, value]) => [optionFields.get(key), value]));
-  const repairMode = baseline || natural;
-  const bound = baseline || overrideFlags.length > 0;
+  const overrides = { ...(live && suite && suiteDefaults),
+    ...Object.fromEntries(overrideFlags.map(([key, value]) => [optionFields.get(key), value])) };
+  const repairMode = baseline || natural || !!suite;
+  const bound = baseline || !!suite || overrideFlags.length > 0;
+  const needsTest = live && suite === 'validation';
+  if (needsTest && !fromTest) throw new ValidationPreflightFailure('真实验证须用 --from-test 指定已冻结的测试批次。');
   if ((!live && mode !== '--offline') || !run || !['cfg', 'legacy', 'json'].includes(protocol) ||
       !workers || workers > limit || (!live && overrideFlags.length) || (!repairMode && (overrides.repairModel || overrides.repairEffort)) ||
       (withBrowser && (workers !== 1 || baseline)) || (baseline && (natural || protocol !== 'cfg')) ||
+      (suite && (!['test', 'validation'].includes(suite) || protocol !== 'cfg' || baseline || natural || withBrowser ||
+        (!assigned && requestedIds.length))) ||
+      (needsTest ? run.toLowerCase() === fromTest.toLowerCase() : fromTest !== undefined) ||
       (resume && !bound) || (assigned && (!resume || workers !== 1 || requestedIds.length !== 1)) ||
-      (!baseline && !resume && !requestedIds.length) || new Set(requestedIds).size !== requestedIds.length ||
+      (!baseline && !suite && !resume && !requestedIds.length) || new Set(requestedIds).size !== requestedIds.length ||
       (withBrowser && requestedIds.some(id => !['TEMP', 'FILTER', 'LAB'].includes(id)))) throw new Error(captureUsage);
   if (overrides.timeoutMs !== undefined) {
     if (!/^[1-9]\d*$/u.test(overrides.timeoutMs) || Number(overrides.timeoutMs) > 2_147_483_647) throw new Error(captureUsage);
     overrides.timeoutMs = Number(overrides.timeoutMs);
   }
   return { mode, run, live, protocol, workers, baseline, resume, assigned, natural, withBrowser, repairMode, bound,
-    requestedIds, overrides, overrideArgs: overrideFlags.flat() };
+    suite, fromTest, requestedIds, overrides, overrideArgs: overrideFlags.flat() };
+}
+
+export function createEvaluationMaterialCheck(cases) {
+  const markers = cases.flatMap(({ question, expected, steps }) => [question, expected, steps && JSON.stringify(steps),
+    ...(steps?.map(step => step.expect?.exactText) ?? []),
+  ]).filter(value => typeof value === 'string' && value.length > 0);
+  const needles = [...new Set(markers.flatMap(marker => [marker, JSON.stringify(marker).slice(1, -1)]))];
+  return text => typeof text === 'string' && needles.some(needle => text.includes(needle));
 }
 
 export function validateCaptureOverrides(options, isModelId, isReasoningEffort) {
@@ -61,13 +81,13 @@ export function validateCaptureOverrides(options, isModelId, isReasoningEffort) 
   }
 }
 
-export async function resolveCaptureConfig(readModelConfig, overrides, repairMode, isModelId) {
+export async function resolveCaptureConfig(readModelConfig, overrides, repairMode, isModelId, { repairOptional = false } = {}) {
   const settings = await readModelConfig(overrides.model);
   if (!settings.enabled || !settings.apiKey || !isModelId(settings.model) || settings.model.includes(settings.apiKey) ||
       (overrides.model !== undefined && settings.model !== overrides.model)) {
     throw new EvaluationFailure('真实评测要求本机密钥和已登记的主模型。');
   }
-  if (repairMode && !settings.repair) throw new EvaluationFailure('修复评测要求在本机设置中开启修复。');
+  if (repairMode && !repairOptional && !settings.repair) throw new EvaluationFailure('修复评测要求在本机设置中开启修复。');
   if (!repairMode && settings.repair) throw new EvaluationFailure('首次生成对照要求关闭模型修复。修复评测请使用 --natural。');
   let repair = settings.repair;
   if (repair) {

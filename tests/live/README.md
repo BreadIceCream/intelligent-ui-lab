@@ -46,6 +46,38 @@ NDJSON 逐条保留请求选项、版本与指纹、HTTP 结果、下游事件�
 
 `submissions` 是本机问题提交数。`calls` 包含各次文档查阅与最终回答请求。`generation` 按轮列出用途、用量、耗时与格式摘要，`usage` 只代表最后一次生成，`repair.requests` 单独记录修复。使用 `round` 和 `index` 联合定位每次上游调用中的输出项。单轮模型能在同一问题内决定是否继续查阅。没有跨题历史。不得把一次提交误计为一次上游调用。
 
+## 独立测试与验证
+
+[登记题库](suite/cases.mjs)包含 15 道开发测试和 9 道验证，各题只发起一次独立提交。默认使用 C 协议、3 个并发进程。主生成与修复的模型及强度均默认为 `gpt-6-luna` 和 `max`，可分别用上表的选项覆盖。两组采用相同参数。本机设置决定是否启用自动修复、最多额外请求数及其他限制。评测参数不会改写页面设置。
+
+1. 先跑离线测试。安装 Chromium 或使用本机 Chrome，确保 4173 端口可用。批次名每次自行选取，以下命令使用示例名称。离线演练只处理模拟流，不代表真实成绩，不能用于冻结候选。
+
+```sh
+node --test --test-concurrency=2 tests/live/suite/*.test.mjs
+node tests/live/run.mjs --offline sample-dry --suite test
+```
+
+2. 征得真实调用授权并完成项目回归后，启动测试。浏览器回放只访问本机。用本次生成的 `browser-…` 目录名替换下文的 `BROWSER_TEST`。
+
+```sh
+node tests/live/run.mjs --live sample-test --suite test --workers 3
+node tests/live/generalization/browser.mjs sample-test --suite
+node tests/live/suite/report.mjs sample-test BROWSER_TEST
+```
+
+3. 用[故障归因准则](../../docs/model-evaluation.md#故障归因与恢复案例)复核测试集，保留首次记录。实现或判据有变化时，须以新批次重新测试。选定候选后，用同一报告和未使用的验证批次名冻结测试。命令记录该批次对应的清单、应用与工具指纹、原始样本、浏览器报告及轨迹摘要。一个测试批次只能绑定一个验证批次。
+
+```sh
+node tests/live/suite/report.mjs sample-test BROWSER_TEST --freeze sample-validation
+node tests/live/run.mjs --live sample-validation --suite validation --from-test sample-test --workers 3
+node tests/live/generalization/browser.mjs sample-validation --suite
+node tests/live/suite/report.mjs sample-validation BROWSER_VALIDATION
+```
+
+4. 将最后一条命令中的 `BROWSER_VALIDATION` 换成验证批次下的本次浏览器目录名。验证只产生汇总成绩，不支持人工改分或挑选通过的题号。两组的操作前后读数、错误、截图、Trace 和原文均只留在本机。报告的 `complete` 表示证据是否齐备，功能通过率须读 `metrics.functional`。如需续跑，在原采集命令末尾加 `--resume`，只补未占用槽位。已有半份文件的槽位不会自动重发。
+
+测试与验证的评分口径见[验收标准](../../docs/acceptance-criteria.md#62-独立测试与验证)。验证阶段禁止根据结果修改题面、实现、提示或评分规则。同源离线回放不增加独立样本。
+
 ## 真实生成基线
 
 [30 道题](../../docs/model-evaluation.md#真实评测题库)独立生成三轮，槽位从 `G01R1` 到 `G30R3`。前 24 题要求交互，其中第 21 至 24 题为留出题，最后六题只需文字。

@@ -81,6 +81,7 @@ node --test tests/live/*.test.mjs tests/live/generalization/*.test.mjs
 ```sh
 pnpm exec playwright install chromium
 pnpm test:e2e --workers=2
+node --test --test-concurrency=1 tests/live/suite/*.test.mjs
 ```
 
 以上检查不调用真实模型。要留存本次浏览器结果，请使用[独立输出目录](docs/development-workflow.md)。
@@ -93,4 +94,4 @@ pnpm test:e2e --workers=2
 | 组合与扩展组件 | [选型与视觉规范](docs/component-inventory.md) · [组件属性](docs/component-reference.md) · [样本](fixtures/README.md) |
 | 理解动态列表和状态 | [运行时与动态视图](packages/runtime/README.md#动态视图与结构化状态) |
 | 实施和验收变更 | [开发流程](docs/development-workflow.md) · [验收标准](docs/acceptance-criteria.md) · [现行规格](openspec/specs/) |
-| 复核模型表现 | [评测与故障归因](docs/model-evaluation.md) · [v11 历史基线](docs/generalization-baseline.md) |
+| 复核模型表现 | [独立测试与验证](tests/live/README.md#独立测试与验证) · [评测与故障归因](docs/model-evaluation.md) · [v11 历史基线](docs/generalization-baseline.md) |

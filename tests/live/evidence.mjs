@@ -107,6 +107,14 @@ export function comparisonUsage(meta) {
   };
 }
 
+// 分类与并发队列的停止条件分开。完整的拒答或协议诊断不当作网络故障。
+export function hasUpstreamFailure(meta) {
+  return meta.mode !== '--offline' && (meta.http !== 200 || !!meta.network ||
+    (meta.end === 'answer.error' && upstreamErrors.has(meta.error)) ||
+    !!meta.generation?.some(turn => turn.http !== 200 || turn.network) ||
+    !!meta.repair?.requests?.some(request => request.http !== 200 || request.network));
+}
+
 export function requireCaptureSuccess(meta) {
   const { id, mode, calls, http, end, error, repair } = meta;
   if (meta.requestRejected) throw new EvaluationFailure(`${id} 上游请求或回执不符合评测约束，停止后续请求。`);
