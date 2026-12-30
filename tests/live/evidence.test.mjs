@@ -7,7 +7,30 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { hasEvidence, publishEvidence, requireCaptureSuccess, reserveEvidence, transportCode } from './evidence.mjs';
+import { captureProgress, hasEvidence, publishEvidence, requireCaptureSuccess, reserveEvidence, transportCode } from './evidence.mjs';
+
+test('流中计时不依赖模型修复，输出摘要也不能泄露独立验证内容', () => {
+  const meta = { id: 'sample', question: 'private-test-detail', protocol: 'cfg', early: { success: true },
+    submissions: 1, calls: 2, end: 'answer.complete', generation: [{ phase: 'lookup' }, { phase: 'answer' }] };
+  const progress = captureProgress(meta, { streamProbe: true });
+  assert.equal(progress.repairCalls, 0);
+  assert.equal(progress.lookupCalls, 1);
+  assert.equal(progress.early, true);
+  assert.equal(progress.end, meta.end);
+  assert.doesNotMatch(JSON.stringify(progress), /private-test-detail/);
+  assert.deepEqual(captureProgress({ ...meta, repair: { calls: 2 } }, { validation: true, streamProbe: true }),
+    { recorded: 1, submissions: 1, calls: 2, lookupCalls: 1, repairCalls: 2 });
+});
+
+test('从 SDK 嵌套的传输异常中提取底层白名单短码，有环或未知代码时不回显输入', () => {
+  const wrap = code => ({ name: 'Error', cause: { name: 'TypeError', cause: { code } } });
+  assert.equal(transportCode(wrap('UND_ERR_CONNECT_TIMEOUT')), 'UND_ERR_CONNECT_TIMEOUT');
+  assert.equal(transportCode(wrap('ECONNRESET')), 'ECONNRESET');
+  assert.equal(transportCode(wrap('sensitive-field')), 'unknown');
+  const circular = { code: 'EPIPE' };
+  circular.cause = circular;
+  assert.equal(transportCode(circular), 'EPIPE');
+});
 
 function slot(t) {
   const dir = mkdtempSync(join(tmpdir(), 'iui-evidence-'));

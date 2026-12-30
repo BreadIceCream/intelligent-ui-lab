@@ -9,7 +9,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { assertBatchName, batchFile, readBatch, writeBatch } from './batch-paths.mjs';
-import { EvaluationFailure, hasEvidence, occupiedSlot, publishEvidence, requireCaptureSuccess, reserveEvidence } from './evidence.mjs';
+import { EvaluationFailure, captureProgress, hasEvidence, occupiedSlot, publishEvidence, requireCaptureSuccess, reserveEvidence } from './evidence.mjs';
 import { runQueue, runSlot } from './queue.mjs';
 import { createProgramApplier, evaluatedTerminal } from './program-frames.mjs';
 import { captureUsage, createEvaluationMaterialCheck, parseCaptureArguments, publicCaptureConfig, resolveCaptureConfig,
@@ -53,7 +53,7 @@ function checkPreflight(check, validationMessage) {
 
 async function prepareCapture() {
   const options = parseCaptureArguments(argv, Math.max(3, availableParallelism()));
-  const { mode, run, protocol, baseline, natural, suite, fromTest, assigned, resume, requestedIds, bound, overrides } = options;
+  const { mode, run, protocol, baseline, natural, suite, arm, fromTest, assigned, resume, requestedIds, bound, overrides } = options;
   if (suite && assigned) {
     if (inheritedSlot !== slotMarker(mode, run, suite, requestedIds[0])) {
       throw new ValidationPreflightFailure('独立评测只允许全组运行或续跑。');
@@ -65,7 +65,8 @@ async function prepareCapture() {
     if (fromTest) assertBatchName(fromTest);
   }, '验证批次名格式无效。');
   const registered = suite ? await import('./suite/cases.mjs') : undefined;
-  const cases = registered ? registered.casesFor(suite).map((item, i) => ({ ...item, index: i + 1, round: 1 }))
+  const experiment = arm ? await import('../harness/plan.mjs') : undefined;
+  const cases = experiment ? experiment.cases : registered ? registered.casesFor(suite).map((item, i) => ({ ...item, index: i + 1, round: 1 }))
     : baseline ? (await import('./generalization/cases.mjs')).generalizationCases : [
       ...readCaseFile('./cases.json'), ...readCaseFile('./dynamic.json'), ...readCaseFile('./foundations.json'),
       ...(natural ? readCaseFile('./natural.json') : []), readCaseFile('./temperature.json'), readCaseFile('./festival.json'),
@@ -93,12 +94,13 @@ async function prepareCapture() {
   const { readModelConfig } = await load('apps/server/src/model/config.ts');
   checkPreflight(() => validateCaptureOverrides(overrides, isModelId, isReasoningEffort), '模型 ID 或推理档位无效。');
   const allCases = registered?.suiteCases ?? cases;
-  const instructions = discovery.buildGenerationInstructions(protocol);
+  const treatment = experiment?.contextFor(arm, discovery, componentTypes);
+  const instructions = treatment?.instructions ?? discovery.buildGenerationInstructions(protocol);
   const version = instructions.split('\n')[0];
   const containsEvaluationMaterial = createEvaluationMaterialCheck(allCases);
-  if (baseline || suite) {
+  if (baseline || suite || arm) {
     const texts = [instructions, discovery.buildGenerationInstructions(protocol, false)];
-    if (suite) {
+    if (suite || arm) {
       // 逐一查看目录，确保每个组件的详情示例都参加核对。
       for (const component of componentTypes) {
         const detail = JSON.parse(discovery.lookupContent([component], protocol));
@@ -114,22 +116,24 @@ async function prepareCapture() {
     return [directory, batchFile(directory, 'manifest.json')];
   }, resume ? '续跑批次或清单路径不可用。' : '无法创建独立的验证批次目录。');
   const sdkVersion = bound ? createRequire(resolve('apps/server/package.json'))('openai/version').VERSION : undefined;
-  return { ...options, cases, caseMap, head, dirty, fingerprint, readModelConfig, discovery, containsEvaluationMaterial,
+  return { ...options, experiment, treatment, cases, caseMap, head, dirty, fingerprint, readModelConfig, discovery, containsEvaluationMaterial,
     createReplayMiddleware, parseStreamMessage, componentTypes, applyRepairRecords, ComponentLookups, isModelId,
     SourceCompiler, compileSource, validateSourceProtocol, RuntimeController, createQuickJSEngine, sdkVersion, dir, manifestFile, version,
-    casesHash: hash(JSON.stringify(allCases)), instructionsHash: hash(instructions), formatHash: hash(JSON.stringify(discovery.generationFormat(protocol))) };
+    casesHash: hash(JSON.stringify(allCases)), instructionsHash: hash(instructions), formatHash: hash(JSON.stringify(treatment?.format ?? discovery.generationFormat(protocol))) };
 }
 
 const prepared = await prepareCapture().catch(reportFailure);
 const { mode, run, protocol, workers, assigned, baseline, resume, natural, withBrowser, requestedIds, live, repairMode,
-  bound, overrides, overrideArgs, suite, fromTest, cases, caseMap, head, dirty, fingerprint, dir, manifestFile, version,
+  bound, overrides, overrideArgs, suite, arm, experiment, treatment, fromTest, cases, caseMap, head, dirty, fingerprint, dir, manifestFile, version,
   casesHash, instructionsHash, formatHash, sdkVersion, containsEvaluationMaterial, discovery, readModelConfig,
   createReplayMiddleware, parseStreamMessage, componentTypes, applyRepairRecords, ComponentLookups, isModelId,
   SourceCompiler, compileSource, validateSourceProtocol, RuntimeController, createQuickJSEngine } = prepared ?? {};
-const streamProbe = baseline || !!suite;
+const streamProbe = baseline || !!suite || !!arm;
 const publicConfig = settings => publicCaptureConfig(settings, overrides.effort);
-const resolveSettings = () => resolveCaptureConfig(readModelConfig, overrides, repairMode, isModelId, { repairOptional: !!suite });
-let batchConfig;
+// 对照只评主生成，不关闭产品设置中的修复，也不允许额外付费修复。
+const readSelectedModel = arm ? async model => ({ ...await readModelConfig(model), repair: undefined }) : readModelConfig;
+const resolveSettings = () => resolveCaptureConfig(readSelectedModel, overrides, repairMode, isModelId, { repairOptional: !!suite });
+let batchConfig, experimentId;
 
 async function frozenTestFor(conditions) {
   if (!fromTest) return;
@@ -146,19 +150,23 @@ async function frozenTestFor(conditions) {
 }
 
 async function planBoundBatch() {
-  const kind = suite ? 'independent-evaluation' : baseline ? 'generalization-baseline' : 'configured-capture';
-  const conditions = { schemaVersion: 2, kind, ...(suite && { split: suite }), mode, repairMode, head, fingerprint, protocol,
+  const kind = arm ? 'harness-context' : suite ? 'independent-evaluation' : baseline ? 'generalization-baseline' : 'configured-capture';
+  const conditions = { schemaVersion: 2, kind, ...(arm && { arm }), ...(suite && { split: suite }), mode, repairMode, head, fingerprint, protocol,
     node: process.version, sdkVersion, version, instructionsHash, formatHash, components: componentTypes.length,
     casesHash, model: batchConfig.model, config: batchConfig, overrides };
+  if (arm) {
+    experimentId = experiment.contextIdentity(run, conditions);
+    conditions.experimentId = experimentId;
+  }
   const registeredSlots = cases.map(item => item.id);
   if (!resume) {
-    const slots = requestedIds.length ? requestedIds : registeredSlots;
+    const slots = requestedIds.length && !arm ? requestedIds : registeredSlots;
     if (readdirSync(dir).length) throw new ValidationPreflightFailure('批次目录已有证据，请显式续跑或使用新批次。');
     const frozenTest = await frozenTestFor(conditions);
     const manifest = { ...conditions, ...(frozenTest && { frozenTest }), slots, started: new Date().toISOString() };
     writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n',
       { flag: 'wx', mode: 0o600 });
-    return slots;
+    return arm ? requestedIds : slots;
   }
 
   let manifest;
@@ -168,7 +176,7 @@ async function planBoundBatch() {
   const { slots, started, frozenTest, ...savedConditions } = manifest;
   if (!isDeepStrictEqual(conditions, savedConditions)) throw new ValidationPreflightFailure('批次指纹或采集配置已变化。');
   if (typeof started !== 'string' || !Number.isFinite(Date.parse(started)) || !Array.isArray(slots) || !slots.length ||
-      (suite ? !isDeepStrictEqual(slots, registeredSlots)
+      (suite || arm ? !isDeepStrictEqual(slots, registeredSlots)
         : slots.some(id => !caseMap.has(id)) || new Set(slots).size !== slots.length)) throw new ValidationPreflightFailure('批次清单无效。');
   if (requestedIds.some(id => !slots.includes(id))) throw new EvaluationFailure('只能恢复原清单中的槽位。');
   if (!isDeepStrictEqual(frozenTest, await frozenTestFor(conditions))) throw new ValidationPreflightFailure('批次冻结记录已变化。');
@@ -197,6 +205,7 @@ async function capture({ id, question, expected, index, round, interactive, hold
     question, started: new Date().toISOString(), submissions: 0, calls: 0, versions: 0, chars: 0, upstreamDoneMs: null };
   const events = [];
   if (baseline) Object.assign(meta, { baseline: true, index, round, interactive, holdout, sdkVersion });
+  if (arm) Object.assign(meta, { arm, experimentId, index, round, interactive, sdkVersion, casesHash });
   if (suite) Object.assign(meta, { split: suite, index, round, interactive, sdkVersion, casesHash });
   if (repairMode) meta.repair = { calls: 0, progress: [], decisions: [], requests: [] };
   let settings;
@@ -228,7 +237,7 @@ async function capture({ id, question, expected, index, round, interactive, hold
     throw new EvaluationFailure(failure ? `${failure.message} ${message}` : message);
   }
   if (failure && !validation) throw failure;
-  printCapture(meta);
+  console.log(JSON.stringify(captureProgress(meta, { validation, streamProbe })));
   if (failure) throw failure;
   requireCaptureSuccess(meta);
 }
@@ -245,7 +254,7 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
     try { probe = await createEarlyProbe({ answerId, now, interactive, record }); }
     catch { probeFailed = true; }
   }
-  const guard = live && createRequestGuard({ config: meta.config, meta, protocol, question, discovery,
+  const guard = live && createRequestGuard({ config: meta.config, meta, protocol, question, discovery, treatment,
     lookups: new ComponentLookups(), containsEvaluationMaterial, fetch: local, record, now, apiKey: activeSettings.apiKey });
   collectUsage = (key, usage) => { if (guard && key === answerId) guard.onUsage(usage); };
   collectLookup = (key, lookup) => { if (guard && key === answerId) guard.onLookup(lookup); };
@@ -384,7 +393,7 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
 
   // 保留历次快照复核。固定评测只对完整原文做一次严格编译。
   const compiler = streamProbe ? undefined : new SourceCompiler(answerId, { recover: true, protocol });
-  const runtime = new RuntimeController(answerId, await createQuickJSEngine(), suite ? { recoverAppearance: true } : undefined);
+  const runtime = new RuntimeController(answerId, await createQuickJSEngine(), suite || arm ? { recoverAppearance: true } : undefined);
   const applier = createProgramApplier(runtime, repairs => applyRepairRecords(raw, repairs));
   const types = new Set();
   function visit(node) { types.add(node.type); node.children?.forEach(visit); }
@@ -401,7 +410,7 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
       if (!outcome) continue;
       const { frame, repairs, preserveVisible, attempted, result, reason } = outcome;
       const { program: { version, views } } = frame;
-      if (repairMode && result.status === 'committed') {
+      if ((repairMode || arm) && result.status === 'committed') {
         meta.committedVersion = version;
         meta.committedRepairs = repairs;
       }
@@ -433,8 +442,8 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
       }
     }
     const last = runtime.getSnapshot();
-    if (suite) meta.visualRecoveryCount = last.visualRecoveryCount;
-    if (suite || (repairMode && applier.unresolvedRepair)) {
+    if (suite || arm) meta.visualRecoveryCount = last.visualRecoveryCount;
+    if (suite || arm || (repairMode && applier.unresolvedRepair)) {
       meta.runtimeEnd = evaluatedTerminal(meta.end, applier.unresolvedRepair, last.tree);
     }
     if (last.tree) visit(last.tree);
@@ -455,23 +464,6 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
   } finally {
     runtime.dispose();
   }
-}
-
-function printCapture(meta) {
-  const { id } = meta;
-  const calls = { submissions: meta.submissions, calls: meta.calls,
-    lookupCalls: meta.generation?.filter(turn => turn.phase === 'lookup').length ?? 0 };
-  if (validation) console.log(JSON.stringify({ recorded: 1, ...calls, repairCalls: meta.repair.calls }));
-  else if (streamProbe) console.log(JSON.stringify({ id, protocol, http: meta.http, usage: meta.usage,
-    ...calls, repairCalls: meta.repair.calls, end: meta.end, strict: meta.strictCompiled,
-    early: meta.early.success, versions: meta.versions, rejected: meta.rejected, elapsed: meta.elapsed }));
-  else console.log(JSON.stringify({ id, http: meta.http, error: meta.error, network: meta.network,
-    protocol, usage: meta.usage, ...calls, protocolValid: meta.protocolValid, rawMatches: meta.rawMatches, firstInteractionMs: meta.firstInteractionMs,
-    strict: meta.strictCompiled, repairCalls: meta.repair?.calls, changes: meta.committedRepairs?.map(r => r.code),
-    repairBaseline: meta.repair?.baseline, runtimeEnd: meta.runtimeEnd,
-    style: meta.style, businessTarget: meta.businessTarget, interaction: meta.interaction,
-    end: meta.end, versions: meta.versions, rejected: meta.rejected, exact: meta.exact, elapsed: meta.elapsed,
-    diagnostics: meta.diagnostics.map(d => [d.stage, d.line, d.column, d.message]), types: meta.types }));
 }
 
 function spawnSuiteSlot(file, args, options) {

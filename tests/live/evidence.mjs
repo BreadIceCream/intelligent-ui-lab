@@ -8,7 +8,14 @@ const transportCodes = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOT
   'UND_ERR_SOCKET', 'AbortError', 'TimeoutError', 'TypeError', 'SyntaxError']);
 
 export function transportCode(error) {
-  const code = error?.cause?.code ?? error?.code ?? error?.name;
+  // SDK 的 APIConnectionError 可同时包装 fetch 和底层传输异常。
+  // 以最内层明确的 code 为准，禁止把未知原文写入证据。
+  const seen = new Set();
+  let code = error?.name;
+  for (let current = error; current && !seen.has(current); current = current.cause) {
+    seen.add(current);
+    if (current.code != null) code = current.code;
+  }
   return transportCodes.has(code) ? code : 'unknown';
 }
 
@@ -113,6 +120,22 @@ export function hasUpstreamFailure(meta) {
     (meta.end === 'answer.error' && upstreamErrors.has(meta.error)) ||
     !!meta.generation?.some(turn => turn.http !== 200 || turn.network) ||
     !!meta.repair?.requests?.some(request => request.http !== 200 || request.network));
+}
+
+// 采集层可以只启用流中探针。是否收集模型修复和是否跟踪提前操作互相独立。
+export function captureProgress(meta, { validation = false, streamProbe = false } = {}) {
+  const calls = { submissions: meta.submissions, calls: meta.calls,
+    lookupCalls: meta.generation?.filter(turn => turn.phase === 'lookup').length ?? 0,
+    repairCalls: meta.repair?.calls ?? 0 };
+  if (validation) return { recorded: 1, ...calls };
+  const summary = { id: meta.id, protocol: meta.protocol, http: meta.http, usage: meta.usage, ...calls,
+    end: meta.end, strict: meta.strictCompiled, versions: meta.versions, rejected: meta.rejected, elapsed: meta.elapsed };
+  if (streamProbe) return { ...summary, early: meta.early?.success ?? null };
+  return { ...summary, error: meta.error, network: meta.network, protocolValid: meta.protocolValid,
+    rawMatches: meta.rawMatches, firstInteractionMs: meta.firstInteractionMs,
+    changes: meta.committedRepairs?.map(r => r.code), repairBaseline: meta.repair?.baseline, runtimeEnd: meta.runtimeEnd,
+    style: meta.style, businessTarget: meta.businessTarget, interaction: meta.interaction, exact: meta.exact,
+    diagnostics: meta.diagnostics.map(d => [d.stage, d.line, d.column, d.message]), types: meta.types };
 }
 
 export function requireCaptureSuccess(meta) {

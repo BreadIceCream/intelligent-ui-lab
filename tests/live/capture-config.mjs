@@ -1,10 +1,20 @@
 import { EvaluationFailure } from './evidence.mjs';
+import { loadEvaluationConfig } from '../evaluation/config.mjs';
 
 const optionFields = new Map([
   ['--model', 'model'], ['--effort', 'effort'], ['--repair-model', 'repairModel'],
   ['--repair-effort', 'repairEffort'], ['--timeout-ms', 'timeoutMs'],
 ]);
-const suiteDefaults = { model: 'gpt-6-luna', effort: 'max', repairModel: 'gpt-6-luna', repairEffort: 'max' };
+
+function suiteDefaults(readConfig, primaryOnly) {
+  try {
+    const { generation, repair } = readConfig();
+    return { model: generation.model, effort: generation.effort,
+      ...(!primaryOnly && { repairModel: repair.model, repairEffort: repair.effort }) };
+  } catch {
+    throw new ValidationPreflightFailure('独立评测配置无效。请检查 tests/evaluation/config.yaml 中的模型和档位。');
+  }
+}
 
 export class ValidationPreflightFailure extends EvaluationFailure {}
 
@@ -13,14 +23,14 @@ export const captureUsage = '用法：node tests/live/run.mjs --offline|--live <
   + '非浏览器模式可加 --workers 3。泛化基线：--protocol cfg --baseline [--resume] [G01R1 ...]。'
   + '独立评测：--suite test|validation [--resume]，默认 C 协议，真实验证须加 --from-test <测试批次名>。';
 
-export function parseCaptureArguments([mode, run, ...args], limit) {
+export function parseCaptureArguments([mode, run, ...args], limit, readConfig = loadEvaluationConfig) {
   const live = mode === '--live';
   const values = new Map();
   const flags = new Set();
   const requestedIds = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (optionFields.has(arg) || ['--protocol', '--workers', '--suite', '--from-test'].includes(arg)) {
+    if (optionFields.has(arg) || ['--protocol', '--workers', '--suite', '--from-test', '--context'].includes(arg)) {
       const value = args[++i];
       if (!value || value.startsWith('--') || values.has(arg)) throw new Error(captureUsage);
       values.set(arg, value);
@@ -32,7 +42,8 @@ export function parseCaptureArguments([mode, run, ...args], limit) {
   }
   const suite = values.get('--suite');
   const fromTest = values.get('--from-test');
-  const protocol = values.get('--protocol') ?? (suite && 'cfg');
+  const arm = values.get('--context');
+  const protocol = values.get('--protocol') ?? ((suite || arm) && 'cfg');
   const assigned = flags.has('--assigned-slot');
   const workerArg = values.get('--workers') ?? (suite && !assigned ? '3' : '1');
   const workers = /^[1-9]\d*$/u.test(workerArg) ? Number(workerArg) : 0;
@@ -41,14 +52,16 @@ export function parseCaptureArguments([mode, run, ...args], limit) {
   const natural = flags.has('--natural');
   const withBrowser = flags.has('--browser');
   const overrideFlags = [...values].filter(([key]) => optionFields.has(key));
-  const overrides = { ...(live && suite && suiteDefaults),
+  const overrides = { ...(live && (suite || arm) && suiteDefaults(readConfig, !!arm)),
     ...Object.fromEntries(overrideFlags.map(([key, value]) => [optionFields.get(key), value])) };
   const repairMode = baseline || natural || !!suite;
-  const bound = baseline || !!suite || overrideFlags.length > 0;
+  const bound = baseline || !!suite || !!arm || overrideFlags.length > 0;
   const needsTest = live && suite === 'validation';
   if (needsTest && !fromTest) throw new ValidationPreflightFailure('真实验证须用 --from-test 指定已冻结的测试批次。');
   if ((!live && mode !== '--offline') || !run || !['cfg', 'legacy', 'json'].includes(protocol) ||
       !workers || workers > limit || (!live && overrideFlags.length) || (!repairMode && (overrides.repairModel || overrides.repairEffort)) ||
+      (arm && (!live || !['full', 'index', 'lookup'].includes(arm) || protocol !== 'cfg' || suite || baseline ||
+        assigned || natural || withBrowser || workers !== 1 || requestedIds.length !== 1)) ||
       (withBrowser && (workers !== 1 || baseline)) || (baseline && (natural || protocol !== 'cfg')) ||
       (suite && (!['test', 'validation'].includes(suite) || protocol !== 'cfg' || baseline || natural || withBrowser ||
         (!assigned && requestedIds.length))) ||
@@ -61,7 +74,7 @@ export function parseCaptureArguments([mode, run, ...args], limit) {
     overrides.timeoutMs = Number(overrides.timeoutMs);
   }
   return { mode, run, live, protocol, workers, baseline, resume, assigned, natural, withBrowser, repairMode, bound,
-    suite, fromTest, requestedIds, overrides, overrideArgs: overrideFlags.flat() };
+    suite, fromTest, ...(arm && { arm }), requestedIds, overrides, overrideArgs: overrideFlags.flat() };
 }
 
 export function createEvaluationMaterialCheck(cases) {

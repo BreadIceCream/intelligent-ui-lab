@@ -69,11 +69,13 @@ Vite 同时提供网页和同源 API。若 5173 已占用，请使用终端显�
 
 ## 运行检查
 
+先运行 `pnpm eval:harness`，快速核对组件契约、沙箱、交互、恢复和流式状态。无需密钥。`pnpm eval:harness --plan` 可以预览[组件上下文对照](docs/model-evaluation.md#两层工程评测)的题目和规模，不会发出真实请求。
+
 ```sh
 pnpm typecheck
 pnpm test --maxWorkers=2
 pnpm build
-node --test tests/live/*.test.mjs tests/live/generalization/*.test.mjs
+node --test tests/harness/*.test.mjs tests/live/*.test.mjs tests/live/generalization/*.test.mjs tests/evaluation/config.test.mjs
 ```
 
 端到端测试使用独立的 `127.0.0.1:4173` 服务。Windows 在默认位置检测到 Chrome 时可直接使用，否则先安装 Chromium。
@@ -94,4 +96,5 @@ node --test --test-concurrency=1 tests/live/suite/*.test.mjs
 | 组合与扩展组件 | [选型与视觉规范](docs/component-inventory.md) · [组件属性](docs/component-reference.md) · [样本](fixtures/README.md) |
 | 理解动态列表和状态 | [运行时与动态视图](packages/runtime/README.md#动态视图与结构化状态) |
 | 实施和验收变更 | [开发流程](docs/development-workflow.md) · [验收标准](docs/acceptance-criteria.md) · [现行规格](openspec/specs/) |
+| 复核工程效果 | [两层工程评测](docs/model-evaluation.md#两层工程评测) · [评测配置](tests/evaluation/config.yaml) |
 | 复核模型表现 | [独立测试与验证](tests/live/README.md#独立测试与验证) · [评测与故障归因](docs/model-evaluation.md) · [v11 历史基线](docs/generalization-baseline.md) |

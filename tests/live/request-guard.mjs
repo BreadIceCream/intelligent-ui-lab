@@ -57,7 +57,7 @@ const upstream = {
 };
 
 export function createRequestGuard({ config, meta, protocol, question, discovery, lookups, containsEvaluationMaterial, fetch, record, now,
-  apiKey }) {
+  apiKey, treatment }) {
   const rounds = meta.generation = [];
   let previous;
   let knownBeforeLookup;
@@ -142,15 +142,24 @@ export function createRequestGuard({ config, meta, protocol, question, discovery
 
   async function generationRequest(request, input, options) {
     const prior = rounds.at(-1);
-    const allowLookup = lookups.available;
-    const format = discovery.generationFormat(protocol, allowLookup);
-    const instructions = discovery.buildGenerationInstructions(protocol, allowLookup);
+    const controls = treatment && treatment.arm !== 'lookup';
+    const allowLookup = !controls && lookups.available;
+    const original = discovery.generationFormat(protocol, lookups.available);
+    const expected = discovery.buildGenerationInstructions(protocol, lookups.available);
     const targets = prior?.phase === 'lookup'
       ? continuation(request.input, previous, question, prior, discovery, protocol, knownBeforeLookup) : undefined;
     if (ended || !matchesConfig(request, config) ||
-        !fieldsAllowed(request, [...mainFields, ...Object.keys(format)]) || request.stream !== true ||
-        formatFields.some(key => !isDeepStrictEqual(request[key], format[key])) || request.instructions !== instructions ||
+        !fieldsAllowed(request, [...mainFields, ...Object.keys(original)]) || request.stream !== true ||
+        formatFields.some(key => !isDeepStrictEqual(request[key], original[key])) || request.instructions !== expected ||
         (prior ? !targets : request.input !== question)) rejected();
+    // 先验证 SDK 原始请求。只在开发对照的首轮换入登记的组件资料与相同的最终输出协议。
+    const format = controls ? discovery.generationFormat(protocol, false) : original;
+    const instructions = controls ? treatment.instructions : expected;
+    if (controls) {
+      if (protocol !== 'cfg' || prior || config.repair || !['full', 'index'].includes(treatment.arm) ||
+          containsEvaluationMaterial(instructions) || !isDeepStrictEqual(format, treatment.format)) rejected();
+      options = { ...options, body: JSON.stringify({ ...request, instructions, ...format }) };
+    }
     if (prior) {
       prior.targets = targets;
       record('lookup-targets', { round: prior.round, targets });

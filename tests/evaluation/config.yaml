@@ -1,0 +1,11 @@
+# 仅用于开发评测，在本机模型设置里登记下列 ID。不要在此存放 API Key。
+# effort 可选 low、medium、high、xhigh、max。命令行仅覆盖本次运行。
+generation:
+  model: gpt-6-luna
+  effort: max
+repair:
+  model: gpt-6-luna
+  effort: max
+judge:
+  model: gpt-6.1-terra
+  effort: max

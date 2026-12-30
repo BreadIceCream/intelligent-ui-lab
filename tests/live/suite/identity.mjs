@@ -6,7 +6,8 @@ import { existsSync, readFileSync } from 'node:fs';
 export function sourceFingerprint() {
   const source = createHash('sha256');
   const paths = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z', '--',
-    'apps/*/src/**', 'packages/*/src/**', 'pnpm-lock.yaml', 'tests/live/**'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    'apps/*/src/**', 'packages/*/src/**', 'pnpm-lock.yaml', 'tests/live/**',
+    'tests/evaluation/config.mjs', 'tests/harness/**'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   for (const path of paths.split('\0').filter(Boolean).sort()) {
     if (existsSync(path)) source.update(path).update('\0').update(readFileSync(path)).update('\0');
   }
