@@ -120,6 +120,7 @@ function validationSite(
 export function compileItems(
   items: SourceItem[], answerId: string, identities?: IdentityPlan,
   reservedChecks = 0, waiting?: Set<JSXElement | JSXExpressionContainer>, skipped?: ReadonlySet<number>,
+  waitingRoots?: ReadonlySet<number>,
 ): ProgramSnapshot {
   const root = { id: 'root', type: 'Box', props: {}, children: [] as DraftNode[] };
   const sites = new Map<string, NodeSite>([[root.id, { line: 1 }]]);
@@ -277,7 +278,9 @@ export function compileItems(
   for (const item of items) if (item.kind === 'script') scope.add(item.body);
   for (const item of items) {
     if (item.kind === 'jsx') {
-      if (waiting) pendingViews(item.node, name => scope.declares(name), waiting);
+      if (waiting && (!waitingRoots || item.node.start != null && waitingRoots.has(item.node.start))) {
+        pendingViews(item.node, name => scope.declares(name), waiting);
+      }
       const view = element(item.node, 2);
       if (view) root.children.push(view);
     } else if (item.kind === 'markdown') {

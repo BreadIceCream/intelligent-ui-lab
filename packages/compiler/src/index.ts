@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { JSXElement, JSXExpressionContainer } from '@babel/types';
-import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type MarkdownCursor, type SourceItem } from '@iui/parser';
+import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type JsxPreview, type MarkdownCursor, type SourceItem } from '@iui/parser';
 import { applyRepairRecords, modelProtocols, type ModelProtocol, type ProgramSnapshot, type RepairRecord } from '@iui/protocol';
 import { repairAttributes } from './attributes-recovery';
 import { repairScope } from './repair-scope';
-import { collectViewFaults } from './view-recovery';
+import { collectViewFaults, maxSkippedElements, omitElements } from './view-recovery';
+import { JsxPreviews, type CompletedInput } from './jsx-previews';
 import { isolateDependencies, type DependencyIssue } from './dependencies';
 export type { DependencyIssue } from './dependencies';
 import { createIdentityPlan, type RepairIdentity } from './identity';
@@ -72,23 +73,6 @@ function describe(error: CompileError): CompileDiagnostic {
   return { stage, line, message, ...(column === undefined ? {} : { column }) };
 }
 
-// 按原文偏移裁剪并保留共享 AST，后续追加时仍可复用完整块。
-function omitElements(items: SourceItem[], skipped: ReadonlySet<number>) {
-  function keep(node: JSXElement): JSXElement | undefined {
-    if (node.start != null && skipped.has(node.start)) return;
-    const children = node.children.flatMap((child): JSXElement['children'] => {
-      const retained = child.type === 'JSXElement' ? keep(child) : child;
-      return retained ? [retained] : [];
-    });
-    return { ...node, children };
-  }
-  return items.flatMap((item): SourceItem[] => {
-    if (item.kind !== 'jsx') return [item];
-    const node = keep(item.node);
-    return node ? [{ ...item, node }] : [];
-  });
-}
-
 // 旧协议仍需分析未闭合的尾部。对只追加的原文，同一范围内的已消费内容保持不变。
 function sameLegacyItems(previous: SourceItem[], current: SourceItem[]): boolean {
   return previous.length === current.length && previous.every((item, index) => {
@@ -103,7 +87,6 @@ function sameLegacyItems(previous: SourceItem[], current: SourceItem[]): boolean
   });
 }
 
-const maxSkippedElements = 16;
 type ViewFailure = { kind: 'boundary' } | { kind: 'located'; fault: UnitFault };
 
 type RepairPlan = {
@@ -119,6 +102,11 @@ export class SourceCompiler {
   #blockParser?: BlockSourceParser;
   #lastCompiledBlockCount?: number;
   #lastLegacyItems?: SourceItem[];
+  #legacyFormalItems?: SourceItem[];
+  #legacyRepairs?: RepairRecord[];
+  readonly #legacyPreviewDiagnostics = new Set<string>();
+  #completed?: CompletedInput;
+  readonly #previews: JsxPreviews;
 
   readonly #protocol: ModelProtocol;
   readonly #skipped = new Set<number>();
@@ -157,6 +145,7 @@ export class SourceCompiler {
     recover?: boolean; protocol: ModelProtocol; repairIdentities?: readonly RepairIdentity[];
   }) {
     requireProtocol(options?.protocol);
+    this.#previews = new JsxPreviews(answerId, options, this.#skipped);
     this.#protocol = options.protocol;
   }
 
@@ -205,6 +194,28 @@ export class SourceCompiler {
     return this.replace(this.#source, true);
   }
 
+  #display(result: CompileResult, formal: ProgramSnapshot | undefined, active: JsxPreview | undefined, final: boolean) {
+    const completed = this.#completed;
+    const retained = this.#previews.hasRetained;
+    if (!completed || (!active && !retained)) return this.#publish(result, formal);
+    let draft = this.#previews.compile(completed, active, final);
+    // 超限的临时候选不能盖过之前已经公开的可用内容。
+    if (!draft && retained && active) draft = this.#previews.compile(completed, undefined, final);
+    if (!draft) return retained ? result : this.#publish(result, formal);
+    const published = this.#publish(result, draft.program);
+    if (published.snapshot) {
+      if (completed.repairs?.length) published.repairs ??= completed.repairs;
+      if (draft.shown) this.#previews.published(draft.shown.blockStart, draft.shown);
+    }
+    return published;
+  }
+
+  #publish(result: CompileResult, program?: ProgramSnapshot): CompileResult {
+    if (!program || isDeepStrictEqual(program, this.#lastPublished)) return result;
+    this.#lastPublished = structuredClone(program);
+    return { ...result, snapshot: { ...program, version: ++this.#version } };
+  }
+
   replace(fullText: string, final = false): CompileResult {
     const result: CompileResult = {};
     try {
@@ -221,6 +232,11 @@ export class SourceCompiler {
         this.#blockParser = undefined;
         this.#lastCompiledBlockCount = undefined;
         this.#lastLegacyItems = undefined;
+        this.#legacyFormalItems = undefined;
+        this.#legacyRepairs = undefined;
+        this.#legacyPreviewDiagnostics.clear();
+        this.#completed = undefined;
+        this.#previews.clear();
       }
       this.#source = fullText;
       const protocol = this.#protocol;
@@ -228,11 +244,30 @@ export class SourceCompiler {
         : readBlocks(this.#blockParser ??= new BlockSourceParser(protocol, this.options.recover), fullText, final);
       const legacyItems = protocol === 'legacy' && !final ? items : undefined;
       if (legacyItems && this.#lastLegacyItems && sameLegacyItems(this.#lastLegacyItems, legacyItems)) return {};
+      const legacyOpen = legacyItems?.filter((item): item is JsxPreview['items'][number] => item.kind === 'jsx' && item.blockStart === undefined);
+      const legacyRoots = new Set(legacyOpen?.flatMap(item => item.node.start ?? []));
+      const legacyPreviewStart = legacyRoots.size ? Math.min(...legacyRoots) : undefined;
+      const completedLegacy = (item: SourceItem) => legacyPreviewStart === undefined || item.kind !== 'jsx' || item.blockStart !== undefined;
+      const legacyFormal = legacyItems?.filter(completedLegacy);
+      if (legacyOpen && legacyPreviewStart !== undefined && legacyFormal) {
+        const end = Math.max(...legacyOpen.map(item => item.node.end ?? legacyPreviewStart));
+        const checkpoint = this.#previews.select({ blockStart: legacyPreviewStart, end, items: legacyOpen });
+        if (!checkpoint && this.#legacyFormalItems && sameLegacyItems(this.#legacyFormalItems, legacyFormal)) {
+          return this.#legacyRepairs?.length ? { repairs: this.#legacyRepairs } : result;
+        }
+      }
       this.#lastLegacyItems = undefined;
       const blockCount = this.#blockParser && items.length;
-      if (!final && blockCount !== undefined && blockCount === this.#lastCompiledBlockCount) return {};
+      if (this.#blockParser) this.#previews.observeSealed(items);
+      const active = !final && this.#blockParser
+        ? this.#previews.select(this.#blockParser.previewJsx(checkpoint => this.#previews.mayPublish(checkpoint))) : undefined;
+      if (!final && blockCount !== undefined && blockCount === this.#lastCompiledBlockCount) {
+        return active ? this.#display(result, undefined, active, final) : result;
+      }
+      const raw = this.#blockParser ? [...items] : items;
       // Reserve identities before filtering. Keep both the raw stream and parser cache immutable.
-      const identities = this.options.recover ? createIdentityPlan(items, this.options.repairIdentities) : undefined;
+      const identities = this.options.recover || legacyRoots.size
+        ? createIdentityPlan(items, this.options.repairIdentities) : undefined;
       let reservedChecks = 0;
       if (this.options.recover) {
         const repaired = repairAttributes(items, fullText, protocol);
@@ -247,8 +282,8 @@ export class SourceCompiler {
         }
         const isolated = isolateDependencies(repaired.items, fullText, protocol);
         items = isolated.items;
-        this.#originalItems = repaired.items;
-        this.#repairItems = isolated.conflict ? repaired.items : items;
+        this.#originalItems = repaired.items.filter(completedLegacy);
+        this.#repairItems = (isolated.conflict ? repaired.items : items).filter(completedLegacy);
         this.#plan = undefined;
         reservedChecks = isolated.discardedChecks;
         const seen = new Set(this.#issues.map(issue => issue.key));
@@ -267,6 +302,7 @@ export class SourceCompiler {
           const diagnostic = describe(isolated.conflict.error);
           if (!this.#suspendedStates) (result.diagnostics ??= []).push(diagnostic);
           this.#suspendedStates = isolated.conflict.states;
+          this.#completed = undefined;
           this.#lastCompiledBlockCount = blockCount;
           this.#lastLegacyItems = legacyItems;
           return { ...result, diagnostic, suspended: true };
@@ -274,29 +310,35 @@ export class SourceCompiler {
         this.#suspendedStates = undefined;
         if (repaired.repairs.length) result.repairs = repaired.repairs;
       }
-      if (this.#skipped.size) items = omitElements(items, this.#skipped);
+      const skipped = legacyRoots.size ? new Set(this.#skipped) : this.#skipped;
+      if (skipped.size) items = omitElements(items, skipped);
       if (!final && items.length === 0 && this.#version === 0) {
         this.#lastCompiledBlockCount = blockCount;
-        return result;
+        this.#completed = this.#blockParser && { raw, visible: [], reservedChecks, repairs: result.repairs };
+        return this.#display(result, undefined, active, final);
       }
 
       let program: ProgramSnapshot;
-      const waiting = !final && this.options.recover ? new Set<JSXElement | JSXExpressionContainer>() : undefined;
+      const waiting = !final && (this.options.recover || legacyRoots.size) ? new Set<JSXElement | JSXExpressionContainer>() : undefined;
       for (;;) {
         try {
           // 重新构造完整草案，失败节点已经登记的输出、动作、ID 不得进入下一次尝试。
           waiting?.clear();
-          program = compileItems(items, this.answerId, identities, reservedChecks, waiting, this.#skipped);
+          program = compileItems(items, this.answerId, identities, reservedChecks, waiting, skipped,
+            this.options.recover ? undefined : legacyRoots);
           break;
         } catch (error) {
           if (!this.options.recover || !(error instanceof CompileError) ||
               error instanceof CompileLimitError || error.stage === 'input') throw error;
           const offset = error.viewOffset ?? error.element?.start;
-          if (offset == null || this.#skipped.has(offset)) throw error;
-          if (this.#viewSites.size >= maxSkippedElements) {
+          if (offset == null || skipped.has(offset)) throw error;
+          const temporary = legacyPreviewStart !== undefined && offset >= legacyPreviewStart;
+          const attempted = Math.max(this.#viewSites.size, skipped.size);
+          if (attempted >= maxSkippedElements) {
             throw new CompileLimitError('compile', error.line, '局部组件错误超过恢复上限', error.column);
           }
-          this.#skipped.add(offset);
+          skipped.add(offset);
+          if (!temporary) this.#skipped.add(offset);
           if (error instanceof UnresolvedReferenceError) {
             let fence: number | undefined;
             for (const item of items) {
@@ -311,29 +353,40 @@ export class SourceCompiler {
               });
             }
           }
-          const { errors, context } = collectViewFaults(items, error, maxSkippedElements - this.#viewSites.size);
+          const { errors, context } = collectViewFaults(items, error, maxSkippedElements - attempted);
           for (const issue of errors) {
             const diagnostic = describe(issue);
-            (result.diagnostics ??= []).push(diagnostic);
+            const key = JSON.stringify(diagnostic);
+            if (!this.#legacyPreviewDiagnostics.has(key)) (result.diagnostics ??= []).push(diagnostic);
+            if (temporary) {
+              // 保留 A 已有的即时诊断和本地属性修复，模型授权等真实闭合后再审。
+              this.#legacyPreviewDiagnostics.add(key);
+              continue;
+            }
             const site = issue.viewOffset !== undefined ? issue.viewSite : issue.element && { node: issue.element, locals: undefined };
             const start = site?.node.start ?? offset;
             if (!site) this.#viewSites.set(start, { kind: 'boundary' });
             else this.#viewSites.set(start, { kind: 'located', fault: { ...site, diagnostic, view: context } });
           }
-          items = omitElements(items, this.#skipped);
+          items = omitElements(items, skipped);
         }
       }
       this.#lastCompiledBlockCount = blockCount;
+      if (!legacyRoots.size) this.#legacyPreviewDiagnostics.clear();
       if (legacyItems && !this.hasUnresolvedErrors && !result.repairs?.length) this.#lastLegacyItems = legacyItems;
-      if ((this.hasUnresolvedErrors || waiting?.size) && !program.root.children?.length) return result;
-      if (isDeepStrictEqual(program, this.#lastPublished)) return result;
-
-      this.#lastPublished = structuredClone(program);
-      return { ...result, snapshot: { ...program, version: ++this.#version } };
+      this.#legacyFormalItems = legacyFormal;
+      this.#legacyRepairs = legacyItems ? result.repairs : undefined;
+      this.#completed = this.#blockParser && { raw, visible: [...items], reservedChecks, repairs: result.repairs };
+      const failed = this.hasUnresolvedErrors || waiting?.size || skipped.size > this.#skipped.size;
+      const formal = failed && !program.root.children?.length ? undefined : program;
+      const published = this.#display(result, formal, active, final);
+      if (published.snapshot && legacyPreviewStart !== undefined) this.#previews.published(legacyPreviewStart);
+      return published;
     } catch (error) {
       if (error instanceof CompileError) {
         this.#plan = undefined;
         this.#repairItems = [];
+        this.#completed = undefined;
         if (this.options.recover && error instanceof DeclarationConflictError) {
           result.declarationConflict = { start: error.start, end: error.end };
         }

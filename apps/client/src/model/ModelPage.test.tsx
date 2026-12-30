@@ -131,6 +131,39 @@ function expectConversationHasNoGenerationDetails() {
   expect(chat!.textContent).not.toMatch(/生成诊断|修复决策|逐批修复|模型修复(?:已生效|未通过校验|失败|超时)|正在(?:请求|校验)模型修复|已调整 \d+ 项外观设置/);
 }
 
+it('空脚本继续显示单份等待，首个可见回答到达后仍可取消', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  enterQuestion('展示控件');
+  click('提交问题');
+  const preview = screen.getByTestId('model-preview');
+  const status = screen.getByTestId('model-status');
+  expect(status.getAttribute('data-phase')).toBe('running');
+  expect(status.classList.contains('model-sr')).toBe(true);
+  expect(status.textContent).toBe('正在生成');
+  const waiting = within(preview).getByText('正在生成');
+  expect(waiting.getAttribute('aria-hidden')).toBe('true');
+  expect(within(preview).queryByRole('status')).toBeNull();
+
+  const [connection] = connections;
+  const program = temperatureReplay[0];
+  connection.send({ type: 'answer.start' }, { type: 'program.snapshot', program: {
+    ...program, answerId: connection.request.answerId, root: { ...program.root, children: [] },
+  } });
+  await waitFor(() => expect(preview.querySelector('.model-flow')?.getAttribute('data-model-program')).toBe('1'));
+  expect(within(preview).getByText('正在生成')).toBe(waiting);
+
+  connection.send(connection.snapshot(2));
+  const slider = await within(preview).findByRole('slider');
+  expect(within(preview).queryByText('正在生成')).toBeNull();
+  expect(preview.querySelector('.model-waiting-tail')).toBeNull();
+  expect(status.getAttribute('data-phase')).toBe('running');
+  expect(status.classList.contains('model-sr')).toBe(true);
+  click('取消');
+  expect(status.textContent).toBe('已取消');
+  expect(within(preview).getByRole('slider')).toBe(slider);
+});
+
 it('对话只呈现修复后的结果，生成诊断与实际批次由用户打开运行记录查看', async () => {
   const { connections, fetch } = mockAnswerTransport();
   render(<ModelPage />);

@@ -108,6 +108,85 @@ it.each(['cfg', 'json'] as const)('publishes the first complete %s control befor
   expect(JSON.stringify(output.log)).not.toContain('input_tokens');
 });
 
+function nestedAnswer(protocol: 'cfg' | 'json' | 'legacy') {
+  const script = 'const [n, setN] = useState(2);';
+  const open = '<Card><Box><Slider label="份数" value={n} onChange={setN}/>';
+  const readout = '<Value value={n * 50} unit="克"/>';
+  if (protocol === 'json') {
+    const encode = (text: string) => JSON.stringify(text).slice(1, -1);
+    return ['{"blocks":[' + JSON.stringify({ js: script }) + ',{"jsx":"' + encode(open),
+      encode(readout), '</Box></Card>"}]}'];
+  }
+  return protocol === 'cfg'
+    ? ['@@js\n' + script + '\n@@end\n@@jsx\n' + open, readout, '</Box></Card>\n@@end\n']
+    : ['```js live\n' + script + '\n```\n' + open, readout, '</Box></Card>\n'];
+}
+
+it.each(['cfg', 'json', 'legacy'] as const)('publishes usable %s subtrees before a single card closes', async protocol => {
+  const parts = nestedAnswer(protocol);
+  const output = channel();
+  const frames = () => output.log.filter(event => event.type === 'program.snapshot');
+  const checkpoints: number[] = [];
+  vi.mocked(streamModel).mockImplementationOnce(async function* () {
+    for (const part of parts) {
+      yield part;
+      checkpoints.push(frames().length);
+    }
+  });
+  await runAnswer({ ...live, protocol }, output);
+  expect(output.log.at(-1)?.type).toBe('answer.complete');
+  expect(output.log.filter(event => event.type === 'model.delta').map(event => event.delta)).toEqual(parts);
+  expect(output.log.filter(event => event.type === 'diagnostic' || event.type.startsWith('repair.'))).toEqual([]);
+  const first = frames()[checkpoints[0] - 1]?.program;
+  const next = frames()[checkpoints[1] - 1]?.program;
+  expect(first?.bindings).toHaveLength(1);
+  expect(next?.bindings).toEqual(first?.bindings);
+  expect(checkpoints[1]).toBeGreaterThan(checkpoints[0]);
+  // 封口只验证协议和真正的闭合标签，不产生一份内容相同的快照。
+  expect(checkpoints[2]).toBe(checkpoints[1]);
+  expect(frames()).toHaveLength(checkpoints[2]);
+  const runtime = new RuntimeController(live.answerId, await createQuickJSEngine());
+  try {
+    for (const { program } of frames()) {
+      expect(await runtime.apply(program)).toMatchObject({ status: 'committed' });
+      if (program === first) {
+        const { nodeId, eventId } = program.bindings[0];
+        expect(await runtime.dispatch({ type: 'change', nodeId, eventId, value: 5 }, program.version))
+          .toMatchObject({ status: 'committed' });
+      }
+    }
+    expect(runtime.getSnapshot().tree?.children).toMatchObject([
+      { type: 'Card', children: [{ type: 'Box', children: [
+        { type: 'Slider', props: { value: 5 } }, { type: 'Value', props: { value: 250 } },
+      ] }] },
+    ]);
+  } finally { runtime.dispose(); }
+});
+
+it.each(['cfg', 'json'] as const)('keeps a published %s subtree if the same block ends with a syntax error', async protocol => {
+  const [head] = nestedAnswer(protocol);
+  const tail = protocol === 'cfg'
+    ? '</Broken>\n@@end\n@@md\n后文仍可阅读\n@@end\n'
+    : '</Broken>"},{"md":"后文仍可阅读"}]}';
+  const output = channel();
+  let paused: StreamMessage[] = [];
+  vi.mocked(streamModel).mockImplementationOnce(async function* () {
+    yield head;
+    yield '</Bro';
+    paused = output.log.slice();
+    yield tail.slice(5);
+  });
+  await runAnswer({ ...live, protocol }, output);
+  expect(paused.some(event => event.type === 'program.snapshot' && event.program.bindings.length === 1)).toBe(true);
+  expect(paused.some(event => event.type === 'diagnostic' || event.type.startsWith('repair.'))).toBe(false);
+  const snapshots = output.log.filter(event => event.type === 'program.snapshot');
+  const index = snapshots.findIndex(event => event.program.bindings.length === 1);
+  expect(snapshots.slice(index).every(event => event.program.bindings.length === 1)).toBe(true);
+  expect(snapshots.at(-1)?.program.root.children?.at(-1)).toMatchObject({ type: 'Markdown', props: { content: '后文仍可阅读' } });
+  expect(output.log.filter(event => event.type === 'diagnostic')).toMatchObject([{ stage: 'parse', recoverable: true }]);
+  expect(output.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
+});
+
 it.each(['cfg', 'json'] as const)('diagnoses a truncated %s envelope without losing earlier text', async protocol => {
   const prefix = protocol === 'cfg' ? '@@md\n保留\n@@end\n' : '{"blocks":[{"md":"保留"}';
   const broken = protocol === 'cfg' ? '@@js\nsecretCode' : ',{"js":"secretCode';

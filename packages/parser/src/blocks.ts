@@ -6,6 +6,8 @@ type BlockKind = 'md' | 'js' | 'jsx';
 type BlockBody = { content: string; start: number; end: number; offsets?: number[] };
 export type SourceBlock = BlockBody & { kind: BlockKind; blockStart: number };
 export type MarkdownCursor = { block: number; length: number };
+type JsxCursor = { blockStart: number; length: number };
+type JsxPrefix = Omit<BlockBody, 'content'> & { blockStart: number; delta: string };
 
 type Wait = { type: 'wait'; message?: string };
 type Reader<T> = Generator<Wait, T, void>;
@@ -30,6 +32,7 @@ export class BlockDecoder {
   #error?: SourceProtocolError;
   #markdownBlock = 0;
   #markdown?: (offset: number) => string;
+  #jsx?: { blockStart: number; read: (offset: number) => JsxPrefix };
 
   constructor(protocol: BlockProtocol) {
     this.#reader = protocol === 'cfg' ? this.#readCfg() : this.#readJson();
@@ -57,6 +60,19 @@ export class BlockDecoder {
     if (delta) return { block, offset, delta };
   }
 
+  jsxPrefix(cursor?: JsxCursor): JsxPrefix | undefined {
+    if (!this.#jsx) return;
+    const offset = cursor?.blockStart === this.#jsx.blockStart ? cursor.length : 0;
+    const prefix = this.#jsx.read(offset);
+    const split = prefix.delta.search(loneSurrogate);
+    if (split >= 0) {
+      const boundary = offset + split;
+      prefix.end = prefix.offsets?.[boundary] ?? prefix.start + boundary;
+      prefix.delta = prefix.delta.slice(0, split);
+    }
+    return prefix;
+  }
+
   read(source: string, final: boolean, emit: (block: SourceBlock) => void): void {
     if (this.#error) throw this.#error;
 
@@ -74,6 +90,7 @@ export class BlockDecoder {
       else {
         if (final && step.message) {
           this.#markdown = undefined;
+          this.#jsx = undefined;
           throw this.#formatError(step.message, this.#offset);
         }
         return;
@@ -88,6 +105,7 @@ export class BlockDecoder {
 
   #fail(message: string, offset = this.#offset): never {
     this.#markdown = undefined;
+    this.#jsx = undefined;
     this.#error = this.#formatError(message, offset);
     throw this.#error;
   }
@@ -124,6 +142,10 @@ export class BlockDecoder {
       if (kind === 'md') {
         this.#markdownBlock++;
         this.#markdown = offset => this.#source.slice(start + offset, bodyEnd);
+      } else if (kind === 'jsx') {
+        this.#jsx = { blockStart, read: offset => ({
+          blockStart, start, end: bodyEnd, delta: this.#source.slice(start + offset, bodyEnd),
+        }) };
       }
       for (;;) {
         const character = yield* this.#peek(cfgClosing);
@@ -138,6 +160,7 @@ export class BlockDecoder {
         if (end <= start) this.#fail(emptyBody, start);
         yield* this.#expect('@end\n', cfgClosing);
         this.#markdown = undefined;
+        this.#jsx = undefined;
         seenBlock = true;
         yield { type: 'block', block: { kind, blockStart, content: this.#source.slice(start, end), start, end } };
         break;
@@ -162,30 +185,38 @@ export class BlockDecoder {
     this.#offset++;
   }
 
-  *#readJsonString(message: string, markdown = false): Reader<BlockBody> {
+  *#readJsonString(message: string, block?: { kind: BlockKind; blockStart: number }): Reader<BlockBody> {
     yield* this.#expectJson('"', message);
     const start = this.#offset;
     const parts: string[] = [];
     const offsets: number[] = [];
-    if (markdown) {
+    let end = start;
+    if (block?.kind === 'md') {
       this.#markdownBlock++;
       this.#markdown = offset => parts.slice(offset).join('');
+    } else if (block?.kind === 'jsx') {
+      const { blockStart } = block;
+      this.#jsx = { blockStart, read: offset => ({ blockStart, start, end, offsets, delta: parts.slice(offset).join('') }) };
     }
+    const append = (value: string, at: number) => {
+      offsets.push(at);
+      parts.push(value);
+      end = this.#offset;
+    };
     for (;;) {
       const character = yield* this.#peek(jsonString);
       const at = this.#offset++;
       if (character === '"') return { content: parts.join(''), start, end: at, offsets };
       if (character.charCodeAt(0) < 0x20) this.#fail(jsonString, at);
-      offsets.push(at);
       if (character !== '\\') {
-        parts.push(character);
+        append(character, at);
         continue;
       }
 
       const escape = yield* this.#peek(jsonString);
       if (Object.hasOwn(jsonEscapes, escape)) {
-        parts.push(jsonEscapes[escape as keyof typeof jsonEscapes]);
         this.#offset++;
+        append(jsonEscapes[escape as keyof typeof jsonEscapes], at);
       } else if (escape === 'u') {
         this.#offset++;
         let hex = '';
@@ -195,7 +226,7 @@ export class BlockDecoder {
           hex += digit;
           this.#offset++;
         }
-        parts.push(String.fromCharCode(Number.parseInt(hex, 16)));
+        append(String.fromCharCode(Number.parseInt(hex, 16)), at);
       } else {
         this.#fail(jsonString);
       }
@@ -215,10 +246,11 @@ export class BlockDecoder {
       const kind = key.content;
       if (kind !== 'md' && kind !== 'js' && kind !== 'jsx') this.#fail(jsonBlock, key.start);
       yield* this.#expectJson(':', jsonBlock);
-      const body = yield* this.#readJsonString(jsonBlock, kind === 'md');
+      const body = yield* this.#readJsonString(jsonBlock, { kind, blockStart });
       if (!body.content) this.#fail(emptyBody, body.start);
       yield* this.#expectJson('}', jsonBlock);
       this.#markdown = undefined;
+      this.#jsx = undefined;
       yield { type: 'block', block: { ...body, kind, blockStart } };
       if ((yield* this.#jsonToken(jsonRoot)) === ']') {
         this.#offset++;

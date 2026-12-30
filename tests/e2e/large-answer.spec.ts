@@ -94,9 +94,11 @@ for (const { width, motion } of [{ width: 1280, motion: 'no-preference' }, { wid
     const dot = reply.locator('.model-waiting-tail');
     await expect(reply.getByText(intro)).toBeVisible();
     const height = await reply.evaluate(node => node.getBoundingClientRect().height);
-    await expect(dot).toBeVisible();
+    // 让上游暂停超过旧版尾点的 600 ms 延迟，核对等待期间也没有额外占位。
+    await page.waitForTimeout(750);
+    await expect(dot).toHaveCount(0);
+    await expect(reply.getByText('正在生成')).toHaveCount(0);
     expect(await reply.evaluate(node => node.getBoundingClientRect().height)).toBe(height);
-    if (motion === 'reduce') expect(await dot.evaluate(node => node.getAnimations().length)).toBe(0);
     await expect(jump).toHaveCount(0);
 
     const initialViewport = await thread.evaluate(element => element.clientHeight);

@@ -50,6 +50,46 @@ beforeEach(() => {
   vi.mocked(readModelConfig).mockResolvedValue(settings);
 });
 
+it.each(['cfg', 'json'] as const)('%s 的临时子树不触发修复，封口后只处理真实字段', async protocol => {
+  const js = 'const [celsius, setCelsius] = useState(20);';
+  const first = '<Card><Slider label="摄氏" value={celsius} onChange={setCelsius}/>';
+  const invalid = '<Text wrong content="温度说明"/>';
+  const valid = '<Text content="温度说明"/>';
+  const encode = (part: string) => protocol === 'json' ? JSON.stringify(part).slice(1, -1) : part;
+  const start = protocol === 'cfg' ? '@@js\n' + js + '\n@@end\n@@jsx\n'
+    : '{"blocks":[' + JSON.stringify({ js }) + ',{"jsx":"';
+  const close = protocol === 'cfg' ? '\n@@end\n' : '"}]}';
+  const output = channel();
+  let beforeSeal: StreamMessage[] = [];
+  let requestedEarly = true;
+  vi.mocked(streamModel).mockImplementationOnce(async function* () {
+    yield start + encode(first);
+    yield encode(invalid);
+    yield '</Card>';
+    beforeSeal = output.log.slice();
+    requestedEarly = vi.mocked(requestRepair).mock.calls.length > 0;
+    yield close;
+  });
+  vi.mocked(requestRepair).mockImplementationOnce(async (_, __, ___, [target]) => ({
+    repairs: [{ id: target.id, replacement: valid }],
+    usage: { input_tokens: 15, output_tokens: 6 },
+  }));
+  await runAnswer({ ...live, protocol }, output);
+  expect(requestedEarly).toBe(false);
+  expect(beforeSeal.some(m => m.type === 'diagnostic' || m.type.startsWith('repair.'))).toBe(false);
+  const firstProgram = beforeSeal.filter(m => m.type === 'program.snapshot').at(-1)?.program;
+  expect(firstProgram?.bindings).toHaveLength(1);
+  expect(requestRepair).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(requestRepair).mock.calls[0][3]).toMatchObject([{ source: invalid }]);
+  expect(output.log.at(-1)?.type).toBe('answer.complete');
+  const records = output.log.filter(m => m.type === 'repair.records').at(-1)!;
+  expect(applyRepairRecords(start + encode(first + invalid) + '</Card>' + close, records.repairs))
+    .toBe(start + encode(first + valid) + '</Card>' + close);
+  const last = output.log.filter(m => m.type === 'program.snapshot').at(-1)!.program;
+  expect(last.bindings).toEqual(firstProgram?.bindings);
+  expect(last.root.children?.[0].children).toMatchObject([{ type: 'Slider' }, { type: 'Text', props: { content: '温度说明' } }]);
+});
+
 const conflict = '@@js\nconst [celsius, change] = useState(70);\n@@end\n';
 
 it.each(['before', 'pending', 'after'] as const)('retains the last interface and consumes bounded source after a declaration conflict (%s)', async timing => {

@@ -230,7 +230,9 @@ export function ModelPage() {
               {answerSettings?.source === '真实模式' && answerSettings.caseTitle && <span className="model-answer-label">{answerSettings.caseTitle}</span>}
               {answerSettings && <span className="model-answer-label model-protocol" data-testid="model-protocol">{answerSettings.protocol}</span>}
             </div>
-            <p className="stream-status" data-testid="model-status" data-phase={displayPhase} role="status">{statuses[displayPhase]}</p>
+            <p className={running ? 'model-sr' : 'stream-status'} data-testid="model-status" data-phase={displayPhase} role="status">
+              {statuses[displayPhase]}
+            </p>
           </header>
           <div className="model-scroll" ref={thread}>
             <div className="model-messages" role="list" aria-label="本次对话">
@@ -242,7 +244,7 @@ export function ModelPage() {
               <div role="listitem" className="model-reply" aria-label="模型回答">
                 <div className="model-preview" data-testid="model-preview">
                   {controller && <StreamPreview key={controller.answerId} controller={controller}
-                    running={running} preview={answer.markdownPreview} error={displayError} />}
+                    phase={phase} visible={!active} preview={answer.markdownPreview} error={displayError} />}
                 </div>
                 {controller && <ModelRuntimeFeedback controller={controller} />}
                 {displayError && <p className="stream-error" data-testid="model-error" role="alert">{displayError}</p>}

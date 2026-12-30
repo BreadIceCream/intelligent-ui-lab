@@ -174,6 +174,7 @@ LAB 回放先等待延迟控件就绪，通过角色定位任务数、分析视�
 
 ```powershell
 node tests/live/benchmark-stream.mjs
+node tests/live/benchmark-subtrees.mjs
 node tests/live/benchmark-views.mjs
 pnpm test:e2e tests/e2e/stream-performance.spec.ts --workers=1 --output=test-results/browser/local-perf
 $env:IUI_BENCH_WORKER='1'
@@ -182,5 +183,6 @@ node tests/live/measure-instructions.mjs
 ```
 
 - 流脚本比较本机 SSE 实体字节、首份快照交付和日志写入时间。[基准脚本](benchmark-stream.mjs)默认使用合成输入，便于在全新检出中重复测量。只测日志可加 `--journal-only`。
+- [大容器基准](benchmark-subtrees.mjs)用三种协议分片发送同一份界面，默认追加 400 项正文。先把滑块改到 37，核对末尾读数 111、与整份程序的一致性、完整回放的字节数与重放结果。快速检查可加 `--children 8`。
 - 动态视图基准测量固定 QuickJS 更新。Worker 用例对比单次与重复宿主复核，不含 VM 与绘制。浏览器用例记录输入到数值更新和第二个动画帧的分位数，后者近似一次绘制机会。
 - 指令测量比较展开与紧凑版本的 UTF-8 字节、UTF-16 长度和摘要。已有 Python、tiktoken 和 `o200k_base` 分词表时可加 `--tokens`，首次加载分词表可能访问网络。测量只包含 `instructions`，真实消耗以 API 回执为准。

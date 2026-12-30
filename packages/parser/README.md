@@ -4,7 +4,7 @@
 
 ## 选择入口
 
-模型请求必须指定协议。A（`legacy`）使用 `parseSource(source, final)`。B（`json`）和 C（`cfg`）为每条回答新建 `BlockSourceParser(protocol)`，用 `read(source, final)` 逐步传入增长的完整前缀。显式块直接解析为带原文位置的条目，块闭合即可交给编译器。
+模型请求必须指定协议。A（`legacy`）使用 `parseSource(source, final)`。B（`json`）和 C（`cfg`）为每条回答新建 `BlockSourceParser(protocol)`，用 `read(source, final)` 逐步传入增长的完整前缀。`read` 返回已封口的条目。当前开放 JSX 块可另用 `previewJsx()` 获取已确认子树和真实的原文边界，预览不会写入正式条目。传入可选回调 `previewJsx(mayPublish)` 可在 Babel 构造整棵语法树前合并密集检查点。`blockStart` 和 `end` 使用原文 UTF-16 偏移，`control` 和 `group` 提示已经读到完整的控件或需要完整子项的容器。
 
 显式块另提供 `markdownDelta(cursor?)`。正文所在的块尚未闭合时，也可读取已明确属于正文的连续前缀。CFG 保留可能属于结束标记的尾部，JSON 等待转义和 UTF-16 代理对齐全。返回值包含块序号 `block`、解码后正文中的 UTF-16 起点 `offset` 和 `delta`。调用方用 `{ block, length: offset + delta.length }` 继续读取。预览读取独立于解析条目和编译版本。
 
@@ -63,4 +63,4 @@ const fahrenheit = celsius * 1.8 + 32;
 
 ## 增量解析
 
-传入当前完整前缀，续传时令 `final` 为 `false`。A 协议的执行围栏闭合后提交脚本。残缺的 JSX 开始标签和表达式会暂存，已解析的容器及其完整子节点可以提前出现。此时语法树中暂时缺少的结束标签以 `null` 表示。B、C 协议保留已解析的显式块，后续从上次读到的位置继续。输入结束时令 `final` 为 `true`，检查协议结构是否完整。
+传入当前完整前缀，续传时令 `final` 为 `false`。A 协议的执行围栏闭合后提交脚本。三种协议都会暂存残缺的 JSX 开始标签和表达式，已解析的容器及其完整子节点可以提前出现。此时语法树中暂时缺少的结束标签以 `null` 表示。B、C 协议保留已解析的显式块，后续从上次读到的位置继续。输入结束时令 `final` 为 `true`，检查协议结构是否完整。

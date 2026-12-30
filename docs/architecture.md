@@ -138,7 +138,7 @@ sequenceDiagram
 ### 输入与传输
 
 1. [模型请求](../apps/server/src/model/provider.ts)仅使用当前问题。模型指令从 Shared 生成，包含组件字段、能力限制与通用示例。模拟模式走本地 SDK 传输，真实模式接收 Responses 流。[输出项阶段](https://developers.openai.com/api/docs/guides/reasoning#phase-parameter)明确为 `commentary` 的消息不进入模型正文。生成与修复共用[输出项校验](../apps/server/src/model/output-items.ts)。真实消息有编号但阶段待定时先暂存，已确认的正文与工具增量直接交付。固定回放改走 `/api/replay` 和 `/api/resume`。[HTTP 与 SSE 接口](../apps/server/README.md#http-接口)
-2. [解析器](../packages/parser/README.md)保留原始位置。A 接收 Markdown、独立的 `js live` 围栏与 JSX。普通代码围栏只展示。B 从严格 JSON 取内容块，C 从 CFG 工具输入取块。B、C 等 JS 或 JSX 块完整后才编译，同一 JSX 块可有多个根。
+2. [解析器](../packages/parser/README.md)保留原始位置。A 接收 Markdown、独立的 `js live` 围栏与 JSX。普通代码围栏只展示。B 从严格 JSON 取内容块，C 从 CFG 工具输入取块。三种协议都等脚本完整后再编译。B、C 的 JSX 块可以有多个根，块内已就绪的子树也可独立发布。
 3. [编译器](../packages/compiler/README.md)从原文位置预留身份，绑定已就绪的组件。`root` 是静态模板，`states` 给出初值，`source` 与 `outputs` 定义计算与导出。`targets` 指定属性映射，`bindings` 指定控件事件，`views` 指定动态子树的模板和位置。
 4. [发送端](../apps/server/src/sse.ts)按客户端能力协商 gzip，保留完整事件。首条原文、正文预览、程序、诊断、修复和终态及时刷新，后续相邻原文增量在 8 ms 或约 8 KiB 内合批。逐字节回放不压缩。
 5. [接收端](../apps/client/src/stream/use-answer-stream.ts)检查 `answerId`、`schemaVersion` 与消息时序。`program.snapshot` 是完整程序，每份快照都有递增的 `version`。重复或过期版本不能重置用户输入。终态、取消和断流都保留最后通过验证的界面。
@@ -147,7 +147,9 @@ sequenceDiagram
 
 真实模式的 `model.delta` 用于核对原文。B、C 还可发送 `markdown.delta` 预览确定属于正文的连续前缀。[块解码器](../packages/parser/src/blocks.ts)等待未完成的 JSON 转义、UTF-16 代理对和可能属于 CFG 结束标记的尾部。临时正文按块内偏移接续，不触发求值、不增加程序版本，也不进入回放文件。
 
-[流式视图](../apps/client/src/model/StreamPreview.tsx)只渐显新到文字和新分组。已就绪的控件可以直接操作，正式快照接替预览时不会重复显示。取消或终止时清除临时尾段。用户上滚、选字或操作控件时暂停自动跟随，可通过向下按钮回到最新内容。[阅读位置](../apps/client/src/model/use-reading-position.ts)
+与[官方文章](https://openai.com/index/how-we-built-intelligent-ui/)的思路相同，解析器可以临时补齐已识别的容器结束标签。Babel 解析后，节点位置映回原文，临时标签不能进入源码、诊断或修复范围。编译器统一检查表达式、声明依赖和 Shared 的完整子项约束，不为每种组件单独编写发布时间规则。例如在同一张卡片里，先到的完整滑块可以操作，仍缺面板的页签组要等到齐。正式封口仍须严格校验。
+
+[流式视图](../apps/client/src/model/StreamPreview.tsx)在第一段可见内容出现前提示正在生成，随后只渐显新到文字和新分组。已就绪的控件可以直接操作，正式快照接替预览时不会重复显示。取消或终止时清除临时尾段。用户上滚、选字或操作控件时暂停自动跟随，可通过向下按钮回到最新内容。[阅读位置](../apps/client/src/model/use-reading-position.ts)
 
 ### 程序提交和本地操作
 

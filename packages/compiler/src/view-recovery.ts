@@ -7,6 +7,25 @@ import { compileItems } from './program';
 const visit = typeof traverse === 'function' ? traverse : (traverse as { default: typeof traverse }).default;
 const viewData = Symbol('viewData');
 
+export const maxSkippedElements = 16;
+
+// 按原文偏移裁剪并保留共享 AST，后续追加时仍可复用完整块。
+export function omitElements(items: SourceItem[], skipped: ReadonlySet<number>) {
+  function keep(node: t.JSXElement): t.JSXElement | undefined {
+    if (node.start != null && skipped.has(node.start)) return;
+    const children = node.children.flatMap((child): t.JSXElement['children'] => {
+      const retained = child.type === 'JSXElement' ? keep(child) : child;
+      return retained ? [retained] : [];
+    });
+    return { ...node, children };
+  }
+  return items.flatMap((item): SourceItem[] => {
+    if (item.kind !== 'jsx') return [item];
+    const node = keep(item.node);
+    return node ? [{ ...item, node }] : [];
+  });
+}
+
 type LocatedElement = t.JSXElement & { start: number; end: number };
 
 type ViewData = {
