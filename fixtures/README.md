@@ -1,6 +1,6 @@
-# UI 树样本
+# UI 树与程序样例
 
-静态 JSON 可直接交给 `@iui/protocol` 的 `validateTree`。程序样例保存运行时快照或供编译的源文，适合检查流式提交、版本切换和事件回放。
+静态树 JSON 可交给 `@iui/protocol` 的 `validateTree`。程序样例使用运行时快照，或供编译的源文，用于检查状态联动、流式提交、版本切换和事件回放。
 
 ## 按用途选样
 
@@ -8,28 +8,28 @@
 | --- | --- |
 | 单项组件与主题 | [组件预设](primitives.ts)覆盖全部 56 种注册组件。通过默认与自定义样本对照相同数据下的外观和交互 |
 | 摄氏与华氏换算 | [温度换算](temperature.json)从 20°C 开始，一个滑块驱动两种单位的读数 |
-| 一处输入更新多个读数 | [松饼食谱](recipe.json)从 3 份开始，范围为 1–12，七种配料一起换算 |
-| 图文、折叠与费用 | [出行预算](trip.json)从 2 人开始，人数范围为 1–8，费用明细和总价随人数更新 |
+| 一处输入更新多个读数 | [松饼食谱](recipe.json)从 3 份开始调整，范围为 1–12。调到 6 份时七种配料用量翻倍 |
+| 图文、折叠与费用 | [出行预算](trip.json)从 2 人开始，人数范围为 1–8。每人 80 元车费、38 元午餐和 50 元门票，明细和总价随人数更新 |
 | Markdown 排版 | [Markdown 样本](markdown.json)包含标题、段落、列表和普通围栏代码 |
-| 筛选、排序与重置 | [手冲实验](brew-experiment.ts)默认命中 6 组，平均 84.8 分。筛选同步更新表格和散点图，重置恢复初值 |
-| 配置、图表与业务复制 | [实验评估源文](evaluation.md)及其[程序快照](evaluation.json)供 `/#lab` 使用。任务数从 100 调到 110 时，预计运行成本从 16.80 美元变为 18.48 美元 |
-| 报名、票务与活动筹备 | [咖啡节源文](coffee-festival.cfg)和[程序快照](coffee-festival.json)供 `/#coffee-festival` 使用。增加 5 人后核对 73 人、2,774 元与 87%，再切换票种或复制筹备清单 |
+| 筛选、排序与重置 | 在 `/#components` 的「组合示例」中选择「手冲实验筛选」。默认 6 组、平均 84.8 分。水温下限从 90°C 调到 92°C 后，表格和散点图缩减为 4 组，均分变为 85.0。列头排序只改变表格顺序，重置恢复筛选初值。[快照](brew-experiment.ts) · [浏览器用例](../tests/e2e/foundational-primitives.spec.ts) |
+| 配置、图表与业务复制 | 在 `/#lab` 把任务数从 100 调到 110，预计运行成本从 `$16.80` 变为 `$18.48`。更改日期、勾选准备项并切换分析视图后，复制摘要应包含更新后的日期、任务数、费用和完成项数。重置恢复初值。[源文](evaluation.md) · [程序快照](evaluation.json) · [浏览器用例](../tests/e2e/visual-primitives.spec.ts) |
+| 报名、票务与活动筹备 | 在 `/#coffee-festival` 点击「增加 5 位报名」，核对 73 人、预计收入 2,774 元和预算覆盖率 87%。切换到深度票后收入为 4,964 元，复制筹备清单可核对最新工作台状态。[源文](coffee-festival.cfg) · [程序快照](coffee-festival.json) · [浏览器用例](../tests/e2e/coffee-festival.spec.ts) |
 | 版本衔接与错误 | [Runtime 快照](runtime.ts)用于验证标识、正确状态与失败后的可操作性。[源文样本](source.ts)用于验证指定流式停顿点 |
 
 ## 静态树常见约束
 
 - 节点有树内唯一的非空 `id`、已注册的 `type` 和 `props`。容器必须显式提供 `children`，子节点按数组顺序呈现。可为空的容器用空数组，`Tabs` 等组件有各自的子项约束。校验最多接受 256 层，根节点计为第一层。[组件契约](../docs/component-reference.md) · [树校验](../packages/protocol/src/validate-tree.ts)
 - 静态树的 `onChange` 和 `onClick` 是事件标识，须匹配 `[A-Za-z][A-Za-z0-9_-]*`。事件含 `type`、`nodeId` 和 `eventId`，禁用控件不派发事件。日期使用 `YYYY-MM-DD`，选项值在同一选择器内唯一，区间端点按从小到大排列。多选数组中的各项属于当前选项且互不重复。[事件类型](../packages/protocol/src/types.ts)
-- `Value` 可直接接收 `value`，也可以用 `source` 引用同树中的 `Slider`、`Stepper` 或 `NumberInput`。显示值按输入乘 `scale` 再加 `offset` 计算，二者分别默认为 1 和 0。直接值及换算结果必须有限，引用控件时整个范围的换算结果都须有限。精度与业务复制见[组件清单](../docs/component-inventory.md#读数与业务复制)。
+- 静态树中的 `Value` 须在 `value` 和 `source` 中二选一。`source` 引用同树中的 `Slider`、`Stepper` 或 `NumberInput`。显示值等于输入乘 `scale` 再加 `offset`，二者分别默认为 1 和 0。直接值及换算结果必须有限，引用控件时整个范围的换算结果都须有限。[读数与业务复制](../docs/component-inventory.md#读数与业务复制)
 - 模型生成的动态列表使用稳定业务键。列表、局部状态和多值回调示例见[动态视图与结构化状态](../packages/runtime/README.md#动态视图与结构化状态)。
 
 ## 模型实验用例
 
-模型实验的[18 道公开题](model-lab-cases.json)由[题库对照测试](model-lab-cases.test.ts)从[咖啡节](../tests/live/festival.json)、温度、固定、自然错误、动态界面与基础组件的[专项样本](../tests/live/README.md#真实专项和-abc-对照)中按题号选取。`complexity` 只供页面分组。预期结果供读者查看，提交给模型的只有题干。公开题与[30 道泛化题](../docs/model-evaluation.md#真实评测题库)分别维护。题目改动后按下文命令同步。
+模型实验的 18 道公开题由题库对照测试按题号从专项样本中选取。选题时，`complexity` 用于页面分组，`expected` 用于展示预期结果，`question` 填入可编辑的提问框。评估台的公开题 `LAB` 与 `/#lab` 的固定程序预览各有入口。[公开题](model-lab-cases.json) · [题库对照测试](model-lab-cases.test.ts) · [专项样本](../tests/live/README.md#真实专项和-abc-对照) · [泛化题库](../docs/model-evaluation.md#真实评测题库)
 
 ## 自定义属性
 
-在组件库的单项预览中切换“默认”和“自定义”，在检查器查看 JSON。两种[预设](primitives.ts)保留相同的内容、事件和数据。大部分样例调整根节点外观，`Show` 则通过内部卡片对照状态色。显式传入 `false` 或 `0` 会按该值校验。需要使用默认样式时直接移除字段。各组件可选字段及默认值见[属性参考](../docs/component-reference.md)，设计选择见[视觉规范](../docs/component-inventory.md#默认视觉规范)和[场景组合](../docs/component-inventory.md#常见界面的组件组合)。
+在 `/#components` 的单项预览中切换「默认」和「自定义」，在检查器核对 JSON。两种预设保留相同的内容、事件和数据。大多数样例调整根节点外观，`Show` 通过内部卡片对照状态色。省略外观字段采用组件默认样式，显式值 `false` 和 `0` 按字段契约校验。[预设](primitives.ts) · [属性参考](../docs/component-reference.md) · [视觉规范](../docs/component-inventory.md#默认视觉规范)
 
 在检查器应用下列静态树。聚焦滑块并按一次方向键 `→`，滑块从 20 到 24，读数从 40 到 48 份。若将 `step` 改为 3，从 0 出发便无法按整步到达 100，校验会拒绝新树并保留最后一次有效预览。
 
@@ -65,13 +65,13 @@
 
 ## 维护与验证
 
-在项目根目录执行。更新派生文件前先修改对应的源文或元数据，使用不带 `-u` 的命令核对现有快照。
+从项目根目录运行测试来核对现有派生文件。修改对应的源文件、公开题清单或元数据后，加 `-u` 更新快照并审阅差异。
 
-| 派生文件 | 更新命令 |
-| --- | --- |
-| [实验评估快照](evaluation.json) | `pnpm test fixtures/evaluation.test.ts -u` |
-| [咖啡节快照](coffee-festival.json) | `pnpm test fixtures/coffee-festival.test.ts -u` |
-| [模型实验公开题](model-lab-cases.json) | `pnpm test fixtures/model-lab-cases.test.ts -u` |
-| [组件属性参考](../docs/component-reference.md) | `pnpm test fixtures/component-reference.test.ts -u` |
+| 派生文件 | 来源 | 更新命令 |
+| --- | --- | --- |
+| [实验评估快照](evaluation.json) | [实验评估源码](evaluation.md) | `pnpm test fixtures/evaluation.test.ts -u` |
+| [咖啡节快照](coffee-festival.json) | [咖啡节源码](coffee-festival.cfg) | `pnpm test fixtures/coffee-festival.test.ts -u` |
+| [模型实验公开题](model-lab-cases.json) | [题号清单与专项样本](model-lab-cases.test.ts) | `pnpm test fixtures/model-lab-cases.test.ts -u` |
+| [组件属性参考](../docs/component-reference.md) | [Shared 组件元数据](../packages/protocol/src/component-metadata.ts) | `pnpm test fixtures/component-reference.test.ts -u` |
 
 用 `pnpm test fixtures/primitives.test.ts fixtures/runtime.test.ts fixtures/source.test.ts` 核对注册覆盖、预设往返、程序快照和源文分段。界面的读数、主题与交互见[组件浏览器用例](../tests/e2e/visual-primitives.spec.ts)。

@@ -1,112 +1,98 @@
 # 模型评测命令
 
-在仓库根目录运行本页命令。[模型评测](../../docs/model-evaluation.md)说明题库、判据和历史成绩，本页用于采集与复核。预登记题使用合成输入，题干可以发送给模型，验收答案和操作计划只用于本机审计。
+在 Git 工作副本根目录执行。采集和离线修复检查会读取提交号，下载的源码 ZIP 缺少这项信息。评测方法和历史结果见[模型评测](../../docs/model-evaluation.md)。预登记的题干可发送给模型，预期答案和操作计划只用于本机核验。
 
 ## 先离线
 
-按[开发流程](../../docs/development-workflow.md)完成类型检查、构建、单元测试和浏览器回归，再用新批次演练采集。
+按[开发流程](../../docs/development-workflow.md)完成构建、类型检查、单元测试与浏览器回归，再用独立批次演练采集。
 
 ```sh
-node --test tests/live/generalization/summary.test.mjs tests/live/generalization/early.test.mjs tests/live/generalization/audit.test.mjs
+pnpm eval:harness
 node tests/live/run.mjs --offline trace-smoke --protocol cfg LAB
 node tests/live/run.mjs --offline browser-smoke --protocol cfg --browser TEMP
 node tests/live/run.mjs --offline baseline-smoke --protocol cfg --baseline G01R1 G25R1
 ```
 
-`run.mjs --offline` 使用固定模拟流。即使指定具体题号，演练也只检验采集、诊断和日志流程。只有本页明确标为 `--live` 的采集或修复命令会请求模型。离线浏览器工具只访问本机，通用基线回放使用本地 Chrome 和 4173 端口。分词表的首次下载另见[离线性能对照](#离线性能对照)。
+`--offline` 使用固定模拟流，即使指定题号也只检验链路。`--live` 会请求真实模型，需要先获授权并确认预算。浏览器回放只访问本机，泛化与独立套件回放使用 4173 端口，使用本机 Chrome 或 Playwright Chromium。
 
 ## 批次与证据
 
-批次名用单段名称，以英文字母或数字开头，之后可用英文字母、数字、连字符或下划线，最长 81 个字符。工具会拒绝与内置目录冲突的名称，完整规则见[批次路径校验](batch-paths.mjs)。
+批次名为单段路径，以英文字母或数字开头，之后可用英文字母、数字、连字符和下划线，最多 81 字符。请使用新批次名采集或补测。[路径校验](batch-paths.mjs)
 
-| 位置 | 用途 |
+| 位置 | 内容 |
 | --- | --- |
-| `test-results/runs/<批次>/` | 新采集与派生复核。整批保留清单、同题的 JSON 与 NDJSON、报告、截图和轨迹 |
-| `test-results/browser/current/` | Playwright 默认临时结果。留证时用 `--output=test-results/browser/<唯一名称>` |
-读取工具也能定位旧布局 `test-results/<批次>/`，复核产物写进原批次的独立路径。迁移时整批移动，保留文件之间的对应关系。新旧位置同时有同名批次或出现大小写冲突时工具拒绝操作。使用普通目录和文件。新采集与单独补测使用未用过的名称，普通专项与自然错误专项在提交前拒绝已有 JSON 或 NDJSON 的题。
+| `test-results/runs/<批次>/` | 采集清单、逐题 JSON 与 NDJSON，以及独立目录中的派生报告 |
+| `test-results/checks/` | 可单独保存构建、类型检查和单测日志，保留首轮失败记录与重跑结果 |
+| `test-results/browser/current/` | Playwright 默认临时目录。保留浏览器回归证据时用 `--output=test-results/browser/<唯一名称>` |
 
-NDJSON 逐条保留请求选项、版本与指纹、HTTP 结果、下游事件和用量。JSON 保存元数据及回放所需事件。断流后保留两者，优先查看最后一条完整事件。连接重置、超时和上游错误可使采集非零退出，并发队列停止领取新题并等待已开始的题保存证据。进程正常结束只表示采集结束。模型拒答、协议错误和编译异常还须核对终态与诊断。Token 取 API 回执，缺少用量留空。
+读取工具也识别旧布局 `test-results/<批次>/`。迁移需整批移动。读取时拒绝新旧位置同名或大小写冲突。中断保留已有的原始材料，续跑规则见对应命令。
 
-核对主模型输出时，在每题 NDJSON 查找 `kind: output-boundary`。`data` 只含 `event`（`added` 或 `done`）、`index`（上游输出项序号，从 0 开始）、`kind`（输出项类别）和 `phase`（`commentary`、`final_answer` 或 `unspecified`）。同一 `index` 的开始与结束属于同一输出项。判断正文来自一个还是多个消息时，按 `kind: message` 的 `index` 去重，合看两端的阶段，并和下游诊断、终态对照。`commentary` 单独计作过程说明，`unspecified` 表示该边界的阶段未知。已中断的输出项可能只有 `added`。边界行仅写入 NDJSON，回放继续使用 JSON 的答题事件。
-
-原文、截图、剪贴板和 Trace 只在本机保留。共享报告用题号、协议和指令版本标识样本，列出关键操作、实测值及判定。复现步骤使用公开题库或合成输入。采集不记录认证头，浏览器轨迹不保存上游 HTTP 数据包。
+- NDJSON 保存请求设置、HTTP 状态、事件与回执。JSON 保存题目元数据、程序快照与回放事件。断流后先核对最后一条完整事件。并发采集遇连接或上游异常可能停止派发，已开始的题仍保存证据。进程退出状态与实际业务成功率分别看。
+- 排查多段原文时按 `round` 和 `index` 对应 NDJSON 中 `kind: output-boundary` 的 `added`、`done`。记录含项类别及 `phase`（`commentary`、`final_answer` 或 `unspecified`）。同一边界编号的两端属于同一上游输出项。断流可能只有 `added`，回放仍读取 JSON 的下游答题事件。
+- 原文、截图、剪贴板与 Trace 留在本机。共享前移除标识、输入和敏感数据。采集不记录认证头。
 
 ## 评测配置与计数
 
-真实采集从本机设置读取凭据与已登记模型。开发选项只作用于当前批次，不写入页面或环境文件。
+真实采集读取本机密钥与登记模型，命令行覆盖仅作用于本次评测。
 
 | 选项 | 效果 |
 | --- | --- |
-| `--model`、`--effort` | 选择主模型和强度。普通专项未指定时用首个模型，省略推理字段 |
-| `--repair-model`、`--repair-effort` | 在启用修复的评测中指定独立的修复模型与强度。未覆盖的参数使用本机修复设置 |
-| `--timeout-ms` | 显式设定单题总时限。省略时使用本机设置。两者都留空时不加项目总时限 |
-| `--workers` | 指定独立并发进程数，浏览器同步采集只支持单进程 |
+| `--model`、`--effort` | 主模型与强度。普通专项默认用首个模型，模型推理字段可省略 |
+| `--repair-model`、`--repair-effort` | 在支持修复的采集中覆盖相应角色设置 |
+| `--timeout-ms` | 单题总时限。省略时读取本机设置，两处均空时不加项目时限 |
+| `--workers` | 独立并发进程数。浏览器同步采集只支持单进程 |
 
-两个强度分别接受 `low`、`medium`、`high`、`xhigh`、`max`。上游拒绝后不自动降档。指定开发覆盖参数时，采集器也会把配置和题目锁定到批次清单。使用原条件和 `--resume` 只补空位。
+两个角色的推理强度均接受 `low`、`medium`、`high`、`xhigh`、`max`，上游拒绝不自动降档。按 `submissions` 计提交数，`calls` 按次统计查阅及最终生成，`generation` 保存逐轮用途、耗时和回执，`usage` 为最终生成，`repair.requests` 单独记录修复。完整合计需要所有回执，缺失部分保留未知。
 
-`submissions` 是本机问题提交数。`calls` 包含各次文档查阅与最终回答请求。`generation` 按轮列出用途、用量、耗时与格式摘要，`usage` 只代表最后一次生成，`repair.requests` 单独记录修复。使用 `round` 和 `index` 联合定位每次上游调用中的输出项。单轮模型能在同一问题内决定是否继续查阅。没有跨题历史。不得把一次提交误计为一次上游调用。
+支持续跑的命令以 `--resume` 和相同参数执行，只补原清单中 JSON 与 NDJSON 均不存在的槽位。指纹绑定提交、代码、依赖与工具，`tests/live/` 下的文档也会影响指纹。参数或指纹变化时启用新批次。
 
 ## 组件上下文对照
 
-日常先在仓库根目录运行离线回归。第一条命令不需要密钥。第二条只预览题面、顺序与规模。以下名称均为示例。
-
 ```sh
-pnpm eval:harness
 pnpm eval:harness --plan
-```
-
-[开发配置](../evaluation/config.yaml)分别填写 `generation`、`repair` 和 `judge` 的 `model` 与 `effort`。模型 ID 由本机设置登记，API Key 留在服务端。上下文对照只使用 `generation`，默认 `gpt-6-luna`、`max`。不改变页面配置，不调用修复和裁判模型。涉及实际调用时，先取得授权并确认可接受费用。
-
-```sh
 pnpm eval:harness --live pilot
 pnpm eval:harness --report pilot
 ```
 
-- `--live` 才联系模型。两组共 8 次主生成，查询会增加后续请求。按题交替先后，每个问题每组只提交一次。真实运行时每组创建独占目录，前缀须未使用。中断后加 `--resume` 仅提交未占用项，已存在半份日志的题保留为缺失。
-- 同一批对照共用实验 ID。每次请求前核对已登记组的模型、强度、时限与代码等配置。配置变化时停止发送，避免混入其他批次。报告将采集 JSON 与逐条事件日志交叉核对。
-- 两组都使用 C 协议。完整目录组 `full` 与按需组 `lookup` 均由现行目录派生。要检验“只有索引会怎样”，给计划、首次执行、续跑和报告命令都加 `--with-index`，多出 4 次主生成。页面没有这些开发选项。
-- `--report` 在本机重新执行原始事件和预登记动作，输出全组概览，并在 `test-results/runs/pilot-full/comparison-…/report.json` 记录逐题差异。两次报告各自保留。先看 `pairs` 的有效配对数，再核对 `matchedUsage` 的同题用量。缺回执时不把部分 Token 合计当成总量。见[指标解释](../../docs/model-evaluation.md#同题对照怎么看)。
-- 需要复核某份界面时，运行 `node tests/live/generalization/browser.mjs pilot-lookup G06R1 G07R1 G18R1 G28R1`。将批次后缀换成 `-full` 即可复核另一组。这个命令只回放本地证据，原文、截图与 Trace 留在本机。
+`--plan` 只打印题目、顺序及规模。`--live` 读取[开发配置](../evaluation/config.yaml)的 `generation`，默认 `gpt-6-luna`、`max`。完整目录与按需查阅两组共 8 次提交，查阅可能增加实际请求，不发模型修复请求。仅索引组增加 4 次提交，需在预览、首次执行、续跑与报告时都加 `--with-index`。
+
+真实执行首次使用新前缀，每组独占目录。中断后以原参数加 `--resume`。`--report` 使用原始事件与登记动作离线重算，逐题报告在 `test-results/runs/pilot-full/comparison-…/report.json`。[配对与指标解释](../../docs/model-evaluation.md#同题对照怎么看)
+
+复核某组实际界面可运行 `node tests/live/generalization/browser.mjs pilot-lookup G06R1 G07R1 G18R1 G28R1`，换 `-full` 即复核另一组。
 
 ## 独立测试与验证
 
-[登记题库](suite/cases.mjs)包含 15 道开发测试和 9 道验证，各题只发起一次独立提交。默认使用 C 协议、3 个并发进程。主生成与修复采用[开发配置](../evaluation/config.yaml)，模型及强度均默认为 `gpt-6-luna` 和 `max`，可分别用上表的选项覆盖。两组采用相同参数。本机设置决定是否启用自动修复、最多额外请求数及其他限制。评测参数不会改写页面设置。
+[登记题库](suite/cases.mjs)包含 15 道测试和 9 道验证。默认 C 协议、3 个并发进程，主生成与修复采用[开发配置](../evaluation/config.yaml)，均默认为 `gpt-6-luna`、`max`。修复启用方式与预算由本机设置决定，两个分组保持相同配置。
 
-1. 先跑离线测试。安装 Chromium 或使用本机 Chrome，确保 4173 端口可用。批次名每次自行选取，以下命令使用示例名称。离线演练只处理模拟流，不代表真实成绩，不能用于冻结候选。
+1. 先演练。离线批次不能用于冻结候选。
 
-```sh
-node --test --test-concurrency=2 tests/live/suite/*.test.mjs
-node tests/live/run.mjs --offline sample-dry --suite test
-```
+   ```sh
+   node --test --test-concurrency=2 tests/live/suite/*.test.mjs
+   node tests/live/run.mjs --offline sample-dry --suite test
+   ```
 
-2. 征得真实调用授权并完成项目回归后，启动测试。浏览器回放只访问本机。用本次生成的 `browser-…` 目录名替换下文的 `BROWSER_TEST`。
+2. 采集测试批次，断网回放，再汇总证据。用工具给出的 `browser-…` 目录名替换 `BROWSER_TEST` 和后文的 `BROWSER_VALIDATION`。
 
-```sh
-node tests/live/run.mjs --live sample-test --suite test --workers 3
-node tests/live/generalization/browser.mjs sample-test --suite
-node tests/live/suite/report.mjs sample-test BROWSER_TEST
-```
+   ```sh
+   node tests/live/run.mjs --live sample-test --suite test --workers 3
+   node tests/live/generalization/browser.mjs sample-test --suite
+   node tests/live/suite/report.mjs sample-test BROWSER_TEST
+   ```
 
-3. 用[故障归因准则](../../docs/model-evaluation.md#故障归因与恢复案例)复核测试集，保留首次记录。实现或判据有变化时，须以新批次重新测试。选定候选后，用同一报告和未使用的验证批次名冻结测试。命令记录该批次对应的清单、应用与工具指纹、原始样本、浏览器报告及轨迹摘要。一个测试批次只能绑定一个验证批次。
+3. 按[故障归因](../../docs/model-evaluation.md#故障归因与恢复案例)复核测试。实现或判据变化时使用新测试批次。选定候选后，关联测试清单、工具指纹、采集和浏览器证据，并用未使用的验证批次名冻结。一个测试批次只绑定一个验证批次。
 
-```sh
-node tests/live/suite/report.mjs sample-test BROWSER_TEST --freeze sample-validation
-node tests/live/run.mjs --live sample-validation --suite validation --from-test sample-test --workers 3
-node tests/live/generalization/browser.mjs sample-validation --suite
-node tests/live/suite/report.mjs sample-validation BROWSER_VALIDATION
-```
+   ```sh
+   node tests/live/suite/report.mjs sample-test BROWSER_TEST --freeze sample-validation
+   node tests/live/run.mjs --live sample-validation --suite validation --from-test sample-test --workers 3
+   node tests/live/generalization/browser.mjs sample-validation --suite
+   node tests/live/suite/report.mjs sample-validation BROWSER_VALIDATION
+   ```
 
-4. 将最后一条命令中的 `BROWSER_VALIDATION` 换成验证批次下的本次浏览器目录名。验证只产生汇总成绩，不支持人工改分或挑选通过的题号。两组的操作前后读数、错误、截图、Trace 和原文均只留在本机。报告的 `complete` 表示证据是否齐备，功能通过率须读 `metrics.functional`。如需续跑，在原采集命令末尾加 `--resume`，只补未占用槽位。已有半份文件的槽位不会自动重发。
-
-测试与验证的评分口径见[验收标准](../../docs/acceptance-criteria.md#62-独立测试与验证)。验证阶段禁止根据结果修改题面、实现、提示或评分规则。同源离线回放不增加独立样本。
+`complete` 表示证据齐备，`metrics.functional` 给出功能通过率。验证只按[登记标准](../../docs/acceptance-criteria.md#62-独立测试与验证)计分。未取得证据的题目仍留在分母，相同原文的离线回放不增加样本。
 
 ## 真实生成基线
 
-[30 道题](../../docs/model-evaluation.md#真实评测题库)独立生成三轮，槽位从 `G01R1` 到 `G30R3`。前 24 题要求交互，其中第 21 至 24 题为留出题，最后六题只需文字。
-
-1. 先完成离线回归并确认本次真实请求已获授权。在[设置页](../../apps/server/README.md#模型配置)配置密钥、模型列表并开启自动修复，核对主模型、超时和修复预算。脚本不读取网页草稿或上次选择。以下 CFG 命令省略题号时提交 **90 个独立问题**，实际调用数还包含按需查阅。每题还可能按 「最多修复请求」 发出有费用的修复请求。主生成与修复的次数和用量分开统计。只采部分槽位时，在 `--baseline` 后列出题号。SDK 不自动重试，题目之间不传历史。
-2. 使用新批次名采集。默认串行，`--workers 3` 允许三个题在独立进程中并行。比较耗时时注明调度方式。保留 `manifest.json`、首轮事件和失败样本。中断后以相同参数加 `--resume`，只补原清单中 JSON 和 NDJSON 都不存在的槽位。续跑会核对提交、Node 与 SDK 版本、源码、锁文件、`tests/live/`、题库、指令、协议格式和采集配置。评测目录中的说明改动也会改变源码指纹。条件变化时另开批次。
-3. 对同一份记录做 QuickJS 审计与离线浏览器回放，再汇总各自的 `report.json`。目录参数替换为工具打印的实际名称。审计和回放也接受题号以限定范围。
+[30 道预登记题](../../docs/model-evaluation.md#真实评测题库)生成三轮，槽位从 `G01R1` 到 `G30R3`。采集前配置密钥、登记模型并开启自动修复，固定模型、指令、协议、时限、并发和修复预算。
 
 ```sh
 node tests/live/run.mjs --live baseline-live --protocol cfg --baseline --workers 3
@@ -115,23 +101,24 @@ node tests/live/generalization/browser.mjs baseline-live
 node tests/live/generalization/report.mjs baseline-live audit-XXX browser-XXX
 ```
 
-逐题核对原文协议、全量严格编译、快照执行、可操作性与业务读数。自动化看到控件、事件或页面变化，只能证明对应的现象。功能判定以操作后的数值、文字和图表为准，接受有效的等价控件和布局。基线的提前交互由独立 QuickJS 控制器在采集时测试，要求操作在收到上游终态回执前完成，且结果被后续快照保留。该用时不包含屏幕绘制。
+第一条默认提交 90 次，查阅和模型修复会另发请求；在 `--baseline` 后列题号可限定槽位。不带 `--workers` 时串行。SDK 自动重试为零。报告使用审计及回放命令输出的实际目录名。提前操作由采集时的独立 QuickJS 探针记录，要求操作在上游终态前生效并保留。
 
-需要人工复核时，可在批次下新建 `review.json`，以槽位为键填写 `pass`（布尔值或 null）、`category`（`pass`、`model`、`project`、`upstream`、`automation` 或 `unverified`）和非空 `evidence`。报告命令末尾加 `review.json`。报告保留未核实项，人工复核只补充业务判定。
+对未核实的业务项，可在批次目录写 `review.json`，以槽位为键，填 `pass`（布尔值或 `null`）、`category`（`pass`、`model`、`project`、`upstream`、`automation` 或 `unverified`）和非空 `evidence`。把 `review.json` 加在报告命令末尾，保留自动结果和业务复核的区别。
 
 ## 真实专项和 A/B/C 对照
 
-[固定题](cases.json)、[动态界面题](dynamic.json)、[基础组件题](foundations.json)、[自然错误题](natural.json)和[咖啡节工作台](festival.json)用于专项。每个题号独立提交一次，专项和独立补测不计入 90 次基线。下列 `--live` 命令均需要手动授权，会产生费用。首次生成对照要求关闭设置中的「启用自动修复」，基线及 `--natural` 要求启用它。自然错误专项使用模型原始输出并按上限处理额外修复，可查看 `strictCompiled`、`strictError`、`repair.requests`、`repair.progress`、`repair.decisions` 和 `committedRepairs`。隔离、未触发、候选被拒和提交成功分别记录。
+[固定题](cases.json) · [自然错误题](natural.json) · [动态界面题](dynamic.json) · [基础组件题](foundations.json) · [咖啡节工作台](festival.json)
+
+普通专项用于首次生成，要求关闭模型修复；`--natural` 要求启用，允许按预算追加修复请求。各题一次独立提交，与 90 次基线分开统计。
 
 ```sh
 node tests/live/run.mjs --live sample-live --protocol cfg LAB BAR TABLE
-node tests/live/run.mjs --live natural-live --protocol cfg --natural GROUP SCHEDULE RANGE TEMP FILTER LAB QUOTE OPS POWER CAFE PLAN
+node tests/live/run.mjs --live dynamic-live --protocol cfg --natural DYNORDER DYNTASK DYNFILTER
 node tests/live/run.mjs --live foundations-live --protocol cfg --natural --workers 3 LABEL WINDOW PANELS PLOTS LAYER CART
-node tests/live/run.mjs --live festival-live --protocol cfg --natural FESTIVAL
 node tests/live/generalization/browser.mjs foundations-live --foundations
 ```
 
-基础组件回放留下原文、可见数据和操作记录，仍需逐题核对控件是否起效。A（`legacy`）直接混排 Markdown、JavaScript 与 JSX。B（`json`）使用严格 JSON Schema 包络。C（`cfg`）使用带 Lark 文法的 `render_ui` 自定义工具。下列 A/B/C 采集固定模型、题序、组件目录、代码和时限，浏览器串行参与，每次采集使用同一份流供页面与记录工具消费。三组共九次提交，末行只读本机记录。
+A（`legacy`）混排 Markdown、JavaScript 与 JSX，B（`json`）使用 JSON Schema 包络，C（`cfg`）使用带 Lark 文法的 `render_ui` 工具。以下对照固定模型、题序、代码、目录和时限，浏览器与采集器消费同一条流：
 
 ```sh
 node tests/live/run.mjs --live sample-c --protocol cfg --browser TEMP FILTER LAB
@@ -140,93 +127,41 @@ node tests/live/run.mjs --live sample-b --protocol json --browser TEMP FILTER LA
 node tests/live/compare.mjs sample-c sample-a sample-b
 ```
 
-默认对照三题。三组仅采集同一题时可在 `compare.mjs` 末尾加 `--case TEMP`、`--case FILTER` 或 `--case LAB`，不补发请求。`firstInput` 是首轮输入，`answerInput`、`answerOutput` 只含最终生成。`totalInput`、`totalOutput` 合并查阅、最终生成与修复，`receipts` 给出有回执的次数和总请求数。回执不全时合计留空。
-
-查看 `<题号>-<协议>/report.json`、截图与 trace。报告分别保留外层协议、严格编译、执行、用量、时序、交互和业务检查点。Legacy 无独立包络，需另外核对混排解析。对照 [TEMP](temperature.json) 的读数和样式及另外两题的预期，业务检查点只覆盖指定读数。对比前先核对 `head`、`fingerprint`、`version` 和 `instructionsHash`。区分 `firstText`、`firstProgram`、`firstBinding`、`firstComputed` 和终态 `elapsed`。浏览器的 `firstInteractionMs` 包含按键与观察开销，结合 `generationProbe`、`retention` 和终态操作判断是否属于生成期。
+只比较一个题号时，三组只采同一题，并在末行加 `--case TEMP`、`--case FILTER` 或 `--case LAB`。在 `<题号>-<协议>/report.json` 核对版本、指纹、包络、编译、交互与用量。`firstInput` 为首轮输入，`answerInput` 和 `answerOutput` 为最终生成，`totalInput` 和 `totalOutput` 合计查阅、最终生成和修复，`receipts` 给出回执数。用 `generationProbe` 和 `retention` 判断提前操作是否在终态前生效并保留。
 
 ## 受控修复
 
-先用模拟响应验证固定残缺样本，再决定是否授权真实复核。下列两个 `--live` 调用各最多请求一次修复，不发主生成请求。普通样本检查残缺换算和缺标签控件，网页自动修复关闭时仍可显式运行。使用 `--reference` 时，须配置密钥、主模型并开启自动修复，且使用独立新批次。它只允许修一个固定引用，检查修复期间的输入、后续正文、原字段名与绑定保留，以及修复后的摘要更新。查看 `repair.ndjson` 中的请求、回执、用量和核对结果。
+脚本使用合成原文。先跑模拟请求；真实复核时将 `--offline` 改为 `--live` 并换新批次，按下表核对预算。`--reference`、属性、页签和局部单元专项要求本机启用修复。各脚本仅请求局部修复，主生成请求为零。
+
+| 脚本 | 用途 | 真实请求上限 |
+| --- | --- | ---: |
+| [repair.mjs](repair.mjs) | 残缺换算与标签。加 `--reference` 后核对跨块引用、等待期间状态、后续正文与原字段 | 1 |
+| [repair-properties.mjs](repair-properties.mjs) | A/B/C 的对象简写 `记忆,memory` 改为 `记忆:memory`，核对精确 JSON、原绑定和等待期间的状态 | 3 |
+| [repair-option.mjs](repair-option.mjs) | A 协议固定初值 `rate` 与中文页签冲突，核对选项、重置和独立控件 | 1 |
+| [repair-units.mjs](repair-units.mjs) | A/B/C 的局部 JSX 与计算单元，按下列题号指定 | 每题 3 |
 
 ```sh
 node tests/live/repair.mjs --offline repair-smoke
 node tests/live/repair.mjs --offline reference-smoke --reference
-node tests/live/repair.mjs --live repair-live
-node tests/live/repair.mjs --live reference-live --reference
+node tests/live/repair-properties.mjs --offline properties-smoke
+node tests/live/repair-option.mjs --offline option-smoke
+node tests/live/repair-units.mjs --offline units-smoke
 ```
 
-### 跨块引用与配置导出
-
-以下命令从固定合成源码运行 A（`legacy`）、B（`json`）、C（`cfg`）。源码用 `JSON.stringify` 导出实验配置，错误片段是相邻简写 `记忆,memory`。合规候选只把该片段改成 `记忆:memory`。真实复核需要先授权，并在本机设置配置模型和密钥，启用自动修复。每种协议最多发一次修复请求，整批最多三次，没有主生成请求。脚本把授权范围固定为一个目标，保留本机配置的修复模型和时限。
-
-```sh
-node --test tests/live/repair-properties.test.mjs
-node tests/live/repair-properties.mjs --offline repair-properties-smoke
-node tests/live/repair-properties.mjs --live repair-properties-live
-```
-
-每次使用新的批次名。脚本在正式 SDK 等待期间切换已发布的记忆开关并追加复制按钮和说明。修复完成后，用 QuickJS 读取 `CopyButton.text`，核对精确的三项 JSON、等待期间的状态、修复后两次操作及原绑定。最后用修复记录重建有效原文，在另一 QuickJS 实例中严格重编并重做操作。核对 `report.json` 和三份 NDJSON 中的合成原文、请求范围、模型建议、拒绝原因、用量、耗时和复制值。离线用量来自固定模拟回执，复制核对基于按钮文本。
-
-独立新生成可以沿用同一模型和修复配置，单独采集同一道预登记题。每行独立提交一次，按照模型选择查阅文档，并可能按设置追加修复请求。用 `repair.calls`、`repair.decisions` 和 `committedRepairs` 分别核对请求、决策和生效记录。原文通过严格编译及业务检查时记为首次生成通过。
-
-```sh
-node tests/live/run.mjs --live generation-a --protocol legacy --natural LAB
-node tests/live/run.mjs --live generation-b --protocol json --natural LAB
-node tests/live/run.mjs --live generation-c --protocol cfg --natural LAB
-```
-
-用 `node tests/live/replay.mjs <生成批次> LAB` 离线复核各批次的交互和复制证据。
-
-在 `<题号>.ndjson` 按版本对应 `repair.status` 的 `candidate`、相邻 `repair.records` 与 `program.snapshot`，再查看 `kind: runtime` 的 `result.status`。只有 `committedRepairs` 中 `method: model` 的记录可计为模型修复生效。`result.status: rejected` 的 `diagnostic` 提供本机拒绝原因。终态前的 `repair.baseline` 是原文编译的备用程序，采集 JSON 的 `meta.repair.baseline` 记录本机是否试算以及结果。未生效的累计候选使 `meta.runtimeEnd` 记录为部分可用或失败。已生效的旧修复会保留，未曾生效时可用备用程序保留独立后文。备用提交后，`committedRepairs` 保留该帧自带的本地记录。QuickJS 采集和浏览器回放按各自操作时点试算，结果应结合各自轨迹和当时的控件状态核对。
-
-### A 类页签选项映射
-
-用内置合成原文复现 A（`legacy`）的页签选项冲突。初始值和重置按钮使用 `rate`，三个静态选项原先只有中文标签。收尾时仅授权重建静态选项数组，响应枚举只接受已有标签或放弃。复核时检查收尾前的独立样本控件、等待响应时的再次操作，以及修复后两次切换和重置是否保留样本值。严格重编使用本机保存的合成原文与获准编辑。
-
-```sh
-node --test tests/live/repair-option.test.mjs
-node tests/live/repair-option.mjs --offline repair-option-smoke
-node tests/live/repair-option.mjs --live repair-option-live
-```
-
-使用新批次名。真实复核需先授权并在本机启用自动修复，整批最多一次局部模型请求，主生成请求为零。可在 `A-legacy.ndjson` 和 `report.json` 查看授权范围、所选标签或拒绝原因、用量、操作结果和耗时。
+查看 `report.json` 与对应的 NDJSON。比较授权范围、建议、拒绝或生效、实际操作、严格重编和状态保留。离线回执取自模拟。真实生成中的修复另用 `--natural` 采集，核对 `repair.requests`、`repair.decisions` 和 `committedRepairs`。[修复故障判读](../../docs/model-evaluation.md#有诊断但没有模型修复)
 
 ### 局部 JSX 与计算单元修复
 
-脚本以固定合成原文复现局部错误。默认 `TOOLTIP` 核实提示与有可访问名称的图标都得到保留，`OWNER` 核实负责人输入、关联状态、客群和已经填写的备注，`STEPPER` 核实数量上限、独立物料读数和备注。A（`legacy`）、B（`json`）、C（`cfg`）各使用同一业务判据。内容闭合且授权检查通过后，SDK 才收到一个单元。先在 QuickJS 中试算，再触发实际事件，最后用生效源码严格重编并重复操作。
+| 题号 | 验证范围 |
+| --- | --- |
+| `TOOLTIP OWNER STEPPER`（默认） | 保留具名图标及提示、负责人绑定、数量上限与独立输入 |
+| `TOOLTIP_UNLABELED CHECKBOX PACKING` | 装饰图标可恢复、独立布尔状态可切换、完整计算声明保留依赖 |
+| `SCALE SWITCH_INVERSE SELECT_DERIVED` | 双向换算、开关互斥、选项回退；核对 `scope.fixedProps` |
+| `SIZE_MODE` | 16、22 两档字号、开关与等待期间的备注 |
 
-```sh
-node --test tests/live/repair-units.test.mjs
-node tests/live/repair-units.mjs --offline unit-repair-smoke
-node tests/live/repair-units.mjs --live unit-repair-live
-```
-
-扩展题 `TOOLTIP_UNLABELED` 单独复核原先无可访问名称的装饰图标，提示与滑块仍须可用。`CHECKBOX` 验证新增独立布尔状态后可勾选、取消，备用箱数保持不变。`PACKING` 核对完整 JS 声明保留依赖，8 批和 11 批分别应准备 14 箱和 18 箱。严格编译成功的错误算式仍会在业务检查中失败。
-
-```sh
-node tests/live/repair-units.mjs --offline unit-repair-extra TOOLTIP_UNLABELED CHECKBOX PACKING
-node tests/live/repair-units.mjs --live unit-repair-extra-live TOOLTIP_UNLABELED CHECKBOX PACKING
-```
-
-派生输入组验证读写关系。`SCALE` 检查重量与份数双向换算，`SWITCH_INVERSE` 检查两个开关始终互斥，`SELECT_DERIVED` 检查切换路线后的有效回退、重新选择和摘要。三题都核对请求中的 `scope.fixedProps`。在等待请求时继续操作，检查无关备注仍保留。不能用写回任意状态或任一读数变化替代业务判定。
-
-```sh
-node tests/live/repair-units.mjs --offline unit-repair-derived SCALE SWITCH_INVERSE SELECT_DERIVED
-node tests/live/repair-units.mjs --live unit-repair-derived-live SCALE SWITCH_INVERSE SELECT_DERIVED
-```
-
-独立题 `SIZE_MODE` 在数值状态和布尔开关之前放一个未知属性，检查模型能否同时修复多处问题。候选必须同步 16、22 两档字号和开关，且保留等待期间输入的备注。
-
-```sh
-node tests/live/repair-units.mjs --offline unit-repair-size SIZE_MODE
-node tests/live/repair-units.mjs --live unit-repair-size-live SIZE_MODE
-```
-
-每次使用新批次名。真实命令需单独授权，在本机配置并启用自动修复。每题三种协议各最多一次局部修复，主生成请求为零。前三组各最多九次，独立题最多三次。列出全部十题时最多三十次。各题的 NDJSON 保存合成原文、授权投影、候选和拒绝、实际试算与操作。`report.json` 汇总原始错误类别、请求和用量、耗时及结果。未收到 HTTP 响应时，`repair-transport` 与 `cases[].network` 只保留已知传输错误短码或 `unknown`，不记录异常正文和请求头。离线回执和用量来自模拟。Tooltip 在 QuickJS 中核对提示属性及原控件操作，悬停和聚焦效果归浏览器验收。
+例如 `node tests/live/repair-units.mjs --offline derived-smoke SCALE SWITCH_INVERSE SELECT_DERIVED`。QuickJS 用实际事件和业务读数验证候选，再用有效源码严格重编和重复操作；Tooltip 浮层、悬停和聚焦另交浏览器验收。
 
 ## 独立离线复核
-
-以下命令复用已保存的首轮材料。重编译用原始 NDJSON 增量和估计的到达节奏运行当前编译器与 QuickJS，另存带时间戳的 recheck 报告。看 `prefixOnly`、`sameProgram`、诊断和运行拒绝。浏览器回放使用保存的快照，通过本机代理拦截请求，另建 `browser-replay-<时间与后缀>/`，保存原文对照、页面读数、操作、截图和 trace。已经完整接收且无需修复的原文，可以用 `rebuild-view.mjs` 生成独立批次再回放。以上都不重算真实生成或首个交互时间。
 
 ```sh
 node tests/live/recompile.mjs sample-live LAB BAR TABLE
@@ -235,13 +170,11 @@ node tests/live/rebuild-view.mjs sample-live rebuilt-view LAB
 node tests/live/replay.mjs rebuilt-view LAB
 ```
 
-先看 HTTP、终态和预算，再比原文、严格编译、逐块编译、运行拒绝及浏览器结果。区分上游中断、模型偏差、解析或运行缺陷及定位失误。[故障归因与恢复案例](../../docs/model-evaluation.md#故障归因与恢复案例)提供判读示例。复核自己的采集结果时，将上例的批次名和题号换成实际输入，使用不同的输出批次保留首次结果。
+`recompile.mjs` 用原始增量和估计的到达节奏检查当前编译器、QuickJS 和快照，读取 `prefixOnly`、`sameProgram`、诊断与运行拒绝。`replay.mjs` 复用保存的快照另存 `browser-replay-…`，记录原文对照、读数、截图与 Trace。原文完整且无需修复时可用 `rebuild-view.mjs` 生成独立的重建批次。以上均不重算首次真实耗时。用实际批次名及题号替换示例。[故障归因](../../docs/model-evaluation.md#故障归因与恢复案例)
 
-LAB 回放先等待延迟控件就绪，通过角色定位任务数、分析视图与四项准备清单。核对任务数 110、费用 18.48 美元、82.5 分钟，以及选一项后的 1/4 和 25%。`checks` 中 `true` 表示有通过证据，`false` 表示有不符证据，`null` 表示前提或读数不足。`attempts`、`observations.lab` 和 `steps` 保留定位、受控读数及本次复制证据。`labClipboardWritten` 核对是否有这一次写入，`labCopyIncludesCurrentTaskAndCost` 与 `labCopiedNumbersMatch` 分别核对复制字段的精确值和有限浮点表示误差。另查原始剪贴板文案、精度及分析图表含义。业务读数缺少前提时标为未核实，复验结果独立留存。
+LAB 回放以实际输出判断交互。任务数 110 时核对费用 18.48 美元、耗时 82.5 分钟；选一项应显示 1/4 和 25%。报告 `checks` 中 `true` 为通过、`false` 为不符、`null` 为证据不足。`attempts`、`observations.lab` 和 `steps` 可追溯定位、读数与剪贴板写入。
 
 ## 离线性能对照
-
-从仓库根目录运行，保留独立的性能日志与浏览器结果目录。
 
 ```powershell
 node tests/live/benchmark-stream.mjs
@@ -253,7 +186,7 @@ try { pnpm test packages/runtime/src/worker-boundary.test.ts --silent=false } fi
 node tests/live/measure-instructions.mjs
 ```
 
-- 流脚本比较本机 SSE 实体字节、首份快照交付和日志写入时间。[基准脚本](benchmark-stream.mjs)默认使用合成输入，便于在全新检出中重复测量。只测日志可加 `--journal-only`。
-- [大容器基准](benchmark-subtrees.mjs)用三种协议分片发送同一份界面，默认追加 400 项正文。先把滑块改到 37，核对末尾读数 111、与整份程序的一致性、完整回放的字节数与重放结果。快速检查可加 `--children 8`。
-- 动态视图基准测量固定 QuickJS 更新。Worker 用例对比单次与重复宿主复核，不含 VM 与绘制。浏览器用例记录输入到数值更新和第二个动画帧的分位数，后者近似一次绘制机会。
-- 指令测量比较首轮索引、完整紧凑版与展开版的 UTF-8 字节、UTF-16 长度和摘要。已有 Python、tiktoken 和 `o200k_base` 分词表时可加 `--tokens`，首次加载分词表可能访问网络。测量只包含 `instructions`，真实消耗以 API 回执为准。
+- 流脚本比较本机 SSE 字节、首份快照与日志写入。可加 `--journal-only` 单测日志。
+- 大容器脚本比较同一份界面在不同协议下的分片、提前操作、终态与回放。默认 400 项，快速复核可用 `--children 8`。
+- 动态视图基准测 QuickJS 更新，Worker 基准测宿主复核。浏览器用例比较输入到数值更新及第二个动画帧，后者近似一次绘制机会。
+- 指令测量比较首轮索引、完整紧凑版和展开版的 UTF-8 字节、UTF-16 长度与摘要。已安装 Python、tiktoken 与 `o200k_base` 分词表时可加 `--tokens`；首次加载分词表可能访问网络。这里只测 `instructions`，真实用量以 API 回执为准。

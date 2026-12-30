@@ -1,6 +1,12 @@
 {
   "name": "intelligent-ui-lab",
   "private": true,
+  "description": "An independent Web implementation of Intelligent UI with streaming JSX, React components and sandboxed JavaScript.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BreadIceCream/intelligent-ui-lab.git"
+  },
   "type": "module",
   "packageManager": "pnpm@11.22.0",
   "scripts": {

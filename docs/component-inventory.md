@@ -1,8 +1,8 @@
 # 基础组件选型与组合
 
-[Shared 组件目录](../packages/protocol/src/component-metadata.ts)登记了 56 种类型。[属性参考](component-reference.md)列出每种类型的字段、枚举、默认值和可绑定范围。选择组件时先确定用户需要阅读、比较或修改什么，再决定布局。
+[Shared 组件目录](../packages/protocol/src/component-metadata.ts)登记了 56 种类型。[属性参考](component-reference.md)列出各类型的 JSX 字段、默认值、绑定规则及静态树的差异。
 
-[组件分组](../packages/protocol/src/component-groups.ts)同时维护侧栏的五个类别和模型可查阅的十四个主题。新增组件时登记一次归属，再核对页面、首轮索引和按需返回的字段。使用方法见[组件文档查询](../apps/server/README.md#responses-请求与指令)。
+[组件分组](../packages/protocol/src/component-groups.ts)定义侧栏的五个类别和模型可查阅的十四个主题。新增组件时登记一次归属，再核对侧栏、首轮索引和按需返回的字段。[组件文档查询](../apps/server/README.md#responses-请求与指令)
 
 ## 按任务选择组件
 
@@ -16,37 +16,29 @@
 | 编辑与选择 | `Input`、`NumberInput`、`Textarea`、`Checkbox`、`Switch`、`Select`、`Combobox`、`MultiSelect`、`RadioGroup`、`SegmentedControl`、`Slider`、`RangeSlider`、`Stepper`、`DatePicker` | 输入精确数字、调整上下限、搜索单选或组合筛选时选用相应的受控输入 |
 | 操作与条件 | `Button`、`CopyButton`、`Link`、`Show` | 回调更新回答状态，复制与链接由用户主动触发 |
 
-汇总读数使用 `Value`。例如 `<Value value={remainingDays} unit="天" tone="accent" />` 用主题强调色标出剩余天数，数值、精度与单位照常计算和展示。图表数据可绑定派生数组，例如 `values={[64, rate]}`，表格可绑定筛选与映射后的字符串矩阵。
-
 ## 组合优先
 
-优先组合现有原语。只有可复用的行为、语义或平台能力无法通过现有组件表达时，才扩展目录。每种注册类型都要提供[默认和自定义预设](../fixtures/primitives.ts)，在相同数据下对照外观并验证交互。
+优先组合现有原语。需要表达目录缺少的可复用行为、语义或平台能力时扩展目录，并提供默认和自定义预设，用相同数据对照外观并验证交互。[组件预设](../fixtures/primitives.ts) · [组合样例](../fixtures/README.md#按用途选样)
 
-1. [松饼食谱](../fixtures/recipe.json)用一个滑块驱动七个用量，验证一对多更新、精度和往返。
-2. [温度换算](../fixtures/temperature.json)用相同的数值读取机制验证倍率和偏移量。
-3. [出行预算](../fixtures/trip.json)将本地图片、徽标、人数步进器、折叠明细和总价组合起来。费用是演示数据。每人 80 元车费、38 元午餐和 50 元门票，总价与明细均随人数重新计算。
-4. [手冲实验筛选](../fixtures/brew-experiment.ts)让筛选和排序同时更新统计、表格与散点图。
-5. [实验评估](../fixtures/evaluation.md)把输入、分段选择、清单、图表、复制与重置组合成一个可操作的界面。
-6. [山野咖啡节](../fixtures/coffee-festival.cfg)将票价、预算、趋势、现场安排与筹备清单组合在一个工作台里。报名人数和票价同时驱动预计收入，复制时读取最新状态。
+需要增删和重排时，在容器内从集合生成子树，为每项提供稳定的业务键。少量预定义视图可用 `Show` 切换，隐藏会卸载子树并关闭临时浮层，回答级状态保留。[动态视图与结构化状态](../packages/runtime/README.md#动态视图与结构化状态)
 
-需要增删和重排时，在容器中以数组生成[带稳定键的子树](../packages/runtime/README.md#动态视图与结构化状态)。少量预定义视图可用 `Show` 切换，隐藏会卸载子树并关闭临时浮层，回答级状态保留。
+图表可绑定派生数组，例如 `values={[64, rate]}`。表格可绑定筛选和映射后的字符串矩阵。需要共享数据时，从同一组状态计算摘要、表格与图表。启用 `Table.sortable` 后，列头按升序、降序、原序切换，排序只作用于表格展示。需要按位比较的数字列可用 `columnAligns` 设为末端对齐。[手冲实验筛选](../fixtures/brew-experiment.ts)
 
 ## 受控选择与区间
 
-输入控件可以读状态或派生值。例如选择器用 `value={options.includes(choice) ? choice : options[0]}` 和 `onChange={setChoice}` 配对。选项改变时先显示有效选项，用户重新选择时才写回。选项须非空。数值控件若用 `value={n * 2}` 展示重量，则用 `onChange={v => setN(v / 2)}` 写回份数。
+输入控件可以读状态或派生值。选项联动时，字符串选项可用 `value={options.includes(choice) ? choice : options[0]}` 显示有效值，并用 `onChange={setChoice}` 写回用户的选择。数值控件若用 `value={n * 2}` 展示重量，则用 `onChange={v => setN(v / 2)}` 写回份数。
 
-单选也可以提交和标签不同的值。用 `options={[{label:"短片（8 秒）",value:"8"},{label:"长片（12 秒）",value:"12"}]}`，状态初值写成 `"8"`。点击长片后事件值为 `"12"`，可以直接用 `Number` 转成数字。所有选项需采用同一种记录形状，值必须唯一。
+选项集合须非空，同一集合使用非空字符串或 `{ label, value }` 记录，值须唯一。需要区分显示文字和提交值时可用 `options={[{label:"短片（8 秒）",value:"8"},{label:"长片（12 秒）",value:"12"}]}`，状态初值写成 `"8"`。选择长片时回调接收 `"12"`，可用 `Number` 转成数字。[选项校验](../packages/protocol/src/choice-options.ts)
 
 - `RangeSlider` 的值是两个有序端点。`MultiSelect` 的值是唯一且属于当前选项的字符串数组，空数组表示全部取消。
 - `Tabs` 的选项与直接子节点一一对应。只有活动面板包含可操作内容。需要动态生成行时，把列表放在面板内。面板切换不会重置回答状态。
-- `Table` 的表头和单元格默认起始对齐。用 `columnAligns` 将需要按位比较的数值列设置为末端对齐。启用 `sortable` 后，点击列头依次按升序、降序、原序显示，排序只作用于本地展示。
-- `NumberInput`、`RangeSlider`、`Combobox`、`MultiSelect`、`Tabs` 和交互浮层使用 [Base UI](https://base-ui.com/react/overview/quick-start) 原语与项目主题令牌。键盘检查参考 WAI 的[组合框](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/)、[双滑块](https://www.w3.org/WAI/ARIA/apg/patterns/slider-multithumb/)、[标签面板](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)和[模态对话框](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)模式。
+- `NumberInput`、`RangeSlider`、`Combobox`、`MultiSelect`、`Tabs`、`Tooltip`、`Popover` 和 `Dialog` 使用 Base UI 原语与项目主题令牌。键盘检查参考 WAI 模式。[Base UI](https://base-ui.com/react/overview/quick-start) · [组合框](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/) · [双滑块](https://www.w3.org/WAI/ARIA/apg/patterns/slider-multithumb/) · [标签面板](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) · [模态对话框](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
 
 ## 标题和字段归属
 
 `Card.title` 是可绑定的非空文本。标题从 `h2` 开始，嵌套的有标题卡片逐级递进到 `h6`。省略 `title` 时不占位置，也不会增加后代卡片的标题层级。需要自定义排列时，可省略 `title`，在卡片中组合 `Heading`、`Row` 和其他内容。`Heading` 默认渲染为 `h2`，显式 `level` 只接受 1–3。Markdown 的六级标题使用自身的排版层级。[卡片实现](../packages/components/src/content.tsx) · [标题实现](../packages/components/src/layout.tsx)
 
-每个组件只接受自己声明的属性。比如 `Dialog.title` 必填，`Card.title` 可选，`Box` 没有 `title`。严格入口按目录校验。流式处理错放字段时，只有该属性在各组件中均为同一取值域的可选纯外观字段，且值为合法字符串枚举或布尔字面量，才会在容器上省略并记录原文位置。未知名称、行为、资源、事件和动态表达式仍按原约束校验。[编译器说明](../packages/compiler/README.md)
+严格入口按组件声明校验属性。`Dialog.title` 必填，`Card.title` 可选，`Box` 只接收自身的布局与外观字段。流式编译对错放到容器的属性应用外观恢复。属性在目录中的全部声明须为同一取值域的可选纯外观属性，给定值须是合法的字符串枚举或布尔字面量。满足条件时省略属性并记录原文位置。普通的静态 `className` 类名列表也会省略。其余属性按编译约束校验。[外观恢复实现](../packages/compiler/src/attributes-recovery.ts)
 
 ## 资源和交互边界
 
@@ -70,7 +62,7 @@
 
 ## 读数与业务复制
 
-`Value` 在应用倍率和偏移后格式化读数。省略 `precision` 时，整数保持整数，非整数四舍五入到两位小数。显式设置 0–6 时固定显示对应位数，整数也可补零。百分号表示当前数值的单位，不执行比例换算。[数值格式](../packages/components/src/format-number.ts) · [读数渲染](../packages/renderer-react/src/tree-renderer.tsx)
+`Value` 在应用倍率和偏移后格式化读数。省略 `precision` 时，整数保持整数，非整数四舍五入并显示两位小数。显式设置 0–6 时固定显示对应位数，整数也可补零。`unit="%"` 直接添加百分号，输入采用百分数刻度。例如 `value={77}` 显示 `77%`。`tone="accent"` 用主题色强调读数。[数值格式](../packages/components/src/format-number.ts) · [读数渲染](../packages/renderer-react/src/tree-renderer.tsx)
 
 业务复制使用同一回答树中当前可见的读数。合法 JSON 保留原有结构、键、缩进和字符串字段，数值仍为数字。普通文本识别带单位、前缀或明确标签的读数，也可处理单独数值。多个精度互相冲突时保留原值。缺少明确精度的 JSON 数字只在能确认二进制浮点尾差时收敛。[业务复制实现](../packages/components/src/copy-numbers.ts) · [复制作用域](../packages/components/src/copy-scope.tsx)
 
@@ -131,15 +123,15 @@
 
 ## Select 的展开态
 
-参考 [Select 的选项样式](https://github.com/openai/apps-sdk-ui/blob/main/src/components/Select/Select.module.css)、[菜单令牌](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-components.css)和 [WAI-ARIA 单选组合框示例](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/examples/combobox-select-only/)。项目保留字符串选项和 `select` 事件，使用页面内弹层控制展开时的实际外观。
+`Select` 使用页面内弹层，统一菜单外观和键盘操作。选项可用字符串或 `{ label, value }` 记录，`select` 事件传递已提交的字符串值。[选项样式](https://github.com/openai/apps-sdk-ui/blob/main/src/components/Select/Select.module.css) · [菜单令牌](https://github.com/openai/apps-sdk-ui/blob/main/src/styles/variables-components.css) · [WAI-ARIA 单选组合框](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/examples/combobox-select-only/)
 
 - 默认根字号下，菜单圆角 16px、内距 6px，选项垂直内距 4px、水平内距 10px，文字 14px、行高 20px。勾选槽固定 16px，切换选项时文字左边缘不跳动。选项最小高度为 32px，粗指针或窄屏下为 44px。[菜单样式](../packages/components/src/select.css)
-- 对勾表示当前已提交的值，背景强调当前候选项。方向键移动候选项，Home 和 End 定位首尾。Enter、空格确认，Tab 确认并继续焦点导航。Escape 或点击外部取消。重复选中原值不增加事件次数。
+- 对勾表示已提交的值，候选项有高亮。方向键移动候选项，Home 和 End 定位首尾，也可输入选项标签的前缀。Enter 或空格确认，Tab 确认并继续焦点导航。Escape 或点击外部取消。仅选中不同值时派发事件。
 - 浮层默认跟随触发器宽度。模型实验输入框中的菜单至少留出 14rem 显示完整选项，窄屏以视口可用宽度为限。展开方向随可用空间调整，长列表在菜单内滚动，键盘高亮项保持可见。禁用时不能打开菜单。
 
 ## 选型依据
 
-[OpenAI 工程原文](https://openai.com/index/how-we-built-intelligent-ui/)以 `box` 和 `text` 说明低层组件的粒度，并展示了配方换算、勾选清单、图片和数据可视化等场景。文章没有给出完整的内部注册表或每个组件的字段。下表是本项目的设计清单，数量不能用来推断 ChatGPT 内部组件总数。
+OpenAI 的工程文章以 `box` 和 `text` 说明低层组件的粒度，并展示了配方换算、勾选清单、图片和数据可视化等场景。本项目以这些场景校验组合能力，组件范围与字段以 Shared 的注册表为准。[OpenAI 工程文章](https://openai.com/index/how-we-built-intelligent-ui/)
 
 | 参考 | 对项目的影响 | 适用边界 |
 | --- | --- | --- |
@@ -149,25 +141,18 @@
 
 ### 常见界面的组件组合
 
-按交互目标选择组件。先确定用户能看见和操作的内容，再选择承载数据的组件，最后按需调整语义属性。下表使用本项目的组件契约。可在[实验评估示例](../fixtures/evaluation.md)中查看指标、预算、清单与分析视图如何共享状态。
+实验评估台把指标、参数、清单和分析视图组合在一个回答里。任务数参与预算和复制摘要的计算，分析视图使用固定演示数据。[实验评估源码](../fixtures/evaluation.md) · [操作与预期](../fixtures/README.md#按用途选样)
 
 | 场景 | 可观察的细节 | 可用组合 | 关键语义属性 |
 | --- | --- | --- | --- |
 | 指标概览 | 彩色方形图标、状态点、细边指标、突出的数字 | `Row` + `Icon` + `Heading` + `Badge`，`Grid` 内放 `Card` + `Value` + `Progress` | `tile`、`dot`、`emphasis`、`prefix`、`unit`、`tone`、`showLabel` |
-| 参数配置 | 胶囊输入框、并排选择器、分段选项、滑杆右侧读数 | `Input` + `Grid` + `Select` + `SegmentedControl` + `Slider` | `size`、`step`、`prefix`、`unit`、`showBounds` |
-| 任务进度 | 圆形勾选、次级说明、淡绿反馈、分色进度条 | `Checkbox` + `Divider`，`Box` 内放 `Icon` 与 `Text`，多个 `Progress` 共用刻度 | `description`、`surface`、`tone`、`size` |
-| 费用构成 | 环心总计与旁置图例，零值仍有名称 | `DonutChart` 计算合计，外层用 `Show` 切换 | `labels`、`values`、`unit`、`size` |
-| 分支流程 | 分层节点、箭头分支并汇合 | `Diagram` 以节点和边描述流程 | `levels`、`edges`、`tone` |
-| 选项菜单 | 浮层与触发器等宽，左侧对勾，选中项浅底 | `Select` 管理展开、键盘和选中状态 | `options`、`value`、`size` |
-| 数据对照 | 无外框表格、数字列右对齐、清单勾选后划线 | `Table` + `Row` + `Badge` + `Progress` + `Checkbox` | `columnAligns`、`emphasisColumn`、`density`、`strikeThrough` |
-| 日期与操作 | 日历图标、月份导航、圆形选中态、复制操作 | `DatePicker` + `Textarea` + `Row` + `Button` + `CopyButton` | `min`、`max`、`size`、`label`、`variant`、`disabled` |
-| 多行备注 | 多行输入、浅灰提示、约 10px 圆角 | `Textarea` | `placeholder`、`rows`、`monospace` |
+| 参数配置 | 滑块输入任务数，成本与预算状态同步更新 | `Slider` + `Value` + `Badge` | `step`、`prefix`、`tone` |
+| 任务进度 | 勾选后划线，已完成数量和进度同时更新 | `Checkbox` + `Badge` + `Progress` | `strikeThrough`、`tone`、`showLabel` |
+| 分析视图 | 切换趋势、费用构成或分支流程 | `SegmentedControl` + `Show`，分别放置 `LineChart`、`DonutChart` 和 `Diagram` | `compareValues`、`values`、`levels`、`edges` |
+| 日期与备注 | 编辑日期和备注，复制摘要或重置全组状态 | `DatePicker` + `Textarea` + `Row` + `Button` + `CopyButton` | `value`、`onChange`、`text`、`onClick` |
 | 图片浏览 | 4:3 图片、标题和副标题构成横滑图集 | `Carousel` 包裹 `Box`，内部使用 `Image` + `Text` | `columns`、`gap`、`aspectRatio`、`fit`、`radius` |
-| 趋势对比 | 对齐的双折线与网格，同一横坐标下比较读数 | `LineChart` 增加比较数据 | `seriesName`、`compareName`、`compareValues`、`unit`、`showGrid` |
 | 技术说明 | 代码、居中分式、实体名称 | `CodeBlock` 展示，`Textarea` 与 `CopyButton` 绑定同一状态，`Formula` 排版，`List` 内放 `Link` | `language`、`wrap`、`monospace`、`inline`、`href` |
 
 ## 如何复验
 
-在组件库切换默认和自定义预设，从检查器核对内容和事件是否一致，再比较明暗主题、窄屏排版与键盘焦点。在「组合示例」选择「手冲实验筛选」，默认 6 组、平均 84.8 分。把水温下限从 90°C 调到 92°C 后剩 4 组。重置并核对散点图和表格恢复 6 组。[手冲样本](../fixtures/brew-experiment.ts) · [浏览器用例](../tests/e2e/foundational-primitives.spec.ts)
-
-在 `/#lab` 将实验任务数从 100 调到 110，预计成本应从 16.80 美元变为 18.48 美元。选择日期、勾选准备项并切换分析视图，核对读数和复制摘要是否随输入更新。样例入口和派生文件的维护命令见[样例说明](../fixtures/README.md#维护与验证)。[实验评估源文](../fixtures/evaluation.md) · [浏览器用例](../tests/e2e/visual-primitives.spec.ts)
+在 `/#components` 切换组件的默认和自定义预设，从检查器核对内容与事件，再比较明暗主题、窄屏排版与键盘焦点。最后用组合样例核对读数、数据展示和复制结果是否随交互更新。[样例入口与预期](../fixtures/README.md#按用途选样) · [维护命令](../fixtures/README.md#维护与验证)
