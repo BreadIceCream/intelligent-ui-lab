@@ -800,6 +800,7 @@ it('validates the trimmed question and requires a separate, explicit live submis
 
   select('回答来源', '真实模式');
   expect(screen.getByText(/可能产生费用/)).toBeDefined();
+  expect(screen.getByText(/按需查阅组件可能增加模型请求和用量/)).toBeDefined();
   expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' }).value).toBe('');
   expect(screen.queryByRole('combobox', { name: '模拟场景' })).toBeNull();
   expect(screen.getByTestId('model-source').textContent).toBe('离线模拟');
@@ -814,6 +815,73 @@ it('validates the trimmed question and requires a separate, explicit live submis
   await status('生成失败');
   expect(screen.getByTestId('model-error').textContent).toBe('请在设置中配置 API 密钥并选择有效模型。');
   expect(screen.getByTestId('model-source').textContent).toBe('真实模式');
+});
+
+it('未完成的首次工具调用中止时不展示虚假的完成信息，新回答不串入查阅记录', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('请求文档');
+  click('提交问题');
+  connections[0].send({ type: 'answer.start' }, { type: 'model.lookup.start' });
+  await screen.findByTestId('model-lookup-activity');
+  click('取消');
+  expect(screen.queryByTestId('model-lookup-activity')).toBeNull();
+  click('提交问题');
+  connections[1].send({ type: 'answer.start' }, connections[1].snapshot(1), { type: 'answer.complete' });
+  await status('已完成');
+  expect(screen.queryByTestId('model-lookup-activity')).toBeNull();
+});
+
+it('在正文外实时显示查阅进度，保留已确认组件与交互，不向原文写入工具活动', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('展示温度控件');
+  click('提交问题');
+  const [connection] = connections;
+  connection.send({ type: 'answer.start' }, { type: 'model.lookup.start' });
+  const preview = screen.getByTestId('model-preview');
+  const activity = within(await screen.findByTestId('model-lookup-activity'));
+  expect(activity.getByText('正在查阅组件')).toBeTruthy();
+  expect(preview.textContent).not.toContain('正在生成');
+  expect(activity.queryByRole('button')).toBeNull();
+  connection.send({
+    type: 'model.lookup', components: ['Avatar', 'CodeBlock'], elapsedMs: 12, usage: { inputTokens: 5, outputTokens: 0 },
+  });
+  const summary = await activity.findByRole('button', { name: '已查阅 2 个组件' });
+  expect(summary.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(summary);
+  expect(activity.getByText('Avatar')).toBeTruthy();
+  expect(activity.getByText('CodeBlock')).toBeTruthy();
+  expect(activity.getByText('图像与标识')).toBeTruthy();
+  expect(activity.queryByText(/Token|12 ms|回执|原文|诊断/iu)).toBeNull();
+  const inspector = openRunRecord();
+  const lookup = within(await inspector.findByRole('row', { name: /^查阅组件/ }));
+  expect(lookup.getAllByRole('cell').map(cell => cell.textContent)).toEqual(['5', '0']);
+  expect(preview.textContent).toContain('正在生成');
+  expect(preview.textContent).not.toMatch(/查阅组件|Avatar|CodeBlock/);
+  expect(inspector.getByText('首段响应').closest('dt')?.nextElementSibling?.textContent).toBe('等待响应');
+
+  connection.send({ type: 'model.lookup.start' });
+  await activity.findByText('正在查阅组件');
+  expect(activity.getByText('Avatar')).toBeTruthy();
+  connection.send({ type: 'model.lookup', components: ['Avatar', 'Slider'], elapsedMs: 6 });
+  await activity.findByRole('button', { name: '已查阅 3 个组件' });
+  expect(activity.getAllByText('Avatar')).toHaveLength(1);
+  expect(activity.getByText('Slider')).toBeTruthy();
+  const raw = '@@md\n这是实际回答。\n@@end\n';
+  connection.send({ type: 'model.delta', delta: raw }, connection.snapshot(2), { type: 'answer.complete' });
+  await status('已完成');
+  const direct = within(preview).getByRole('slider');
+  expect(summary.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.keyDown(summary, { key: 'Escape' });
+  expect(summary.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(summary);
+  expect(within(preview).getByRole('slider')).toBe(direct);
+  expect(preview.textContent).not.toMatch(/查阅组件|Avatar|CodeBlock/);
+  click('源码');
+  expect(screen.getByTestId('model-raw').textContent).toBe(raw);
 });
 
 it.each([

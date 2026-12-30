@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import { applyRepairRecords, isOptionRepairInput, optionRepairProblem, type RepairRecord, Utf8ByteCounter, utf8ByteLength } from './stream';
 import { temperatureReplay } from '../../../fixtures/runtime';
+import { componentTypes } from './types';
+import { ComponentLookups, parseLookupComponents } from './stream';
 import { isAnswerId, maxModelSourceBytes, modelScenarios, parseModelRequest, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
 
 it('严格限定独立单选关联的公开标识与标签范围', () => {
@@ -128,6 +130,76 @@ it('retains a bounded reason for unavailable repair scope and accepts historical
     expect(parse({ ...message, reason, blocker: 'authority' })).toBeNull();
   }
   expect(parse({ ...message, blocker: 'context', source: 'private' })).toBeNull();
+});
+
+it('工具参数和回放只接受已登记且不重复的组件名，不读取访问器', () => {
+  const source = [...componentTypes].reverse();
+  expect(parseLookupComponents(source)).toEqual(source);
+  const message = { ...base, type: 'model.lookup', components: source, elapsedMs: 0 };
+  const event = parse(message);
+  expect(event).toEqual(message);
+  expect(event).not.toBe(message);
+  if (event?.type !== 'model.lookup') throw new Error('查阅回执缺失');
+  expect(event.components).not.toBe(source);
+  for (const invalid of [
+    undefined, 'Row', [], [null], ['unknown'], ['__proto__'], ['Text', 'Text'], [' Card'], Array(1),
+    [...source, 'Box'], Object.assign(['Row'], { secret: true }),
+    Object.defineProperty(['Card'], '0', { get() { throw new Error('getter ran'); } }),
+    Object.defineProperty(['Card'], '0', { enumerable: false }),
+  ]) {
+    expect(parseLookupComponents(invalid)).toBeUndefined();
+    expect(parse({ ...message, components: invalid })).toBeNull();
+  }
+});
+
+it('连续单项查阅只按实际内容推进，覆盖所有登记名后才收起工具', () => {
+  const lookup = new ComponentLookups();
+  for (const [index, name] of componentTypes.entries()) {
+    expect(lookup.available).toBe(true);
+    expect(lookup.add([name])).toBe(true);
+    expect(lookup.known.size).toBe(index + 1);
+  }
+  expect(lookup.available).toBe(false);
+  expect(lookup.add(['Slider'])).toBe(false);
+});
+
+it('只读进度按题独立，部分重叠仍可新增，全重复保留本次回执并停止继续查阅', () => {
+  const lookup = new ComponentLookups();
+  expect(lookup.add(['Unknown', 'Slider'])).toBe(false);
+  expect(lookup.known.size).toBe(0);
+  expect(lookup.add(['Slider', 'Text'])).toBe(true);
+  expect(lookup.add(['Text', 'Value'])).toBe(true);
+  expect(lookup.add(['Value', 'Icon'])).toBe(true);
+  expect(lookup.available).toBe(true);
+  expect(lookup.add(['Slider', 'Icon'])).toBe(true);
+  expect(lookup.available).toBe(false);
+  expect(lookup.add(['Card'])).toBe(false);
+  expect([...lookup.known]).toEqual(['Slider', 'Text', 'Value', 'Icon']);
+  expect(new ComponentLookups().known.size).toBe(0);
+});
+
+it('查阅开始信号不含未确认的名称、参数、计时或回执', () => {
+  const start = { ...base, type: 'model.lookup.start' };
+  expect(parse(start)).toEqual(start);
+  for (const field of ['components', 'elapsedMs', 'usage', 'name', 'arguments', 'call_id', 'targets']) {
+    expect(parse({ ...start, [field]: 'not-verified' })).toBeNull();
+  }
+});
+
+it('组件查阅只携带公开字段，已知的零用量与缺失用量明确区分', () => {
+  const message = { ...base, type: 'model.lookup', components: ['Row', 'Value'], elapsedMs: 12 };
+  const usage = { inputTokens: 0, outputTokens: 9 };
+  expect(parse(message)).toEqual(message);
+  expect(parse({ ...message, usage })).toEqual({ ...message, usage });
+  for (const elapsedMs of [-1, 0.1, NaN, '5', Number.MAX_SAFE_INTEGER + 1, undefined]) {
+    expect(parse({ ...message, elapsedMs })).toBeNull();
+  }
+  for (const bad of [undefined, null, { outputTokens: 1 }, { ...usage, inputTokens: -1 }, { ...usage, costs: 0 }]) {
+    expect(parse({ ...message, usage: bad })).toBeNull();
+  }
+  for (const key of ['question', 'call_id', 'arguments', 'encrypted_content', 'model', 'result']) {
+    expect(parse({ ...message, [key]: 'private' })).toBeNull();
+  }
 });
 
 it('limits model repair status to a bounded count, duration and aggregate usage', () => {

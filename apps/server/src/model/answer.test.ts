@@ -1,7 +1,7 @@
 import { maxModelSourceBytes, type StreamMessage } from '@iui/protocol';
 import { SourceCompiler } from '@iui/compiler';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { defaultLiveTimeoutMs, runAnswer, shouldCompile } from './answer';
+import { runAnswer, shouldCompile } from './answer';
 import { RuntimeController } from '../../../../packages/runtime/src/controller';
 import { createQuickJSEngine } from '../../../../packages/runtime/src/quickjs';
 import { readModelConfig } from './config';
@@ -89,23 +89,78 @@ it.each(['cfg', 'json'] as const)('publishes the first complete %s control befor
   const output = channel();
   const snapshots = () => output.log.filter(event => event.type === 'program.snapshot');
   let atPause;
-  vi.mocked(streamModel).mockImplementationOnce(async function* (_req, _signal, _settings, onUsage) {
+  vi.mocked(streamModel).mockImplementationOnce(async function* (_req, _signal, _settings, hooks) {
     yield prefix.slice(0, -1);
     yield prefix.slice(-1);
     atPause = snapshots().at(-1)?.program;
     yield tail;
-    onUsage?.({ input_tokens: 123, output_tokens: 45 });
+    hooks?.onUsage?.({ input_tokens: 123, output_tokens: 45 });
   });
   const observe = vi.fn();
-  await runAnswer({ ...live, protocol }, output, undefined, observe);
+  await runAnswer({ ...live, protocol }, output, undefined, { onUsage: observe });
   expect(atPause).toMatchObject({ root: { children: [
     { type: 'Slider', props: { size: 'lg', tone: 'accent', unit: '℃' } },
   ] } });
   expect(snapshots().at(-1)?.program.root.children?.at(-1)?.type).toBe('Value');
   expect(output.log.filter(m => m.type === 'model.delta').map(m => m.delta).join('')).toBe(prefix + tail);
   expect(output.log.at(-1)?.type).toBe('answer.complete');
-  expect(observe).toHaveBeenCalledWith({ input_tokens: 123, output_tokens: 45 });
+  expect(observe).toHaveBeenCalledWith(live.answerId, { input_tokens: 123, output_tokens: 45 });
   expect(JSON.stringify(output.log)).not.toContain('input_tokens');
+});
+
+it('查阅按顺序送达且不进入原文、快照和主生成回执，配置只读一次', async () => {
+  const output = channel();
+  const resolveModelConfig = vi.fn<typeof readModelConfig>(async () => ({ enabled: true, model: 'test', apiKey: 'mock-only' }));
+  const onLookup = vi.fn();
+  const onGenerationEnd = vi.fn();
+  const onUsage = vi.fn();
+  const lookup = { components: ['Icon', 'Card'] as const, elapsedMs: 11, usage: { inputTokens: 22, outputTokens: 4 } };
+  const extra = { components: ['Value'] as const, elapsedMs: 13 };
+  vi.mocked(streamModel).mockImplementationOnce(async function* (_, _signal, settings, hooks) {
+    expect(settings).toMatchObject({ enabled: true, model: 'test' });
+    const unfiltered = { ...lookup, call_id: 'internal-only' };
+    await hooks!.onLookupStart!();
+    expect(output.log).toEqual([
+      { schemaVersion: 1, answerId: live.answerId, type: 'answer.start' },
+      { schemaVersion: 1, answerId: live.answerId, type: 'model.lookup.start' },
+    ]);
+    expect(onLookup).not.toHaveBeenCalled();
+    await hooks!.onLookup!(unfiltered);
+    expect(output.log.map(m => m.type)).toEqual(['answer.start', 'model.lookup.start', 'model.lookup']);
+    expect(onLookup).toHaveBeenCalledWith(live.answerId, lookup);
+    await hooks!.onLookupStart!();
+    await hooks!.onLookup!(extra);
+    expect(onUsage).not.toHaveBeenCalled();
+    expect(onGenerationEnd).not.toHaveBeenCalled();
+    yield '回答正文\n';
+    hooks?.onUsage?.({ input_tokens: 31, output_tokens: 7 });
+  });
+  await runAnswer({ ...live, model: 'test' }, output, undefined, { resolveModelConfig, onLookup, onUsage, onGenerationEnd });
+  expect(resolveModelConfig.mock.calls).toEqual([['test']]);
+  expect(readModelConfig).not.toHaveBeenCalled();
+  expect(onGenerationEnd.mock.calls).toEqual([[live.answerId]]);
+  expect(onUsage.mock.calls).toEqual([[live.answerId, { input_tokens: 31, output_tokens: 7 }]]);
+  expect(onLookup.mock.calls).toEqual([[live.answerId, lookup], [live.answerId, extra]]);
+  expect(output.log.filter(m => m.type === 'model.lookup' || m.type === 'model.lookup.start').map(m => m.type))
+    .toEqual(['model.lookup.start', 'model.lookup', 'model.lookup.start', 'model.lookup']);
+  expect(output.log.filter(m => m.type === 'model.lookup')).toMatchObject([lookup, extra]);
+  expect(output.log.filter(m => m.type === 'model.delta').map(m => m.delta).join('')).toBe('回答正文\n');
+  expect(output.log.at(-1)).toMatchObject({ type: 'answer.complete', usage: { inputTokens: 31, outputTokens: 7 } });
+  expect(JSON.stringify(output.log)).not.toMatch(/mock-only|internal-only|private-question/u);
+});
+
+it('模拟场景隔离本机读取器与查阅、计费回调', async () => {
+  const output = channel();
+  const observer = vi.fn();
+  vi.mocked(streamModel).mockImplementationOnce(async function* (_, _signal, config, hooks) {
+    expect([config, hooks?.onUsage, hooks?.onLookup, hooks?.onLookupStart]).toEqual([undefined, undefined, undefined, undefined]);
+    yield '模拟正文\n';
+  });
+  await runAnswer(request, output, undefined, {
+    resolveModelConfig: observer, onLookup: observer, onUsage: observer, onGenerationEnd: observer,
+  });
+  expect(observer).not.toHaveBeenCalled();
+  expect(output.log.at(-1)?.type).toBe('answer.complete');
 });
 
 function nestedAnswer(protocol: 'cfg' | 'json' | 'legacy') {
@@ -378,21 +433,67 @@ it('coalesces fine-grained live chunks but preserves text, JSX boundaries and th
   expect(output.log.at(-1)?.type).toBe('answer.complete');
 });
 
-it('allows a long live answer past the previous deadline without dropping the total limit', async () => {
+it.each([undefined, 120_000])('真实模式只在明确设置总时限时中止持续的多轮回答 (%s)', async timeoutMs => {
   vi.useFakeTimers();
   try {
-    vi.mocked(streamModel).mockImplementationOnce(async function* (_, signal) {
+    const settings = { enabled: true, model: 'offline-only', apiKey: 'fake-only', timeoutMs } as const;
+    vi.mocked(readModelConfig).mockResolvedValueOnce(settings);
+    const aborted: boolean[] = [];
+    vi.mocked(streamModel).mockImplementationOnce(async function* (_, signal, _config, hooks) {
       await vi.advanceTimersByTimeAsync(46_000);
-      expect(signal.aborted).toBe(false);
-      yield '仍有输出';
-      await vi.advanceTimersByTimeAsync(74_000);
+      aborted.push(signal.aborted);
+      await hooks!.onLookup!({ components: ['Row'], elapsedMs: 46_000 });
+      await vi.advanceTimersByTimeAsync(71_000);
+      await hooks!.onLookup!({ components: ['Slider'], elapsedMs: 71_000 });
+      yield '仍有输出\n';
+      await vi.advanceTimersByTimeAsync(3_000);
+      aborted.push(signal.aborted);
+      if (signal.aborted) return;
+      await vi.advanceTimersByTimeAsync(600_000);
+      yield '最后一段';
     });
     const output = channel();
     await runAnswer(live, output);
-    expect(defaultLiveTimeoutMs).toBe(120_000);
+    expect(aborted).toEqual([false, timeoutMs !== undefined]);
+    expect(output.log.filter(m => m.type === 'model.lookup')).toHaveLength(2);
     expect(output.log.some(m => m.type === 'program.snapshot')).toBe(true);
-    expect(output.log.at(-1)).toMatchObject({ message: '模型请求超时。' });
+    if (timeoutMs === undefined) {
+      expect(output.log.filter(m => m.type === 'model.delta').at(-1)?.delta).toBe('最后一段');
+      expect(output.log.at(-1)?.type).toBe('answer.complete');
+    } else {
+      expect(output.log.at(-1)).toMatchObject({ type: 'answer.error', message: '模型请求超时。' });
+    }
+    expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
+});
+
+it('真实模式无限制时断开连接仍取消续查，保留此前回执', async () => {
+  const output = channel();
+  let stopped = false;
+  vi.mocked(streamModel).mockImplementationOnce(async function* (_, signal, _config, hooks) {
+    await hooks!.onLookupStart!();
+    await hooks!.onLookup!({ components: ['Grid'], elapsedMs: 22 });
+    await hooks!.onLookupStart!();
+    output.connection.abort();
+    stopped = signal.aborted;
+    yield '迟到内容';
+  });
+  await runAnswer(live, output);
+  expect(stopped).toBe(true);
+  expect(output.log.map(m => m.type)).toEqual(['answer.start', 'model.lookup.start', 'model.lookup', 'model.lookup.start']);
+  expect(output.end).toHaveBeenCalledOnce();
+});
+
+it('连接已取消时不发送排队的查阅开始信号', async () => {
+  const output = channel();
+  vi.mocked(streamModel).mockImplementationOnce(async function* (_, _signal, _config, hooks) {
+    const pending = hooks!.onLookupStart!();
+    output.connection.abort();
+    await pending;
+  });
+  await runAnswer(live, output);
+  expect(output.log.map(m => m.type)).toEqual(['answer.start']);
+  expect(output.end).toHaveBeenCalledOnce();
 });
 
 function channel() {

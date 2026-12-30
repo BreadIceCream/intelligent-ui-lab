@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { generalizationCases } from './cases.mjs';
+import { generationRounds, tokenSum } from '../evidence.mjs';
 
 const categories = ['pass', 'upstream', 'model', 'project', 'automation', 'unverified'];
 const timing = numbers => {
@@ -14,16 +15,6 @@ const tally = (rows, key) => ({
   total: rows.length,
   unknown: rows.filter(row => row[key] == null).length,
 });
-
-function tokenSum(reports) {
-  const known = reports.filter(r => Number.isSafeInteger(r?.input_tokens) && r.input_tokens >= 0 &&
-    Number.isSafeInteger(r?.output_tokens) && r.output_tokens >= 0);
-  return {
-    receipts: known.length, requests: reports.length,
-    input: known.reduce((sum,r) => sum + r.input_tokens, 0),
-    output: known.reduce((sum,r) => sum + r.output_tokens, 0),
-  };
-}
 
 function metrics(rows) {
   const interactive = rows.filter(r => r.interactive);
@@ -40,11 +31,12 @@ function metrics(rows) {
 export function summarize(records, audit = {}, browser = {}, reviewed = {}) {
   const run = generalizationCases.filter(item => Object.hasOwn(records, item.id));
   assert(run.length > 0 && run.length === Object.keys(records).length, '批次中没有有效样本或编号不在登记范围');
-  const main = [], repairs = [], identities = new Set();
+  const main = [], lookup = [], generation = [], first = [], repairs = [], identities = new Set();
   const rows = run.map(({ id, question, index, round, interactive, holdout }) => {
     const { meta: m, events } = records[id];
     assert(m.id === id && m.mode === '--live' && m.protocol === 'cfg' && m.question === question, '样本与预登记问题不一致');
-    assert(m.calls === 1 && m.repair?.calls === m.repair?.requests?.length, '主请求或修复请求计数不符');
+    assert(m.repair?.calls === m.repair?.requests?.length, '修复请求计数不符');
+    const turns = generationRounds(m);
     const identity = JSON.stringify([m.head, m.fingerprint, m.model, m.protocol, m.instructionsHash,
       m.formatHash, m.timeoutMs, m.repair?.config, m.config, m.node, m.sdkVersion]);
     identities.add(createHash('sha256').update(identity).digest('hex'));
@@ -70,13 +62,19 @@ export function summarize(records, audit = {}, browser = {}, reviewed = {}) {
       !check?.actions?.some?.(a => a.after?.visualRecoveryCount > 0);
     const category = functional ? 'pass' : override?.category ?? (m.http !== 200 ? 'upstream' :
       categories.includes(check?.attribution) && check.attribution !== 'pass' ? check.attribution : 'unverified');
-    main.push(m.usage);
+    if (turns.length) first.push(turns[0].usage);
+    for (const turn of turns) {
+      generation.push(turn.usage);
+      if (turn.phase === 'lookup') lookup.push(turn.usage);
+      else main.push(turn.usage);
+    }
     repairs.push(...(m.repair?.requests ?? []).map(r => r.usage));
     return {
       id, index, round, interactive, holdout, protocol, strict, execution, firstPass, functional, category,
       early: interactive ? m.early?.success ?? null : null,
       unnecessaryUI: interactive ? null : check?.unnecessaryUI ?? page?.hasUI ?? null,
       browser: browserOK, terminal, localRepairs: local, modelRepairs: model,
+      generationCalls: turns.length, lookupCalls: turns.filter(turn => turn.phase === 'lookup').length,
       repairCalls: m.repair?.calls ?? 0, snapshots: m.versions, rejected: m.rejected,
       firstTextMs: m.firstText, firstProgramMs: m.firstProgram, firstBindingMs: m.firstBinding,
       earlyMs: m.early?.success ? m.early.atMs : null, elapsedMs: m.elapsed,
@@ -92,7 +90,8 @@ export function summarize(records, audit = {}, browser = {}, reviewed = {}) {
   };
   return {
     identity: [...identities][0], completeBatch: rows.length === 90,
-    groups, calls: { main: tokenSum(main), repair: tokenSum(repairs) },
+    groups, calls: { main: tokenSum(main), lookup: tokenSum(lookup), generation: tokenSum(generation),
+      first: tokenSum(first), repair: tokenSum(repairs), total: tokenSum([...generation, ...repairs]) },
     localRecoverySamples: rows.filter(row => row.localRepairs).length,
     modelRecoverySamples: rows.filter(row => row.modelRepairs).length,
     latency: Object.fromEntries(['firstTextMs','firstProgramMs','firstBindingMs','earlyMs','elapsedMs'].map(k =>

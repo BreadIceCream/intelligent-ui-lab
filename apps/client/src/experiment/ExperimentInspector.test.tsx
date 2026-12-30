@@ -159,6 +159,75 @@ it('汇总失败和拒绝的回执，仅将缺数的列标为部分', async () =
   expect(within(repairs).getByText('repair-model-two')).toBeDefined();
 });
 
+it('多批查阅单独计量，首段响应、修复和总耗时保持各自的边界', async () => {
+  render(<ExperimentInspector record={{ ...record, phase: 'complete', elapsedMs: 100, steps: [
+    steps[0],
+    stream(5, { type: 'model.lookup', components: ['Text', 'Box'], elapsedMs: 5, usage: { inputTokens: 5, outputTokens: 0 } }),
+    stream(10, { type: 'model.lookup', components: ['Slider'], elapsedMs: 3, usage: { inputTokens: 7, outputTokens: 2 } }),
+    stream(15, { type: 'model.lookup', components: ['Button'], elapsedMs: 7, usage: { inputTokens: 11, outputTokens: 1 } }),
+    stream(20, { type: 'model.delta', delta: raw }),
+    { ...steps[2], atMs: 40 },
+    stream(50, { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 }),
+    stream(58, { type: 'repair.status', status: 'failed', count: 1, elapsedMs: 8, inputTokens: 2, outputTokens: 3 }),
+    stream(100, { type: 'answer.complete', usage: { inputTokens: 100, outputTokens: 9 } }),
+  ] }} />);
+  const table = screen.getByRole('table', { name: '主生成与合计 token 用量' });
+  expect(cells(table, /^查阅组件/)).toEqual(['23', '3']);
+  expect(cells(table, /^主生成/)).toEqual(['100', '9']);
+  expect(cells(table, /^模型修复/)).toEqual(['2', '3']);
+  expect(cells(table, /^总量/)).toEqual(['125', '15']);
+  expect(screen.getByText('查阅次数').nextElementSibling?.textContent).toBe('3 批');
+  const timing = within(screen.getByRole('region', { name: '生成时间' }));
+  const reading = (label: string) => timing.getByText(label, { exact: true }).closest('dt')?.nextElementSibling?.textContent;
+  expect(reading('查阅耗时')).toBe('15 ms');
+  expect(reading('首段响应')).toBe('20 ms');
+  expect(reading('修复耗时')).toBe('8 ms');
+  expect(reading('总耗时')).toBe('100 ms');
+
+  fireEvent.click(screen.getByText('运行时序'));
+  const timeline = within(await screen.findByRole('list', { name: '运行时序' }));
+  fireEvent.click(screen.getByRole('combobox', { name: '筛选步骤' }));
+  fireEvent.click(screen.getByRole('option', { name: '查阅组件' }));
+  const rows = timeline.getAllByRole('listitem');
+  expect(rows).toHaveLength(3);
+  expect(rows.map(row => row.querySelector('[data-kind="model.lookup"] .experiment-version')?.textContent))
+    .toEqual(['第 1 批', '第 2 批', '第 3 批']);
+  fireEvent.click(within(rows[1]).getByText('查阅组件'));
+  expect(await within(rows[1]).findByText('Slider')).toBeDefined();
+  const fact = (label: string) => within(rows[1]).getByText(label).nextElementSibling?.textContent;
+  expect(fact('耗时')).toBe('3 ms');
+  expect(fact('输入 token')).toBe('7');
+  expect(fact('输出 token')).toBe('2');
+});
+
+it('取消和缺失查阅回执时保留精确的已知用量与耗时', async () => {
+  const big = Number.MAX_SAFE_INTEGER;
+  const { rerender } = render(<ExperimentInspector record={{ ...record, phase: 'cancelled', elapsedMs: 20, truncated: true, steps: [
+    steps[0],
+    stream(5, { type: 'model.lookup', components: ['Text'], elapsedMs: big, usage: { inputTokens: big, outputTokens: 0 } }),
+    stream(10, { type: 'model.lookup', components: ['Box'], elapsedMs: 2, usage: { inputTokens: 1, outputTokens: big } }),
+    stream(15, { type: 'model.lookup', components: ['Slider'], elapsedMs: 3 }),
+  ] }} />);
+  const table = screen.getByRole('table', { name: '主生成与合计 token 用量' });
+  expect(cells(table, /^查阅组件/)).toEqual(['9,007,199,254,740,992部分', '9,007,199,254,740,991部分']);
+  expect(cells(table, /^主生成/)).toEqual(['未返回', '未返回']);
+  expect(cells(table, /^总量/)).toEqual(['9,007,199,254,740,992部分', '9,007,199,254,740,991部分']);
+  expect(screen.getByText('总量未确认')).toBeDefined();
+  expect(screen.getByText('查阅耗时').closest('dt')?.nextElementSibling?.textContent).toBe('9,007,199,254,740,996 ms');
+  expect(screen.getByText('首段响应').closest('dt')?.nextElementSibling?.textContent).toBe('未收到');
+  expect(screen.queryByText('逐批修复')).toBeNull();
+
+  fireEvent.click(screen.getByText('运行时序'));
+  const timeline = within(await screen.findByRole('list', { name: '运行时序' }));
+  fireEvent.click(timeline.getByText('第 3 批'));
+  expect(await timeline.findAllByText('未返回')).toHaveLength(2);
+
+  rerender(<ExperimentInspector record={record} />);
+  expect(within(table).queryByRole('row', { name: /^查阅组件/ })).toBeNull();
+  expect(screen.queryByText('查阅耗时')).toBeNull();
+  expect(screen.queryByText('查阅次数')).toBeNull();
+});
+
 it('pages raw deltas, lets users find local operations, and shows safe diagnostics with before and after state', async () => {
   const many = [steps[0], ...Array.from({ length: 1_000 }, () => steps[1]), ...steps.slice(2)];
   render(<ExperimentInspector record={{ ...record, steps: many }} />);

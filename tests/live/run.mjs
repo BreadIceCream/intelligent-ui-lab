@@ -9,46 +9,21 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { batchFile, readBatch, writeBatch } from './batch-paths.mjs';
-import { EvaluationFailure, hasEvidence, occupiedSlot, publishEvidence, requireCaptureSuccess, reserveEvidence, transportCode } from './evidence.mjs';
+import { EvaluationFailure, hasEvidence, occupiedSlot, publishEvidence, requireCaptureSuccess, reserveEvidence } from './evidence.mjs';
 import { runQueue, runSlot } from './queue.mjs';
 import { createProgramApplier, evaluatedTerminal } from './program-frames.mjs';
+import { captureUsage, parseCaptureArguments, publicCaptureConfig, resolveCaptureConfig, validateCaptureOverrides } from './capture-config.mjs';
+import { createRequestGuard } from './request-guard.mjs';
 
-const [mode, run, ...args] = process.argv.slice(2);
-const protocol = args[0] === '--protocol' ? args.splice(0, 2)[1] : undefined;
-const workersIndex = args.indexOf('--workers');
-const workerArg = workersIndex < 0 ? '1' : args.splice(workersIndex, 2)[1];
-const workers = /^[1-9]\d*$/u.test(workerArg ?? '') ? Number(workerArg) : 0;
-const assignedIndex = args.indexOf('--assigned-slot');
-const assigned = assignedIndex >= 0;
-if (assigned) args.splice(assignedIndex, 1);
-const baseline = args.includes('--baseline');
-const resume = args.includes('--resume');
-const natural = !baseline && args[0] === '--natural';
-if (natural) args.shift();
-const withBrowser = !baseline && args[0] === '--browser';
-const requestedIds = baseline ? args.filter(arg => arg !== '--baseline' && arg !== '--resume')
-  : withBrowser ? args.slice(1) : args;
-const live = mode === '--live';
-const usage = '用法：node tests/live/run.mjs --offline|--live <批次名> --protocol cfg|legacy|json [--natural] [--browser] <题号...>。'
-  + '泛化基线：--protocol cfg --baseline [--resume] [G01R1 ...]。非浏览器模式可加 --workers 3。';
-if ((!live && mode !== '--offline') || !run ||
-    !['cfg', 'legacy', 'json'].includes(protocol) ||
-    !workers || workers > Math.max(3, availableParallelism()) || (withBrowser && workers !== 1) ||
-    (assigned && (!baseline || !resume || workers !== 1 || requestedIds.length !== 1)) ||
-    (baseline ? protocol !== 'cfg' || args.length - requestedIds.length !== (resume ? 2 : 1) : resume || !requestedIds.length) ||
-    new Set(requestedIds).size !== requestedIds.length ||
-    (withBrowser && requestedIds.some(id => !['TEMP', 'FILTER', 'LAB'].includes(id)))) {
-  throw Error(usage);
-}
+const { mode, run, protocol, workers, assigned, baseline, resume, natural, withBrowser, requestedIds, live, repairMode,
+  bound, overrides, overrideArgs } = parseCaptureArguments(process.argv.slice(2), Math.max(3, availableParallelism()));
 const readCaseFile = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
 const cases = baseline ? (await import('./generalization/cases.mjs')).generalizationCases : [
   ...readCaseFile('./cases.json'), ...readCaseFile('./dynamic.json'), ...readCaseFile('./foundations.json'),
   ...(natural ? readCaseFile('./natural.json') : []), readCaseFile('./temperature.json'), readCaseFile('./festival.json'),
 ];
 const caseMap = new Map(cases.map(item => [item.id, item]));
-if (requestedIds.some(id => !caseMap.has(id))) throw Error(usage);
-const dir = resume ? readBatch(run) : writeBatch(run);
-const manifestFile = batchFile(dir, 'manifest.json');
+if (requestedIds.some(id => !caseMap.has(id))) throw Error(captureUsage);
 const head = execFileSync('git', ['rev-parse', ...(baseline ? [] : ['--short']), 'HEAD'], { encoding: 'utf8' }).trim();
 const dirty = execFileSync('git', ['status', '--short'], { encoding: 'utf8' }).trim() !== '';
 // 同一 HEAD 上可能包含多次本地修正，只对实现、锁文件和测试题库计算指纹。
@@ -63,50 +38,37 @@ const fromClient = createRequire(resolve('apps/client/package.json'));
 const { runnerImport } = fromClient('vite');
 const load = async path => (await runnerImport(resolve(path))).module;
 const { createReplayMiddleware } = await load('apps/server/src/middleware.ts');
-const { parseStreamMessage, componentTypes, applyRepairRecords } = await load('packages/protocol/src/index.ts');
+const { parseStreamMessage, componentTypes, applyRepairRecords, ComponentLookups, isModelId, isReasoningEffort } =
+  await load('packages/protocol/src/index.ts');
 const { SourceCompiler, compileSource, validateSourceProtocol } = await load('packages/compiler/src/index.ts');
 const { RuntimeController } = await load('packages/runtime/src/controller.ts');
 const { createQuickJSEngine } = await load('packages/runtime/src/quickjs.ts');
-const { buildInstructions } = await load('apps/server/src/model/prompt.ts');
-const { defaultLiveTimeoutMs } = await load('apps/server/src/model/answer.ts');
+const discovery = await load('apps/server/src/model/discovery.ts');
 const { readModelConfig } = await load('apps/server/src/model/config.ts');
-const instructions = buildInstructions(protocol);
+validateCaptureOverrides(overrides, isModelId, isReasoningEffort);
+const dir = resume ? readBatch(run) : writeBatch(run);
+const manifestFile = batchFile(dir, 'manifest.json');
+const instructions = discovery.buildGenerationInstructions(protocol);
 const version = instructions.split('\n')[0];
-const containsEvaluationMaterial = text => cases.some(({ question, expected }) => text.includes(question) || text.includes(expected));
-if (baseline && (!/^Intelligent UI 输出指令 v[1-9]\d*$/u.test(version) || containsEvaluationMaterial(instructions))) {
+const containsEvaluationMaterial = text => cases.some(({ question, expected }) =>
+  [question, expected].some(value => typeof value === 'string' && value.length > 0 && text.includes(value)));
+if (baseline && (!/^Intelligent UI 输出指令 v[1-9]\d*$/u.test(version) || containsEvaluationMaterial(instructions) ||
+    containsEvaluationMaterial(discovery.buildGenerationInstructions(protocol, false)))) {
   throw Error('基线必须使用带版本标记且不含题干与验收答案的正式指令。');
 }
-const { requestFormat } = await load('apps/server/src/model/formats.ts');
-const format = requestFormat(protocol);
+const format = discovery.generationFormat(protocol);
 const hash = value => createHash('sha256').update(value).digest('hex');
-const repairMode = natural || baseline;
-const sdkVersion = baseline ? createRequire(resolve('apps/server/package.json'))('openai/version').VERSION : undefined;
+const sdkVersion = bound ? createRequire(resolve('apps/server/package.json'))('openai/version').VERSION : undefined;
 const instructionsHash = hash(instructions);
 const formatHash = hash(JSON.stringify(format));
-const allowedMainFields = new Set(['model', 'input', 'instructions', 'stream', 'store', 'max_output_tokens', ...Object.keys(format)]);
-const allowedRepairFields = new Set(['model', 'input', 'instructions', 'text', 'stream', 'store', 'max_output_tokens', 'reasoning']);
+const publicConfig = settings => publicCaptureConfig(settings, overrides.effort);
+const resolveSettings = () => resolveCaptureConfig(readModelConfig, overrides, repairMode, isModelId);
+let batchConfig;
 
-function safeBaselineConfig(settings) {
-  const safeModel = model => typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(model) &&
-    !model.startsWith('sk-') && !model.includes(settings.apiKey);
-  if (!settings.enabled || !settings.apiKey || !safeModel(settings.model) || !settings.repair || !safeModel(settings.repair.model)) {
-    throw new EvaluationFailure('真实泛化基线要求在本机设置中配置有效的模型和密钥，并开启模型修复。');
-  }
-  const { repair } = settings;
-  return { model: settings.model, timeoutMs: settings.timeoutMs ?? defaultLiveTimeoutMs,
-    sdkTimeoutMs: settings.timeoutMs ?? null, maxOutputTokens: settings.maxOutputTokens ?? null, store: false, maxRetries: 0,
-    maxMainRequests: 1, sampling: 'provider-default',
-    repair: { model: repair.model, reasoningEffort: repair.reasoningEffort ?? null,
-      timeoutMs: repair.timeoutMs ?? null, maxOutputTokens: repair.maxOutputTokens ?? null,
-      maxTargets: repair.maxTargets, maxRequests: repair.maxRequests ?? 1 } };
-}
-
-let baselineConfig;
-
-function planBaseline() {
-  const conditions = { schemaVersion: 1, kind: 'generalization-baseline', mode, head, fingerprint, protocol,
+function planBoundBatch() {
+  const conditions = { schemaVersion: 2, kind: baseline ? 'generalization-baseline' : 'configured-capture', mode, repairMode, head, fingerprint, protocol,
     node: process.version, sdkVersion, version, instructionsHash, formatHash, components: componentTypes.length,
-    casesHash: hash(JSON.stringify(cases)), model: baselineConfig.model, config: baselineConfig };
+    casesHash: hash(JSON.stringify(cases)), model: batchConfig.model, config: batchConfig, overrides };
   if (!resume) {
     const slots = requestedIds.length ? requestedIds : cases.map(item => item.id);
     if (readdirSync(dir).length) throw new EvaluationFailure('基线目录已有证据，请使用新的批次名，或显式使用 --resume。');
@@ -133,9 +95,18 @@ function planBaseline() {
 let createEarlyProbe;
 let browser;
 let collectUsage;
+let collectLookup;
+let collectGenerationEnd;
 let collectOutputBoundary;
+let activeSettings;
 const middleware = createReplayMiddleware({
+  async resolveModelConfig(model) {
+    if (!activeSettings || (model !== undefined && model !== activeSettings.model)) return { enabled: false };
+    return activeSettings;
+  },
   onUsage(id, usage) { collectUsage?.(id, usage); },
+  onLookup(id, lookup) { collectLookup?.(id, lookup); },
+  onGenerationEnd(id) { collectGenerationEnd?.(id); },
   onOutputBoundary(id, boundary) { collectOutputBoundary?.(id, boundary); },
 });
 const server = createServer((req, res) => middleware(req, res, () => res.end()));
@@ -148,30 +119,32 @@ async function capture({ id, question, expected, index, round, interactive, hold
   const meta = { id, mode, head, dirty, fingerprint, node: process.version, version, protocol,
     formatHash, instructionsHash, usage: null,
     components: componentTypes.length, expected,
-    question, started: new Date().toISOString(), calls: 0, versions: 0, chars: 0 };
+    question, started: new Date().toISOString(), submissions: 0, calls: 0, versions: 0, chars: 0, upstreamDoneMs: null };
   const events = [];
-  if (baseline) Object.assign(meta, { baseline: true, index, round, interactive, holdout, sdkVersion,
-    config: baselineConfig, submissions: 0, upstreamDoneMs: null });
+  if (baseline) Object.assign(meta, { baseline: true, index, round, interactive, holdout, sdkVersion });
   if (repairMode) meta.repair = { calls: 0, progress: [], decisions: [], requests: [] };
+  let settings;
   if (live) {
-    const settings = await readModelConfig();
-    if (baseline && !isDeepStrictEqual(baselineConfig, safeBaselineConfig(settings))) {
-      throw new EvaluationFailure(`${id} 基线采集中模型配置变化，停止后续请求。`);
+    settings = await resolveSettings();
+    meta.config = publicConfig(settings);
+    if (bound && !isDeepStrictEqual(batchConfig, meta.config)) {
+      throw new EvaluationFailure(`${id} 批次采集中模型配置变化，停止后续请求。`);
     }
-    if (natural && !settings.repair) throw new EvaluationFailure('自然修复评测要求在设置中配置真实模型并开启修复。');
-    if (!repairMode && settings.repair) throw new EvaluationFailure('首次生成对照要求在设置中关闭模型修复。自然修复专项请显式使用 --natural。');
-    if (repairMode) meta.repair.config = baseline ? baselineConfig.repair : settings.repair;
-    meta.timeoutMs = settings.timeoutMs ?? defaultLiveTimeoutMs;
+    if (repairMode) meta.repair.config = meta.config.repair;
+    meta.timeoutMs = meta.config.timeoutMs;
+  } else if (bound) {
+    meta.config = batchConfig;
   }
   // 在提交前独占槽位。即使进程在 HTTP 响应前退出，也不会重发。
   reserveEvidence(file, id);
   let failure;
   try {
+    activeSettings = settings;
     await collect({ id, question, interactive, url, answerId, meta, events, file });
   } catch (error) {
     failure = error instanceof EvaluationFailure ? error
       : new EvaluationFailure(`${id} 本机采集或复核失败，请检查本地证据。`);
-  }
+  } finally { activeSettings = undefined; }
   try { publishEvidence(file, meta, events); }
   catch {
     const message = `${id} 无法发布采集结果，请检查本地逐条日志。`;
@@ -194,118 +167,46 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
     try { probe = await createEarlyProbe({ answerId, now, interactive, record }); }
     catch { probeFailed = true; }
   }
-  collectUsage = (key, usage) => {
-    if (live && key === answerId) {
-      if (baseline && meta.upstreamDoneMs === null) {
-        meta.upstreamDoneMs = now();
-        try { probe?.upstreamDone(meta.upstreamDoneMs); }
-        catch { probeFailed = true; }
-      }
-      meta.usage = usage;
-      record('usage', usage);
-    }
+  const guard = live && createRequestGuard({ config: meta.config, meta, protocol, question, discovery,
+    lookups: new ComponentLookups(), containsEvaluationMaterial, fetch: local, record, now, apiKey: activeSettings.apiKey });
+  collectUsage = (key, usage) => { if (guard && key === answerId) guard.onUsage(usage); };
+  collectLookup = (key, lookup) => { if (guard && key === answerId) guard.onLookup(lookup); };
+  collectGenerationEnd = key => {
+    if (!guard || key !== answerId) return;
+    guard.onGenerationEnd();
+    meta.upstreamDoneMs = now();
+    record('generation-end', { rounds: meta.calls });
+    try { probe?.upstreamDone(meta.upstreamDoneMs); }
+    catch { probeFailed = true; }
   };
   collectOutputBoundary = (key, boundary) => {
     if (!submitted || key !== answerId || !boundary) return;
     const { event, index, kind, phase } = boundary;
     if (!['added', 'done'].includes(event) || !Number.isSafeInteger(index) || index < 0 ||
-        !['message', 'custom_tool_call', 'reasoning', 'other'].includes(kind) ||
+        !['message', 'custom_tool_call', 'function_call', 'reasoning', 'other'].includes(kind) ||
         !['commentary', 'final_answer', 'unspecified'].includes(phase)) return;
-    try { record('output-boundary', { event, index, kind, phase }); }
+    try { record('output-boundary', { round: Math.max(1, meta.calls), event, index, kind, phase }); }
     catch { /* 辅助取证不影响回答。 */ }
   };
 
   // 正式 SDK 仍处理鉴权和流式事件。仅记录请求形状及响应状态，不读取头或保存请求体。
-  globalThis.fetch = async (input, options) => {
-    const endpoint = typeof input === 'string' ? input : input.url ?? input.href;
-    if (!submitted || !live || endpoint !== 'https://api.openai.com/v1/responses') {
-      throw Error('unexpected upstream');
-    }
-    const request = JSON.parse(options.body);
-    if (repairMode && meta.calls === 1 && request.stream === false &&
-        meta.repair.calls < (meta.repair.config.maxRequests ?? 1)) {
-      const payload = JSON.parse(request.input);
-      const schema = request.text?.format;
-      const effort = meta.repair.config.reasoningEffort;
-      if (!isDeepStrictEqual(request.reasoning, effort ? { effort } : undefined) ||
-          request.model !== meta.repair.config.model || request.store !== false || request.tools ||
-          request.previous_response_id || schema?.name !== 'ui_repairs' || !schema.strict ||
-          payload.question !== question || !Array.isArray(payload.targets) || !payload.targets.length ||
-          payload.targets.length > meta.repair.config.maxTargets) throw Error('unexpected repair request');
-      if (baseline && (Object.keys(request).some(field => !allowedRepairFields.has(field)) ||
-          Object.keys(payload).some(field => field !== 'question' && field !== 'targets') ||
-          typeof request.instructions !== 'string' || containsEvaluationMaterial(request.instructions) ||
-          request.max_output_tokens !== (baselineConfig.repair.maxOutputTokens ?? undefined))) throw Error('unexpected repair options');
-      meta.repair.calls++;
-      const attempt = { batch: meta.repair.calls, usage: null };
-      meta.repair.requests.push(attempt);
-      record('repair-request', { batch: attempt.batch, model: request.model, reasoningEffort: effort ?? null,
-        targets: payload.targets,
-        schemaHash: hash(JSON.stringify(schema)), instructionsHash: hash(request.instructions) });
-      try {
-        const response = await local(input, options);
-        attempt.http = response.status;
-        record('repair-http', { batch: attempt.batch, status: response.status });
-        if (response.ok) {
-          const data = await response.clone().json();
-          attempt.usage = data.usage ?? null;
-          record('repair-response', { batch: attempt.batch, status: data.status, usage: attempt.usage,
-            messages: data.output?.filter(item => item.type === 'message').map(item => item.content) });
-        }
-        return response;
-      } catch (error) {
-        attempt.network = transportCode(error);
-        record('repair-transport', { code: attempt.network });
-        throw error;
-      }
-    }
-    if (meta.calls !== 0) throw Error('unexpected extra request');
-    if (request.input !== question || !request.stream || request.store !== false ||
-        request.instructions !== instructions ||
-        !['tools', 'text', 'tool_choice', 'parallel_tool_calls'].every(k => isDeepStrictEqual(request[k], format[k]))) {
-      throw Error('unexpected body');
-    }
-    if (baseline && (Object.keys(request).some(field => !allowedMainFields.has(field)) || request.stream !== true ||
-        request.model !== baselineConfig.model || request.max_output_tokens !== (baselineConfig.maxOutputTokens ?? undefined))) {
-      throw Error('unexpected generation options');
-    }
-    meta.calls++;
-    meta.model = request.model;
-    record('request', { model: request.model, stream: request.stream, store: request.store,
-      instructionsHash: createHash('sha256').update(request.instructions).digest('hex'),
-      maxOutputTokens: request.max_output_tokens ?? null });
-    try {
-      const response = await local(input, options);
-      meta.http = response.status;
-      record('http', { status: response.status });
-      if (!response.ok) {
-        // HTTP 错误仅记录短枚举，避免保存错误体、请求头或凭据。
-        const error = (await response.clone().json().catch(() => null))?.error;
-        const safe = v => typeof v === 'string' && /^[\w.\[\]-]{1,80}$/.test(v) && !v.startsWith('sk-') ? v : null;
-        record('upstream-error', { type: safe(error?.type), code: safe(error?.code), param: safe(error?.param) });
-      }
-      return response;
-    } catch (error) {
-      meta.network = transportCode(error);
-      record('transport', { code: meta.network });
-      throw error;
-    }
-  };
+  globalThis.fetch = (input, options) => submitted && guard ? guard.fetch(input, options) : denyUpstream();
 
   let raw = '';
   let browserRun;
   try {
-    const body = live ? { answerId, protocol, mode: 'live', question }
+    const body = live ? { answerId, protocol, mode: 'live', question, model: meta.config.model,
+      ...(overrides.effort && { reasoningEffort: overrides.effort }) }
       : { answerId, protocol, mode: 'mock', scenario: baseline || id === 'TEMP' ? 'temperature' : 'invalid', question };
     const submitOnce = async () => {
       if (submitted) throw Error('禁止重复提交');
       submitted = true;
-      if (baseline) meta.submissions++;
+      meta.submissions++;
       start = performance.now();
       meta.started = new Date().toISOString();
       record('start', meta);
-      return local(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(Math.min(2147483647, (meta.timeoutMs ?? 45000) + 30000)) });
+      return local(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        ...(!live && { signal: AbortSignal.timeout(75_000) }) });
     };
     // 浏览器与本机采集器读取同一次流，禁止通过第二次付费请求测量交互。
     const captured = Promise.withResolvers();
@@ -358,6 +259,15 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
     const last = events.at(-1)?.message;
     meta.end = last?.partial ? 'partial' : last?.type;
     meta.error = last?.message;
+    if (live && meta.end === 'answer.complete') {
+      const lookupReports = events.flatMap(({ message }) => message.type !== 'model.lookup' ? [] : [{
+        components: message.components, elapsedMs: message.elapsedMs, usage: message.usage
+          ? { input_tokens: message.usage.inputTokens, output_tokens: message.usage.outputTokens } : null,
+      }]);
+      const receipts = meta.generation.filter(turn => turn.phase === 'lookup')
+        .map(({ components, elapsedMs, usage }) => ({ components, elapsedMs, usage }));
+      if (!isDeepStrictEqual(lookupReports, receipts)) throw Error('lookup receipt mismatch');
+    }
     meta.elapsed = now();
     meta.chars = raw.length;
     meta.diagnostics = events.filter(e => e.message.type === 'diagnostic').map(e => e.message);
@@ -381,8 +291,10 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
     const message = stage === 'browser' ? '浏览器采集失败' : '本机回答流采集失败';
     throw new EvaluationFailure(`${id} ${message}，请检查本地逐条日志。`);
   } finally {
-    globalThis.fetch = baseline ? denyUpstream : local;
+    globalThis.fetch = denyUpstream;
     collectUsage = undefined;
+    collectLookup = undefined;
+    collectGenerationEnd = undefined;
     collectOutputBoundary = undefined;
     if (baseline) {
       try { meta.early = await probe?.finish(meta.upstreamDoneMs); }
@@ -466,11 +378,13 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
 
 function printCapture(meta) {
   const { id } = meta;
+  const calls = { submissions: meta.submissions, calls: meta.calls,
+    lookupCalls: meta.generation?.filter(turn => turn.phase === 'lookup').length ?? 0 };
   if (baseline) console.log(JSON.stringify({ id, protocol, http: meta.http, usage: meta.usage,
-    calls: meta.calls, repairCalls: meta.repair.calls, end: meta.end, strict: meta.strictCompiled,
+    ...calls, repairCalls: meta.repair.calls, end: meta.end, strict: meta.strictCompiled,
     early: meta.early.success, versions: meta.versions, rejected: meta.rejected, elapsed: meta.elapsed }));
   else console.log(JSON.stringify({ id, http: meta.http, error: meta.error, network: meta.network,
-    protocol, usage: meta.usage, protocolValid: meta.protocolValid, rawMatches: meta.rawMatches, firstInteractionMs: meta.firstInteractionMs,
+    protocol, usage: meta.usage, ...calls, protocolValid: meta.protocolValid, rawMatches: meta.rawMatches, firstInteractionMs: meta.firstInteractionMs,
     strict: meta.strictCompiled, repairCalls: meta.repair?.calls, changes: meta.committedRepairs?.map(r => r.code),
     repairBaseline: meta.repair?.baseline, runtimeEnd: meta.runtimeEnd,
     style: meta.style, businessTarget: meta.businessTarget, interaction: meta.interaction,
@@ -479,7 +393,7 @@ function printCapture(meta) {
 }
 
 async function runBatch() {
-  if (baseline) baselineConfig = live ? safeBaselineConfig(await readModelConfig())
+  if (bound) batchConfig = live ? publicConfig(await resolveSettings())
     : { model: null, scenario: 'temperature', timeoutMs: 45_000, repair: null };
   else {
     if (existsSync(manifestFile)) throw new EvaluationFailure('该目录已有泛化基线清单，请使用新的批次名。');
@@ -487,14 +401,15 @@ async function runBatch() {
       if (hasEvidence(resolve(dir, id))) throw occupiedSlot(id);
     }
   }
-  const ids = baseline ? planBaseline() : requestedIds;
+  const ids = bound ? planBoundBatch() : requestedIds;
   if (!ids.length) {
     console.log('基线清单没有待采集槽位。');
     return;
   }
   if (workers > 1) {
-    const flags = baseline ? ['--baseline', '--resume', '--assigned-slot'] : natural ? ['--natural'] : [];
-    const options = [mode, run, '--protocol', protocol, ...flags];
+    const flags = baseline ? ['--baseline'] : natural ? ['--natural'] : [];
+    if (bound) flags.push('--resume', '--assigned-slot');
+    const options = [mode, run, '--protocol', protocol, ...flags, ...overrideArgs];
     await runQueue(ids, workers, id => runSlot(options, id));
     return;
   }

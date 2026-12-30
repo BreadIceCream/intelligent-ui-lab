@@ -27,7 +27,7 @@ export type OperationResult = {
   visualRecoveries: readonly VisualRecovery[];
 };
 
-export type RecordedStreamMessage = Exclude<StreamMessage, { type: 'markdown.delta' }>;
+export type RecordedStreamMessage = Exclude<StreamMessage, { type: 'markdown.delta' | 'model.lookup.start' }>;
 
 export type ExperimentStep =
   | { kind: 'stream'; atMs: number; message: RecordedStreamMessage; result?: OperationResult }

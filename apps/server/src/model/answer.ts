@@ -1,6 +1,6 @@
 import type { CompileDiagnostic, CompileResult } from '@iui/compiler';
 import { RepairCoordinator } from './repair/coordinator';
-import { componentMetadata, maxModelSourceBytes, Utf8ByteCounter, type AnswerUsage, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
+import { componentMetadata, maxModelSourceBytes, Utf8ByteCounter, type AnswerUsage, type ModelLookup, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import type { openSse } from '../sse';
 import { readModelConfig } from './config';
 import { ModelError, streamModel, type ModelOutputBoundary, type ModelUsage } from './provider';
@@ -79,7 +79,7 @@ function safeDiagnosticMessage({ stage, message }: CompileDiagnostic): string {
   }
 }
 
-export const defaultLiveTimeoutMs = 120_000;
+const mockTimeoutMs = 45_000;
 const compileIntervalMs = 50;
 
 // 细碎增量逐条转发。遇到潜在的 JSX / 围栏边界立即编译，其余片段按时间和长度合并。
@@ -87,12 +87,20 @@ export function shouldCompile(delta: string, pendingLength: number, elapsedMs: n
   return /[>\r\n]/u.test(delta) || pendingLength >= 128 || elapsedMs >= compileIntervalMs;
 }
 
+/** 仅由本机服务在构造时提供。HTTP 请求不能指定配置读取函数或观察器。 */
+export type AnswerOptions = {
+  resolveModelConfig?: typeof readModelConfig;
+  onLookup?: (answerId: string, lookup: ModelLookup) => void;
+  onUsage?: (answerId: string, usage: ModelUsage) => void;
+  onOutputBoundary?: (answerId: string, boundary: ModelOutputBoundary) => void;
+  onGenerationEnd?: (answerId: string) => void;
+};
+
 export async function runAnswer(
   request: ModelRequest,
   channel: ReturnType<typeof openSse>,
-  timeoutMs = request.mode === 'live' ? defaultLiveTimeoutMs : 45_000,
-  onUsage?: (usage: ModelUsage) => void,
-  onOutputBoundary?: (boundary: ModelOutputBoundary) => void,
+  timeoutMs: number | undefined = request.mode === 'mock' ? mockTimeoutMs : undefined,
+  options: AnswerOptions = {},
 ) {
   const { answerId } = request;
   const envelope = { schemaVersion: 1, answerId } as const;
@@ -115,7 +123,7 @@ export async function runAnswer(
 
   function recordUsage(report: ModelUsage) {
     usage = { inputTokens: report.input_tokens, outputTokens: report.output_tokens };
-    onUsage?.(report);
+    options.onUsage?.(answerId, report);
   }
 
   async function sendDiagnostic(diagnostic: CompileDiagnostic, recoverable: boolean) {
@@ -155,9 +163,11 @@ export async function runAnswer(
 
   try {
     await channel.send({ ...envelope, type: 'answer.start' });
-    const settings = request.mode === 'live' ? await readModelConfig(request.model) : undefined;
+    const resolveModelConfig = options.resolveModelConfig ?? readModelConfig;
+    const settings = request.mode === 'live' ? await resolveModelConfig(request.model) : undefined;
     const deadline = settings?.enabled ? settings.timeoutMs ?? timeoutMs : timeoutMs;
-    timer = setTimeout(() => stop.abort(), deadline);
+    // 同一问题的所有查阅、正文及修复共享显式时限，留空时仅响应取消和断开。
+    if (deadline !== undefined) timer = setTimeout(() => stop.abort(), deadline);
     const work = new RepairCoordinator(request, settings, signal, m => channel.send(m), () => latest, publish);
     coordinator = work;
     let source = '';
@@ -190,7 +200,28 @@ export async function runAnswer(
       compileTimer = scheduled;
     }
 
-    const stream = streamModel(request, signal, settings, request.mode === 'live' ? recordUsage : undefined, onOutputBoundary);
+    // 查阅信号、回执和正文复用同一条发送队列。查询内容不增加源码偏移，也不占用修复额度。
+    function publishLookupStart() {
+      return work.enqueue(() => channel.send({ ...envelope, type: 'model.lookup.start' }));
+    }
+
+    async function publishLookup(lookup: ModelLookup) {
+      await work.enqueue(async () => {
+        const { components, elapsedMs, usage: receipt } = lookup;
+        const report: ModelLookup = { components: [...components], elapsedMs,
+          ...(receipt && { usage: { inputTokens: receipt.inputTokens, outputTokens: receipt.outputTokens } }) };
+        await channel.send({ ...envelope, type: 'model.lookup', ...report });
+        options.onLookup?.(answerId, report);
+      });
+    }
+
+    const { onOutputBoundary } = options;
+    const stream = streamModel(request, signal, settings, {
+      onUsage: request.mode === 'live' ? recordUsage : undefined,
+      onBoundary: onOutputBoundary && (boundary => onOutputBoundary(answerId, boundary)),
+      onLookup: request.mode === 'live' ? publishLookup : undefined,
+      onLookupStart: request.mode === 'live' ? publishLookupStart : undefined,
+    });
     for await (const delta of stream) {
       await work.enqueue(async () => {
         source += delta;
@@ -211,6 +242,7 @@ export async function runAnswer(
       });
     }
     work.timing.endMain(performance.now());
+    if (request.mode === 'live') options.onGenerationEnd?.(answerId);
     previewOpen = false;
     clearCompileTimer();
     signal.throwIfAborted();

@@ -102,7 +102,7 @@ it.each(['before', 'pending', 'after'] as const)('retains the last interface and
     return { repairs: [{ id: target.id, replacement: fixed }], usage: { input_tokens: 53, output_tokens: 15 } };
   });
   const runtime = new RuntimeController(live.answerId, await createQuickJSEngine());
-  vi.mocked(streamModel).mockImplementation(async function* (_req, _sig, _cfg, report) {
+  vi.mocked(streamModel).mockImplementation(async function* (_req, _sig, _cfg, options) {
     yield replay[0];
     const first = snapshots()[0];
     await runtime.apply(first);
@@ -112,7 +112,7 @@ it.each(['before', 'pending', 'after'] as const)('retains the last interface and
       yield chunk;
       if (chunk === conflict && timing === 'pending') gate.release();
     }
-    report?.({ input_tokens: 345, output_tokens: 89 });
+    options?.onUsage?.({ input_tokens: 345, output_tokens: 89 });
   });
   if (timing === 'after') gate.release();
   try {
@@ -238,11 +238,11 @@ it('settles a superseded request even when the remote transport ignores cancella
     await gate.promise;
     return { repairs: [{ id: target.id, replacement: fixed }], usage: { input_tokens: 99, output_tokens: 10 } };
   });
-  vi.mocked(streamModel).mockImplementation(async function* (_req, _sig, _cfg, usage) {
+  vi.mocked(streamModel).mockImplementation(async function* (_req, _sig, _cfg, options) {
     yield prefix + broken;
     yield conflict;
     yield tail;
-    usage?.({ input_tokens: 40, output_tokens: 20 });
+    options?.onUsage?.({ input_tokens: 40, output_tokens: 20 });
     ended.release();
   });
   const run = runAnswer(live, out);
@@ -590,14 +590,14 @@ it.each(['early', 'late'] as const)('runs one concurrent repair with %s result a
     await gate.promise;
     return { repairs: [{ id: targets[0].id, replacement: fixed }], usage: { input_tokens: 67, output_tokens: 12 } };
   });
-  vi.mocked(streamModel).mockImplementation(async function* (_request, _signal, _settings, onUsage) {
+  vi.mocked(streamModel).mockImplementation(async function* (_request, _signal, _settings, options) {
     yield prefix + broken.slice(0, -6);
     premature = !!vi.mocked(requestRepair).mock.calls.length;
     yield broken.slice(-6);
     yield view;
     await allowTail.promise;
     yield tail;
-    onUsage?.({ input_tokens: 140, output_tokens: 45 });
+    options?.onUsage?.({ input_tokens: 140, output_tokens: 45 });
   });
   const run = runAnswer(live, out);
   await vi.waitFor(() => expect(statuses()).toEqual(['pending']));

@@ -1,8 +1,8 @@
-import type { RepairReason, RepairStatus } from '@iui/protocol';
+import type { AnswerUsage, ModelLookup, RepairReason, RepairStatus } from '@iui/protocol';
 import { isProgramPublication } from '../stream/repair-publications';
 import { maxExperimentOperations, type ExperimentMeta, type ExperimentRecord, type ExperimentStep } from './types';
 
-type Usage = Readonly<{ inputTokens: number; outputTokens: number }>;
+type Usage = Readonly<AnswerUsage>;
 type Totals = Readonly<{ committed: number; ignored: number; rejected: number }>;
 type DiagnosticTotals = Readonly<{
   stream: number; program: number; state: number; event: number; evaluation: number; output: number; tree: number;
@@ -21,6 +21,7 @@ export type ExperimentSummary = Readonly<SummaryContext & {
   diagnostics: DiagnosticTotals;
   visualRecoveryCount: number;
   mainUsage: Usage | null;
+  lookupBatches: readonly ModelLookup[];
   repairBatches: readonly RepairBatch[];
   repairBatchesTruncated: boolean;
   repairElapsedMs: number | null;
@@ -55,6 +56,17 @@ function readUsage(value: unknown): Usage | null {
   return counter(inputTokens) && counter(outputTokens) ? Object.freeze({ inputTokens, outputTokens }) : null;
 }
 
+function sumUsage(batches: readonly (Partial<Usage> | null | undefined)[]): Usage | null {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  for (const batch of batches) {
+    if (!counter(batch?.inputTokens) || !counter(batch.outputTokens)) return null;
+    inputTokens += batch.inputTokens;
+    outputTokens += batch.outputTokens;
+  }
+  return readUsage({ inputTokens, outputTokens });
+}
+
 export class ExperimentStatistics {
   private firstCommitMs: number | null = null;
   private version = 0;
@@ -66,6 +78,7 @@ export class ExperimentStatistics {
   private readonly programs = { committed: 0, ignored: 0, rejected: 0 };
   private readonly inputs = { committed: 0, ignored: 0, rejected: 0 };
   private readonly diagnostics = { stream: 0, program: 0, state: 0, event: 0, evaluation: 0, output: 0, tree: 0 };
+  private readonly lookups: ModelLookup[] = [];
   private readonly repairs: Array<RepairBatch & { candidateVersion?: number }> = [];
   private readonly repairDecisions: Partial<Record<RepairReason, number>> = {};
   private repairLimitReached = false;
@@ -86,6 +99,11 @@ export class ExperimentStatistics {
     if (message.type === 'diagnostic') this.diagnostics.stream++;
     if (message.type === 'repair.decision') {
       this.repairDecisions[message.reason] = (this.repairDecisions[message.reason] ?? 0) + 1;
+    }
+    if (message.type === 'model.lookup') {
+      const { components, elapsedMs } = message;
+      const usage = readUsage(message.usage);
+      this.lookups.push(Object.freeze({ components: Object.freeze([...components]), elapsedMs, ...(usage && { usage }) }));
     }
     if (message.type === 'answer.complete' || message.type === 'answer.error') {
       this.mainUsage = readUsage(message.usage);
@@ -126,19 +144,16 @@ export class ExperimentStatistics {
 
   snapshot({ mode, protocol, phase, elapsedMs, truncated }: SummaryContext): ExperimentSummary {
     const mainUsage = mode === 'live' ? this.mainUsage : null;
+    const lookupBatches = Object.freeze(mode === 'live' ? this.lookups.slice() : []);
     const repairBatches = this.repairs.map(({ status, count, elapsedMs, inputTokens, outputTokens }) => Object.freeze({
       status, count,
       ...(elapsedMs === undefined ? {} : { elapsedMs }),
       ...(inputTokens === undefined ? {} : { inputTokens }),
       ...(outputTokens === undefined ? {} : { outputTokens }),
     }));
-    let totalUsage: Usage | null = null;
-    if (phase !== 'running' && mainUsage !== null && !this.repairLimitReached &&
-        repairBatches.every(batch => batch.inputTokens !== undefined && batch.outputTokens !== undefined)) {
-      totalUsage = readUsage(repairBatches.reduce((total, batch) => ({
-        inputTokens: total.inputTokens + batch.inputTokens!, outputTokens: total.outputTokens + batch.outputTokens!,
-      }), mainUsage));
-    }
+    const totalUsage = phase !== 'running' && mainUsage !== null && !this.repairLimitReached
+      ? sumUsage([...lookupBatches.map(batch => batch.usage), mainUsage, ...repairBatches])
+      : null;
 
     return Object.freeze({
       mode, protocol, schemaVersion: 1, phase, elapsedMs, truncated,
@@ -148,7 +163,8 @@ export class ExperimentStatistics {
       repairElapsedMs: mode === 'live' && !this.repairLimitReached ? completedRepairDuration(repairBatches) : null,
       repairWaitMs: mode === 'live' ? this.repairWaitMs : null,
       repairBatchesTruncated: this.repairLimitReached,
-      mainUsage, repairBatches: Object.freeze(repairBatches), repairDecisions: Object.freeze({ ...this.repairDecisions }), totalUsage,
+      mainUsage, lookupBatches, repairBatches: Object.freeze(repairBatches),
+      repairDecisions: Object.freeze({ ...this.repairDecisions }), totalUsage,
     });
   }
 }

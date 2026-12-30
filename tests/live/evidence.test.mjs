@@ -113,6 +113,27 @@ test('普通、自然与基线共用上游故障判断，保留模型内容终�
   }
 });
 
+test('对照表区分首轮、最终生成和含查阅与修复的整题用量，缺失时不虚报总量', async () => {
+  const { comparisonUsage } = await import('./evidence.mjs');
+  const usage = (input_tokens, output_tokens) => ({ input_tokens, output_tokens });
+  const lookup = { round: 1, phase: 'lookup', usage: usage(50, 10) };
+  const final = { round: 2, phase: 'answer', usage: usage(100, 80) };
+  const meta = { submissions: 1, calls: 2, end: 'answer.complete', generation: [lookup, final],
+    usage: final.usage, repair: { calls: 1, requests: [{ usage: usage(20, 7) }] } };
+  assert.deepEqual(comparisonUsage(meta), {
+    generationCalls: 2, lookupCalls: 1, repairCalls: 1, receipts: '3/3', firstInput: 50,
+    answerInput: 100, answerOutput: 80, totalInput: 170, totalOutput: 97,
+  });
+  const partial = comparisonUsage({ ...meta, generation: [{ ...lookup, usage: null }, final] });
+  assert.equal(partial.totalInput, null);
+  assert.equal(partial.totalOutput, null);
+  assert.equal(partial.firstInput, null);
+  assert.equal(partial.answerOutput, 80);
+  assert.equal(partial.receipts, '2/3');
+  assert.equal(comparisonUsage({ calls: 1, usage: usage(0, 0) }).totalInput, 0);
+  assert.throws(() => comparisonUsage({ ...meta, repair: { calls: 1, requests: [] } }), /修复请求/);
+});
+
 test('传输错误优先读取上游原因，只接受白名单短码', () => {
   assert.equal(transportCode({ cause: { code: 'ECONNRESET' }, code: 'EPIPE', name: 'TypeError' }), 'ECONNRESET');
   assert.equal(transportCode({ code: 'EPIPE', name: 'TypeError' }), 'EPIPE');

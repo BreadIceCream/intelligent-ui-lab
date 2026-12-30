@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertBatchName, batchFile, writeBatch } from './batch-paths.mjs';
+import { repairSignal } from './repair-signal.mjs';
 import { EvaluationFailure, transportCode } from './evidence.mjs';
 import { createProgramApplier } from './program-frames.mjs';
 
@@ -408,7 +409,7 @@ async function capture(letter, protocol, id, settings, directory, tools) {
   const request = { mode: 'live', protocol, answerId: envelope.answerId, question: fixture.question };
   record('fixture', { request, raw, range, prefixLength: prefix.length, openedLength: opened.length });
   const abort = new AbortController();
-  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(timeoutMs)]);
+  const signal = repairSignal(abort.signal, timeoutMs);
   const requested = Promise.withResolvers();
   const release = Promise.withResolvers();
   signal.addEventListener('abort', () => requested.resolve(false), { once: true });
@@ -601,9 +602,9 @@ export async function runUnitsBatch(mode, batch, { cases = defaultCases, letters
   assertBatchName(batch);
   const { runnerImport } = createRequire(resolve('apps/client/package.json'))('vite');
   const load = async path => (await runnerImport(resolve(path))).module;
-  const [coordinator, compiler, runtime, quickjs, protocol, { defaultLiveTimeoutMs }] = await Promise.all([
+  const [coordinator, compiler, runtime, quickjs, protocol] = await Promise.all([
     'apps/server/src/model/repair/coordinator.ts', 'packages/compiler/src/index.ts', 'packages/runtime/src/controller.ts',
-    'packages/runtime/src/quickjs.ts', 'packages/protocol/src/index.ts', 'apps/server/src/model/answer.ts',
+    'packages/runtime/src/quickjs.ts', 'packages/protocol/src/index.ts',
   ].map(load));
   const settings = mode === '--live' ? await (await load('apps/server/src/model/config.ts')).readModelConfig() : {
     enabled: true, model: 'offline', apiKey: 'repair-unit-fixture-only', repair: { model: 'offline' },
@@ -613,7 +614,7 @@ export async function runUnitsBatch(mode, batch, { cases = defaultCases, letters
   const { model, timeoutMs: repairTimeout, maxOutputTokens } = settings.repair;
   const repair = { model, timeoutMs: repairTimeout, maxOutputTokens, maxTargets: 1, maxRequests: 1 };
   const config = { ...settings, repair };
-  const timeoutMs = settings.timeoutMs ?? defaultLiveTimeoutMs;
+  const { timeoutMs } = settings;
   const directory = writeBatch(batch, { exclusive: true });
   const report = batchFile(directory, 'report.json');
   const results = [];

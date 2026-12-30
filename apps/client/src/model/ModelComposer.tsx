@@ -304,7 +304,7 @@ export function ModelComposer({ idle, submitted, running, onSend, onCancel, onIm
               </button>
               <div id="model-cost" className="model-hint-panel" popover="auto">
                 <strong>真实模式费用说明</strong>
-                <p>提交会将问题发送至模型。启用模型修复后可能产生额外费用，修复请求次数上限由服务端配置决定。</p>
+                <p>提交会将问题发送至模型。按需查阅组件可能增加模型请求和用量。启用模型修复后可能产生额外费用，修复请求次数上限由服务端配置决定。</p>
               </div>
             </div>
           )}

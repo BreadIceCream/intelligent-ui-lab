@@ -1,6 +1,6 @@
 import { isModelId, maxRepairTargets } from './settings';
 import { isReasoningEffort, type ReasoningEffort } from './reasoning';
-import type { ProgramSnapshot } from './types';
+import { componentTypes, type ProgramSnapshot, type UINode } from './types';
 import { validateProgram } from './validate-program';
 
 export const replayScenarios = ['temperature', 'input', 'repair', 'interrupt'] as const;
@@ -115,9 +115,17 @@ export type ReplayRequest = {
 };
 
 export type AnswerUsage = { inputTokens: number; outputTokens: number };
+export type ModelLookup = {
+  components: readonly UINode['type'][];
+  elapsedMs: number;
+  usage?: AnswerUsage;
+};
 
 export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'answer.start' }
+  /** 工具调用已开始，未收到可展示的组件名单。该帧不计费也不进入本地回放。 */
+  | { type: 'model.lookup.start' }
+  | ({ type: 'model.lookup' } & ModelLookup)
   | { type: 'model.delta'; delta: string }
   /** 正文块内的 UTF-16 偏移。临时显示，不创建程序版本或写入用户状态。 */
   | { type: 'markdown.delta'; offset: number; delta: string }
@@ -179,6 +187,39 @@ function readAnswerUsage(raw: unknown): AnswerUsage | undefined {
   if (!record(raw) || !exact(raw, 'inputTokens', 'outputTokens')) return;
   const { inputTokens, outputTokens } = raw;
   if (nonnegativeInteger(inputTokens) && nonnegativeInteger(outputTokens)) return { inputTokens, outputTokens };
+}
+
+/** 每个回答独享一个目录。最后一次无新增内容的查询仍有实际用量，下一步只接受正文。 */
+export class ComponentLookups {
+  readonly #names = new Set<string>();
+  #available = true;
+
+  get available(): boolean { return this.#available; }
+  get known(): ReadonlySet<string> { return this.#names; }
+
+  add(components: readonly string[]): boolean {
+    if (!this.#available) return false;
+    const names = parseLookupComponents(components);
+    if (!names) return false;
+    const before = this.#names.size;
+    for (const name of names) this.#names.add(name);
+    this.#available = this.#names.size > before && this.#names.size < componentTypes.length;
+    return true;
+  }
+}
+
+/** 工具入参与回放使用相同的组件名单。复制有效值，不执行导入对象上的访问器。 */
+export function parseLookupComponents(raw: unknown): UINode['type'][] | undefined {
+  if (!Array.isArray(raw) || !raw.length || raw.length > componentTypes.length ||
+      Reflect.ownKeys(raw).length !== raw.length + 1) return;
+  const names = new Set<UINode['type']>();
+  for (let index = 0; index < raw.length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(raw, index);
+    const value: unknown = descriptor?.value;
+    if (!descriptor?.enumerable || !member(componentTypes, value) || names.has(value)) return;
+    names.add(value);
+  }
+  return [...names];
 }
 
 function readRepairs(raw: unknown): RepairRecord[] | null {
@@ -289,8 +330,16 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
   const { type } = input;
   switch (type) {
     case 'answer.start':
+    case 'model.lookup.start':
     case 'answer.paused':
       return fields() ? { ...base, type } : null;
+    case 'model.lookup': {
+      const components = parseLookupComponents(input.components);
+      const usage = Object.hasOwn(input, 'usage') ? readAnswerUsage(input.usage) : undefined;
+      if (!components || !nonnegativeInteger(input.elapsedMs) ||
+          !fields('components', 'elapsedMs', ...(usage ? ['usage'] : []))) return null;
+      return { ...base, type, components, elapsedMs: input.elapsedMs, ...(usage && { usage }) };
+    }
     case 'model.delta': {
       const { delta } = input;
       return fields('delta') && typeof delta === 'string' && delta.length > 0 &&

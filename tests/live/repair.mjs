@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import assert from 'node:assert/strict';
 import { assertBatchName, batchFile, writeBatch } from './batch-paths.mjs';
+import { repairSignal } from './repair-signal.mjs';
 
 const [mode, run, fixture, ...extra] = process.argv.slice(2);
 if (!['--offline', '--live'].includes(mode) || !run ||
@@ -148,8 +149,7 @@ globalThis.fetch = async (url, init) => {
 };
 const runtime = new RuntimeController(request.answerId, await createQuickJSEngine());
 const abort = new AbortController();
-const { defaultLiveTimeoutMs } = await load('apps/server/src/model/answer.ts');
-const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(settings.timeoutMs ?? defaultLiveTimeoutMs)]);
+const signal = repairSignal(abort.signal, settings.timeoutMs);
 if (gates) signal.addEventListener('abort', () => gates.requested.resolve(false), { once: true });
 let latest;
 let effective;

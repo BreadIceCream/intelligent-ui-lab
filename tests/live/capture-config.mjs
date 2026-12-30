@@ -1,0 +1,97 @@
+import { EvaluationFailure } from './evidence.mjs';
+
+const optionFields = new Map([
+  ['--model', 'model'], ['--effort', 'effort'], ['--repair-model', 'repairModel'],
+  ['--repair-effort', 'repairEffort'], ['--timeout-ms', 'timeoutMs'],
+]);
+
+export const captureUsage = '用法：node tests/live/run.mjs --offline|--live <批次名> --protocol cfg|legacy|json [--natural] [--browser] <题号...>。'
+  + '真实评测可指定 --model、--effort、--repair-model、--repair-effort、--timeout-ms。'
+  + '非浏览器模式可加 --workers 3。泛化基线：--protocol cfg --baseline [--resume] [G01R1 ...]。';
+
+export function parseCaptureArguments([mode, run, ...args], limit) {
+  const live = mode === '--live';
+  const values = new Map();
+  const flags = new Set();
+  const requestedIds = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (optionFields.has(arg) || arg === '--protocol' || arg === '--workers') {
+      const value = args[++i];
+      if (!value || value.startsWith('--') || values.has(arg)) throw new Error(captureUsage);
+      values.set(arg, value);
+    } else if (['--baseline', '--resume', '--assigned-slot', '--natural', '--browser'].includes(arg)) {
+      if (flags.has(arg)) throw new Error(captureUsage);
+      flags.add(arg);
+    } else if (arg.startsWith('--')) throw new Error(captureUsage);
+    else requestedIds.push(arg);
+  }
+  const protocol = values.get('--protocol');
+  const workerArg = values.get('--workers') ?? '1';
+  const workers = /^[1-9]\d*$/u.test(workerArg) ? Number(workerArg) : 0;
+  const baseline = flags.has('--baseline');
+  const resume = flags.has('--resume');
+  const assigned = flags.has('--assigned-slot');
+  const natural = flags.has('--natural');
+  const withBrowser = flags.has('--browser');
+  const overrideFlags = [...values].filter(([key]) => optionFields.has(key));
+  const overrides = Object.fromEntries(overrideFlags.map(([key, value]) => [optionFields.get(key), value]));
+  const repairMode = baseline || natural;
+  const bound = baseline || overrideFlags.length > 0;
+  if ((!live && mode !== '--offline') || !run || !['cfg', 'legacy', 'json'].includes(protocol) ||
+      !workers || workers > limit || (!live && overrideFlags.length) || (!repairMode && (overrides.repairModel || overrides.repairEffort)) ||
+      (withBrowser && (workers !== 1 || baseline)) || (baseline && (natural || protocol !== 'cfg')) ||
+      (resume && !bound) || (assigned && (!resume || workers !== 1 || requestedIds.length !== 1)) ||
+      (!baseline && !resume && !requestedIds.length) || new Set(requestedIds).size !== requestedIds.length ||
+      (withBrowser && requestedIds.some(id => !['TEMP', 'FILTER', 'LAB'].includes(id)))) throw new Error(captureUsage);
+  if (overrides.timeoutMs !== undefined) {
+    if (!/^[1-9]\d*$/u.test(overrides.timeoutMs) || Number(overrides.timeoutMs) > 2_147_483_647) throw new Error(captureUsage);
+    overrides.timeoutMs = Number(overrides.timeoutMs);
+  }
+  return { mode, run, live, protocol, workers, baseline, resume, assigned, natural, withBrowser, repairMode, bound,
+    requestedIds, overrides, overrideArgs: overrideFlags.flat() };
+}
+
+export function validateCaptureOverrides(options, isModelId, isReasoningEffort) {
+  for (const model of [options.model, options.repairModel]) {
+    if (model !== undefined && !isModelId(model)) throw new EvaluationFailure('请提供本机已登记的有效模型 ID。');
+  }
+  for (const effort of [options.effort, options.repairEffort]) {
+    if (effort !== undefined && !isReasoningEffort(effort)) throw new EvaluationFailure('推理档位须为 low、medium、high、xhigh 或 max。');
+  }
+}
+
+export async function resolveCaptureConfig(readModelConfig, overrides, repairMode, isModelId) {
+  const settings = await readModelConfig(overrides.model);
+  if (!settings.enabled || !settings.apiKey || !isModelId(settings.model) || settings.model.includes(settings.apiKey) ||
+      (overrides.model !== undefined && settings.model !== overrides.model)) {
+    throw new EvaluationFailure('真实评测要求本机密钥和已登记的主模型。');
+  }
+  if (repairMode && !settings.repair) throw new EvaluationFailure('修复评测要求在本机设置中开启修复。');
+  if (!repairMode && settings.repair) throw new EvaluationFailure('首次生成对照要求关闭模型修复。修复评测请使用 --natural。');
+  let repair = settings.repair;
+  if (repair) {
+    const model = overrides.repairModel ?? repair.model;
+    if (!isModelId(model) || model.includes(settings.apiKey)) {
+      throw new EvaluationFailure('修复评测要求选择本机已登记的修复模型。');
+    }
+    if (model !== settings.model) {
+      const selected = await readModelConfig(model);
+      if (!selected.enabled || selected.model !== model) throw new EvaluationFailure('修复评测要求选择本机已登记的修复模型。');
+    }
+    repair = { ...repair, model, reasoningEffort: overrides.repairEffort ?? repair.reasoningEffort };
+  }
+  return { ...settings, repair, timeoutMs: overrides.timeoutMs ?? settings.timeoutMs };
+}
+
+export function publicCaptureConfig(settings, effort) {
+  const { repair } = settings;
+  return {
+    model: settings.model, reasoningEffort: effort ?? null, timeoutMs: settings.timeoutMs ?? null,
+    sdkTimeoutMs: settings.timeoutMs ?? null, maxOutputTokens: settings.maxOutputTokens ?? null,
+    store: false, maxRetries: 0, sampling: 'provider-default',
+    repair: repair ? { model: repair.model, reasoningEffort: repair.reasoningEffort ?? null,
+      timeoutMs: repair.timeoutMs ?? null, maxOutputTokens: repair.maxOutputTokens ?? null,
+      maxTargets: repair.maxTargets, maxRequests: repair.maxRequests ?? 1 } : null,
+  };
+}

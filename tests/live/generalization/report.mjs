@@ -16,5 +16,5 @@ const summary = summarize(samples, read(auditFolder, 'report.json'), read(browse
 const output = createBatchOutput(dir, 'summary');
 writeFileSync(resolve(output, 'report.json'), JSON.stringify(summary, null, 2), { flag: 'wx', mode: 0o600 });
 console.log(JSON.stringify({ folder: basename(output), complete: summary.completeBatch, all: summary.groups.all, holdout: summary.groups.holdout,
-  classifications: summary.classifications, main: summary.calls.main, repair: summary.calls.repair, latency: summary.latency,
+  classifications: summary.classifications, ...summary.calls, latency: summary.latency,
   needsReview: summary.rows.filter(row => !row.functional || !row.browser || !row.firstPass).map(row => row.id) }, null, 2));

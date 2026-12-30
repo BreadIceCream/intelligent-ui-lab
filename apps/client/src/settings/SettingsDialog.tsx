@@ -5,6 +5,7 @@ import {
 } from '@iui/protocol';
 import { ArrowDownToLine, Asterisk, CircleAlert, CircleCheck, LoaderCircle, Plus, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { MetricHint } from '../MetricHint';
 import { effortHint } from '../reasoning';
 import './settings-dialog.css';
 
@@ -17,15 +18,21 @@ type Props = {
 };
 
 const requestFields = [
-  { name: 'maxOutputTokens', label: '最大输出 Token', hint: '模型默认' },
-  { name: 'timeoutMs', label: '请求超时', unit: '毫秒', hint: '120000' },
+  { name: 'maxOutputTokens', label: '最大输出 Token', hint: '模型默认',
+    detail: '留空使用主模型默认值。填写后，每轮查阅和最终生成请求分别应用这一输出上限。' },
+  { name: 'timeoutMs', label: '请求超时', unit: '毫秒', hint: '不设总时限',
+    detail: '留空时本项目不设总时限。填写后，查阅组件、生成正文和等待修复共用这段时间。' },
 ] as const;
 
 const repairFields = [
-  { name: 'repairMaxRequests', label: '最多修复请求', hint: '默认 1 次' },
-  { name: 'repairMaxTargets', label: '每批修复目标', hint: '默认 3', max: 3 },
-  { name: 'repairMaxOutputTokens', label: '修复最大输出 Token', hint: '模型默认' },
-  { name: 'repairTimeoutMs', label: '修复超时', unit: '毫秒', hint: '总时限' },
+  { name: 'repairMaxRequests', label: '最多修复请求', hint: '默认 1 次',
+    detail: '留空时最多额外发起 1 次修复请求，避免意外增加费用。' },
+  { name: 'repairMaxTargets', label: '每批修复目标', hint: '默认 3 个', max: 3,
+    detail: '每批最多修复 3 个目标。留空时使用这个上限。' },
+  { name: 'repairMaxOutputTokens', label: '修复最大输出 Token', hint: '模型默认',
+    detail: '留空使用修复模型默认值。填写后，每批修复分别应用这一输出上限。' },
+  { name: 'repairTimeoutMs', label: '修复超时', unit: '毫秒', hint: '不单独限时',
+    detail: '留空时不单独限制修复请求时长。设置了总时限时，修复仍受剩余时间约束。' },
 ] as const;
 
 const numberFields = [...requestFields, ...repairFields];
@@ -354,8 +361,11 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
   function numericField(field: NumberField) {
     const id = `${scope}-${field.name}`;
     return (
-      <div key={field.name} className="settings-field">
-        <label htmlFor={id}>{field.label}</label>
+      <div key={field.name} className="settings-field" data-hint-anchor="">
+        <div className="settings-number-label">
+          <label htmlFor={id}>{field.label}</label>
+          <MetricHint label={field.label} iconOnly>{field.detail}</MetricHint>
+        </div>
         <div className="settings-number">
           <input id={id} name={field.name} type="number" min={1} max={'max' in field ? field.max : undefined} step={1}
             inputMode="numeric" placeholder={field.hint} value={draft.limits[field.name]}
@@ -450,10 +460,7 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
               </div>
             </section>
             <section className="settings-section" aria-labelledby={`${scope}-request`}>
-              <div className="settings-section-heading">
-                <h3 id={`${scope}-request`}>请求限制</h3>
-                <p className="settings-help">留空使用默认值</p>
-              </div>
+              <h3 id={`${scope}-request`}>请求限制</h3>
               <div className="settings-section-content settings-number-grid">
                 {requestFields.map(numericField)}
               </div>
@@ -503,7 +510,6 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
                         }} />
                     </div>
                     <div className="settings-number-grid">{repairFields.map(numericField)}</div>
-                    <p className="settings-help">每次请求最多修复 3 处。</p>
                   </div>
                 )}
               </div>

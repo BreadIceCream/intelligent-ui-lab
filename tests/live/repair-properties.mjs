@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertBatchName, batchFile, writeBatch } from './batch-paths.mjs';
+import { repairSignal } from './repair-signal.mjs';
 import { EvaluationFailure } from './evidence.mjs';
 
 const protocols = { A: 'legacy', B: 'json', C: 'cfg' };
@@ -154,7 +155,7 @@ async function capture(letter, protocol, settings, dir, tools) {
   record('fixture', { request, raw, prefixLength: prefix.length, brokenLength: broken.length, range });
 
   const abort = new AbortController();
-  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(timeoutMs)]);
+  const signal = repairSignal(abort.signal, timeoutMs);
   const requested = Promise.withResolvers();
   const proceed = Promise.withResolvers();
   signal.addEventListener('abort', () => requested.resolve(false), { once: true });
@@ -322,7 +323,6 @@ export async function runPropertiesBatch(mode, batch, offlineReplacement = expec
   const { RuntimeController } = await load('packages/runtime/src/controller.ts');
   const { createQuickJSEngine } = await load('packages/runtime/src/quickjs.ts');
   const { applyRepairRecords, isModelId, parseStreamMessage } = await load('packages/protocol/src/index.ts');
-  const { defaultLiveTimeoutMs } = await load('apps/server/src/model/answer.ts');
   const settings = mode === '--live' ? await (await load('apps/server/src/model/config.ts')).readModelConfig() : {
     enabled: true, model: 'offline', apiKey: 'offline-fixture-only', repair: { model: 'offline' },
   };
@@ -332,7 +332,7 @@ export async function runPropertiesBatch(mode, batch, offlineReplacement = expec
   const repair = { model: settings.repair.model, timeoutMs: settings.repair.timeoutMs,
     maxOutputTokens: settings.repair.maxOutputTokens, maxTargets: 1, maxRequests: 1 };
   const config = { ...settings, repair };
-  const timeoutMs = settings.timeoutMs ?? defaultLiveTimeoutMs;
+  const { timeoutMs } = settings;
   const dir = writeBatch(batch, { exclusive: true });
   const report = { schemaVersion: 1, mode, started: new Date().toISOString(),
     head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),

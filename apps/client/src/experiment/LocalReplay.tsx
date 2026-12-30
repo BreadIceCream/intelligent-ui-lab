@@ -1,9 +1,11 @@
 import { CircleAlert, CircleCheck, X } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
 import { RuntimeTree } from '../runtime/RuntimeTree';
 import { ModelRuntimeFeedback } from '../model/ModelRuntimeFeedback';
+import { LookupActivity } from '../model/LookupActivity';
 import type { readReplaySource } from './replay';
+import { summarizeExperiment } from './summary';
 import { maxExperimentBytes, type ExperimentRecord } from './types';
 
 type Replay = ReturnType<typeof readReplaySource> & {
@@ -81,6 +83,10 @@ export function useLocalReplay() {
 export function ReplayAnswer({ replay, close }: { replay: Replay; close: () => void }) {
   const { controller, record, operations, mismatches } = replay;
   const Icon = mismatches ? CircleAlert : CircleCheck;
+  const components = useMemo(() => {
+    const { lookupBatches } = summarizeExperiment(record);
+    return [...new Set(lookupBatches.flatMap(batch => batch.components))];
+  }, [record]);
   return (
     <section className="model-answer" aria-label="本地回放" data-testid="experiment-replay">
       <header className="model-chat-bar">
@@ -98,6 +104,7 @@ export function ReplayAnswer({ replay, close }: { replay: Replay; close: () => v
             <Icon size={16} aria-hidden="true" />
             <span>回放完成 · 已复核 {operations} 次操作{mismatches ? `，${mismatches} 处与记录不一致` : '，未发现操作与状态差异'}</span>
           </p>
+          <LookupActivity components={components} />
           <div className="model-preview" data-testid="replay-preview">
             {controller.getSnapshot().tree ? <RuntimeTree controller={controller} /> : <p>此记录没有可显示的程序。</p>}
           </div>

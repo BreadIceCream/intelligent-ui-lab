@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type RepairRecord, type ReplayRequest, type Scalar } from '@iui/protocol';
+import { componentTypes, maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type RepairRecord, type ReplayRequest, type Scalar } from '@iui/protocol';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { temperatureReplay } from '../../../../fixtures/runtime';
@@ -54,6 +54,8 @@ const begin = { type: 'answer.start' };
 const complete = { type: 'answer.complete' };
 const text = (delta: string, offset = 0) => ({ type: 'markdown.delta', offset, delta });
 const source = (delta: string) => ({ type: 'model.delta', delta });
+const lookupStart = { type: 'model.lookup.start' };
+const lookup = { type: 'model.lookup', components: ['Slider', 'Value'], elapsedMs: 15, usage: { inputTokens: 2, outputTokens: 0 } };
 
 function retainsDeclarations(message: ReturnType<ReturnType<typeof transport>[number]['snapshot']>) {
   return { ...message, program: { ...message.program, states: temperatureReplay[1].states } };
@@ -70,6 +72,180 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it('查阅活动在开始与完成时更新，正文期间保留已确认组件的引用', async () => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  const idle = result.current.lookup;
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  expect(result.current.lookup).toBe(idle);
+  await act(async () => stream.send(begin));
+  const initialRecord = result.current.journal!.getSnapshot();
+  await act(async () => stream.send(lookupStart));
+  expect(result.current.lookup).toEqual({ pending: true, components: [] });
+  expect(result.current.lookup.components).toBe(idle.components);
+  expect(result.current).toMatchObject({ rawText: '', markdownPreview: null, version: 0, entries: [begin] });
+  expect(result.current.journal!.getSnapshot()).toBe(initialRecord);
+
+  await act(async () => stream.send(lookup));
+  const first = result.current.lookup;
+  expect(first).toEqual({ pending: false, components: ['Slider', 'Value'] });
+  await act(async () => stream.send(lookupStart));
+  expect(result.current.lookup).toEqual({ pending: true, components: ['Slider', 'Value'] });
+  expect(result.current.lookup.components).toBe(first.components);
+  await act(async () => stream.send({ ...lookup, components: ['Box', 'Slider', 'Text'] }));
+  const confirmed = result.current.lookup;
+  expect(confirmed).toEqual({ pending: false, components: ['Slider', 'Value', 'Box', 'Text'] });
+  expect(Object.isFrozen(confirmed) && Object.isFrozen(confirmed.components)).toBe(true);
+
+  await act(async () => stream.send(source('回答'), text('回答'), stream.snapshot(2), complete));
+  expect(result.current).toMatchObject({ phase: 'complete', version: 2, rawText: '回答' });
+  expect(result.current.lookup).toBe(confirmed);
+  const saved = serializeReplay(result.current.journal!.getSnapshot());
+  expect(saved).not.toContain(lookupStart.type);
+  expect(summarizeExperiment(parseExperiment(saved)).lookupBatches.map(batch => batch.components))
+    .toEqual([['Slider', 'Value'], ['Box', 'Slider', 'Text']]);
+});
+
+it('保留多轮查阅和最终生成的独立回执，只有正文进入修复和首个程序计时', async () => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  const second = { ...lookup, components: ['Value', 'Box'], elapsedMs: 25, usage: { inputTokens: 3, outputTokens: 1 } };
+  const third = { ...lookup, components: ['Text'], elapsedMs: 8, usage: { inputTokens: 1, outputTokens: 2 } };
+  await act(async () => stream.send(begin, lookup, second, third));
+  expect(result.current).toMatchObject({ phase: 'running', rawText: '', markdownPreview: null, version: 0, recovery: null, entries: [begin] });
+  const journal = result.current.journal!;
+  const before = journal.getSnapshot();
+  expect(before.steps).toMatchObject([{ message: begin }, { message: lookup }, { message: second }, { message: third }]);
+  expect(summarizeExperiment(before)).toMatchObject({
+    firstCommitMs: null, mainUsage: null, lookupBatches: [
+      { components: lookup.components, elapsedMs: lookup.elapsedMs, usage: lookup.usage },
+      { components: second.components, elapsedMs: second.elapsedMs, usage: second.usage },
+      { components: third.components, elapsedMs: third.elapsedMs, usage: third.usage },
+    ],
+    totalUsage: null,
+  });
+
+  const rawText = '摄氏😀';
+  const repairs = [{ method: 'local', code: 'visual.omit', start: 0, end: 2, replacement: '温标', line: 1, column: 1 }];
+  const mainUsage = { inputTokens: 8, outputTokens: 2 };
+  await act(async () => stream.send(
+    source(rawText), { type: 'repair.records', version: 2, repairs }, stream.snapshot(2),
+    { type: 'repair.status', status: 'pending', count: 1, elapsedMs: 0 },
+    { type: 'repair.status', status: 'failed', count: 1, elapsedMs: 2, inputTokens: 1, outputTokens: 3 },
+    { ...complete, usage: mainUsage },
+  ));
+  const committed = { version: 2, rawText, recovery: { repairs, effectiveText: '温标😀' } };
+  expect(result.current).toMatchObject({ phase: 'complete', ...committed });
+
+  const record = journal.getSnapshot();
+  const replay = parseExperiment(serializeReplay(record));
+  expect(replay.steps).toEqual(record.steps);
+  expect(readReplaySource(replay)).toEqual(committed);
+  expect(summarizeExperiment(replay)).toMatchObject({
+    mainUsage, firstCommitMs: record.steps[6].atMs, totalUsage: { inputTokens: 15, outputTokens: 8 },
+  });
+  expect(summarizeExperiment(record)).toEqual(summarizeExperiment(replay));
+});
+
+it.each([
+  { name: '在开始前', frames: [lookup, begin], accepted: 0, error: /流消息顺序无效/ },
+  { name: '原文后', frames: [begin, source('原文'), lookup], accepted: 0, error: /查阅顺序无效/ },
+  { name: '临时正文后', frames: [begin, text('临时正文'), lookup], accepted: 0, error: /查阅顺序无效/ },
+  { name: '诊断后', frames: [begin, { type: 'diagnostic', stage: 'model', line: 1, message: '诊断' }, lookup],
+    accepted: 0, error: /查阅顺序无效/ },
+  { name: '已查阅后混入正文', frames: [begin, lookup, source('原文'), lookup], accepted: 1, error: /查阅顺序无效/ },
+  { name: '重复开始无法重置阶段', frames: [begin, lookup, begin, lookup], accepted: 1, error: /流消息顺序无效/ },
+  { name: '查阅无新增后仍继续查询', frames: [begin, lookup, lookup, { ...lookup, components: ['Box'] }],
+    accepted: 2, error: /查阅已结束/ },
+  { name: '已查完整个目录后继续查询', frames: [begin, { ...lookup, components: componentTypes }, lookup],
+    accepted: 1, error: /查阅已结束/ },
+  { name: '伪造回执', frames: [begin, { ...lookup, usage: { inputTokens: 2 } }], accepted: 0, error: /无效的流消息/ },
+  { name: '开始前查阅', frames: [lookupStart, begin], accepted: 0, error: /流消息顺序无效/ },
+  { name: '同时查阅两次', frames: [begin, lookupStart, lookupStart], accepted: 0, error: /查阅在进行中/ },
+  { name: '查阅中收到原文', frames: [begin, lookupStart, source('原文')], accepted: 0, error: /查阅尚未结束/ },
+  { name: '查阅中收到暂时正文', frames: [begin, lookupStart, text('正文')], accepted: 0, error: /查阅尚未结束/ },
+  { name: '查阅中收到成功终态', frames: [begin, lookupStart, complete], accepted: 0, error: /查阅尚未结束/ },
+  { name: '原文后开始查阅', frames: [begin, source('原文'), lookupStart], accepted: 0, error: /查阅顺序无效/ },
+  { name: '目录关闭后开始查阅', frames: [begin, { ...lookup, components: componentTypes }, lookupStart],
+    accepted: 1, error: /查阅已结束/ },
+  { name: '开始帧夹带未确认名称', frames: [begin, { ...lookupStart, components: ['Slider'] }],
+    accepted: 0, error: /无效的流消息/ },
+])('拒绝非法的查阅帧：$name', async ({ frames, accepted, error }) => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  await act(async () => stream.send(...frames, stream.snapshot(2), complete));
+  expect(result.current).toMatchObject({ phase: 'interrupted', diagnosticFailure: true, version: 0, error: expect.stringMatching(error) });
+  expect(stream.signal.aborted).toBe(true);
+  expect(result.current.lookup.pending).toBe(false);
+  const record = result.current.journal!.getSnapshot();
+  expect(summarizeExperiment(record).lookupBatches).toHaveLength(accepted);
+  expect(parseExperiment(serializeReplay(record)).steps).toEqual(record.steps);
+});
+
+it.each([lookup, lookupStart])('在已有快照时拒绝查阅并保留有效预览，离线模式也拒绝查阅（$type）', async frame => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [first] = streams;
+  await act(async () => first.send(begin, source('原文'), first.snapshot(2), frame, first.snapshot(3), complete));
+  expect(result.current).toMatchObject({ phase: 'interrupted', error: expect.stringMatching(/查阅顺序无效/),
+    version: 2, rawText: '原文' });
+
+  act(() => { result.current.start({ ...request, mode: 'mock', scenario: 'temperature' }); });
+  await act(async () => streams[1].send(begin, frame, complete));
+  expect(result.current).toMatchObject({
+    phase: 'interrupted', error: '当前来源不接受组件文档查阅。', version: 0, rawText: '',
+  });
+  expect(result.current.journal!.getSnapshot().steps).toHaveLength(1);
+});
+
+it('查阅期间取消只保留已知回执，下一个回答从零开始', async () => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [first] = streams;
+  await act(async () => first.send(begin, lookup, lookupStart));
+  const { components } = result.current.lookup;
+  expect(result.current.lookup.pending).toBe(true);
+  act(() => result.current.cancel());
+  expect(first.signal.aborted).toBe(true);
+  expect(result.current.lookup.pending).toBe(false);
+  expect(result.current.lookup.components).toBe(components);
+  const record = result.current.journal!.getSnapshot();
+  expect(summarizeExperiment(parseExperiment(serializeReplay(record)))).toMatchObject({
+    phase: 'cancelled', lookupBatches: [{ usage: lookup.usage }], mainUsage: null, totalUsage: null,
+  });
+
+  act(() => { result.current.start(request); });
+  expect(result.current.lookup).toEqual({ pending: false, components: [] });
+  const usage = { inputTokens: 7, outputTokens: 4 };
+  await act(async () => streams[1].send(begin, source('回答'), { ...complete, usage }));
+  expect(summarizeExperiment(result.current.journal!.getSnapshot())).toMatchObject({
+    phase: 'complete', lookupBatches: [], mainUsage: usage, totalUsage: usage,
+  });
+});
+
+it.each(['interrupted', 'failed'] as const)('查阅中的连接中断或上游错误清除等待状态（%s）', async phase => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const [stream] = streams;
+  await act(async () => stream.send(begin, lookupStart));
+  expect(result.current.lookup.pending).toBe(true);
+  await act(async () => {
+    if (phase === 'failed') stream.send({ type: 'answer.error', message: '无法查阅。' });
+    else stream.close();
+  });
+  expect(result.current).toMatchObject({ phase, lookup: { pending: false, components: [] } });
+  const record = parseExperiment(serializeReplay(result.current.journal!.getSnapshot()));
+  expect(summarizeExperiment(record)).toMatchObject({ phase, lookupBatches: [], mainUsage: null, totalUsage: null });
 });
 
 it('立即发布首段，合并同帧增量，正式内容接替后保留原文与用户输入', async () => {

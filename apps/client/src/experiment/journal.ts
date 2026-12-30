@@ -108,7 +108,8 @@ export class ExperimentJournal {
 
   stream(message: StreamMessage, operation?: Operation): void {
     // 临时展示不会占用时间线、记录容量或操作计数。
-    if (message.type === 'markdown.delta' || this.phase !== 'running' || message.answerId !== this.meta.answerId) return;
+    if (message.type === 'markdown.delta' || message.type === 'model.lookup.start' ||
+        this.phase !== 'running' || message.answerId !== this.meta.answerId) return;
     const atMs = this.time();
     const publication = isProgramPublication(message);
     if (publication && !operation) {

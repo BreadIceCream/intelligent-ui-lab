@@ -234,19 +234,20 @@ function useAnswerReveal(controller: RuntimeController, phase: AnswerPhase, visi
 type Props = {
   controller: RuntimeController;
   phase: AnswerPhase;
+  lookingUp?: boolean;
   visible: boolean;
   error: string | null;
   preview: { text: string; version: number } | null;
 };
 
-export const StreamPreview = memo(function StreamPreview({ controller, phase, visible, error, preview }: Props) {
+export const StreamPreview = memo(function StreamPreview({ controller, phase, visible, error, preview, lookingUp }: Props) {
   const running = phase === 'running';
   // 与 RuntimeTree 读取同一版号。控制器一提交就隐藏旧尾段，无需等下个网络帧。
   const version = useSyncExternalStore(controller.subscribe, () => controller.getSnapshot().version);
   const draft = running && preview?.version === version ? preview.text : '';
   const hasDraft = !!draft.trim();
   const { container, arrived } = useAnswerReveal(controller, phase, visible, version, draft);
-  const waiting = !arrived && !error;
+  const waiting = !arrived && !error && !lookingUp;
   return (
     <div className="model-flow" data-model-program={version} ref={container}>
       <CommittedAnswer controller={controller} />

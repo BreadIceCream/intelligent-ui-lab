@@ -1,5 +1,5 @@
 import labMark from '../lab-mark.svg';
-import type { UINode } from '@iui/protocol';
+import { componentGroups, type UINode } from '@iui/protocol';
 import {
   AlignLeft,
   Box,
@@ -180,14 +180,6 @@ const componentDetails = {
   AreaChart: { icon: ChartArea, title: '面积图', description: '展示累计注水量，可在图表数据中核对各阶段读数。' },
   ScatterChart: { icon: ChartScatter, title: '散点图', description: '同时查看用时与解决率的偏差，两条坐标轴都支持负值。' },
 } satisfies Record<NodeType, { icon: LucideIcon; title: string; description: string }>;
-
-const componentGroups = {
-  布局与容器: ['Box', 'Row', 'Grid', 'Stack', 'Spacer', 'ScrollArea', 'AspectRatio', 'Card', 'List', 'Disclosure', 'Tabs', 'Show', 'Carousel', 'Divider'],
-  内容与媒体: ['Heading', 'Text', 'Markdown', 'Image', 'Icon', 'Avatar', 'Badge', 'CodeBlock', 'Formula'],
-  数据展示: ['Value', 'Progress', 'Table', 'BarChart', 'LineChart', 'AreaChart', 'ScatterChart', 'DonutChart', 'Diagram', 'GeoMap'],
-  输入与操作: ['Button', 'Slider', 'RangeSlider', 'Stepper', 'NumberInput', 'Input', 'Textarea', 'Checkbox', 'Switch', 'Select', 'Combobox', 'MultiSelect', 'RadioGroup', 'SegmentedControl', 'DatePicker', 'CopyButton', 'Link'],
-  反馈与浮层: ['Tooltip', 'Popover', 'Dialog', 'Spinner', 'Skeleton', 'Alert'],
-} satisfies Record<string, NodeType[]>;
 
 const groups = [
   { label: exampleGroup, samples: examples },

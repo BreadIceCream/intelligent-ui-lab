@@ -61,8 +61,13 @@ export async function createProtocolBrowser(dir) {
         try {
           let incoming = '';
           for await (const part of req) incoming += part;
-          const { answerId } = JSON.parse(incoming);
+          const selection = JSON.parse(incoming);
+          const { answerId } = selection;
           if (typeof answerId !== 'string') throw new Error('Missing browser answerId');
+          if (run.body.mode === 'live' && run.body.model &&
+              (selection.mode !== 'live' || selection.model !== run.body.model || selection.reasoningEffort !== run.body.reasoningEffort)) {
+            throw new Error('Browser model or reasoning selection does not match capture');
+          }
           run.started = performance.now();
           const response = await run.submit(run.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(run.body), redirect: 'error' });
           if (!response.ok || !response.body) throw new Error(`Upstream HTTP ${response.status}`);
@@ -73,7 +78,10 @@ export async function createProtocolBrowser(dir) {
             const lines = frame.split('\n').map(line => {
               if (!line.startsWith('data:')) return line;
               const message = JSON.parse(line.slice(5).trim());
-              if (message.type === 'answer.complete' || message.type === 'answer.error') run.terminalAt ??= performance.now();
+              if (message.type === 'answer.complete' || message.type === 'answer.error') {
+                run.terminalAt ??= performance.now();
+                run.boundary.resolve();
+              }
               return `data: ${JSON.stringify(withAnswerId(message, answerId))}`;
             });
             res.write(lines.join('\n') + '\n\n');
@@ -92,6 +100,7 @@ export async function createProtocolBrowser(dir) {
           res.end();
         } finally {
           run.closedAt = performance.now();
+          run.boundary.resolve();
         }
       });
     },
@@ -110,7 +119,7 @@ export async function createProtocolBrowser(dir) {
     if (target.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) || target.username || target.password) throw new Error('Capture endpoint must be local HTTP');
     const caseDir = resolve(output, `${id}-${protocol}`);
     await mkdir(caseDir);
-    const run = active = { url: target.href, body, submit, used: false, started: null, terminalAt: null, closedAt: null, errors: [] };
+    const run = active = { url: target.href, body, submit, used: false, started: null, terminalAt: null, closedAt: null, errors: [], boundary: Promise.withResolvers() };
     const result = { id, protocol, firstInteractionMs: null, interaction: null, status: null, completedMs: null,
       businessTarget: null, raw: null, diagnostics: null, runErrors: null, uiErrors: [], errors: run.errors, blocked: [] };
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN', serviceWorkers: 'block' });
@@ -119,7 +128,13 @@ export async function createProtocolBrowser(dir) {
       await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
       await context.route('**/*', route => {
         const requestUrl = new URL(route.request().url());
-        if (requestUrl.origin === origin && requestUrl.pathname === '/api/settings') return settingsRead(route);
+        if (requestUrl.origin === origin && requestUrl.pathname === '/api/settings') {
+          if (body.mode === 'live' && body.model && route.request().method() === 'POST' && route.request().postDataJSON()?.action === 'read') {
+            return route.fulfill({ json: { models: [body.model], hasApiKey: false, canImport: false, repairEnabled: false,
+              repairMaxRequests: 3, repairMaxTargets: 3 } });
+          }
+          return settingsRead(route);
+        }
         if (requestUrl.origin !== origin || (requestUrl.pathname.startsWith('/api/') && requestUrl.pathname !== '/api/answer')) {
           result.blocked.push(requestUrl.href); return route.abort();
         }
@@ -130,17 +145,42 @@ export async function createProtocolBrowser(dir) {
       await page.goto(`${origin}/#model`);
       await page.getByRole('combobox', { name: '回答来源' }).click();
       await page.getByRole('option', { name: '真实模式', exact: true }).click();
+      if (body.mode === 'live' && body.model) {
+        const model = page.getByRole('combobox', { name: '模型', exact: true });
+        await model.click();
+        const picker = page.getByRole('dialog', { name: '选择模型和推理强度' });
+        const slider = picker.getByRole('slider', { name: '推理强度', exact: true });
+        if (body.reasoningEffort !== undefined) {
+          const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+          const index = levels.indexOf(body.reasoningEffort);
+          if (index < 0) throw new Error('Invalid browser reasoning selection');
+          await slider.focus();
+          await slider.press('Home');
+          for (let i = 0; i < index; i++) await slider.press('ArrowRight');
+          await expect(slider).toHaveValue(String(index + 1));
+          await expect(slider).toHaveAttribute('aria-valuetext', new RegExp(` · ${body.reasoningEffort}$`));
+        } else await expect(slider).toHaveAttribute('aria-valuetext', '模型默认');
+        await page.keyboard.press('Escape');
+      }
       await page.getByRole('combobox', { name: '输出协议' }).click();
       await page.getByRole('option', { name: labels[protocol], exact: true }).click();
       await page.getByRole('textbox', { name: '问题' }).fill(question);
       await page.getByRole('button', { name: '提交问题', exact: true }).click();
+      await expect.poll(() => run.used, { timeout: controlTimeout, message: 'Browser did not submit an answer request' }).toBe(true);
       const preview = page.getByTestId('model-preview');
       const status = page.getByTestId('model-status');
       const terminal = status.and(page.locator(terminalPhases.map(phase => `[data-phase="${phase}"]`).join(',')));
-      const terminalObserved = terminal.waitFor({ state: 'visible', timeout: 150000 }).then(() => {
+      const terminalVisible = terminal.waitFor({ state: 'visible', timeout: body.mode === 'live' ? 0 : 150000 }).then(() => {
         result.completedMs = run.started === null ? null : Math.round(performance.now() - run.started);
         return true;
       }, () => false);
+      const terminalObserved = body.mode !== 'live' ? terminalVisible : Promise.race([
+        terminalVisible,
+        run.boundary.promise.then(() => terminal.waitFor({ state: 'visible', timeout: controlTimeout }).then(() => {
+          result.completedMs = run.started === null ? null : Math.round(performance.now() - run.started);
+          return true;
+        }, () => false)),
+      ]);
       const target = targets[id];
       const preferred = numberCandidates(preview, page, target.name);
       const candidates = id === 'LAB' ? preferred : preferred.or(preview.getByRole('slider').filter({ visible: true }));
@@ -157,7 +197,7 @@ export async function createProtocolBrowser(dir) {
 
       result.generationProbe = { state: 'unobserved', reason: 'terminal-before-readback' };
       try {
-        await candidates.or(terminal).first().waitFor({ state: 'visible', timeout: 150000 });
+        await Promise.race([candidates.or(terminal).first().waitFor({ state: 'visible', timeout: body.mode === 'live' ? 0 : 150000 }), terminalObserved]);
         if (await isGenerating()) {
           const name = await numberName(preview, page, id);
           const initial = await readNumberTarget(preview, name);

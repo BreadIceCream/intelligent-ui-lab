@@ -4,6 +4,7 @@ import {
   type ProgramSnapshot, type RepairRecord, type StateValue, type UIEvent, type UINode,
 } from '@iui/protocol';
 import { readControlEvent, type RuntimeController, type RuntimeSnapshot, type VisualRecovery } from '@iui/runtime';
+import { AnswerStreamStart } from '../stream/answer-stream-start';
 import { RepairDecisions } from '../stream/repair-decisions';
 import { hasVisibleAnswer, isAnswerTerminal, isProgramPublication, RepairPublications, sameRepairRecord } from '../stream/repair-publications';
 import { stateDifference } from './journal';
@@ -121,8 +122,8 @@ function sameData(a: unknown, b: unknown): boolean {
 }
 
 class StreamOrder {
-  started = false;
   terminal: Extract<RecordedStreamMessage, { type: 'answer.complete' | 'answer.error' }> | undefined;
+  private readonly start: AnswerStreamStart;
   private rawText = '';
   private readonly rawBytes = new Utf8ByteCounter();
   private readonly repairDecisions = new RepairDecisions();
@@ -135,18 +136,22 @@ class StreamOrder {
   private baseline = false;
   private protectedRejection = false;
 
-  constructor(private readonly mode: ExperimentMeta['mode']) {}
+  constructor(private readonly mode: ExperimentMeta['mode']) {
+    this.start = new AnswerStreamStart(mode === 'live');
+  }
 
   add(message: RecordedStreamMessage, version: number, result: OperationResult | undefined): void {
-    if (this.terminal || (message.type === 'answer.start' ? this.started : !this.started) ||
+    if (this.terminal ||
         (this.pending && (message.type !== 'program.snapshot' || message.program.version !== this.pending.version)) ||
         (this.batch?.candidate && !this.pending && message.type !== 'repair.records')) {
       reject('记录中的流消息顺序无效。');
     }
     if (this.baseline && !isAnswerTerminal(message)) reject('记录中的独立程序后应紧接生成终态。');
+    const startProblem = this.start.check(message);
+    if (startProblem) reject(startProblem);
     switch (message.type) {
       case 'answer.start':
-        this.started = true;
+      case 'model.lookup':
         break;
       case 'answer.paused':
         reject('模型实验记录不能包含回放暂停帧。');
@@ -257,7 +262,7 @@ class StreamOrder {
     }
     if ((phase === 'complete' && this.terminal?.type === 'answer.complete') ||
         (phase === 'partial' && this.terminal?.type === 'answer.error' && this.terminal.partial === true) ||
-        (phase === 'failed' && (!this.started || this.terminal?.type === 'answer.error'))) return;
+        (phase === 'failed' && (!this.start.started || this.terminal?.type === 'answer.error'))) return;
     reject('记录中的生成终态不一致。');
   }
 }
@@ -339,6 +344,7 @@ function readStep(input: unknown, answerId: string): ExperimentStep {
     const message = parseStreamMessage(input.message, answerId);
     if (!message) reject('记录中包含无效的流消息或程序快照。');
     if (message.type === 'markdown.delta') reject('实验记录不能包含临时正文。');
+    if (message.type === 'model.lookup.start') reject('实验记录不能包含临时组件查阅。');
     const fields = ['kind', 'atMs', 'message'];
     if (isProgramPublication(message) && exact(input, [...fields, 'result'])) {
       return { kind, atMs, message, result: readResult(input.result) };

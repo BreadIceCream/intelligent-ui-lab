@@ -1,9 +1,11 @@
 import { compileSource, nativeGlobals } from '@iui/compiler';
-import { componentMetadata, componentTypes, iconNames, imageAssets, modelProtocols, type UINode } from '@iui/protocol';
+import { componentGroups, componentMetadata, componentTopics, componentTypes, iconNames, imageAssets, modelProtocols, type UINode } from '@iui/protocol';
 import { expect, it, vi } from 'vitest';
 import dynamicCases from '../../../../tests/live/dynamic.json';
 import foundationCases from '../../../../tests/live/foundations.json';
-import { buildInstructions } from './prompt';
+import { componentExample } from './catalog';
+import { encodeExample } from './formats';
+import { buildGenerationInstructions, buildInstructions } from './prompt';
 
 const fence = '```';
 const exampleHeading = /\n\n(?:通用交互示例|集合派生示例|动态视图示例|选择与区间示例)\n/u;
@@ -120,7 +122,8 @@ it.each(modelProtocols)('expands every compact %s field back to the shared contr
   expect(examples).toHaveLength(4);
   expect(examples).toEqual(expandedExamples);
   expect(catalog).toContain('禁止外部模块、网络、异步任务、动态执行、原型反射、随机数和宿主接口');
-  expect(catalog).toContain('禁用 id、source、className、style、展开和重复属性');
+  expect(catalog).toContain('禁用未登记和重复属性、JSX 属性展开、id、source、className、style');
+  expect(catalog).toContain('数组及对象展开');
   expect(catalog).toContain('源文至多 64 KiB UTF-8');
 
   const containers = /^容器 = (.+)$/mu.exec(catalog)![1].split(' ');
@@ -222,7 +225,7 @@ it.each(modelProtocols)('%s distinguishes a themed icon tile from an explicit fo
 it.each(modelProtocols)('%s explains how to publish a usable first section without splitting a layout', protocol => {
   for (const style of ['compact', 'expanded'] as const) {
     const guidance = buildInstructions(protocol, style).split('每个组件只允许')[0];
-    expect(guidance).toContain(protocol === 'legacy' ? '独立顶层组件' : 'jsx 块闭合后');
+    expect(guidance).toContain('依赖就绪的完整组件或分组可在外层闭合前预览');
     expect(guidance).toMatch(/长界面.*先.*控件.*结果/u);
     expect(guidance).toContain('同组布局保持完整');
     expect(guidance).toContain('条件和列表表达式只放在静态容器内');
@@ -332,8 +335,8 @@ it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations i
 });
 
 it.each([
-  ['expanded', 'Intelligent UI 输出指令 v17-expanded'],
-  ['compact', 'Intelligent UI 输出指令 v17'],
+  ['expanded', 'Intelligent UI 输出指令 v18-expanded'],
+  ['compact', 'Intelligent UI 输出指令 v18'],
 ] as const)('builds versioned %s instructions without SDK settings, secrets or evaluation topics', (layout, heading) => {
   const instructions = () => layout === 'expanded' ? buildInstructions('legacy', 'expanded') : buildInstructions('legacy');
   const baseline = instructions();
@@ -348,6 +351,32 @@ it.each([
     expect(prompt).not.toMatch(/OPENAI_|test-model-|https?:\/\/|温度|摄氏|华氏|松饼|食谱|配料|阶梯|计价|留出题/u);
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+it('covers the same component registry in the page groups and production topics', () => {
+  expect(Object.values(componentGroups).flat().sort()).toEqual([...componentTypes].sort());
+  expect(Object.values(componentTopics).flat().sort()).toEqual([...componentTypes].sort());
+  const prompt = buildGenerationInstructions('legacy', false);
+  for (const [topic, members] of Object.entries(componentTopics)) {
+    expect(prompt.split('\n')).toContain(`${topic} ${members.join('、')}`);
+  }
+});
+
+it.each(modelProtocols)('compiles the %s initial example and all generated component examples', protocol => {
+  const prompt = buildGenerationInstructions(protocol, false);
+  expect(prompt.startsWith('Intelligent UI 输出指令 v18\n')).toBe(true);
+  expect(Buffer.byteLength(prompt)).toBeLessThan(Buffer.byteLength(buildInstructions(protocol)));
+  expect(prompt).toContain('静态内容直接用 Markdown');
+  expect(prompt).toContain('空数组和空字符串是否适用于某字段，以该字段契约为准');
+  expect(prompt).toContain('始终沿用本轮协议');
+  const example = prompt.split('\n最小交互示例\n')[1];
+  const generated = compileSource(example, 'prompt-initial', protocol);
+  expect(generated.root.children?.map(node => node.type)).toEqual(['Markdown', 'Slider', 'Value']);
+  expect(generated.bindings).toHaveLength(1);
+  for (const component of componentTypes) {
+    const document = compileSource(encodeExample(protocol, componentExample(component)), 'prompt-lookup', protocol);
+    expect(document.root.children?.[0].type, component).toBe(component);
   }
 });
 

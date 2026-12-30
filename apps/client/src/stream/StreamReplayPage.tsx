@@ -1,9 +1,9 @@
 import { Select } from '@iui/components';
-import type { ReplayRequest, StreamMessage } from '@iui/protocol';
+import type { ReplayRequest } from '@iui/protocol';
 import { ArrowRight, Play, RotateCcw, Square } from 'lucide-react';
 import { useState } from 'react';
 import { RuntimeTree } from '../runtime/RuntimeTree';
-import { useAnswerStream, type AnswerPhase } from './use-answer-stream';
+import { useAnswerStream, type AnswerPhase, type MessageEntry } from './use-answer-stream';
 import './stream.css';
 
 const scenarios = {
@@ -33,7 +33,7 @@ const statusLabels: Record<AnswerPhase, string> = {
   failed: '回放失败',
 };
 
-const messageLabels: Record<Exclude<StreamMessage['type'], 'markdown.delta'>, string> = {
+const messageLabels: Record<MessageEntry['type'], string> = {
   'model.delta': '模型原文',
   'repair.records': '修复记录',
   'repair.status': '修复状态',

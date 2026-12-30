@@ -1,4 +1,5 @@
-import { componentMetadata, componentTypes, type ComponentDefinition, type ComponentField } from '@iui/protocol';
+import { componentMetadata, componentTopics, componentTypes, type ComponentDefinition, type ComponentField, type UINode } from '@iui/protocol';
+import type { OutputBlock } from './formats';
 
 type Parameter = { name: string; label: string; detail: string };
 const componentSpecificFields = new Set(['tone', 'variant', 'weight', 'value', 'onChange', 'title']);
@@ -41,6 +42,53 @@ export function expandedCatalog(): string[] {
 export function scopedCatalog(components: readonly string[]): string[] {
   const selected = new Set(components);
   return entries.filter(({ component }) => selected.has(component)).map(expandedEntry);
+}
+
+export const componentIndex = Object.entries(componentTopics).map(([name, components]) => `${name} ${components.join('、')}`);
+
+const contracts = new Map(entries.map(entry => [entry.component, expandedEntry(entry)]));
+
+export function componentContract(component: UINode['type']): string {
+  return contracts.get(component)!;
+}
+
+const specialExamples: Partial<Record<UINode['type'], Record<string, unknown>>> = {
+  MultiSelect: { options: [{ label: '甲组', value: 'a' }, { label: '乙组', value: 'b' }] },
+  Tabs: { value: '概览', options: ['概览', '详情'] },
+  Icon: { d: 'M4 12l5 5L20 6' },
+  ScatterChart: { labels: ['甲', '乙'], xValues: [-2, 1], yValues: [3, -1] },
+  LineChart: { labels: ['甲', '乙'], values: [1, 2], compareName: '对照', compareValues: [2, 3] },
+};
+
+export function componentExample(component: UINode['type']): OutputBlock[] {
+  const { jsxFields, control, container, requiresCompleteChildren, sources } = componentMetadata[component];
+  const props = new Map(Object.entries(jsxFields).filter(([name, field]) => field.required || name === sources?.[0])
+    .map(([name, field]) => [name, field.sample as unknown]));
+  const special = specialExamples[component];
+  if (sources && special && Object.hasOwn(special, sources[1])) props.delete(sources[0]);
+  for (const [name, value] of Object.entries(special ?? {})) props.set(name, value);
+
+  // 可执行块共享顶层作用域。为每种控件生成独立名称，保证按主题查出的示例能直接组合。
+  const suffix = component + (control?.event === 'onClick' ? 'Count' : 'Value');
+  const state = suffix[0].toLowerCase() + suffix.slice(1);
+  const setter = 'set' + suffix;
+  const blocks: OutputBlock[] = [];
+  if (control) {
+    const initial = control.event === 'onChange' ? props.get(control.prop) : 0;
+    blocks.push({ kind: 'js', body: `const [${state},${setter}]=useState(${JSON.stringify(initial)});` });
+  }
+  const attrs = [...props].map(([name, value]) => {
+    const expression = name === control?.event ? (control.event === 'onClick' ? `()=>${setter}(${state}+1)` : setter)
+      : control?.event === 'onChange' && name === control.prop ? state : JSON.stringify(value);
+    return ` ${name}={${expression}}`;
+  }).join('');
+  let children = '';
+  if (requiresCompleteChildren) {
+    const options = props.get('options') as string[];
+    children = options.map(label => `<Text content={${JSON.stringify(label)}}/>`).join('');
+  } else if (container) children = '<Text content="示例内容"/>';
+  blocks.push({ kind: 'jsx', body: children ? `<${component}${attrs}>${children}</${component}>` : `<${component}${attrs}/>` });
+  return blocks;
 }
 
 // 词典只复用同名字段的相同类型与约束。每个组件行保留所有属性名、可选性和绑定标记。

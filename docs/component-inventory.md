@@ -2,6 +2,8 @@
 
 [Shared 组件目录](../packages/protocol/src/component-metadata.ts)登记了 56 种类型。[属性参考](component-reference.md)列出每种类型的字段、枚举、默认值和可绑定范围。选择组件时先确定用户需要阅读、比较或修改什么，再决定布局。
 
+[组件分组](../packages/protocol/src/component-groups.ts)同时维护侧栏的五个类别和模型可查阅的十四个主题。新增组件时登记一次归属，再核对页面、首轮索引和按需返回的字段。使用方法见[组件文档查询](../apps/server/README.md#responses-请求与指令)。
+
 ## 按任务选择组件
 
 | 使用场景 | 注册类型 | 如何选择 |

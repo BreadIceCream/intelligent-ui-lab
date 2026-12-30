@@ -4,26 +4,38 @@ import type OpenAI from 'openai';
 export type ModelOutputBoundary = {
   event: 'added' | 'done';
   index: number;
-  kind: 'message' | 'custom_tool_call' | 'reasoning' | 'other';
+  kind: 'message' | 'custom_tool_call' | 'function_call' | 'reasoning' | 'other';
   phase: 'commentary' | 'final_answer' | 'unspecified';
 };
 
 export type IndexedOutput = { item: OpenAI.Responses.ResponseOutputItem; index: number };
 type OutputItem = IndexedOutput['item'];
+type IndexedReasoning = { item: OpenAI.Responses.ResponseReasoningItem; index: number };
 type Phase = ModelOutputBoundary['phase'];
 type ItemBoundary = OpenAI.Responses.ResponseOutputItemAddedEvent | OpenAI.Responses.ResponseOutputItemDoneEvent;
 type ItemAddress = { item_id: string; output_index: number };
 type TextAddress = ItemAddress & { content_index: number };
 type ContentPartEvent = OpenAI.Responses.ResponseContentPartAddedEvent | OpenAI.Responses.ResponseContentPartDoneEvent;
-type ItemIdentity = { type: string; id: string | undefined; phase: Phase; done: boolean; text?: MessageText };
+type ItemIdentity = { type: string; id: string | undefined; phase: Phase; done: boolean; text?: MessageText; encrypted?: string };
 const maxOutputItems = 256;
 const maxTextParts = 256;
+const maxEncryptedLength = 1024 * 1024;
 
 export class ModelOutputError extends Error {
   constructor(readonly kind: 'protocol' | 'refusal' | 'sourceLimit') { super(kind); }
 }
 
 function invalid(): never { throw new ModelOutputError('protocol'); }
+
+export function isToolIdentity(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 256 && !!value.trim() && !/[\x00-\x1f\x7f]/u.test(value);
+}
+
+function readEncrypted(value: unknown): string | undefined {
+  if (value == null) return;
+  if (typeof value !== 'string' || !value || value.length > maxEncryptedLength) invalid();
+  return value;
+}
 
 function hasRefusal(item: OutputItem): boolean {
   return item?.type === 'message' && Array.isArray(item.content) && item.content.some(part => part?.type === 'refusal');
@@ -98,9 +110,11 @@ export class ModelOutputItems {
   private body?: number | 'anonymous';
   private seenCommentary = false;
   private retainedBytes = 0;
+  private encryptedLength = 0;
 
   constructor(private readonly live: boolean, private readonly allowsText: boolean,
-    private readonly onBoundary?: (boundary: ModelOutputBoundary) => void) {}
+    private readonly onBoundary?: (boundary: ModelOutputBoundary) => void,
+    private readonly onBody?: () => void, private readonly canContinue = false) {}
 
   boundary({ type, output_index: index, item }: ItemBoundary): { phase: Phase; pending: boolean; text?: string } {
     const event = type === 'response.output_item.added' ? 'added' : 'done';
@@ -112,9 +126,16 @@ export class ModelOutputItems {
     if (item.type === 'message' && observed.id === undefined) invalid();
     const pending = event === 'added' && this.pending(observed);
     observed.done = event === 'done';
-    const kind = item.type === 'message' || item.type === 'custom_tool_call' || item.type === 'reasoning' ? item.type : 'other';
+    const kind = item.type === 'message' || item.type === 'custom_tool_call' || item.type === 'function_call' ||
+      item.type === 'reasoning' ? item.type : 'other';
     const { phase } = observed;
     this.onBoundary?.({ event, index, kind, phase });
+    if (this.canContinue && event === 'done' && item.type === 'reasoning') {
+      if (item.status !== undefined && item.status !== 'completed') invalid();
+      observed.encrypted = readEncrypted(item.encrypted_content);
+      this.encryptedLength += observed.encrypted?.length ?? 0;
+      if (this.encryptedLength > maxEncryptedLength) invalid();
+    }
     let text: string | undefined;
     if (item.type === 'message') {
       if (this.body === 'anonymous') invalid();
@@ -189,6 +210,23 @@ export class ModelOutputItems {
     return main;
   }
 
+  continuation(output: OutputItem[], outputText: string | undefined): IndexedReasoning[] {
+    if (outputText !== undefined && (typeof outputText !== 'string' || (!this.seenCommentary && outputText))) invalid();
+    const items: IndexedReasoning[] = [];
+    for (const [index, item] of output.entries()) {
+      if (item.type !== 'reasoning') continue;
+      const observed = this.items.get(index);
+      const encrypted = readEncrypted(item.encrypted_content);
+      if (!observed?.done || !isToolIdentity(item.id) || observed.id !== item.id || observed.encrypted !== encrypted ||
+          (item.status !== undefined && item.status !== 'completed')) invalid();
+      // 只续传已核验的密文，摘要和明文都不进入下一轮。
+      if (encrypted !== undefined) {
+        items.push({ index, item: { type: 'reasoning', id: item.id, encrypted_content: encrypted, summary: [] } });
+      }
+    }
+    return items;
+  }
+
   private finishText(event: TextAddress, text: string): void {
     const message = this.message(event);
     if (message && message.phase !== 'commentary') (message.text ??= new MessageText()).end(event.content_index, text);
@@ -212,6 +250,7 @@ export class ModelOutputItems {
 
   private claimBody(index: number | 'anonymous'): void {
     if (this.body !== undefined && this.body !== index) invalid();
+    if (this.body === undefined) this.onBody?.();
     this.body = index;
   }
 
@@ -224,7 +263,7 @@ export class ModelOutputItems {
   private observe(index: number, item: OutputItem, phase: Phase): ItemIdentity {
     if (!Number.isSafeInteger(index) || index < 0 || index >= maxOutputItems) invalid();
     const id = 'id' in item && item.id != null ? item.id : undefined;
-    if (id !== undefined && (typeof id !== 'string' || !id)) invalid();
+    if (id !== undefined && !isToolIdentity(id)) invalid();
     const previous = this.items.get(index);
     if (previous) {
       if (previous.type !== item.type || previous.id !== id) invalid();

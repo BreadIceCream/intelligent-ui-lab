@@ -10,6 +10,7 @@ import { hasVisibleAnswer } from '../stream/repair-publications';
 import { sourceLineRanges, type SourceLocation } from '../stream/source-location';
 import { ModelComposer, modelRequest, type Submission } from './ModelComposer';
 import { StreamPreview } from './StreamPreview';
+import { LookupActivity } from './LookupActivity';
 import { useReadingPosition } from './use-reading-position';
 import { useAnswerStream, type AnswerPhase } from '../stream/use-answer-stream';
 import { ModelRuntimeFeedback } from './ModelRuntimeFeedback';
@@ -248,9 +249,10 @@ export function ModelPage() {
                 </div>
               )}
               <div role="listitem" className="model-reply" aria-label="模型回答">
+                {controller && <LookupActivity key={controller.answerId} {...answer.lookup} />}
                 <div className="model-preview" data-testid="model-preview">
                   {controller && <StreamPreview key={controller.answerId} controller={controller}
-                    phase={phase} visible={!active} preview={answer.markdownPreview} error={displayError} />}
+                    phase={phase} visible={!active} preview={answer.markdownPreview} error={displayError} lookingUp={answer.lookup.pending} />}
                 </div>
                 {controller && <ModelRuntimeFeedback controller={controller} />}
                 {displayError && <p className="stream-error" data-testid="model-error" role="alert">{displayError}</p>}

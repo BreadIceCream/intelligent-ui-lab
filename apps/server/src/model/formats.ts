@@ -1,4 +1,4 @@
-import type { ModelProtocol } from '@iui/protocol';
+import { componentTopics, componentTypes, type ModelProtocol } from '@iui/protocol';
 import type OpenAI from 'openai';
 
 const blockKinds = ['md', 'js', 'jsx'] as const;
@@ -9,6 +9,8 @@ export type OutputBlock = {
 };
 
 export const renderToolName = 'render_ui';
+export const lookupToolName = 'get_component_docs';
+const lookupTargets = [...componentTypes, ...Object.keys(componentTopics)];
 
 // Keep the anchors and free text in the same terminal so the greedy lexer
 // can't consume the closing marker. The body allows isolated @ characters.
@@ -65,6 +67,28 @@ export function requestFormat(protocol: ModelProtocol): FormatOptions {
     case 'legacy':
       return {};
   }
+}
+
+export function generationFormat(protocol: ModelProtocol, allowLookup = true): FormatOptions {
+  const final = requestFormat(protocol);
+  if (!allowLookup) return final;
+  return {
+    ...final,
+    tools: [{
+      type: 'function',
+      name: lookupToolName,
+      description: '查阅组件详表。targets 可混用准确的组件名和功能小组名。返回首次查阅的字段与用例，已读组件只返回名称。',
+      strict: true,
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['targets'],
+        properties: {
+          targets: { type: 'array', minItems: 1, maxItems: lookupTargets.length, items: { type: 'string', enum: lookupTargets } },
+        },
+      },
+    }, ...(final.tools ?? [])],
+    tool_choice: protocol === 'cfg' ? 'required' : 'auto',
+    parallel_tool_calls: false,
+  };
 }
 
 export function encodeCfgBlock({ kind, body }: OutputBlock): string {

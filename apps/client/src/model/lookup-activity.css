@@ -1,0 +1,86 @@
+.lookup-activity {
+  --lookup-offset: 0.5rem;
+  margin-block: -0.375rem 0.75rem;
+  font: var(--iui-font-small);
+  color: var(--iui-secondary);
+}
+
+.lookup-caption {
+  display: flex;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 2.125rem;
+  margin-inline-start: calc(-1 * var(--lookup-offset));
+  padding: 0 var(--lookup-offset);
+  border: 0;
+  border-radius: var(--iui-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+
+button.lookup-caption { cursor: pointer; }
+.lookup-caption > svg { flex: none; }
+.lookup-chevron { margin-inline-start: -0.25rem; }
+.lookup-caption[aria-expanded='true'] .lookup-chevron { transform: rotate(90deg); }
+.lookup-caption:focus-visible, .lookup-topics:focus-visible {
+  outline: var(--iui-focus-outline);
+  outline-offset: 2px;
+}
+
+.lookup-topics {
+  max-block-size: min(34dvh, 16rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  margin-block: 0.375rem 1.125rem;
+  margin-inline-start: var(--lookup-offset);
+}
+
+.lookup-topics dl {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.125rem 1rem;
+  border-inline-start: 1px solid var(--iui-border);
+}
+
+.lookup-topics dl > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.lookup-topics dt { flex: 0 0 5em; }
+.lookup-topics dd {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  gap: 0.25rem 0.875rem;
+  margin: 0;
+  color: var(--iui-text);
+  overflow-wrap: anywhere;
+}
+
+@media (hover: hover) {
+  button.lookup-caption:hover { background: var(--iui-hover); color: var(--iui-text); }
+}
+
+@media (pointer: coarse) {
+  .lookup-caption { min-block-size: 2.75rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lookup-chevron { transition: transform 150ms ease-out; }
+  .lookup-topics { animation: lookup-reveal 150ms ease-out; }
+  @keyframes lookup-reveal {
+    from { opacity: 0; transform: translateY(-2px); }
+  }
+}

@@ -2,13 +2,15 @@ export { defaultModelSettings, maxRepairTargets, isApiKey, isModelId, parseSetti
 export type { ModelSettings, SettingsUpdate, PublicSettings } from './settings';
 export { reasoningEfforts, isReasoningEffort, type ReasoningEffort } from './reasoning';
 export { componentMetadata, type ComponentField, type ComponentDefinition } from './component-metadata';
+export { componentGroups, componentTopics } from './component-groups';
 export { ignoredRecoveryAttributes, type ComponentFieldRecovery } from './component-metadata';
 export { normalizeVisualValue } from './visual-recovery';
 export { choiceOptions, isChoiceOptions } from './choice-options';
 export { isCalendarDate } from './calendar-date';
 export { effectiveSliderStep, sliderStepAlignment } from './slider-step';
 export { maxModelSourceBytes, modelScenarios, modelProtocols, parseModelRequest, Utf8ByteCounter, utf8ByteLength } from './stream';
-export type { AnswerUsage, ModelRequest, ModelProtocol, RepairBlocker, RepairDecision, RepairReason, RepairRecord, RepairStatus, RepairTargetInput } from './stream';
+export { ComponentLookups, parseLookupComponents } from './stream';
+export type { AnswerUsage, ModelLookup, ModelRequest, ModelProtocol, RepairBlocker, RepairDecision, RepairReason, RepairRecord, RepairStatus, RepairTargetInput } from './stream';
 export { applyRepairRecords, repairPieces, isRepairUnitNodeId, maxUnitSourceLength, maxUnitSetupLength,
   isOptionRepairInput, maxRepairDecisions, optionRepairProblem } from './stream';
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';

@@ -22,17 +22,22 @@
 | --- | --- | --- |
 | A | `legacy` | 普通文本增量，可混排 Markdown、独立 `js live` 执行围栏和 JSX |
 | B | `json` | Structured Outputs 约束文本增量为仅含 `blocks` 的对象。数组非空，每项只有 `md`、`js` 或 `jsx` 一个键，值为非空字符串 |
-| C | `cfg` | 强制一次 `render_ui` 自定义工具调用，使用 Lark CFG 约束原始工具输入。每块以 `@@md`、`@@js` 或 `@@jsx` 起行，非空正文后用 `@@end` 结束。各行由 LF 分隔，末尾也需要 LF，正文不含连续两个 `@` |
+| C | `cfg` | 最终回答使用一次 `render_ui` 自定义工具调用，使用 Lark CFG 约束原始工具输入。每块以 `@@md`、`@@js` 或 `@@jsx` 起行，非空正文后用 `@@end` 结束。各行由 LF 分隔，末尾也需要 LF，正文不含连续两个 `@` |
 
 C 组校验工具名、条目、输入增量、完成输入和最终输出，直接编译工具输入。B 组收尾时校验唯一的输出文本消息。B、C 的单个 JSX 块可包含多个并列根。JS 必须等块结束，JSX 可以先发布通过完整校验的子树，Markdown 可以先展示已确认的正文。各协议的外层边界见[解析规则](../../packages/parser/README.md)。
 
 ### Responses 请求与指令
 
-[模型适配器](src/model/provider.ts)通过官方 `openai` SDK 发起一次 Responses 流式请求。当前问题写入 `input`，所选协议、组件字段、权限约束与四组通用示例放在独立的 `instructions`。请求启用 `stream: true`，使用 `store: false`，关闭自动重试、SDK 日志和 HTTP 重定向。每轮请求仅使用当前问题，题号、验收预期和本地记录留在评测端。`store: false` 关闭通过 API 后续取回该响应的保存功能。数据留存范围见 [OpenAI 数据控制](https://developers.openai.com/api/docs/guides/your-data)。
+[模型适配器](src/model/provider.ts)使用官方 `openai` SDK。第一轮把当前问题写入 `input`。[v18 指令](src/model/prompt.ts)在 `instructions` 中给出协议、按任务分组的完整索引、状态和权限边界及最小示例。题号、验收预期和本地记录留在评测端。请求使用 `stream: true` 和 `store: false`，禁用自动重试、SDK 日志和 HTTP 重定向。数据留存范围见 [OpenAI 数据控制](https://developers.openai.com/api/docs/guides/your-data)。
 
-[指令构造器](src/model/prompt.ts)默认发送紧凑的 **Intelligent UI 输出指令 v17**。组件目录从 Shared 的字段契约生成，`?` 标记可省略字段，`*` 标记可动态绑定字段。词典解释同名字段的含义，组件行决定允许使用哪些字段。`buildInstructions(protocol, 'expanded')` 可生成同版逐字段对照。两种指令都说明了派生读值、单参数事件和反向换算。
+模型可直接提交正文，或先调用只读的 [`get_component_docs`](src/model/discovery.ts)。仅接受一个 `targets` 数组。名称必须在[共享目录](../../packages/protocol/src/component-groups.ts)内，可混合组件和功能小组。例如 `{"targets":["Slider","数值输入","Value"]}` 展开为 Slider、RangeSlider、Stepper、NumberInput、Value，Slider 只返回一次。
 
-三组共用数组和记录状态、列表键与事件约束。长回答按区域分块，先提交就绪控件，同组布局保持完整。数值输入绑定状态，`Value` 展示读数，名称可用独立的 `Text`。选项可分开声明显示文字与字符串值，Tabs 的选项与面板一一对应。图标和图片使用预置资源。`Icon` 开启 `tile` 并省略 `color` 时使用主题强调色底板，浅色主题为蓝底白图。普通 Markdown 代码示例只参与展示。服务端编译模板、绑定和写权限，浏览器通过 QuickJS 求值并验证后提交。参见[组件字段契约](../../packages/protocol/src/component-metadata.ts)和[运行边界](../../docs/architecture.md#客户端执行边界)。
+- 返回值包含版本、每个新增组件的完整 `contracts`、相关 `examples` 和已查阅的 `alreadyProvided` 名单。每份契约列出容器能力、合法属性和适用限制，`?` 表示可省略，`*` 表示可动态绑定。未查阅的组件仍可使用，但不得推断未登记字段。
+- [函数调用](https://developers.openai.com/api/docs/guides/function-calling/)采用严格参数校验。每轮只允许查阅或生成，禁止并行调用。续轮仅携带本题、已核验的工具调用与结果，以及 [Responses 需要的推理续传项](https://developers.openai.com/api/docs/guides/reasoning/)。这些推理项只在服务端本轮内存中使用。
+- 每次查阅可触发一次新的计费请求，次数取决于实际需要。查完全部文档或只重复已查内容时收起工具，请求最终回答。返回错误、工具冲突和取消不触发协议降级或自动重试。
+- `buildInstructions(protocol)` 与 `buildInstructions(protocol, 'expanded')` 保留紧凑及展开的全量对照。离线模拟用固定输出，不发起文档查询。
+
+三组共用数组和记录状态、列表键与事件约束。长回答按区域分块，先提交就绪控件，同组布局保持完整。数值输入绑定状态，`Value` 展示读数，名称可用独立的 `Text`。选项可分开声明显示文字与字符串值，Tabs 的选项与面板一一对应。图片使用预置资源。图标从预置名称和经校验的自绘路径中选一种。`Icon` 开启 `tile` 并省略 `color` 时使用主题强调色底板，浅色主题为蓝底白图。普通 Markdown 代码示例只参与展示。服务端编译模板、绑定和写权限，浏览器通过 QuickJS 求值并验证后提交。参见[组件字段契约](../../packages/protocol/src/component-metadata.ts)和[运行边界](../../docs/architecture.md#客户端执行边界)。
 
 ### 离线模拟
 
@@ -56,10 +61,10 @@ C 组校验工具名、条目、输入增量、完成输入和最终输出，直
 | --- | --- |
 | API 密钥 | 全部模型共用一把密钥。密码框的固定圆点仅表示已保存。留空保留原值，输入新值可替换，点击「移除密钥」并保存后删除本机副本 |
 | 模型 ID | 最多 64 个不重复的 ID，每个 1–128 个字符。首项作为默认模型。未指定模型的请求使用首项。未配置的 ID 会在访问上游前被拒绝 |
-| 最大输出 Token | 默认留空，省略 `max_output_tokens`。显式设置为正安全整数 |
-| 请求超时 | 默认留空，省略 SDK 超时选项，服务端总时限为 120 秒。填写 1–2147483647 毫秒时同时设置两者 |
+| 最大输出 Token | 每次查阅和最终生成分别适用。填写正安全整数，留空省略 `max_output_tokens` |
+| 请求超时 | 留空时项目不设置总时限，省略 SDK 的 `timeout`。填写 1–2147483647 毫秒后，所有查阅、正文和等待修复共享该时限，主模型的 SDK 请求也使用该值 |
 
-星号标记真实生成所需的密钥和至少一个模型 ID。可以先保存部分设置。自动修复的配置在弹窗内滚动查看，标题和保存按钮固定。
+悬停、聚焦或点按限制项的提示图标可查看作用范围。留空不改变 SDK、网络和上游服务自身的限制。星号标记真实生成所需的密钥和至少一个模型 ID。可以先保存部分设置。自动修复的配置在弹窗内滚动查看，标题和保存按钮固定。
 
 「测试连通」使用 [OpenAI SDK 的模型查询](https://developers.openai.com/api/reference/resources/models/methods/retrieve/)，请求 `GET /v1/models/{model}`。可测试未保存的模型和新密钥。每行独立检测，按钮原位显示结果。检测时仍可修改其他设置或保存，可同时查询其他模型，本机服务最多并行三次查询。修改模型 ID 或删除行会取消该行检测，修改密钥、保存、导入或关闭弹窗会取消在途检测。已过期的结果不会写回。只发一次元数据请求，12 秒超时，不跟随重定向、不发题目、不自动保存。密钥可能只获准生成而没有读取模型信息的权限。测试通过也不能保证配额或生成协议可用。
 
@@ -93,7 +98,7 @@ C 组校验工具名、条目、输入增量、完成输入和最终输出，直
 | 修复推理强度 | 只对修复请求生效。默认由修复模型决定。设置中的 `repairReasoningEffort` 必须与列表中的 `repairModel` 一同使用 |
 | 最多修复请求 | 每条回答允许的额外请求数，须为正安全整数。留空时为 1，初始填写 3 |
 | 每批修复目标 | 单次目标数，须为 1 至 3 的整数，留空时为 3 |
-| 修复超时 | 单批可选时限，须为 1 至 2147483647 毫秒的整数。留空时省略该选项，整条回答的时限和取消仍适用 |
+| 修复超时 | 单批可选时限，须为 1 至 2147483647 毫秒的整数。留空时不单独限时，仍遵循显式填写的总时限及取消信号 |
 | 修复最大输出 Token | 单批可选输出预算，须为正安全整数。留空时省略 `max_output_tokens` |
 
 已闭合的纯数值 `const` 缺末尾操作数、缺少静态必填 `label`，或普通读取与对象字段引用了未声明名称时，服务端可在确定编辑边界后请求修复。简单缺名只能从当前作用域可读的前置状态名中选择，简写展开时保留原键。相邻简写可作为一个属性片段修复，例如把 `记忆, memory` 配对为 `记忆: memory`。一般缺名的纯数值表达式和延迟执行的读取在主流结束后判定。固定数值属性中的无依赖算式（如 `scale={1/60}`）由 Babel 在本地确认，无需模型修复。
@@ -143,13 +148,15 @@ SSE 中 `repair.decision` 记录等待、未启用、无安全修改、预算不
 
 响应媒体类型为 `text/event-stream; charset=utf-8`，消息以 `data: <JSON>\n\n` 分帧。每条 JSON 包含 `schemaVersion`、`answerId` 和 `type`。`answer.start` 开始一轮，`program.snapshot` 发送完整的版本化程序，`answer.paused` 只用于固定源回放。
 
+- `model.lookup.start` 表示身份和工具名已确认。只用于即时反馈，不含工具参数，也不写入可导出的用户回放。
+- `model.lookup` 只在真实模式正文前发送。每批包含展开后的 `components`、`elapsedMs` 和可用的 `usage`。调用标识、推理内容和工具返回文档不进入 SSE。
 - `model.delta` 只在真实模式发送，保留主回答原文，包括空白、JSON 转义、工具输入标记及被隔离的 JSX。原文累计上限为 64 KiB UTF-8，跨过上限的分块不转发并触发输入诊断。
 - [输出项核对](src/model/output-items.ts)从回答正文中排除 `commentary` 中间说明与推理内容。已标 `final_answer` 的文本和 C 组工具输入可即时转发。真实消息已有身份但阶段不明时，在 64 KiB 限额内暂存，等该输出项结束后再交付正文。这会延后该类消息的首次展示。
 - A、B 组按消息和内容段比对增量与已提供的结束全文。多份正文、内容矛盾或身份冲突均会终止本次回答，不重放全文或自动重试。没有身份的历史文本流只支持单一通道，无法按输出项核对。
 - `markdown.delta` 用于 CFG 和 JSON 的真实及模拟回答，携带已确定属于 Markdown 的 `delta` 和块内 `offset`。每块从 0 开始，偏移按 UTF-16 计，客户端校验累计 UTF-8 大小。临时正文由正式快照接替，取消或断流时清除。导出的回放记录收录正式流消息和本地操作。
 - `diagnostic` 携带 `stage`、`line` 和固定中文原因，可附 `column`。行列从 1 开始，列按 UTF-16 计。`recoverable: true` 表示流可继续。同一批原文可产生多条诊断和一份程序快照。
 - `answer.complete` 表示上游完成、源文通过收尾编译且有可显示内容。拒答、上游失败、超时及不可恢复的编译错误以 `answer.error` 结束。上游完成且收尾后仍有可用内容，但局部问题未解时，以带 `partial: true` 的 `answer.error` 标记部分完成。关闭连接会释放会话。
-- 真实模式终态可附 `usage`，两个计数分别为 `inputTokens` 和 `outputTokens`。仅在上游提供一对有效的非负安全整数时附带，保留零值。该字段只统计主生成请求。
+- 真实模式终态可附 `usage`，两个计数分别为 `inputTokens` 和 `outputTokens`。仅在上游提供一对有效的非负安全整数时附带，保留零值。该字段只统计最后一轮生成，查阅和修复各有自己的回执。
 
 普通流按 `Accept-Encoding` 协商 gzip，并返回 `Vary: Accept-Encoding`。首条原文增量、正文预览、程序、修复、诊断和终态立即刷新。其余相邻原文增量在 8 毫秒或约 8 KiB 的窗口内合批，保留各帧与原始顺序。慢客户端触发背压，断开连接时释放压缩流及待写数据。
 

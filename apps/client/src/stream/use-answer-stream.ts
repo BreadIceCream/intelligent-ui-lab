@@ -4,6 +4,7 @@ import type { ExperimentJournal } from '../experiment/journal';
 import { completedRepairDuration, isRepairWaitConsistent } from '../experiment/summary';
 import { useEffect, useRef, useState } from 'react';
 import { RuntimeController, WorkerEngine } from '../runtime-engine';
+import { AnswerStreamStart } from './answer-stream-start';
 import { readStreamMessages, StreamReadError } from './read-stream';
 import { RepairDecisions } from './repair-decisions';
 import { hasVisibleAnswer, isAnswerTerminal, isProgramPublication, RepairPublications, sameRepairRecord } from './repair-publications';
@@ -15,8 +16,8 @@ type AnswerDiagnostic = Pick<StreamDiagnostic, 'stage' | 'line' | 'column' | 'me
 
 type RequestOptions<Request> = Request extends { answerId: string } ? Omit<Request, 'answerId'> : never;
 
-interface MessageEntry {
-  type: Exclude<StreamMessage['type'], 'markdown.delta'>;
+export interface MessageEntry {
+  type: Exclude<StreamMessage['type'], 'markdown.delta' | 'model.lookup' | 'model.lookup.start'>;
   version?: number;
   result?: RuntimeResult['status'];
   detail?: string;
@@ -42,11 +43,14 @@ interface MarkdownPreview {
   version: number;
 }
 
+type LookupActivity = Readonly<{ pending: boolean; components: readonly string[] }>;
+
 interface AnswerView {
   journal?: ExperimentJournal;
   phase: AnswerPhase;
   rawText: string;
   markdownPreview: MarkdownPreview | null;
+  readonly lookup: LookupActivity;
   version: number;
   recovery: AnswerRecovery | null;
   modelRepairs: readonly ModelRepairProgress[];
@@ -63,6 +67,7 @@ interface Session {
   controller: RuntimeController;
   transport: AbortController;
   phase: AnswerPhase;
+  lookup: LookupActivity;
   modelRepairs: readonly ModelRepairProgress[];
   rawText: string;
   publishedText: string;
@@ -80,8 +85,11 @@ interface StreamOptions<Request> {
   interruptedMessage: string;
 }
 
+const emptyLookup: LookupActivity = Object.freeze({ pending: false, components: Object.freeze([]) });
+
 const emptyView: AnswerView = {
-  phase: 'idle', controller: null, rawText: '', markdownPreview: null, version: 0, recovery: null, modelRepairs: [], entries: [], error: null,
+  phase: 'idle', controller: null, rawText: '', markdownPreview: null, lookup: emptyLookup,
+  version: 0, recovery: null, modelRepairs: [], entries: [], error: null,
 };
 
 function recoverSource(rawText: string, repairs: readonly RepairRecord[]): AnswerRecovery {
@@ -153,13 +161,14 @@ export function useAnswerStream<Request extends { answerId: string }>({
 
   function update(session: Session, entry?: MessageEntry, error: string | StreamReadError | null = null,
     committed?: CommittedSource) {
-    const { phase, controller, modelRepairs } = session;
+    const { phase, controller, modelRepairs, lookup } = session;
     const source = takeSource(session);
     setView((current) => current.controller === controller ? {
       ...current,
       ...committed,
       phase,
       ...source,
+      lookup,
       modelRepairs,
       entries: entry ? [...current.entries, entry] : current.entries,
       error: error instanceof StreamReadError ? error.message : error,
@@ -196,6 +205,9 @@ export function useAnswerStream<Request extends { answerId: string }>({
       }];
     }
     session.phase = phase;
+    if (session.lookup.pending) {
+      session.lookup = session.lookup.components.length ? Object.freeze({ ...session.lookup, pending: false }) : emptyLookup;
+    }
     session.markdownText = '';
     session.journal?.finish(phase);
     session.transport.abort();
@@ -212,8 +224,8 @@ export function useAnswerStream<Request extends { answerId: string }>({
     const sourceBytes = new Utf8ByteCounter();
     const repairDecisions = new RepairDecisions();
     const publications = new RepairPublications();
+    const streamStart = new AnswerStreamStart(live && !resumeUrl);
     let markdownBytes = 0;
-    let started = false;
     let phaseOnError: 'interrupted' | 'failed' = 'interrupted';
     let pending: { version: number; recovery: AnswerRecovery; modelRecords: readonly RepairRecord[] } | undefined;
     let lastRepair: { version: number; length: number; repairs: readonly RepairRecord[] } | undefined;
@@ -226,7 +238,8 @@ export function useAnswerStream<Request extends { answerId: string }>({
       for await (const message of readStreamMessages(response, answerId, unavailableMessage)) {
         if (!listening(session)) return;
         if (baseline && !isAnswerTerminal(message)) throw new StreamReadError('独立程序后应紧接生成终态。');
-        if (message.type === 'answer.start' ? started : !started) throw new StreamReadError('流消息顺序无效。');
+        const startProblem = streamStart.check(message);
+        if (startProblem) throw new StreamReadError(startProblem);
         if (isAnswerTerminal(message)) {
           if (!live && (message.usage || message.repairWaitMs !== undefined)) {
             throw new StreamReadError('当前来源不接受模型用量或修复等待时间。');
@@ -246,9 +259,23 @@ export function useAnswerStream<Request extends { answerId: string }>({
 
         switch (message.type) {
           case 'answer.start':
-            started = true;
             update(session, { type: message.type });
             break;
+          case 'model.lookup.start':
+            session.lookup = Object.freeze({ ...session.lookup, pending: true });
+            update(session);
+            continue;
+          case 'model.lookup': {
+            session.journal?.stream(message);
+            const known = streamStart.knownComponents;
+            const previous = session.lookup;
+            const components = known.size === previous.components.length ? previous.components : Object.freeze([...known]);
+            if (previous.pending || components !== previous.components) {
+              session.lookup = Object.freeze({ pending: false, components });
+              update(session);
+            }
+            continue;
+          }
           case 'model.delta': {
             if (!live) throw new StreamReadError('当前来源不接受模型原文。');
             const { delta } = message;
@@ -419,6 +446,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
       }),
       transport: new AbortController(),
       phase: 'running',
+      lookup: emptyLookup,
       modelRepairs: [],
       rawText: '',
       publishedText: '',

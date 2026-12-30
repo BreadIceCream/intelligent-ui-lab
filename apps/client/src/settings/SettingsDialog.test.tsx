@@ -87,6 +87,61 @@ it('已保存的空修复预算再次打开时仍为空，保存不会无意增�
   expect(vi.mocked(onSave).mock.calls.flat()[0]).not.toHaveProperty('repairReasoningEffort');
 });
 
+it('清空已保存的限制不再补入时限、最大输出、修复次数或档位', async () => {
+  const { onSave } = mount({ settings: settings({
+    models: ['demo'], maxOutputTokens: 200, timeoutMs: 120_000,
+    repairEnabled: true, repairModel: 'demo', repairReasoningEffort: 'max',
+    repairTimeoutMs: 5400, repairMaxOutputTokens: 100, repairMaxRequests: 2, repairMaxTargets: 2,
+  }) });
+  for (const name of ['请求超时', '最大输出 Token', '修复超时', '修复最大输出 Token', '最多修复请求', '每批修复目标']) {
+    expect(input(name).value).not.toBe('');
+    change(name, '');
+  }
+  expect(input('请求超时').placeholder).toBe('不设总时限');
+  expect(input('修复超时').placeholder).toBe('不单独限时');
+  expect(input('最多修复请求').placeholder).toBe('默认 1 次');
+  chooseEffort(modelDefault);
+  fireEvent.click(button('保存设置'));
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  expect(onSave.mock.calls.flat()[0]).toStrictEqual({ models: ['demo'], repairEnabled: true, repairModel: 'demo' });
+});
+
+it('每项请求限制提供独立说明，点按或聚焦可打开且 Escape 仅关闭说明', () => {
+  const { onClose, onSave } = mount({ settings: settings({ models: ['demo'], repairEnabled: true }) });
+  const dialog = screen.getByRole('dialog', { name: '模型设置' });
+  const limits = [
+    ['最大输出 Token', /主模型默认值.*每轮查阅和最终生成请求/],
+    ['请求超时', /不设总时限.*查阅组件、生成正文和等待修复共用/],
+    ['最多修复请求', /最多额外发起 1 次修复请求.*费用/],
+    ['每批修复目标', /每批最多修复 3 个目标/],
+    ['修复最大输出 Token', /修复模型默认值.*每批修复分别/],
+    ['修复超时', /不单独限制修复请求时长.*剩余时间/],
+  ] as const;
+  for (const [label, explanation] of limits) {
+    const trigger = button(`说明：${label}`);
+    act(() => trigger.focus());
+    const tooltip = within(dialog).getByRole('tooltip');
+    expect(tooltip.parentElement).toBe(dialog);
+    expect(tooltip.textContent).toMatch(explanation);
+    expect(trigger.getAttribute('aria-describedby')).toBe(tooltip.id);
+    expect(fireEvent.keyDown(trigger, { key: 'Escape' })).toBe(false);
+    expect(within(dialog).queryByRole('tooltip')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  }
+
+  const trigger = button('说明：请求超时');
+  fireEvent.pointerOver(trigger, { pointerType: 'mouse' });
+  expect(within(dialog).getByRole('tooltip').textContent).toContain('不设总时限');
+  fireEvent.pointerOut(trigger, { pointerType: 'mouse' });
+  expect(within(dialog).queryByRole('tooltip')).toBeNull();
+  fireEvent.click(trigger);
+  expect(within(dialog).getByRole('tooltip')).toBeDefined();
+  fireEvent.pointerDown(input('请求超时'));
+  expect(within(dialog).queryByRole('tooltip')).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(onSave).not.toHaveBeenCalled();
+});
+
 it.each(effortChoices)('下拉档位 %s 保存对应的推理值', async (label, value) => {
   const { onSave } = mount({ settings: settings({ models: ['demo'], repairEnabled: true }) });
   chooseEffort(label);

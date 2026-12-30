@@ -8,9 +8,11 @@
 flowchart TB
     Contract["Shared · 组件、程序、事件与消息契约"]
     subgraph Server
-        Request["POST /api/answer"] --> Prompt["问题、组件目录与输出协议"]
+        Request["POST /api/answer"] --> Prompt["问题、组件索引与输出协议"]
         Prompt --> Provider["Responses SDK · 模拟或真实传输"]
-        Provider --> Parser["分块与 Babel 解析"]
+        Provider -->|请求文档| Docs["只读组件文档"]
+        Docs -->|仅本题的工具结果| Provider
+        Provider -->|最终正文| Parser["分块与 Babel 解析"]
         Replay["POST /api/replay · 固定源文"] --> Parser
         Parser --> Compiler["校验、依赖隔离与编译"]
         Compiler --> Stream["SSE · 完整程序快照、原文与诊断"]
@@ -23,12 +25,13 @@ flowchart TB
     end
     Stream --> Receive
     Contract -.-> Prompt
+    Contract -.-> Docs
     Contract -.-> Compiler
     Contract -.-> Controller
     Contract -.-> Renderer
 ```
 
-[模型实验](../apps/client/src/model/ModelPage.tsx)走完整链路。开发和预览时，[Vite 插件](../apps/client/vite.config.ts)挂载同源 [Node 中间件](../apps/server/src/middleware.ts)。部署静态构建还需另行提供这些接口。实验以一条回答为边界，没有跨轮上下文、账号系统或通用远程资源服务。
+[模型实验](../apps/client/src/model/ModelPage.tsx)走完整链路。开发和预览时，[Vite 插件](../apps/client/vite.config.ts)挂载同源 [Node 中间件](../apps/server/src/middleware.ts)。部署静态构建还需另行提供这些接口。每条回答都从当前问题开始，不引用其他问答。项目不提供账号系统或通用远程资源服务。
 
 复现问题时可以选择不同的起点。[流式回放](../apps/server/README.md#固定源回放)用固定源文替代上游生成，保留分块与编译。程序回放直接加载快照，验证执行与状态。组件库从一棵已知节点树开始，适合单独检查视觉与事件。[本地实验文件](model-evaluation.md#页面检查器与本地回放)则用记录中的程序和交互重新求值。
 
@@ -55,6 +58,18 @@ flowchart TB
 以 `items.filter(…).map(…)` 生成商品列表为例。[动态 JSX 编译器](../packages/compiler/src/dynamic-view.ts)把 JSX 转为组件工厂调用，登记属性、模板和允许写入的状态。筛选、函数调用、成员查找与解构由 QuickJS 执行。曾经误拒 `filter(Boolean)`、`includes` 与局部解构的原因是中间层重复定义了调用与绑定规则。[早期评测](model-evaluation.md#早期编译与恢复实验)
 
 遇到新写法时，先用相同输入分别验证 Babel、隔离引擎和完整链路。若两种工具都支持，检查 UI 契约、[全局能力入口](../packages/protocol/src/native-globals.ts)、[写入授权](../packages/compiler/src/native-policy.ts)和预算。若项目误拒，修正产生误判的通用规则，补充原始写法、等价写法和越权反例。若工具本身缺少能力，优先评估工具配置、升级或成熟插件。
+
+### 单题内的文档查阅
+
+[Shared 分组](../packages/protocol/src/component-groups.ts)把组件页面的五大类与模型按任务查阅的小组关联起来。[指令](../apps/server/src/model/prompt.ts)给出索引、执行规则和最小示例。[适配器](../apps/server/src/model/provider.ts)按模型的动作推进同一问题，每轮只接收一种动作。
+
+1. 模型有足够信息时，直接按选定协议提交正文。只有正文进入编译与修复。
+2. 需要更多信息时，模型用 [`get_component_docs`](../apps/server/src/model/discovery.ts) 指定组件名、功能小组或二者组合。服务端核对增量、完成项与参数，再按请求顺序展开目标。新条目给出各自的 JSX 契约及示例，已读条目仅引用名称。
+3. 服务端将本题、已核验的调用、工具结果和必要的推理续传项留在本次请求链内。新的查询可以继续补齐信息。查完整个目录或一次查询没有任何新增内容时，下一步要求模型直接给出结果。没有固定查阅轮数，不按题意猜测要开放哪些组件。
+
+[查阅进度](../packages/protocol/src/stream.ts)在服务端、实时接收和回放中遵循同一规则。查阅发生在正文之前。服务端确认调用后发布没有参数的临时开始信号，校验完成后给出组件名、耗时和可用计数。聊天页的[查阅摘要](../apps/client/src/model/LookupActivity.tsx)只订阅活动状态和确认过的名称，按主题展示去重结果。时间、回执和诊断留在检查器。导入时从已完成记录恢复摘要，不播放查阅动画。文档接口没有读文件、读浏览器状态、运行生成代码或访问网络的权限。客户端收到原文后仅执行本地程序，交互不会触发查阅。额外修复请求由独立预算控制。
+
+未设置真实请求超时时，项目不启动总倒计时。填写后，同一时限覆盖所有查询、正文与等待修复。每批修复可另设较短时限。停止操作和连接断开会取消在途工作。生成时限与客户端单次计算的资源限制互相独立。
 
 ### 局部修复的职责边界
 
@@ -197,7 +212,7 @@ Shared 的 `RepairTargetInput` 定义编译器到服务端修复请求的最小�
 
 服务端可用 `answer.error` 和 `partial: true` 表示部分完成。若客户端拒绝了模型修改，即使服务端报告生成完成，客户端仍按可见内容判定部分完成或失败。回放保留两种结果，导入时用同样的保护复核实际试算过的程序。预算、取消和用量见[局部修复](../apps/server/README.md#局部修复)，实测见[故障归因](model-evaluation.md#故障归因与恢复案例)。
 
-修复请求的计时与应用结果分开。[服务端](../apps/server/src/model/repair/coordinator.ts)用同一时钟测量请求起止点及主生成流的结束点，只累计与主流结束后区间重叠的请求时间。[检查器](../apps/client/src/experiment/summary.ts)按批次累加请求时长和 Token，额外等待只用服务端实测值。修复模型名仅保留在私有记录中。主生成和修复可能并行，不能用两个时长相加估算用户等待。详见[运行记录](model-evaluation.md#页面检查器与本地回放)。
+修复请求的计时与应用结果分开。[服务端](../apps/server/src/model/repair/coordinator.ts)用同一时钟测量请求起止点及主生成流的结束点，只累计与主流结束后区间重叠的请求时间。[检查器](../apps/client/src/experiment/summary.ts)区分查阅、最终生成和各批修复的 Token，额外等待只用服务端实测值。修复模型名仅保留在私有记录中。主生成和修复可能并行，不能用两个时长相加估算用户等待。详见[运行记录](model-evaluation.md#页面检查器与本地回放)。
 
 ### 客户端执行边界
 

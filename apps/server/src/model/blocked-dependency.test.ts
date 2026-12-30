@@ -53,9 +53,9 @@ function channel() {
 }
 
 function mockStream(chunks: string[]) {
-  vi.mocked(streamModel).mockImplementationOnce(async function* (_, _signal, _settings, onUsage) {
+  vi.mocked(streamModel).mockImplementationOnce(async function* (_, _signal, _settings, options) {
     yield* chunks;
-    onUsage?.({ input_tokens: 113, output_tokens: 82 });
+    options?.onUsage?.({ input_tokens: 113, output_tokens: 82 });
   });
 }
 

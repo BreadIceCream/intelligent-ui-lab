@@ -4,6 +4,19 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ModelSettings } from '@iui/protocol';
 import { createModelConfigStore } from './config';
+import { streamModel } from './provider';
+import { requestRepair, type RepairInput } from './repair/provider';
+
+const sdkOptions = vi.hoisted(() => vi.fn());
+vi.mock('openai', async original => {
+  const sdk = await original<typeof import('openai')>();
+  return { ...sdk, default: class extends sdk.default {
+    constructor(options: ConstructorParameters<typeof sdk.default>[0]) {
+      sdkOptions(options);
+      super(options);
+    }
+  } };
+});
 
 const key = 'fake-storage-only';
 const baseline = { models: ['model-a', 'model-b'], repairEnabled: false };
@@ -103,6 +116,69 @@ it('映射保存的独立修复强度，主模型切换和关停修复不会继�
   await store.saveSettings({ ...updates, repairEnabled: false });
   expect(await store.readModelConfig('model-b')).not.toHaveProperty('repair');
   expect(await store.readSettings()).toMatchObject({ repairModel: 'gpt-6-luna', repairReasoningEffort: 'max' });
+});
+
+it('清空并重新打开设置后，主生成和修复分别省略可选 SDK 限制，修复次数仍默认一次', async () => {
+  const { store } = setup();
+  const selection = { ...baseline, models: [...baseline.models, 'gpt-6-luna'], repairEnabled: true, repairModel: 'gpt-6-luna' };
+  const configured = {
+    maxOutputTokens: 3200, timeoutMs: 5000, repairMaxRequests: 4,
+    repairTimeoutMs: 900, repairMaxOutputTokens: 600, repairReasoningEffort: 'max' as const,
+  };
+  await store.saveSettings({ ...selection, ...configured, apiKey: key });
+  expect(await store.readSettings()).toMatchObject(configured);
+  expect(await store.readModelConfig()).toMatchObject({
+    model: 'model-a', maxOutputTokens: 3200, timeoutMs: 5000,
+    repair: { model: 'gpt-6-luna', maxRequests: 4, maxOutputTokens: 600, timeoutMs: 900, reasoningEffort: 'max' },
+  });
+
+  const saved = await store.saveSettings(selection);
+  const { store: reopened } = setup();
+  const persisted = await reopened.readSettings();
+  expect(persisted).toEqual(saved);
+  for (const name of Object.keys(configured)) expect(persisted).not.toHaveProperty(name);
+
+  const config = await reopened.readModelConfig();
+  expect(config).toMatchObject({
+    enabled: true, model: 'model-a', repair: { model: 'gpt-6-luna', maxRequests: 1, maxTargets: 3 },
+  });
+  expect(config).not.toHaveProperty('repair.reasoningEffort');
+  expect(config).not.toHaveProperty('reasoningEffort');
+  if (!config.enabled || !config.repair) throw new Error('主生成与修复配置应已启用');
+
+  const target: RepairInput = { id: 'expression-20-24', kind: 'expression', source: 'n * +',
+    available: ['n'], required: ['n'], problem: '算式缺少操作数' };
+  const repairs = [{ id: target.id, replacement: 'n * 2' }];
+  const outgoing = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(
+      'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } },
+    ))
+    .mockResolvedValueOnce(Response.json({ status: 'completed', output: [{
+      type: 'message', id: 'msg-repair', role: 'assistant', status: 'completed',
+      content: [{ type: 'output_text', text: JSON.stringify({ repairs }), annotations: [] }],
+    }] }));
+  sdkOptions.mockClear();
+  vi.stubGlobal('fetch', outgoing);
+  try {
+    const signal = new AbortController().signal;
+    const question = '核对本地计算。';
+    const stream = streamModel({ mode: 'live', protocol: 'legacy', answerId: 'cleared-options', question }, signal, config);
+    await expect(stream.next()).resolves.toMatchObject({ done: true });
+    await expect(requestRepair(config.repair, config.apiKey, question, [target], signal)).resolves.toEqual({ repairs });
+    expect(sdkOptions).toHaveBeenCalledTimes(2);
+    for (const [options] of sdkOptions.mock.calls) expect(options).not.toHaveProperty('timeout');
+    expect(outgoing).toHaveBeenCalledTimes(2);
+    const [main, repair] = await Promise.all(outgoing.mock.calls.map(call => new Request(...call).json()));
+    expect(main).toMatchObject({ model: 'model-a', stream: true });
+    expect(repair).toMatchObject({ model: 'gpt-6-luna', stream: false });
+    for (const body of [main, repair]) {
+      expect(body).not.toHaveProperty('max_output_tokens');
+      expect(body).not.toHaveProperty('reasoning');
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('保存拒绝列表外修复 ID 和缺少明确模型的强度，并保留原档案', async () => {

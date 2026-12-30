@@ -98,45 +98,9 @@
   border-block-start: 1px solid var(--iui-border);
 }
 .experiment-timing .experiment-facts > div:nth-child(4) { text-align: start; }
+.experiment-timing .experiment-facts:where([data-lookup]) > div:nth-child(n + 4) { grid-column: span 2; }
+.experiment-counts:where([data-lookup]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .experiment-usage-section { position: relative; }
-.experiment-inspector button.experiment-metric-trigger:not(.iui-select-trigger) {
-  display: inline-flex;
-  align-items: center;
-  gap: .25rem;
-  min-block-size: 1.625rem;
-  padding: .125rem .25rem;
-  border: 0;
-  border-radius: .375rem;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-}
-.experiment-metric-trigger svg { flex: none; inline-size: .75rem; block-size: .75rem; color: var(--iui-secondary); }
-.experiment-metric-tooltip {
-  position: absolute;
-  z-index: 5;
-  inset-inline: 0;
-  box-sizing: border-box;
-  inline-size: max-content;
-  max-inline-size: 100%;
-  margin: 0 auto;
-  padding: .5rem .75rem;
-  border: 1px solid var(--iui-border);
-  border-radius: .625rem;
-  background: var(--iui-popover);
-  color: var(--iui-text);
-  box-shadow: var(--iui-popover-shadow);
-  font: var(--experiment-support-font);
-  text-align: start;
-}
-.experiment-inspector button.experiment-metric-trigger:not(.iui-select-trigger):active { background: var(--iui-info-soft); }
-@media (hover: hover) {
-  .experiment-inspector button.experiment-metric-trigger:not(.iui-select-trigger):hover { background: var(--iui-hover); }
-}
-@media (pointer: coarse) {
-  .experiment-inspector button.experiment-metric-trigger:not(.iui-select-trigger) { min-block-size: 2.25rem; }
-}
 .experiment-counts dd, .experiment-token-total {
   font: 600 1.125rem/1.5rem var(--iui-font-sans);
   font-variant-numeric: tabular-nums;
@@ -217,6 +181,9 @@
   .experiment-overview { padding: 1rem; }
   .experiment-metrics dt { font-size: .8125rem; }
   .experiment-counts dd { font-size: 1.0625rem; }
+  .experiment-counts:where([data-lookup]) { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: .5rem; }
+  .experiment-counts:where([data-lookup]) > div:nth-child(odd) { text-align: start; }
+  .experiment-counts:where([data-lookup]) > div:nth-child(even) { text-align: end; }
 }
 @container record (width < 21rem) {
   .experiment-timing .experiment-facts { grid-template-columns: minmax(0, 1fr); }
@@ -514,7 +481,8 @@
   .experiment-downloads > .experiment-download-actions svg { display: none; }
 }
 
-.experiment-inspector button:not(.iui-select-trigger) {
+.experiment-inspector :is(.experiment-pager, .experiment-download-actions) > button,
+.experiment-inspector button.experiment-decision-location {
   box-sizing: border-box;
   min-block-size: var(--experiment-hit-size);
   max-inline-size: 100%;

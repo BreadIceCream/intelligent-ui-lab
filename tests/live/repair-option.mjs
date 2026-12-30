@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertBatchName, batchFile, writeBatch } from './batch-paths.mjs';
+import { repairSignal } from './repair-signal.mjs';
 import { EvaluationFailure } from './evidence.mjs';
 import { visibleChildren } from './generalization/audit-checks.mjs';
 import { createProgramApplier } from './program-frames.mjs';
@@ -140,9 +141,9 @@ export async function runOptionBatch(mode, batch, offlineReplacement = labels[0]
   const { runnerImport } = createRequire(resolve('apps/client/package.json'))('vite');
   const load = async path => (await runnerImport(resolve(path))).module;
   const [{ RepairCoordinator }, { CompileError, compileSource }, { RuntimeController }, { createQuickJSEngine },
-    { applyRepairRecords, isModelId, optionRepairProblem, parseStreamMessage }, { defaultLiveTimeoutMs }] = await Promise.all([
+    { applyRepairRecords, isModelId, optionRepairProblem, parseStreamMessage }] = await Promise.all([
     'apps/server/src/model/repair/coordinator.ts', 'packages/compiler/src/index.ts', 'packages/runtime/src/controller.ts',
-    'packages/runtime/src/quickjs.ts', 'packages/protocol/src/index.ts', 'apps/server/src/model/answer.ts',
+    'packages/runtime/src/quickjs.ts', 'packages/protocol/src/index.ts',
   ].map(load));
   const settings = mode === '--live' ? await (await load('apps/server/src/model/config.ts')).readModelConfig() : {
     enabled: true, apiKey: 'option-fixture-only', model: 'offline', repair: { model: 'offline' },
@@ -151,7 +152,7 @@ export async function runOptionBatch(mode, batch, offlineReplacement = labels[0]
     !settings.repair.model.includes(settings.apiKey) && !credential.test(settings.repair.model), '真实受控修复需要在本机配置模型、密钥和自动修复。');
   const repair = { ...settings.repair, maxTargets: 1, maxRequests: 1 };
   const config = { ...settings, repair };
-  const timeoutMs = settings.timeoutMs ?? defaultLiveTimeoutMs;
+  const { timeoutMs } = settings;
   const directory = writeBatch(batch, { exclusive: true });
   const trace = batchFile(directory, 'A-legacy.ndjson');
   const report = batchFile(directory, 'report.json');
@@ -167,7 +168,7 @@ export async function runOptionBatch(mode, batch, offlineReplacement = labels[0]
       maxTargets: 1, maxRequests: 1 }, timeoutMs } };
   record('fixture', { request, raw, range, prefixLength: prefix.length });
   const abort = new AbortController();
-  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(timeoutMs)]);
+  const signal = repairSignal(abort.signal, timeoutMs);
   const requested = Promise.withResolvers();
   const release = Promise.withResolvers();
   signal.addEventListener('abort', () => requested.resolve(false), { once: true });

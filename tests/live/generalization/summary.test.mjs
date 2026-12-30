@@ -56,6 +56,24 @@ test('上游中断未取得完整原文时，严格编译和协议合法率明�
   assert.equal(result.classifications.upstream, 1);
 });
 
+test('多轮目录查阅计算独立的请求数和实际回执，正常查阅保留一次通过', () => {
+  const records = fixture();
+  const usage = (input_tokens, output_tokens) => ({ input_tokens, output_tokens });
+  Object.assign(records.G01R1.meta, { submissions: 1, calls: 4, usage: null, upstreamDoneMs: 90, generation: [
+    { round: 1, phase: 'lookup', http: 200, usage: usage(100, 5) },
+    { round: 2, phase: 'lookup', http: 200, usage: null },
+    { round: 3, phase: 'lookup', http: 200, usage: usage(150, 10) },
+    { round: 4, phase: 'answer', http: 200, usage: null },
+  ] });
+  const result = summarize(records, { G01R1: { pass: true } });
+  assert.equal(result.groups.all.firstPass.pass, 1);
+  assert.deepEqual(result.calls.lookup, { receipts: 2, requests: 3, input: 250, output: 15 });
+  assert.deepEqual(result.calls.generation, { receipts: 91, requests: 93, input: 44750, output: 905 });
+  assert.deepEqual(result.calls.first, { receipts: 90, requests: 90, input: 44600, output: 895 });
+  assert.equal(result.rows[0].generationCalls, 4);
+  assert.equal(result.rows[0].lookupCalls, 3);
+});
+
 test('拒绝多次主生成、批次漂移和混合模式，人工结论必须可核验', () => {
   for (const patch of [{ calls: 2 }, { fingerprint: 'other' }, { question: 'unexpected' }, { mode: '--offline' }]) {
     const records = fixture();

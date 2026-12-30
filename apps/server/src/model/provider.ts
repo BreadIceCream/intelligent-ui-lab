@@ -1,9 +1,11 @@
-import { isReasoningEffort, type ModelProtocol, type ModelRequest } from '@iui/protocol';
+import { ComponentLookups, isReasoningEffort, maxModelSourceBytes, Utf8ByteCounter, type ModelLookup, type ModelProtocol, type ModelRequest } from '@iui/protocol';
 import OpenAI from 'openai';
 import { readModelConfig, type ModelConfig } from './config';
+import { buildGenerationInstructions, generationFormat, lookupContent, parseLookup } from './discovery';
 import { renderToolName, requestFormat } from './formats';
+import { LookupToolStream } from './lookup-stream';
 import { createMockFetch } from './mock';
-import { ModelOutputError, ModelOutputItems, type IndexedOutput, type ModelOutputBoundary } from './output-items';
+import { isToolIdentity, ModelOutputError, ModelOutputItems, type IndexedOutput, type ModelOutputBoundary } from './output-items';
 import { buildInstructions } from './prompt';
 import { rejectedReasoningEffort } from './reasoning';
 
@@ -23,6 +25,7 @@ const messages = {
   protocol: '模型输出与所选协议不符。',
   sourceLimit: '原文超过 64 KiB 的 UTF-8 大小上限。',
   rejectedFormat: '上游拒绝了所选输出协议。',
+  rejectedLookup: '上游拒绝了组件查阅工具或工具组合。请检查模型是否支持函数调用和所选协议。',
   invalidEffort: '推理强度无效。请重新选择档位或恢复默认。',
   rejectedEffort: '上游拒绝了所选推理强度。请选择其他档位或使用默认强度。',
   cancelled: '模型请求已取消。',
@@ -44,13 +47,13 @@ type ToolInputEvent = OpenAI.Responses.ResponseCustomToolCallInputDeltaEvent
 class RenderToolStream {
   private call?: { id: string; callId: string; outputIndex: number };
   private input = '';
+  private readonly bytes = new Utf8ByteCounter();
   private inputDone = false;
   private outputDone = false;
 
   begin(item: ToolCall, outputIndex: number): void {
     if (this.call || item.name !== renderToolName || item.namespace != null
-      || typeof item.id !== 'string' || !item.id || typeof item.call_id !== 'string'
-      || !item.call_id || !Number.isSafeInteger(outputIndex) || outputIndex < 0 || item.input !== '') {
+      || !isToolIdentity(item.id) || !isToolIdentity(item.call_id) || item.input !== '') {
       throw new ModelError('protocol');
     }
     this.call = { id: item.id, callId: item.call_id, outputIndex };
@@ -67,6 +70,7 @@ class RenderToolStream {
       return;
     }
     if (typeof event.delta !== 'string') throw new ModelError('protocol');
+    if (this.bytes.append(event.delta) > maxModelSourceBytes) throw new ModelError('sourceLimit');
     this.input += event.delta;
     return event.delta;
   }
@@ -92,28 +96,188 @@ class RenderToolStream {
   }
 }
 
-function reportUsage(usage: OpenAI.Responses.Response['usage'], onUsage?: (usage: ModelUsage) => void): void {
-  if (!usage || !onUsage) return;
+function readUsage(usage: OpenAI.Responses.Response['usage']): ModelUsage | undefined {
+  if (!usage) return;
   const { input_tokens, output_tokens } = usage;
   if (Number.isSafeInteger(input_tokens) && input_tokens >= 0
     && Number.isSafeInteger(output_tokens) && output_tokens >= 0) {
-    onUsage({ input_tokens, output_tokens });
+    return { input_tokens, output_tokens };
   }
 }
 
-function rejectedFormat(error: unknown, protocol: ModelProtocol): boolean {
-  if (!(error instanceof OpenAI.BadRequestError)) return false;
-  const parameter = typeof error.param === 'string' ? error.param.split(/[.\[]/u)[0] : undefined;
-  if (protocol === 'cfg') return parameter === 'tools' || parameter === 'tool_choice' || parameter === 'parallel_tool_calls';
-  return protocol === 'json' && (parameter === 'text' || parameter === 'response_format' || error.code === 'invalid_json_schema');
+function rejectedFormat(param: unknown, code: unknown, protocol: ModelProtocol, allowLookup: boolean) {
+  const parameter = typeof param === 'string' ? param.split(/[.\[]/u)[0] : undefined;
+  if (parameter === 'tools' || parameter === 'tool_choice' || parameter === 'parallel_tool_calls') {
+    if (allowLookup && (protocol !== 'cfg' || typeof param === 'string' && !/\.format(?:[.\[]|$)/u.test(param))) return 'rejectedLookup';
+    if (protocol === 'cfg') return 'rejectedFormat';
+  }
+  if (protocol === 'json' && (parameter === 'text' || parameter === 'response_format' || code === 'invalid_json_schema')) {
+    return 'rejectedFormat';
+  }
+}
+
+type LookupRound = {
+  components: ModelLookup['components'];
+  continuation: OpenAI.Responses.ResponseInput;
+  callId: string;
+  ids: string[];
+  usage?: ModelUsage;
+};
+
+type StreamModelOptions = {
+  onUsage?: (usage: ModelUsage) => void;
+  onBoundary?: (boundary: ModelOutputBoundary) => void;
+  onLookup?: (lookup: ModelLookup) => Promise<void>;
+  onLookupStart?: () => Promise<void>;
+};
+
+type RoundOptions = Pick<StreamModelOptions, 'onUsage' | 'onBoundary' | 'onLookupStart'> & {
+  live: boolean;
+  protocol: ModelProtocol;
+  allowLookup: boolean;
+  hasEffort: boolean;
+};
+
+async function* readRound(stream: AsyncIterable<OpenAI.Responses.ResponseStreamEvent>, signal: AbortSignal,
+  { live, protocol, allowLookup, hasEffort, onUsage, onBoundary, onLookupStart }: RoundOptions,
+): AsyncGenerator<string, LookupRound | undefined> {
+  const round: { action?: 'text' | 'render' | 'lookup' } = {};
+  function claim(kind: NonNullable<typeof round.action>) {
+    if (round.action !== undefined && round.action !== kind) throw new ModelError('protocol');
+    round.action = kind;
+  }
+
+  const render = protocol === 'cfg' ? new RenderToolStream() : undefined;
+  const lookup = live && allowLookup ? new LookupToolStream() : undefined;
+  const items = new ModelOutputItems(live, !render, onBoundary, () => claim('text'), allowLookup);
+  let responseId: string | undefined;
+  function verifyResponse(id: unknown) {
+    if (id !== undefined && !isToolIdentity(id)) throw new ModelError('protocol');
+    if (responseId !== undefined && id !== responseId) throw new ModelError('protocol');
+    if (typeof id === 'string') responseId = id;
+  }
+
+  function report(usage: ModelUsage | undefined) {
+    if (live && usage) onUsage?.(usage);
+  }
+
+  for await (const event of stream) {
+    signal.throwIfAborted();
+    switch (event.type) {
+      case 'response.created':
+      case 'response.in_progress':
+        verifyResponse(event.response.id);
+        break;
+      case 'response.output_item.added':
+      case 'response.output_item.done': {
+        const { item, output_index: index } = event;
+        const { phase, pending, text } = items.boundary(event);
+        if (phase === 'commentary' || item.type === 'reasoning') break;
+        const added = event.type === 'response.output_item.added';
+        if (item.type === 'message') {
+          // 拒答可能先开启一条尚无正文的消息，等内容明确后再检查其协议。
+          if (render && !pending && (!added || item.content.length > 0)) throw new ModelError('protocol');
+          if (text) yield text;
+        } else if (item.type === 'function_call' && lookup) {
+          claim('lookup');
+          if (added) {
+            lookup.begin(item, index);
+            signal.throwIfAborted();
+            await onLookupStart?.();
+            signal.throwIfAborted();
+          } else lookup.end(item, index);
+        } else if (item.type === 'custom_tool_call' && render) {
+          claim('render');
+          if (added) render.begin(item, index);
+          else render.end(item, index);
+        } else if (live || protocol !== 'legacy') {
+          throw new ModelError('protocol');
+        }
+        break;
+      }
+      case 'response.custom_tool_call_input.delta':
+      case 'response.custom_tool_call_input.done': {
+        if (!live && protocol === 'legacy') break;
+        if (!render) throw new ModelError('protocol');
+        const delta = render.push(event);
+        if (delta) yield delta;
+        break;
+      }
+      case 'response.function_call_arguments.delta':
+      case 'response.function_call_arguments.done':
+        if (!live && protocol === 'legacy') break;
+        if (!lookup) throw new ModelError('protocol');
+        lookup.push(event);
+        break;
+      case 'response.output_text.delta': {
+        if (typeof event.delta !== 'string') throw new ModelError('upstream');
+        const delta = items.delta(event);
+        if (delta) yield delta;
+        break;
+      }
+      case 'response.output_text.done':
+        items.textDone(event);
+        break;
+      case 'response.refusal.delta':
+      case 'response.refusal.done':
+        throw new ModelError('refusal');
+      case 'response.content_part.added':
+      case 'response.content_part.done':
+        items.part(event);
+        break;
+      case 'response.failed':
+      case 'response.incomplete':
+        verifyResponse(event.response.id);
+        report(readUsage(event.response.usage));
+        throw new ModelError(event.type === 'response.failed' ? 'failed' : 'incomplete');
+      case 'error': {
+        if (hasEffort && (event.param === 'reasoning' || event.param === 'reasoning.effort' || event.param === 'reasoning[effort]')) {
+          throw new ModelError('rejectedEffort');
+        }
+        throw new ModelError(rejectedFormat(event.param, event.code, protocol, allowLookup) ?? 'upstream');
+      }
+      case 'response.completed': {
+        const { id, status, output, output_text: outputText } = event.response;
+        verifyResponse(id);
+        const usage = readUsage(event.response.usage);
+        let next: LookupRound | undefined;
+        try {
+          if (status !== 'completed') throw new ModelError('upstream');
+          const answer = items.complete(output, outputText);
+          if (lookup && round.action === 'lookup') {
+            const { call, index } = lookup.complete(answer);
+            const components = parseLookup(call.arguments);
+            if (!components?.length) throw new ModelError('protocol');
+            const reasoning = items.continuation(output, outputText);
+            const continuation = [...reasoning, { index, item: call }].sort((a, b) => a.index - b.index).map(({ item }) => item);
+            next = { components, continuation, callId: call.call_id, ids: [...reasoning.map(({ item }) => item.id), call.id], usage };
+          } else if (render) {
+            render.complete(answer);
+          } else if (protocol === 'json') {
+            const message = answer[0]?.item;
+            if (answer.length !== 1 || message?.type !== 'message' || message.content.length !== 1 ||
+                message.content[0]?.type !== 'output_text') throw new ModelError('protocol');
+          } else if (live && answer.some(({ item }) => item.type !== 'message')) {
+            throw new ModelError('protocol');
+          }
+        } finally {
+          if (!next) report(usage);
+        }
+        return next;
+      }
+    }
+  }
+  throw new ModelError('interrupted');
 }
 
 export async function* streamModel(
-  request: ModelRequest, signal: AbortSignal, settings?: ModelConfig, onUsage?: (usage: ModelUsage) => void,
-  onBoundary?: (boundary: ModelOutputBoundary) => void,
+  request: ModelRequest, signal: AbortSignal, settings?: ModelConfig,
+  { onUsage, onBoundary, onLookup, onLookupStart }: StreamModelOptions = {},
 ): AsyncGenerator<string> {
   const { protocol } = request;
-  const effort = request.mode === 'live' ? request.reasoningEffort : undefined;
+  const live = request.mode === 'live';
+  const effort = live ? request.reasoningEffort : undefined;
+  let allowLookup = false;
   try {
     signal.throwIfAborted();
     if (request.mode === 'live' && effort !== undefined &&
@@ -125,9 +289,6 @@ export async function* streamModel(
     if (!apiKey || !model || request.mode === 'live' && request.model !== undefined && request.model !== model) {
       throw new ModelError('configuration');
     }
-    const toolStream = protocol === 'cfg' ? new RenderToolStream() : undefined;
-    const items = new ModelOutputItems(request.mode === 'live', !toolStream, onBoundary);
-
     const client = new OpenAI({
       apiKey,
       adminAPIKey: null,
@@ -142,94 +303,68 @@ export async function* streamModel(
       fetchOptions: { redirect: 'error' },
       fetch: request.mode === 'mock' ? createMockFetch(request.scenario, protocol) : undefined,
     });
-    const stream = await client.responses.create({
-      model,
-      instructions: buildInstructions(protocol),
-      input: request.question,
-      store: false,
-      stream: true,
-      ...requestFormat(protocol),
-      ...(effort !== undefined ? { reasoning: { effort } } : {}),
-      ...(config?.maxOutputTokens !== undefined ? { max_output_tokens: config.maxOutputTokens } : {}),
-    }, { signal });
+    const lookups = new ComponentLookups();
+    const itemIds = new Set<string>();
+    const callIds = new Set<string>();
+    let transcript: OpenAI.Responses.ResponseInput | undefined;
 
-    for await (const event of stream) {
+    for (;;) {
       signal.throwIfAborted();
-      switch (event.type) {
-        case 'response.output_item.added':
-        case 'response.output_item.done': {
-          const { phase, pending, text } = items.boundary(event);
-          if (text) yield text;
-          if (protocol === 'legacy' || phase === 'commentary' || event.item.type === 'reasoning') break;
-          if (event.item.type === 'message') {
-            // A refusal message can open before its first content part arrives.
-            if (toolStream && !pending && (event.type === 'response.output_item.done' || event.item.content.length > 0)) {
-              throw new ModelError('protocol');
-            }
-            break;
-          }
-          if (!toolStream || event.item.type !== 'custom_tool_call') throw new ModelError('protocol');
-          if (event.type === 'response.output_item.added') toolStream.begin(event.item, event.output_index);
-          else toolStream.end(event.item, event.output_index);
-          break;
-        }
-        case 'response.custom_tool_call_input.delta':
-        case 'response.custom_tool_call_input.done': {
-          if (protocol === 'legacy') break;
-          if (!toolStream) throw new ModelError('protocol');
-          const delta = toolStream.push(event);
-          if (delta) yield delta;
-          break;
-        }
-        case 'response.function_call_arguments.delta':
-        case 'response.function_call_arguments.done':
-          if (protocol !== 'legacy') throw new ModelError('protocol');
-          break;
-        case 'response.output_text.delta': {
-          if (typeof event.delta !== 'string') throw new ModelError('upstream');
-          const delta = items.delta(event);
-          if (delta) yield delta;
-          break;
-        }
-        case 'response.output_text.done':
-          items.textDone(event);
-          break;
-        case 'response.refusal.delta':
-        case 'response.refusal.done':
-          throw new ModelError('refusal');
-        case 'response.content_part.added':
-        case 'response.content_part.done':
-          items.part(event);
-          break;
-        case 'response.failed':
-          if (request.mode === 'live') reportUsage(event.response.usage, onUsage);
-          throw new ModelError('failed');
-        case 'response.incomplete':
-          if (request.mode === 'live') reportUsage(event.response.usage, onUsage);
-          throw new ModelError('incomplete');
-        case 'error':
-          throw new ModelError('upstream');
-        case 'response.completed': {
-          if (request.mode === 'live') reportUsage(event.response.usage, onUsage);
-          if (event.response.status !== 'completed') throw new ModelError('upstream');
-          const output = items.complete(event.response.output, event.response.output_text);
-          toolStream?.complete(output);
-          if (protocol === 'json') {
-            const message = output[0]?.item;
-            if (output.length !== 1 || message?.type !== 'message' || message.content.length !== 1
-              || message.content[0]?.type !== 'output_text') throw new ModelError('protocol');
-          }
-          return;
-        }
+      allowLookup = live && lookups.available;
+      const started = performance.now();
+      const stream = await client.responses.create({
+        model,
+        instructions: live ? buildGenerationInstructions(protocol, allowLookup) : buildInstructions(protocol),
+        input: transcript ?? request.question,
+        store: false,
+        stream: true,
+        ...(live ? generationFormat(protocol, allowLookup) : requestFormat(protocol)),
+        ...(effort !== undefined ? { reasoning: { effort } } : {}),
+        ...(config?.maxOutputTokens !== undefined ? { max_output_tokens: config.maxOutputTokens } : {}),
+      }, { signal });
+      let publishDelay = 0;
+      const next = yield* readRound(stream, signal, {
+        live, protocol, allowLookup, hasEffort: effort !== undefined, onUsage, onBoundary,
+        onLookupStart: onLookupStart && (async () => {
+          const publishing = performance.now();
+          await onLookupStart();
+          publishDelay = performance.now() - publishing;
+        }),
+      });
+      if (!next) return;
+      // 临时信号的发送等待不计入本轮模型耗时。
+      const elapsedMs = Math.max(0, Math.round(performance.now() - started - publishDelay));
+      signal.throwIfAborted();
+
+      let result: string;
+      try {
+        if (callIds.has(next.callId) || next.ids.some(id => itemIds.has(id))) throw new ModelError('protocol');
+        result = lookupContent(next.components, protocol, lookups.known);
+        if (!lookups.add(next.components)) throw new ModelError('protocol');
+      } catch (error) {
+        if (next.usage) onUsage?.(next.usage);
+        throw error;
       }
+      const { usage } = next;
+      await onLookup?.({
+        components: next.components, elapsedMs,
+        ...(usage && { usage: { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens } }),
+      });
+      signal.throwIfAborted();
+      callIds.add(next.callId);
+      for (const id of next.ids) itemIds.add(id);
+      transcript ??= [{ role: 'user', content: request.question }];
+      transcript.push(...next.continuation, { type: 'function_call_output', call_id: next.callId, output: result });
     }
-    throw new ModelError('interrupted');
   } catch (error) {
     if (signal.aborted) throw new ModelError('cancelled');
     if (error instanceof ModelError) throw error;
     if (error instanceof ModelOutputError) throw new ModelError(error.kind);
     if (effort !== undefined && rejectedReasoningEffort(error)) throw new ModelError('rejectedEffort');
-    if (rejectedFormat(error, protocol)) throw new ModelError('rejectedFormat');
+    if (error instanceof OpenAI.BadRequestError) {
+      const kind = rejectedFormat(error.param, error.code, protocol, allowLookup);
+      if (kind) throw new ModelError(kind);
+    }
     throw new ModelError('upstream');
   }
 }

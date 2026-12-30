@@ -406,6 +406,91 @@ it.each([
   expect(upstream).toHaveBeenCalledOnce();
 });
 
+it('一次真实模式提交可查阅功能组再发布正文，续传数据只在服务端保留', async () => {
+  const model = 'fake-local-model';
+  const apiKey = 'fake-local-secret';
+  const question = '演练按需查阅';
+  const answerId = 'inspect-lookup';
+  const calls: string[] = [];
+  const onUsage = vi.fn();
+  const onLookup = vi.fn();
+  const onGenerationEnd = vi.fn();
+  const resolveModelConfig = vi.fn<typeof readModelConfig>(async () => ({ enabled: true, model, apiKey }));
+  const origin = await listen({ resolveModelConfig, onUsage, onLookup, onGenerationEnd });
+  const local = globalThis.fetch;
+  const source = '<Value value={42} />\n';
+  const args = JSON.stringify({ targets: ['Slider', '数值输入', 'Value'] });
+  const item = { type: 'function_call', id: 'fc-private', name: 'get_component_docs', call_id: 'call-private' };
+  const reasoning = { type: 'reasoning', id: 'rs-private', encrypted_content: 'opaque-private', summary: [] };
+  const address = { item_id: item.id, output_index: 1 };
+  const call = { ...item, status: 'completed', arguments: args };
+  const stub = async (req: Request) => {
+    expect(req.url).toBe('https://api.openai.com/v1/responses');
+    expect(req.headers.get('authorization')).toBe('Bearer ' + apiKey);
+    const body = await req.json();
+    expect(body).toMatchObject({ model, store: false, stream: true, parallel_tool_calls: false, reasoning: { effort: 'max' } });
+    expect(body).not.toHaveProperty('max_output_tokens');
+    expect(body).not.toHaveProperty('previous_response_id');
+    if (calls.length === 0) {
+      expect(body.input).toBe(question);
+    } else {
+      expect(onLookup).toHaveBeenCalledOnce();
+      expect(onUsage).not.toHaveBeenCalled();
+      expect(onGenerationEnd).not.toHaveBeenCalled();
+      expect(body.input).toMatchObject([{ role: 'user', content: question }, reasoning, item,
+        { type: 'function_call_output', call_id: item.call_id }]);
+      const docs = JSON.parse(body.input.at(-1).output);
+      expect(docs.contracts.map((entry: { component: string }) => entry.component))
+        .toEqual(['Slider', 'RangeSlider', 'Stepper', 'NumberInput', 'Value']);
+    }
+    calls.push(body.model);
+    const events = calls.length === 1 ? [
+      { type: 'response.output_item.added', output_index: 0, item: { type: 'reasoning', id: reasoning.id, summary: [] } },
+      { type: 'response.output_item.done', output_index: 0, item: reasoning },
+      { type: 'response.output_item.added', output_index: 1, item: { ...item, status: 'in_progress', arguments: '' } },
+      { type: 'response.function_call_arguments.delta', ...address, delta: args.slice(0, 6) },
+      { type: 'response.function_call_arguments.delta', ...address, delta: args.slice(6) },
+      { type: 'response.function_call_arguments.done', ...address, name: item.name, arguments: args },
+      { type: 'response.output_item.done', output_index: 1, item: call },
+      { type: 'response.completed', response: { status: 'completed', output: [reasoning, call],
+        usage: { input_tokens: 33, output_tokens: 7 } } },
+    ] : [
+      { type: 'response.output_text.delta', delta: source },
+      { type: 'response.completed', response: { status: 'completed', output: [],
+        usage: { input_tokens: 55, output_tokens: 13 } } },
+    ];
+    return new Response(events.map(event => 'event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n').join(''),
+      { headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+    const req = new Request(input, init);
+    return new URL(req.url).origin === origin ? local(input, init) : stub(req);
+  });
+
+  const submission = { answerId, mode: 'live', protocol: 'legacy', model, reasoningEffort: 'max', question };
+  for (const key of ['resolveModelConfig', 'onLookup', 'onLookupStart', 'timeoutMs', 'tools']) {
+    expect((await post(origin, '/api/answer', { ...submission, [key]: 'forbidden' })).status).toBe(400);
+  }
+  expect(resolveModelConfig).not.toHaveBeenCalled();
+  const events = await rest(stream(await post(origin, '/api/answer', submission), answerId));
+  expect(calls).toEqual([model, model]);
+  expect(resolveModelConfig.mock.calls).toEqual([[model]]);
+  expect(onUsage.mock.calls).toEqual([[answerId, { input_tokens: 55, output_tokens: 13 }]]);
+  expect(onGenerationEnd.mock.calls).toEqual([[answerId]]);
+  expect(events[1]).toEqual({ schemaVersion: 1, answerId, type: 'model.lookup.start' });
+  expect(events.slice(0, 3)).toMatchObject([{ type: 'answer.start' }, { type: 'model.lookup.start' }, {
+    type: 'model.lookup', components: ['Slider', 'RangeSlider', 'Stepper', 'NumberInput', 'Value'],
+    elapsedMs: expect.any(Number), usage: { inputTokens: 33, outputTokens: 7 },
+  }]);
+  expect(events.filter(message => message.type === 'model.delta').map(message => message.delta)).toEqual([source]);
+  expect(events.some(message => message.type === 'program.snapshot')).toBe(true);
+  expect(events.at(-1)).toMatchObject({ type: 'answer.complete', usage: { inputTokens: 55, outputTokens: 13 } });
+  const wire = JSON.stringify([events, onLookup.mock.calls, onUsage.mock.calls]);
+  for (const privateValue of [model, question, apiKey, 'private', item.name, 'encrypted_content', 'contracts']) {
+    expect(wire).not.toContain(privateValue);
+  }
+});
+
 it('keeps the slider and renders the calculation after an invalid component in mock mode', async () => {
   const origin = await listen();
   const answerId = 'invalid-source';

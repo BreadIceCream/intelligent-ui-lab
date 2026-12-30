@@ -1,4 +1,4 @@
-import type { ModelRequest } from '@iui/protocol';
+import { componentTypes, type ModelLookup, type ModelRequest } from '@iui/protocol';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { proseSource, temperatureParts } from '../../../../fixtures/source';
 import { createMockFetch } from './mock';
@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildInstructions } from './prompt';
+import { buildGenerationInstructions, generationFormat, lookupContent } from './discovery';
 import { ModelError, streamModel, type ModelOutputBoundary } from './provider';
 
 vi.mock('./mock', async importOriginal => {
@@ -51,7 +52,7 @@ afterEach(() => {
 
 async function collect(request: ModelRequest, signal = new AbortController().signal, onBoundary?: (boundary: ModelOutputBoundary) => void) {
   const chunks: string[] = [];
-  for await (const chunk of streamModel(request, signal, undefined, undefined, onBoundary)) chunks.push(chunk);
+  for await (const chunk of streamModel(request, signal, undefined, { onBoundary })) chunks.push(chunk);
   return chunks;
 }
 
@@ -257,8 +258,9 @@ it('omits a blank output limit and serializes only the current numeric override'
     await collect(live);
     const body = await new Request(...network.mock.calls.at(-1)!).json();
     expect(body).toEqual({
-      model: 'offline-test-model', input: base.question, instructions: buildInstructions('legacy'),
+      model: 'offline-test-model', input: base.question, instructions: buildGenerationInstructions('legacy', true),
       stream: true, store: false,
+      ...generationFormat('legacy', true),
       ...(value === '8192' || value === '1024' ? { max_output_tokens: Number(value) } : {}),
     });
   }
@@ -346,6 +348,351 @@ it('does not retry HTTP errors and suppresses their body', async () => {
 });
 
 const cfg = { ...live, protocol: 'cfg' } as const;
+
+const discoveryTool = 'get_component_docs';
+
+function lookupFrames(args: string, serial: number, index = 0) {
+  const item = { type: 'function_call', name: discoveryTool, id: `function-private-${serial}`,
+    call_id: `call-private-${serial}`, arguments: args, status: 'completed' };
+  const address = { item_id: item.id, output_index: index };
+  const added = event('response.output_item.added', {
+    output_index: index, item: { ...item, arguments: '', status: 'in_progress' },
+  });
+  const middle = Math.floor(args.length / 2);
+  const deltas = [args.slice(0, middle), args.slice(middle)].map(delta =>
+    event('response.function_call_arguments.delta', { ...address, delta }));
+  const parsedArguments = event('response.function_call_arguments.done', { ...address, arguments: args });
+  const done = event('response.output_item.done', { output_index: index, item });
+  return { item, address, index, added, deltas, parsedArguments, done, frames: [added, ...deltas, parsedArguments, done] };
+}
+
+function lookupFinish(output: unknown[], usage?: { input_tokens: number; output_tokens: number }) {
+  return event('response.completed', { response: { status: 'completed', output, usage } });
+}
+
+function finalDiscoveryAnswer(protocol: ModelRequest['protocol'], usage = { input_tokens: 80, output_tokens: 30 }) {
+  if (protocol === 'cfg') {
+    const output = [{ type: 'reasoning', id: 'rs_test' }, { ...cfgItem, input: cfgText }];
+    return { content: cfgText, response: sse(cfgStart, cfgDelta, cfgEnd, cfgItemDone, lookupFinish(output, usage)) };
+  }
+  const content = protocol === 'json' ? '{"blocks":[{"md":"完整回答"}]}' : '完整回答';
+  const answer = streamedMessage(0, 'last-message', content, 'final_answer');
+  return { content, response: sse(...answer.frames, lookupFinish([answer.finished], usage)) };
+}
+
+it('收到合法工具开始项就发送信号，参数及回执可以稍后到达', async () => {
+  await enableLive();
+  const lookup = lookupFrames('{"targets":["Text"]}', 1);
+  const encode = new TextEncoder();
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start(controller) {
+    upstream = controller;
+    upstream.enqueue(encode.encode(lookup.added));
+  } });
+  network.mockResolvedValueOnce(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
+  const final = finalDiscoveryAnswer('legacy');
+  network.mockResolvedValueOnce(final.response);
+
+  let observed!: () => void;
+  const started = new Promise<void>(resolve => { observed = resolve; });
+  let release!: () => void;
+  const writing = new Promise<void>(resolve => { release = resolve; });
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(50);
+  const onLookupStart = vi.fn(async () => {
+    clock.mockReturnValue(350);
+    observed();
+    await writing;
+  });
+  const onLookup = vi.fn(async (_lookup: ModelLookup) => undefined);
+  const onUsage = vi.fn();
+  const iterator = streamModel(live, new AbortController().signal, undefined, { onLookupStart, onLookup, onUsage });
+  const next = iterator.next();
+  try {
+    await started;
+    expect(onLookupStart.mock.calls).toEqual([[]]);
+    expect(onLookup).not.toHaveBeenCalled();
+    expect(onUsage).not.toHaveBeenCalled();
+    expect(network).toHaveBeenCalledOnce();
+
+    upstream.enqueue(encode.encode([...lookup.frames.slice(1), lookupFinish([lookup.item])].join('')));
+    upstream.close();
+    await Promise.resolve();
+    expect(onLookup).not.toHaveBeenCalled();
+    release();
+    expect(await next).toEqual({ done: false, value: final.content });
+    expect(await iterator.next()).toEqual({ done: true, value: undefined });
+    expect(onLookup.mock.calls).toEqual([[{ components: ['Text'], elapsedMs: 0 }]]);
+    expect(onUsage.mock.calls).toEqual([[{ input_tokens: 80, output_tokens: 30 }]]);
+  } finally {
+    release();
+    clock.mockRestore();
+  }
+});
+
+it('写入开始信号时取消会停止读取参数，且不发送回执或发起续轮', async () => {
+  await enableLive();
+  const lookup = lookupFrames('{"targets":["Text"]}', 1);
+  network.mockResolvedValueOnce(sse(...lookup.frames, lookupFinish([lookup.item], { input_tokens: 12, output_tokens: 5 })));
+  const abort = new AbortController();
+  const onLookupStart = vi.fn(async () => { abort.abort(); });
+  const onLookup = vi.fn(async (_lookup: ModelLookup) => undefined);
+  const onUsage = vi.fn();
+  const iterator = streamModel(live, abort.signal, undefined, { onLookupStart, onLookup, onUsage });
+  await expect(iterator.next()).rejects.toMatchObject({ kind: 'cancelled' });
+  expect(onLookupStart.mock.calls).toEqual([[]]);
+  expect(onLookup).not.toHaveBeenCalled();
+  expect(onUsage).not.toHaveBeenCalled();
+  expect(network).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { namespace: 'outside' }, { arguments: '{"targets":["Text"]}' }, { call_id: '' }, { status: 'completed' },
+])('未通过初步身份与调用边界校验时不发送开始信号 %j', async fields => {
+  await enableLive();
+  const { item } = lookupFrames('{"targets":["Text"]}', 1);
+  network.mockResolvedValueOnce(sse(event('response.output_item.added', {
+    output_index: 0, item: { ...item, arguments: '', status: 'in_progress', ...fields },
+  })));
+  const onLookupStart = vi.fn(async () => undefined);
+  const iterator = streamModel(live, new AbortController().signal, undefined, { onLookupStart });
+  await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol' });
+  expect(onLookupStart).not.toHaveBeenCalled();
+  expect(network).toHaveBeenCalledOnce();
+});
+
+it.each(['legacy', 'json', 'cfg'] as const)('%s 查阅可超过两个有进展的轮次，最终正文、用量与续传隔离', async protocol => {
+  const model = 'gpt-6-luna';
+  await enableLive(model);
+  const first = lookupFrames('{"targets":["Text","Badge"]}', 1, 2);
+  const second = lookupFrames('{"targets":["Text","Slider"]}', 2);
+  const third = lookupFrames('{"targets":["Table"]}', 3);
+  const opaque = 'opaque-reasoning-test-cipher';
+  const reasoning = { type: 'reasoning', id: 'reasoning-private-id', encrypted_content: opaque,
+    summary: [{ type: 'summary_text', text: upstreamCanary }], content: [{ type: 'reasoning_text', text: upstreamCanary }] };
+  const commentary = streamedMessage(1, 'commentary-private-id', '不提交过程正文', 'commentary');
+  const paid = { input_tokens: 7, output_tokens: 2 };
+
+  network.mockResolvedValueOnce(sse(
+    event('response.output_item.added', { output_index: 0, item: { ...reasoning, encrypted_content: 'unfinished' } }),
+    event('response.output_item.done', { output_index: 0, item: reasoning }),
+    ...commentary.frames, ...first.frames, lookupFinish([reasoning, commentary.finished, first.item], paid),
+  ));
+  network.mockResolvedValueOnce(sse(...second.frames, lookupFinish([second.item])));
+  network.mockResolvedValueOnce(sse(...third.frames, lookupFinish([third.item], paid)));
+
+  const final = finalDiscoveryAnswer(protocol);
+  network.mockResolvedValueOnce(final.response);
+  const usage = vi.fn();
+  const boundaries = vi.fn();
+  const onLookup = vi.fn(async (_lookup: ModelLookup) => undefined);
+  const content = [];
+  const request = { ...live, protocol, model, reasoningEffort: 'high' as const };
+  for await (const delta of streamModel(request, new AbortController().signal, undefined, { onUsage: usage, onBoundary: boundaries, onLookup })) {
+    content.push(delta);
+  }
+  expect(content).toEqual([final.content]);
+  expect(network).toHaveBeenCalledTimes(4);
+  expect(usage.mock.calls).toEqual([[{ input_tokens: 80, output_tokens: 30 }]]);
+  expect(onLookup.mock.calls.flat()).toEqual([
+    { components: ['Text', 'Badge'], elapsedMs: expect.any(Number), usage: { inputTokens: 7, outputTokens: 2 } },
+    { components: ['Text', 'Slider'], elapsedMs: expect.any(Number) },
+    { components: ['Table'], elapsedMs: expect.any(Number), usage: { inputTokens: 7, outputTokens: 2 } },
+  ]);
+  const trace = JSON.stringify([boundaries.mock.calls, onLookup.mock.calls, usage.mock.calls, content]);
+  expect(trace).toContain('function_call');
+  for (const privateValue of [opaque, upstreamCanary, 'reasoning-private-id', 'commentary-private-id', 'call-private-1', '不提交过程正文']) {
+    expect(trace).not.toContain(privateValue);
+  }
+
+  const requests = network.mock.calls.map(args => new Request(...args));
+  const bodies = await Promise.all(requests.map(request => request.json()));
+  for (const body of bodies) {
+    expect(body).toMatchObject({
+      model, store: false, stream: true, reasoning: { effort: 'high' }, instructions: buildGenerationInstructions(protocol, true),
+    });
+    expect(body).not.toHaveProperty('previous_response_id');
+    expect(body).not.toHaveProperty('include');
+    expect(body.tools).toContainEqual(expect.objectContaining({ type: 'function', name: discoveryTool, strict: true }));
+  }
+  expect(bodies[0].input).toBe(base.question);
+  const { status: _status, ...firstCall } = first.item;
+  expect(bodies[1].input).toEqual([
+    { role: 'user', content: base.question },
+    { type: 'reasoning', id: reasoning.id, encrypted_content: opaque, summary: [] },
+    firstCall,
+    { type: 'function_call_output', call_id: first.item.call_id, output: lookupContent(['Text', 'Badge'], protocol) },
+  ]);
+  expect(bodies[2].input.slice(0, 4)).toEqual(bodies[1].input);
+  expect(JSON.parse(bodies[2].input.at(-1).output)).toMatchObject({
+    contracts: [{ component: 'Slider' }], alreadyProvided: ['Text'],
+  });
+  expect(bodies[3].input.slice(0, 6)).toEqual(bodies[2].input);
+});
+
+it.each(['repeat', 'entire catalog'] as const)('查阅没有新文档或目录已读完后只有最终生成 (%s)', async scenario => {
+  await enableLive();
+  const names = scenario === 'repeat' ? ['Text'] : [...componentTypes];
+  const first = lookupFrames(JSON.stringify({ targets: names }), 1);
+  network.mockResolvedValueOnce(sse(...first.frames, lookupFinish([first.item])));
+  if (scenario === 'repeat') {
+    const repeat = lookupFrames(first.item.arguments, 2);
+    network.mockResolvedValueOnce(sse(...repeat.frames, lookupFinish([repeat.item], { input_tokens: 4, output_tokens: 1 })));
+  }
+  const final = finalDiscoveryAnswer('cfg');
+  network.mockResolvedValueOnce(final.response);
+  const onLookup = vi.fn(async (_lookup: ModelLookup) => undefined);
+  const emitted = [];
+  for await (const delta of streamModel(cfg, new AbortController().signal, undefined, { onLookup })) {
+    emitted.push(delta);
+  }
+  expect(emitted).toEqual([final.content]);
+  const repeats = scenario === 'repeat' ? 2 : 1;
+  expect(onLookup).toHaveBeenCalledTimes(repeats);
+  expect(network).toHaveBeenCalledTimes(repeats + 1);
+  const body = await new Request(...network.mock.calls.at(-1)!).json();
+  expect(body.instructions).toBe(buildGenerationInstructions('cfg', false));
+  expect(body.tools).toEqual([expect.objectContaining({ type: 'custom', name: 'render_ui' })]);
+  expect(body.tool_choice).toEqual({ type: 'custom', name: 'render_ui' });
+  if (scenario === 'repeat') {
+    expect(onLookup.mock.calls.at(-1)?.[0]).toMatchObject({ components: names, usage: { inputTokens: 4, outputTokens: 1 } });
+    expect(JSON.parse(body.input.at(-1).output)).toMatchObject({ contracts: [], alreadyProvided: names });
+  }
+});
+
+it('等待查阅回执期间取消，不续传上下文或计入最终用量', async () => {
+  await enableLive();
+  const lookup = lookupFrames('{"targets":["Text"]}', 1);
+  network.mockResolvedValueOnce(sse(...lookup.frames, lookupFinish([lookup.item], { input_tokens: 3, output_tokens: 2 })));
+  const abort = new AbortController();
+  let entered!: () => void;
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { entered = resolve; });
+  const callback = new Promise<void>(resolve => { finish = resolve; });
+  const usage = vi.fn();
+  const onLookup = vi.fn(async (_lookup: ModelLookup) => {
+    entered();
+    await callback;
+  });
+  const iterator = streamModel(live, abort.signal, undefined, { onUsage: usage, onLookup });
+  const next = iterator.next();
+  await waiting;
+  expect(network).toHaveBeenCalledOnce();
+  const rejected = expect(next).rejects.toMatchObject({ kind: 'cancelled' });
+  abort.abort();
+  finish();
+  await rejected;
+  expect(network).toHaveBeenCalledOnce();
+  expect(usage).not.toHaveBeenCalled();
+  expect(onLookup.mock.calls[0][0]).toMatchObject({ components: ['Text'], usage: { inputTokens: 3, outputTokens: 2 } });
+});
+
+it.each([
+  'wrong delta item', 'wrong delta index', 'mismatched arguments', 'missing arguments done',
+  'mismatched call identity', 'multiple actions', 'invalid call shape', 'lookup and pending answer',
+] as const)('拒绝查阅协议错误 %s，保留安全终态和已确认回执', async fault => {
+  await enableLive();
+  const valid = lookupFrames('{"targets":["Text"]}', 1);
+  const receipt = { input_tokens: 6, output_tokens: 3 };
+  let frames: string[];
+  switch (fault) {
+    case 'wrong delta item':
+      frames = [valid.added, event('response.function_call_arguments.delta', { ...valid.address, item_id: upstreamCanary, delta: 'x' })];
+      break;
+    case 'wrong delta index':
+      frames = [valid.added, event('response.function_call_arguments.delta', { ...valid.address, output_index: 1, delta: 'x' })];
+      break;
+    case 'mismatched arguments':
+      frames = [valid.added, ...valid.deltas, event('response.function_call_arguments.done', { ...valid.address, arguments: upstreamCanary })];
+      break;
+    case 'missing arguments done':
+      frames = [valid.added, ...valid.deltas, valid.done];
+      break;
+    case 'mismatched call identity':
+      frames = [...valid.frames, lookupFinish([{ ...valid.item, call_id: upstreamCanary }], receipt)];
+      break;
+    case 'multiple actions':
+      frames = [...valid.frames, lookupFrames('{"targets":["Slider"]}', 2, 1).added];
+      break;
+    case 'invalid call shape': {
+      const invalid = lookupFrames('{"targets":["Text"],"targets":["Badge"]}', 1);
+      frames = [...invalid.frames, lookupFinish([invalid.item], receipt)];
+      break;
+    }
+    case 'lookup and pending answer': {
+      const answer = streamedMessage(1, 'pending-final', upstreamCanary);
+      frames = [...valid.frames, ...answer.frames, lookupFinish([valid.item, answer.finished], receipt)];
+      break;
+    }
+  }
+  network.mockResolvedValueOnce(sse(...frames));
+  const usage = vi.fn();
+  const onLookup = vi.fn(async (_lookup: ModelLookup) => undefined);
+  const iterator = streamModel(live, new AbortController().signal, undefined, { onUsage: usage, onLookup });
+  const error = await iterator.next().catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ kind: 'protocol' });
+  expect(String(error)).not.toContain(upstreamCanary);
+  expect(network).toHaveBeenCalledOnce();
+  expect(onLookup).not.toHaveBeenCalled();
+  expect(usage.mock.calls).toEqual(fault === 'mismatched call identity' || fault === 'invalid call shape' ? [[receipt]] : []);
+});
+
+it('拒绝推理终态改写，只按最后已核验的轮次报告用量', async () => {
+  await enableLive();
+  const lookup = lookupFrames('{"targets":["Text"]}', 1, 1);
+  const reasoning = { type: 'reasoning', id: 'opaque-id', encrypted_content: 'opaque-original', summary: [] };
+  const receipt = { input_tokens: 12, output_tokens: 7 };
+  network.mockResolvedValueOnce(sse(
+    event('response.output_item.added', { output_index: 0, item: reasoning }),
+    event('response.output_item.done', { output_index: 0, item: reasoning }),
+    ...lookup.frames, lookupFinish([{ ...reasoning, encrypted_content: upstreamCanary }, lookup.item], receipt),
+  ));
+  const usage = vi.fn();
+  const onLookup = vi.fn(async (_lookup: ModelLookup) => undefined);
+  const iterator = streamModel(live, new AbortController().signal, undefined, { onUsage: usage, onLookup });
+  await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol' });
+  expect(network).toHaveBeenCalledOnce();
+  expect(usage.mock.calls).toEqual([[receipt]]);
+  expect(onLookup).not.toHaveBeenCalled();
+});
+
+it('区别模型拒绝目录工具，保留原协议且不重试', async () => {
+  await enableLive();
+  network.mockResolvedValueOnce(Response.json({ error: { param: 'tools[0].parameters', message: upstreamCanary } }, { status: 400 }));
+  const error = await collect(json).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ kind: 'rejectedLookup', message: expect.stringContaining('组件查阅工具') });
+  expect(String(error)).not.toContain(upstreamCanary);
+  expect(network).toHaveBeenCalledOnce();
+});
+
+it.each(['reused tool ID', 'lookup after all docs'] as const)('阻止续轮越界 %s', async fault => {
+  await enableLive();
+  const names = fault === 'lookup after all docs' ? componentTypes : ['Text'];
+  const first = lookupFrames(JSON.stringify({ targets: names }), 1);
+  const next = lookupFrames('{"targets":["Table"]}', fault === 'reused tool ID' ? 1 : 2);
+  const receipt = { input_tokens: 8, output_tokens: 5 };
+  network.mockResolvedValueOnce(sse(...first.frames, lookupFinish([first.item])));
+  network.mockResolvedValueOnce(sse(...next.frames, lookupFinish([next.item], receipt)));
+  const usage = vi.fn();
+  const onLookup = vi.fn(async (_lookup: ModelLookup) => undefined);
+  const iterator = streamModel(live, new AbortController().signal, undefined, { onUsage: usage, onLookup });
+  await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol' });
+  expect(network).toHaveBeenCalledTimes(2);
+  expect(onLookup).toHaveBeenCalledTimes(1);
+  expect(usage.mock.calls).toEqual(fault === 'reused tool ID' ? [[receipt]] : []);
+});
+
+it('正文已经开始时拒绝混入查阅，并保留先发出的原文', async () => {
+  await enableLive();
+  const answer = streamedMessage(0, 'body-only', '已到达的正文', 'final_answer');
+  const lookup = lookupFrames('{"targets":["Text"]}', 1, 1);
+  network.mockResolvedValueOnce(sse(...answer.frames, ...lookup.frames, lookupFinish([answer.finished, lookup.item])));
+  const onLookup = vi.fn(async (_lookup: ModelLookup) => undefined);
+  const iterator = streamModel(live, new AbortController().signal, undefined, { onLookup });
+  expect(await iterator.next()).toEqual({ done: false, value: '已到达的正文' });
+  await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol' });
+  expect(network).toHaveBeenCalledOnce();
+  expect(onLookup).not.toHaveBeenCalled();
+});
 const json = { ...live, protocol: 'json' } as const;
 const cfgText = '@@md\n这是正文。@\n\n@@end\n';
 const cfgItem = { type: 'custom_tool_call', name: 'render_ui', id: 'ctc_test', call_id: 'call_test', namespace: null };
@@ -489,7 +836,7 @@ it('waits for a real unphased item to finish while a known final message streams
     const push = (...frames: string[]) => upstream.enqueue(new TextEncoder().encode(frames.join('')));
     const received = vi.fn();
     const onBoundary = vi.fn();
-    const iterator = streamModel(live, new AbortController().signal, undefined, undefined, onBoundary);
+    const iterator = streamModel(live, new AbortController().signal, undefined, { onBoundary });
     const reasoning = { type: 'reasoning', id: 'checkpoint' };
     const checkpoint = phase ? [] : [
       event('response.output_item.added', { output_index: 1, item: reasoning }),
@@ -535,7 +882,7 @@ it.each(textEndings.flatMap(ending => (['legacy', 'json'] as const).map(protocol
       event('response.output_text.delta', { ...answer.address, delta: second }),
       ...answer.frames.slice(3, 3 + ordered), finishes[ending]));
     const onUsage = vi.fn();
-    const iterator = streamModel({ ...live, protocol }, new AbortController().signal, undefined, onUsage);
+    const iterator = streamModel({ ...live, protocol }, new AbortController().signal, undefined, { onUsage });
     expect(await iterator.next()).toEqual({ done: false, value: first });
     expect(await iterator.next()).toEqual({ done: false, value: second });
     await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol' });
@@ -578,17 +925,19 @@ it('keeps the original CFG tool index when commentary is removed from the comple
   await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol' });
 });
 
-it('projects an unfamiliar output item kind without its underlying type or identity', async () => {
+it.each([['function_call', 'function_call'], ['unregistered_output', 'other']] as const)(
+  'rejects unexpected %s and projects its safe boundary without the identity', async (type, kind) => {
   await enableLive();
-  const other = { type: 'function_call', id: 'private other id', name: 'private name', arguments: upstreamCanary };
+  const other = { type, id: 'private other id', name: 'private name', arguments: upstreamCanary };
   const answer = streamedMessage(1, 'final', '正文');
   network.mockResolvedValueOnce(sse(event('response.output_item.added', { output_index: 0, item: other }),
     event('response.output_item.done', { output_index: 0, item: other }), ...answer.frames, completed(other, answer.finished)));
   const boundaries = vi.fn<(boundary: ModelOutputBoundary) => void>();
-  expect(await collect(live, undefined, boundaries)).toEqual(['正文']);
-  expect(boundaries.mock.calls.flat().slice(0, 2)).toEqual([
-    { event: 'added', index: 0, kind: 'other', phase: 'unspecified' }, { event: 'done', index: 0, kind: 'other', phase: 'unspecified' },
-  ]);
+  const onLookupStart = vi.fn(async () => undefined);
+  const iterator = streamModel(live, new AbortController().signal, undefined, { onBoundary: boundaries, onLookupStart });
+  await expect(iterator.next()).rejects.toMatchObject({ kind: 'protocol' });
+  expect(boundaries.mock.calls.flat()).toEqual([{ event: 'added', index: 0, kind, phase: 'unspecified' }]);
+  expect(onLookupStart).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -627,26 +976,29 @@ it.each(['legacy', 'json', 'cfg'] as const)('keeps explicit refusals fatal withi
   }
 });
 
-it('forces exactly the named Lark tool and yields only its incremental input', async () => {
+it('permits a direct named Lark tool response and yields only its incremental input', async () => {
   await enableLive();
   network.mockResolvedValue(sse(cfgStart, cfgDelta, cfgEnd, cfgItemDone, cfgComplete));
   const usage = vi.fn();
-  const stream = streamModel(cfg, new AbortController().signal, undefined, usage);
+  const stream = streamModel(cfg, new AbortController().signal, undefined, { onUsage: usage });
   expect(await stream.next()).toEqual({ done: false, value: cfgText });
   expect(await stream.next()).toEqual({ done: true, value: undefined });
   expect(usage.mock.calls).toEqual([[{ input_tokens: 12, output_tokens: 34 }]]);
   expect(network).toHaveBeenCalledTimes(1);
   const body = await new Request(...network.mock.calls[0]).json();
   expect(body).toMatchObject({
-    input: base.question, instructions: buildInstructions('cfg'), model: 'offline-test-model',
+    input: base.question, instructions: buildGenerationInstructions('cfg', true), model: 'offline-test-model',
     stream: true, store: false, parallel_tool_calls: false,
-    tool_choice: { type: 'custom', name: 'render_ui' },
-    tools: [{ type: 'custom', name: 'render_ui', format: { type: 'grammar', syntax: 'lark' } }],
+    tool_choice: 'required',
+    tools: expect.arrayContaining([
+      { type: 'custom', name: 'render_ui', description: expect.any(String), format: { type: 'grammar', syntax: 'lark', definition: expect.any(String) } },
+      expect.objectContaining({ type: 'function', name: 'get_component_docs', strict: true }),
+    ]),
   });
-  expect(body.tools).toHaveLength(1);
+  expect(body.tools).toHaveLength(2);
   expect(body).not.toHaveProperty('text');
 
-  const definition = body.tools[0].format.definition as string;
+  const definition = body.tools.find(({ name }: { name: string }) => name === 'render_ui').format.definition as string;
   const [, terminal] = definition.split('\n');
   const matches = new RegExp(`^(?:${terminal.slice('BLOCK: /'.length, -1)})+$`, 'u');
   for (const text of [cfgText, '@@md\n@\n@@end\n', '@@md\n\n\n@@end\n@@js\nconst value = 10;\n@@end\n']) {
@@ -702,9 +1054,9 @@ it('requests a strict schema with only nonempty single-key JSON blocks', async (
   expect(await collect(json)).toEqual([text]);
   expect(network).toHaveBeenCalledTimes(1);
   const body = await new Request(...network.mock.calls[0]).json();
-  expect(body).not.toHaveProperty('tools');
+  expect(body.tools).toEqual([expect.objectContaining({ type: 'function', name: 'get_component_docs', strict: true })]);
   expect(body).toMatchObject({
-    input: base.question, instructions: buildInstructions('json'), model: 'offline-test-model',
+    input: base.question, instructions: buildGenerationInstructions('json', true), model: 'offline-test-model',
     stream: true, store: false,
     text: { format: { type: 'json_schema', strict: true, schema: {
       type: 'object', required: ['blocks'], additionalProperties: false, properties: { blocks: {
@@ -725,7 +1077,7 @@ it('retains reported paid usage on incomplete output without exposing private de
     usage: { input_tokens: 12, output_tokens: 34, total_tokens: 46 },
   } })));
   const usage = vi.fn();
-  const stream = streamModel(cfg, new AbortController().signal, undefined, usage);
+  const stream = streamModel(cfg, new AbortController().signal, undefined, { onUsage: usage });
   await expect(stream.next()).rejects.toMatchObject({ kind: 'incomplete', message: '模型未完成回答。' });
   expect(usage.mock.calls).toEqual([[{ input_tokens: 12, output_tokens: 34 }]]);
 });
@@ -738,7 +1090,7 @@ it('rejects tool output in JSON mode', async () => {
 });
 
 it.each([
-  [cfg, 'tools[0].format'],
+  [cfg, 'tools[1].format'],
   [json, 'text.format'],
 ] as const)('distinguishes a rejected $0.protocol format without exposing the upstream error', async (request, param) => {
   await enableLive();
@@ -766,7 +1118,7 @@ it.each(['cfg', 'json'] as const)('keeps all %s offline scenarios and the intera
   await expect(collect({ ...mock, scenario: 'refusal' })).rejects.toMatchObject({ kind: 'refusal' });
 
   const usage = vi.fn();
-  const iterator = streamModel({ ...mock, scenario: 'interrupt' }, new AbortController().signal, undefined, usage);
+  const iterator = streamModel({ ...mock, scenario: 'interrupt' }, new AbortController().signal, undefined, { onUsage: usage });
   expect((await iterator.next()).value).toBe(temperature[0]);
   expect((await iterator.next()).value).toBe(temperature[1]);
   expect((await iterator.next()).value).toContain('const fahrenheit = s1 *');

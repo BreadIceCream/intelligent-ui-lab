@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 type Settings = {
   models: string[]; hasApiKey: boolean; canImport: boolean; repairEnabled: boolean;
   repairMaxRequests?: number; repairMaxTargets?: number; maxOutputTokens?: number;
+  timeoutMs?: number; repairMaxOutputTokens?: number; repairTimeoutMs?: number;
   repairModel?: string; repairReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 };
 
@@ -165,6 +166,105 @@ test('设置保存、测试失败、移除密钥和修复参数均由显式操�
   await expect(dialog.getByRole('switch', { name: '启用自动修复' })).toBeChecked();
   await expect(dialog.getByRole('button', { name: '移除密钥' })).toHaveCount(0);
   expect(network.blocked).toEqual([]);
+});
+
+const limitFields = [
+  { label: '请求超时', key: 'timeoutMs', initial: '12000', placeholder: '不设总时限', terms: [/留空/, /查阅/, /正文/, /修复/] },
+  { label: '最大输出 Token', key: 'maxOutputTokens', initial: '600', placeholder: '模型默认', terms: [/每/, /请求/, /模型/] },
+  { label: '修复超时', key: 'repairTimeoutMs', initial: '9000', placeholder: '不单独限时', terms: [/留空/, /修复/] },
+  { label: '修复最大输出 Token', key: 'repairMaxOutputTokens', initial: '300', placeholder: '模型默认', terms: [/每/, /修复/, /模型/] },
+  { label: '最多修复请求', key: 'repairMaxRequests', initial: '2', placeholder: '默认 1 次', terms: [/留空/, /1\s*次/] },
+  { label: '每批修复目标', key: 'repairMaxTargets', initial: '2', placeholder: '默认 3 个', terms: [/每批/, /3\s*个/] },
+] as const;
+
+async function inspectLimitTip(page: Page, label: string, terms: readonly RegExp[], method: 'hover' | 'focus' | 'tap') {
+  const dialog = page.getByRole('dialog', { name: '模型设置' });
+  const input = dialog.getByLabel(label, { exact: true });
+  const trigger = dialog.getByRole('button', { name: `说明：${label}`, exact: true });
+  await trigger.scrollIntoViewIfNeeded();
+  const body = dialog.locator('.settings-body');
+  const height = await body.evaluate(el => el.scrollHeight);
+  const value = await input.inputValue();
+  if (method === 'hover') await trigger.hover();
+  else if (method === 'tap') await trigger.tap();
+  else await trigger.focus();
+  const tooltip = page.getByRole('tooltip');
+  await expect(tooltip).toBeVisible();
+  for (const term of terms) await expect(tooltip).toContainText(term);
+  await expect(tooltip).toBeInViewport({ ratio: 1 });
+  const [tip, target, panel] = await Promise.all([tooltip.boundingBox(), trigger.boundingBox(), dialog.boundingBox()]);
+  expect(tip && target && panel).toBeTruthy();
+  const t = tip!, a = target!, d = panel!;
+  expect(t.x).toBeGreaterThanOrEqual(d.x - 1);
+  expect(t.x + t.width).toBeLessThanOrEqual(d.x + d.width + 1);
+  expect(t.y + t.height <= a.y || t.y >= a.y + a.height || t.x + t.width <= a.x || t.x >= a.x + a.width).toBe(true);
+  expect(await body.evaluate(el => el.scrollHeight)).toBe(height);
+  await page.keyboard.press('Escape');
+  await expect(tooltip).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(input).toHaveValue(value);
+  if (method === 'focus') await expect(trigger).toBeFocused();
+}
+
+test('设置限制说明支持悬停和键盘，清空后各项独立保存', async ({ page }, info) => {
+  const network = await mockNetwork(page, { ...configured, repairEnabled: true, repairModel: 'model-beta',
+    timeoutMs: 12000, maxOutputTokens: 600, repairTimeoutMs: 9000, repairMaxOutputTokens: 300,
+    repairMaxRequests: 2, repairMaxTargets: 2 });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/');
+  await openSettings(page);
+  const dialog = page.getByRole('dialog', { name: '模型设置' });
+  for (const field of limitFields) await expect(dialog.getByLabel(field.label, { exact: true })).toHaveValue(field.initial);
+  await inspectLimitTip(page, limitFields[0].label, limitFields[0].terms, 'hover');
+  await page.mouse.move(1, 1);
+  for (const field of limitFields) await inspectLimitTip(page, field.label, field.terms, 'focus');
+  const requestTip = dialog.getByRole('button', { name: '说明：最多修复请求' });
+  await requestTip.focus();
+  await expect(page.getByRole('tooltip')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('limit-tip-desktop.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  for (const field of limitFields) await dialog.getByLabel(field.label, { exact: true }).clear();
+  await dialog.getByRole('button', { name: '保存设置' }).click();
+  await expect.poll(() => network.settingsCalls.filter(call => call.action === 'save').length).toBe(1);
+  const cleared = network.settingsCalls.filter(call => call.action === 'save')[0].value;
+  for (const field of limitFields) expect(cleared[field.key]).toBeUndefined();
+  expect(cleared).toMatchObject({ repairEnabled: true, repairModel: 'model-beta' });
+  await openSettings(page);
+  for (const field of limitFields) {
+    const input = dialog.getByLabel(field.label, { exact: true });
+    await expect(input).toHaveValue('');
+    await expect(input).toHaveAttribute('placeholder', field.placeholder);
+  }
+  await dialog.getByLabel('请求超时', { exact: true }).fill('18000');
+  await dialog.getByLabel('修复最大输出 Token', { exact: true }).fill('450');
+  await dialog.getByRole('button', { name: '保存设置' }).click();
+  await expect.poll(() => network.settingsCalls.filter(call => call.action === 'save').length).toBe(2);
+  const independent = network.settingsCalls.filter(call => call.action === 'save')[1].value;
+  expect(independent).toMatchObject({ timeoutMs: 18000, repairMaxOutputTokens: 450 });
+  for (const key of ['maxOutputTokens', 'repairTimeoutMs', 'repairMaxRequests', 'repairMaxTargets']) expect(independent[key]).toBeUndefined();
+  expect(network.answers).toEqual([]);
+  expect(network.blocked).toEqual([]);
+});
+
+test.describe('窄屏设置限制说明', () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test('暗色触摸与 Escape 保持设置和输入', async ({ page }, info) => {
+    const network = await mockNetwork(page, { ...configured, repairEnabled: true, repairModel: 'model-beta' });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto('/');
+    await openSettings(page);
+    for (const field of limitFields) await inspectLimitTip(page, field.label, field.terms, 'tap');
+    const dialog = page.getByRole('dialog', { name: '模型设置' });
+    await dialog.getByRole('button', { name: '说明：最多修复请求' }).tap();
+    await expect(page.getByRole('tooltip')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('limit-tip-dark-375.png'), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(network.answers).toEqual([]);
+    expect(network.blocked).toEqual([]);
+  });
 });
 
 test.describe('触屏工作区', () => {
@@ -443,8 +543,8 @@ test('独立连通：一行等待时仍可编辑并并行测试其他模型', as
     await first.click();
     await expect(first).toHaveAttribute('data-state', 'pending');
     await expect(first).toBeDisabled();
-    await expect(dialog.getByLabel('请求超时')).toBeEditable();
-    await dialog.getByLabel('请求超时').fill('8000');
+    await expect(dialog.getByLabel('请求超时', { exact: true })).toBeEditable();
+    await dialog.getByLabel('请求超时', { exact: true }).fill('8000');
     await dialog.getByRole('switch', { name: '启用自动修复' }).check();
     await dialog.getByRole('radiogroup', { name: '修复模型 ID' }).getByRole('radio', { name: 'model-beta', exact: true }).check();
     await expect(second).toBeEnabled();
@@ -503,7 +603,7 @@ test('独立连通：等待期间可以保存其他设置', async ({ page }) => 
     const dialog = page.getByRole('dialog', { name: '模型设置' });
     await dialog.locator('.settings-model-row').first().getByRole('button', { name: '测试连通', exact: true }).click();
     await expect(dialog.locator('.settings-model-row').first().getByRole('button', { name: '测试连通' })).toHaveAttribute('data-state', 'pending');
-    await dialog.getByLabel('请求超时').fill('9000');
+    await dialog.getByLabel('请求超时', { exact: true }).fill('9000');
     await dialog.getByRole('button', { name: '保存设置' }).click();
     await expect.poll(() => network.settingsCalls.filter(call => call.action === 'save').length).toBe(1);
     expect(network.settingsCalls.find(call => call.action === 'save').value.timeoutMs).toBe(9000);

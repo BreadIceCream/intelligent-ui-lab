@@ -1,8 +1,7 @@
 import { handleSettings } from './model/settings-api';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isAnswerId, parseModelRequest, parseReplayRequest } from '@iui/protocol';
-import { runAnswer } from './model/answer';
-import type { ModelOutputBoundary, ModelUsage } from './model/provider';
+import { runAnswer, type AnswerOptions } from './model/answer';
 import { runReplay, type ReplaySession } from './replay';
 import { openSse } from './sse';
 
@@ -77,14 +76,9 @@ function sendError(response: ServerResponse, status: number, message: string) {
   response.end(JSON.stringify({ message }));
 }
 
-type ReplayOptions = {
-  pauseTimeoutMs?: number;
-  /** 仅用于本机专项评测，浏览器无法通过请求参数启用。 */
-  onUsage?: (answerId: string, usage: ModelUsage) => void;
-  onOutputBoundary?: (answerId: string, boundary: ModelOutputBoundary) => void;
-};
+type ReplayOptions = AnswerOptions & { pauseTimeoutMs?: number };
 
-export function createReplayMiddleware({ pauseTimeoutMs = 120_000, onUsage, onOutputBoundary }: ReplayOptions = {}) {
+export function createReplayMiddleware({ pauseTimeoutMs = 120_000, ...answerOptions }: ReplayOptions = {}) {
   const active = new Map<string, ReplaySession>();
   let pendingBodies = 0;
   let activeTests = 0;
@@ -161,9 +155,7 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000, onUsage, onOu
     try {
       const channel = openSse(response, options.mode === 'byte', request.headers['accept-encoding']);
       if ('question' in options) {
-        await runAnswer(options, channel, undefined,
-          onUsage && (usage => onUsage(options.answerId, usage)),
-          onOutputBoundary && (boundary => onOutputBoundary(options.answerId, boundary)));
+        await runAnswer(options, channel, undefined, answerOptions);
       }
       else await runReplay(options, session, channel, pauseTimeoutMs);
     } finally {

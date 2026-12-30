@@ -27,8 +27,8 @@ for (const [protocol, kind] of [['legacy', 'message'], ['cfg', 'custom_tool_call
     const trace = readFileSync(ndjson, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
     const boundaries = trace.filter(entry => entry.kind === 'output-boundary');
     assert.deepEqual(boundaries.map(entry => entry.data), [
-      { event: 'added', index: 0, kind, phase: 'unspecified' },
-      { event: 'done', index: 0, kind, phase: 'unspecified' },
+      { round: 1, event: 'added', index: 0, kind, phase: 'unspecified' },
+      { round: 1, event: 'done', index: 0, kind, phase: 'unspecified' },
     ]);
     assert.ok(trace.findIndex(entry => entry.kind === 'start') < trace.indexOf(boundaries[0]));
     assert.ok(trace.indexOf(boundaries[1]) < trace.findIndex(entry => entry.kind === 'terminal'));

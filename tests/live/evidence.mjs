@@ -62,13 +62,67 @@ export function publishEvidence(file, meta, events) {
 const terminalEnds = new Set(['answer.complete', 'answer.error', 'partial']);
 const upstreamErrors = new Set(['模型流意外断开。', '模型请求失败。', '模型请求超时。', '模型请求已取消。']);
 
-export function requireCaptureSuccess({ id, mode, calls, http, end, error, repair }) {
+export function generationRounds(meta) {
+  if (meta.generation === undefined) {
+    if (meta.calls !== 1) throw new Error('旧采集记录的主请求计数不符。');
+    return [{ round: 1, phase: 'answer', usage: meta.usage, http: meta.http }];
+  }
+  const rounds = meta.generation;
+  if (!Array.isArray(rounds) || rounds.length !== meta.calls || meta.submissions !== 1 ||
+      rounds.some((round, index) => round?.round !== index + 1 ||
+        (index < rounds.length - 1 ? round.phase !== 'lookup' : !['lookup', 'answer', 'unknown'].includes(round.phase))) ||
+      (meta.end === 'answer.complete' && rounds.at(-1)?.phase !== 'answer')) {
+    throw new Error('采集记录的提交次数或生成轮次不符。');
+  }
+  return rounds;
+}
+
+export function tokenSum(reports) {
+  const known = reports.filter(r => Number.isSafeInteger(r?.input_tokens) && r.input_tokens >= 0 &&
+    Number.isSafeInteger(r?.output_tokens) && r.output_tokens >= 0);
+  return {
+    receipts: known.length, requests: reports.length,
+    input: known.reduce((sum,r) => sum + r.input_tokens, 0),
+    output: known.reduce((sum,r) => sum + r.output_tokens, 0),
+  };
+}
+
+// 单题只统计真实请求。meta.usage 是最终生成回执的便捷引用，不能再加一次。
+export function comparisonUsage(meta) {
+  const turns = generationRounds(meta);
+  const repairs = meta.repair?.requests ?? [];
+  if (!Array.isArray(repairs) || repairs.length !== (meta.repair?.calls ?? 0)) {
+    throw new Error('采集记录的修复请求计数不符。');
+  }
+  const sum = tokenSum([...turns, ...repairs].map(call => call.usage));
+  const complete = sum.receipts === sum.requests && sum.requests > 0;
+  const answer = turns.find(turn => turn.phase === 'answer');
+  return {
+    generationCalls: turns.length, lookupCalls: turns.filter(turn => turn.phase === 'lookup').length,
+    repairCalls: repairs.length, receipts: sum.receipts + '/' + sum.requests,
+    firstInput: turns[0]?.usage?.input_tokens ?? null,
+    answerInput: answer?.usage?.input_tokens ?? null, answerOutput: answer?.usage?.output_tokens ?? null,
+    totalInput: complete && Number.isSafeInteger(sum.input) ? sum.input : null,
+    totalOutput: complete && Number.isSafeInteger(sum.output) ? sum.output : null,
+  };
+}
+
+export function requireCaptureSuccess(meta) {
+  const { id, mode, calls, http, end, error, repair } = meta;
+  if (meta.requestRejected) throw new EvaluationFailure(`${id} 上游请求或回执不符合评测约束，停止后续请求。`);
   if (mode === '--live' && http !== 200) {
     const stage = !calls ? '未提交符合评测约束的上游请求'
       : Number.isInteger(http) ? `上游 HTTP ${http}` : '未收到上游 HTTP 响应';
     throw new EvaluationFailure(`${id} ${stage}，停止后续请求。`);
   }
   if (!terminalEnds.has(end)) throw new EvaluationFailure(`${id} 本机回答流缺少有效终态，停止后续请求。`);
+  if (mode === '--live' && meta.generation !== undefined) {
+    const rounds = generationRounds(meta);
+    if (rounds.some(round => round.http !== 200 || round.network) ||
+        (end === 'answer.complete' && !Number.isFinite(meta.upstreamDoneMs))) {
+      throw new EvaluationFailure(`${id} 生成轮次缺少有效 HTTP 回执或完成边界，停止后续请求。`);
+    }
+  }
   if (mode === '--live' && end === 'answer.error' && upstreamErrors.has(error)) {
     throw new EvaluationFailure(`${id} 上游流失败（HTTP 200）：${error}停止后续请求。`);
   }

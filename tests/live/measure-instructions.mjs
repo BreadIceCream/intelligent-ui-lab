@@ -6,11 +6,12 @@ import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
 const { runnerImport } = createRequire(resolve('apps/client/package.json'))('vite');
-const { module: { buildInstructions } } = await runnerImport(resolve('apps/server/src/model/prompt.ts'));
+const { module: { buildGenerationInstructions, buildInstructions } } = await runnerImport(resolve('apps/server/src/model/prompt.ts'));
 const { module: { modelProtocols } } = await runnerImport(resolve('packages/protocol/src/index.ts'));
 const rows = modelProtocols.flatMap(protocol => [
   { protocol, style: 'expanded', text: buildInstructions(protocol, 'expanded') },
   { protocol, style: 'compact', text: buildInstructions(protocol) },
+  { protocol, style: 'index', text: buildGenerationInstructions(protocol) },
 ]);
 const counts = process.argv.includes('--tokens')
   ? JSON.parse(execFileSync('python', ['-c', [
@@ -28,8 +29,10 @@ const metrics = rows.map(({ protocol, style, text }, i) => ({
   sha256: createHash('sha256').update(text).digest('hex'),
 }));
 console.log(JSON.stringify(metrics, null, 2));
-for (let i = 0; i < metrics.length; i += 2) {
-  const [expanded, compact] = metrics.slice(i, i + 2);
+for (let i = 0; i < metrics.length; i += 3) {
+  const [expanded, compact, index] = metrics.slice(i, i + 3);
   assert(compact.utf8Bytes < expanded.utf8Bytes, `${compact.protocol} 新目录体积未下降`);
+  assert(index.utf8Bytes < compact.utf8Bytes, `${index.protocol} 首轮索引体积未下降`);
   if (counts) assert(compact.o200kBase < expanded.o200kBase, `${compact.protocol} 新目录 Token 未减少`);
+  if (counts) assert(index.o200kBase < compact.o200kBase, `${index.protocol} 首轮索引 Token 未减少`);
 }

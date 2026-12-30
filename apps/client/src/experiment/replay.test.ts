@@ -1,9 +1,9 @@
-import { maxRepairDecisions, type ProgramSnapshot, type RepairReason, type RepairRecord, type UIEvent } from '@iui/protocol';
+import { componentTypes, maxRepairDecisions, type ProgramSnapshot, type RepairReason, type RepairRecord, type UIEvent } from '@iui/protocol';
 import { RuntimeController } from '@iui/runtime';
 import { expect, it, vi } from 'vitest';
 import { compileSource } from '../../../../packages/compiler/src/index';
 import { createQuickJSEngine } from '../../../../packages/runtime/src/quickjs';
-import { ExperimentJournal, serializeReplay, serializeSummary } from './journal';
+import { ExperimentJournal, serializeReplay, serializeSummary, summarizeExperiment } from './journal';
 import { parseExperiment, readReplaySource, replayExperiment } from './replay';
 import { experimentFormat, maxExperimentBytes, maxExperimentSteps, type ExperimentStep, type OperationResult, type RecordedStreamMessage } from './types';
 
@@ -171,6 +171,77 @@ function completeRecord(steps: readonly ExperimentStep[] = []) {
 }
 
 const decision = (reason: RepairReason, line = 1, column = 1) => ({ ...envelope, type: 'repair.decision', reason, line, column } as const);
+const lookup = { ...envelope, type: 'model.lookup', components: ['Slider'], elapsedMs: 24 } as const;
+
+it('脱机运行有查阅和旧版无查阅记录，缺失的查阅回执保持未知', async () => {
+  const initial = initialStep();
+  const delta = stream({ ...envelope, type: 'model.delta', delta: sliderSource });
+  const mainUsage = { inputTokens: 2, outputTokens: 3 };
+  const knownUsage = { inputTokens: 7, outputTokens: 1 };
+  const lookupSteps = [
+    stream({ ...lookup, usage: knownUsage }), stream({ ...lookup, components: ['Value'] }), stream({ ...lookup, usage: knownUsage }),
+  ];
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  try {
+    for (const lookups of [[], lookupSteps]) {
+      const file = completeRecord([...lookups, delta, initial]);
+      file.steps[file.steps.length - 1] = stream({ ...envelope, type: 'answer.complete', usage: mainUsage });
+      const record = parseExperiment(JSON.stringify(file));
+      expect(record.format).toBe(experimentFormat);
+      expect(record.steps).toEqual(file.steps);
+      expect(readReplaySource(record)).toEqual({ rawText: sliderSource, recovery: null, version: initial.message.program.version });
+      expect(summarizeExperiment(record)).toMatchObject({
+        mainUsage, totalUsage: lookups.length ? null : mainUsage,
+        lookupBatches: lookups.length ? [
+          { components: ['Slider'], elapsedMs: 24, usage: knownUsage },
+          { components: ['Value'], elapsedMs: 24 },
+          { components: ['Slider'], elapsedMs: 24, usage: knownUsage },
+        ] : [],
+      });
+      const replay = await controller();
+      try {
+        expect(await replayExperiment(record, replay, new AbortController().signal)).toEqual({ operations: 1, mismatches: 0 });
+        expect(replay.getSnapshot().state).toEqual({ days: 7 });
+      } finally {
+        replay.dispose();
+      }
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('拒绝伪造、混排或离线来源的查阅帧', () => {
+  const frame = stream(lookup);
+  const file = completeRecord();
+  const diagnostic = stream({ ...envelope, type: 'diagnostic', stage: 'model', line: 1, message: '诊断' });
+  const delta = stream({ ...envelope, type: 'model.delta', delta: sliderSource });
+  const [start, complete] = file.steps;
+  for (const steps of [
+    [frame, start, complete],
+    [start, diagnostic, frame, complete],
+    [start, delta, frame, complete],
+    [start, initialStep(), frame, complete],
+    [start, complete, frame],
+  ]) {
+    expect(() => parseExperiment(JSON.stringify({ ...file, steps }))).toThrow(/流消息顺序|查阅顺序/);
+  }
+  expect(() => parseExperiment(JSON.stringify({ ...completeRecord([frame]), mode: 'mock' }))).toThrow(/不接受组件文档查阅/);
+  expect(() => parseExperiment(JSON.stringify(completeRecord([frame, frame, frame])))).toThrow(/查阅已结束/);
+  expect(() => parseExperiment(JSON.stringify(completeRecord([
+    stream({ ...lookup, components: componentTypes }), frame,
+  ])))).toThrow(/查阅已结束/);
+
+  for (const patch of [
+    { answerId: 'foreign-answer' }, { components: ['Slider', 'Slider'] }, { elapsedMs: -1 },
+    { usage: { inputTokens: 2 } }, { reasoning: '伪造的隐藏内容' },
+  ]) {
+    const forged = { ...frame, message: { ...lookup, ...patch } } as ExperimentStep;
+    expect(() => parseExperiment(JSON.stringify(completeRecord([forged])))).toThrow(/无效的流消息/);
+  }
+});
 
 it('回放保留新决策的位置和顺序，旧记录仍可运行且两者均无需访问模型', async () => {
   const initial = initialStep();
@@ -240,7 +311,17 @@ it('明确拒绝夹带临时正文的实验记录', () => {
   expect(() => parseExperiment(JSON.stringify(file))).toThrow(/临时正文/);
 });
 
-function initialStep(): Extract<ExperimentStep, { kind: 'stream' }> & { result: OperationResult } {
+it('回放拒绝伪造的临时查阅开始帧，即使有对应回执', () => {
+  const file = completeRecord([stream(lookup)]);
+  const pending = { kind: 'stream', atMs: 0, message: { ...envelope, type: 'model.lookup.start' } };
+  expect(() => parseExperiment(JSON.stringify({ ...file, steps: [file.steps[0], pending, ...file.steps.slice(1)] })))
+    .toThrow(/临时组件查阅/);
+});
+
+function initialStep(): Extract<ExperimentStep, { kind: 'stream' }> & {
+  message: Extract<RecordedStreamMessage, { type: 'program.snapshot' }>;
+  result: OperationResult;
+} {
   const program = compileSource(sliderSource, answerId, 'legacy');
   return {
     kind: 'stream', atMs: 0, message: { ...envelope, type: 'program.snapshot', program },

@@ -28,11 +28,12 @@ function committed(overrides: Partial<RuntimeSnapshot> = {}, durationMs = 3) {
   return { result: { status: 'committed' } as const, snapshot: snapshot(overrides), durationMs };
 }
 
-it('忽略临时正文而不更改记录、统计或回放文件', () => {
+it('忽略临时正文和查阅开始信号，保留记录和统计', () => {
   const journal = new ExperimentJournal({ ...meta, protocol: 'cfg' });
   journal.stream(start);
   const before = journal.getSnapshot();
   journal.stream({ ...envelope, type: 'markdown.delta', offset: 0, delta: '临时正文' }, committed());
+  journal.stream({ ...envelope, type: 'model.lookup.start' });
   expect(journal.getSnapshot()).toBe(before);
   journal.stream(complete);
   journal.finish('complete');
@@ -40,6 +41,7 @@ it('忽略临时正文而不更改记录、统计或回放文件', () => {
   expect(record.steps).toHaveLength(2);
   expect(summarizeExperiment(record).programs).toEqual({ committed: 0, rejected: 0, ignored: 0 });
   expect(serializeReplay(record)).not.toContain('临时正文');
+  expect(serializeReplay(record)).not.toContain('model.lookup.start');
 });
 
 it('记录初始化和跨版本差分、拒绝与终态后操作，导出时区分私有和脱敏信息', () => {
@@ -131,6 +133,55 @@ it('主请求与修复批次分别计数，并区分零、部分与完整用量'
   mock.stream({ ...envelope, type: 'answer.complete' });
   mock.finish('complete');
   expect(summarizeExperiment(mock.getSnapshot())).toMatchObject({ mainUsage: null, totalUsage: null, repairBatches: [] });
+});
+
+it('查阅的组件名单和回执不可变，脱敏摘要仅保留各批的公开数据', () => {
+  const journal = new ExperimentJournal(meta);
+  const components: ['Slider'] = ['Slider'];
+  const usage = { inputTokens: 12, outputTokens: 0 };
+  journal.stream(start);
+  journal.stream({ ...envelope, type: 'model.lookup', components, elapsedMs: 11, usage });
+  const before = journal.getSnapshot();
+  components.push('Slider');
+  usage.inputTokens = 100;
+  journal.stream({ ...envelope, type: 'model.lookup', components: ['Value'], elapsedMs: 0 });
+  journal.stream(delta);
+  journal.stream(complete);
+  journal.finish('complete');
+
+  const expectedLookup = { components: ['Slider'], elapsedMs: 11, usage: { inputTokens: 12, outputTokens: 0 } };
+  expect(summarizeExperiment(before).lookupBatches).toEqual([expectedLookup]);
+  const finished = journal.getSnapshot();
+  const summary = summarizeExperiment(finished);
+  const saved = JSON.parse(serializeReplay(finished));
+  expect(saved.steps[1].message).toEqual({ ...envelope, type: 'model.lookup', ...expectedLookup });
+  expect(summary.lookupBatches).toEqual([expectedLookup, { components: ['Value'], elapsedMs: 0 }]);
+  expect(summary.mainUsage).toEqual(complete.usage);
+  expect(summary.totalUsage).toBeNull();
+  const step = finished.steps[1];
+  if (step.kind !== 'stream' || step.message.type !== 'model.lookup') throw new Error('缺少查阅帧。');
+  for (const batch of [step.message, summary.lookupBatches[0]]) {
+    expect(Object.isFrozen(batch) && Object.isFrozen(batch.components) && Object.isFrozen(batch.usage)).toBe(true);
+  }
+  expect(Object.isFrozen(summary.lookupBatches)).toBe(true);
+  const exported = serializeSummary(finished);
+  expect(JSON.parse(exported).lookupBatches).toEqual(summary.lookupBatches);
+  expect(exported).not.toContain(answerId);
+  expect(exported).not.toContain(delta.delta);
+});
+
+it.each([
+  { outputTokens: Number.MAX_SAFE_INTEGER - 10, expected: { inputTokens: 0, outputTokens: Number.MAX_SAFE_INTEGER } },
+  { outputTokens: Number.MAX_SAFE_INTEGER - 9, expected: null },
+])('用量合计验证安全整数边界（$outputTokens）', ({ outputTokens, expected }) => {
+  const journal = new ExperimentJournal(meta);
+  journal.stream(start);
+  journal.stream({
+    ...envelope, type: 'model.lookup', components: ['Slider'], elapsedMs: 1, usage: { inputTokens: 0, outputTokens },
+  });
+  journal.stream(complete);
+  journal.finish('complete');
+  expect(summarizeExperiment(journal.getSnapshot()).totalUsage).toEqual(expected);
 });
 
 it('脱敏摘要只导出修复原因计数，原文位置只保留在本地回放', () => {
