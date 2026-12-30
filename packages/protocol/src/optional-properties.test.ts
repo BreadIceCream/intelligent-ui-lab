@@ -133,7 +133,8 @@ describe('可选语义属性', () => {
     const props = Object.fromEntries(Object.entries(fields)
       .filter(([, field]) => field.required)
       .map(([key, field]) => [key, field.sample]));
-    if (type === 'Value') props.value = fields.value.sample;
+    const sources = componentMetadata[type].sources;
+    if (sources) props[sources[0]] = fields[sources[0]].sample;
     expect(componentMetadata[type].container).toBe(containers.has(type));
     expect(validateTree(node(type, props)).ok).toBe(true);
   });

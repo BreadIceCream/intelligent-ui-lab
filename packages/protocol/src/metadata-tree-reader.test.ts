@@ -11,7 +11,8 @@ function sampleNode(type: UINode['type']) {
   const props = Object.fromEntries(Object.entries(fields)
     .filter(([, field]) => field.required)
     .map(([key, field]) => [key, field.sample]));
-  if (type === 'Value') props.value = 1;
+  const sources = componentMetadata[type].sources;
+  if (sources) props[sources[0]] = fields[sources[0]].sample;
   const children = type === 'Tabs' ? [{ id: 'panel', type: 'Box', props: {}, children: [] }] : [];
   return { id: type, type, props, ...(container && { children }) };
 }
@@ -32,9 +33,15 @@ test.each(componentTypes)('%s 按目录读取所有已登记的可选标量', ty
 
     const companion = type === 'LineChart' && key === 'compareName'
       ? { compareValues: componentMetadata.LineChart.fields.compareValues.sample } : {};
-    const props = { ...node.props, ...companion, [key]: field.sample };
+    // 路径专属字段必须与路径一起测，不能同时给出预置图标名。
+    const path = type === 'Icon' && ['d', 'viewBox', 'fill'].includes(key);
+    const props: Record<string, unknown> = { ...node.props, ...companion, [key]: field.sample };
+    if (path) {
+      delete props.name;
+      props.d = componentMetadata.Icon.fields.d.sample;
+    }
     expect(validateTree({ ...node, props }), key).toStrictEqual({
-      ok: true, tree: { ...node, props: { ...base.tree.props, ...companion, [key]: field.sample } },
+      ok: true, tree: { ...node, props: path ? props : { ...base.tree.props, ...companion, [key]: field.sample } },
     });
     expect(validateTree({ ...node, props: { ...props, [key]: undefined } }), key).toMatchObject({
       ok: false, error: { path: `$.props.${key}`, nodeId: type },

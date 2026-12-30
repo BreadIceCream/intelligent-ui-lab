@@ -17,7 +17,8 @@ export const radii = ['none', ...sizes, 'xl'] as const;
 export const tones = Object.freeze(['neutral', 'accent', 'success', 'warning', 'info', 'danger'] as const);
 export const progressTones = [...tones, 'violet'] as const;
 export const valueTones = tones;
-export const strokeWidths = [1, 2, 3, 4] as const;
+export const strokeWidths = [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4] as const;
+export const iconFills = ['none', 'currentColor'] as const;
 export const pointSizes = [3, 4, 5, 6, 7, 8] as const;
 export const decorations = ['none', 'underline', 'line-through'] as const;
 export const inputModes = ['text', 'numeric', 'decimal', 'email', 'tel', 'url', 'search'] as const;
@@ -151,7 +152,10 @@ export type UINode =
   | LeafNode<'MultiSelect', ChangeProps & RadiusProps & { value: string[]; options: ChoiceOptions; placeholder?: string }>
   | LeafNode<'DatePicker', ChangeProps & RadiusProps & { value: string; min?: string; max?: string }>
   | LeafNode<'Image', RadiusProps & { border?: boolean; asset: ImageAsset; alt: string; aspectRatio: ImageAspectRatio; fit: ImageFit; width?: (typeof imageWidths)[number]; loading?: (typeof imageLoadings)[number] }>
-  | LeafNode<'Icon', SizeProps & { name: IconName; label: string; color?: TextColor; tile?: boolean }>
+  | LeafNode<'Icon', SizeProps & {
+      label: string; color?: TextColor; tile?: boolean;
+      name?: IconName; d?: string; viewBox?: string; fill?: (typeof iconFills)[number]; strokeWidth?: (typeof strokeWidths)[number];
+    }>
   | LeafNode<'Avatar', SizeProps & ToneProps & { name: string; shape?: (typeof avatarShapes)[number] }>
   | LeafNode<'Badge', SizeProps & RadiusProps & { content: string; tone: BadgeTone; variant?: (typeof badgeVariants)[number]; dot?: boolean }>
   | LeafNode<'CodeBlock', SizeProps & RadiusProps & { code: string; language?: string; wrap?: boolean }>

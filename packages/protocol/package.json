@@ -2,5 +2,11 @@
   "name": "@iui/protocol",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts"
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "svg-path-parser": "1.1.0"
+  },
+  "devDependencies": {
+    "@types/svg-path-parser": "1.1.6"
+  }
 }

@@ -286,15 +286,19 @@
 
 ## Icon
 
-叶节点。 单色图标，label 为可访问名称。tile 省略 color 时随主题，浅色下蓝底白图。指定 color 则前景着色、底色变淡，primary 为正文色。
+叶节点。 单色图标，label 为可访问名称。name 与 d 二选一。自绘只写路径，不写 SVG 标签。tile 省略 color 时随主题，浅色下蓝底白图。指定 color 则前景着色、底色变淡，primary 为正文色。
 
 | 属性 | 类型或取值 | 必填 | 默认值 | 可绑定 | 限制 |
 | --- | --- | --- | --- | --- | --- |
-| `name` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external / plus / minus / search / filter / download / upload / trash / edit / send / user / users / mail / bell / globe / bookmark / lock / eye / arrow-right / arrow-left / chevron-down / check-circle / alert-circle / bar-chart / trending-up / sun / moon / zap / book / home / tag | 是 | — | 是 | — |
+| `name` | calendar / clock / location / mountain / star / check / coffee / heart / flask / target / wallet / settings / info / chart / shield / copy / reset / play / code / external / plus / minus / search / filter / download / upload / trash / edit / send / user / users / mail / bell / globe / bookmark / lock / eye / arrow-right / arrow-left / chevron-down / check-circle / alert-circle / bar-chart / trending-up / sun / moon / zap / book / home / tag | 否 | — | 是 | — |
 | `label` | string | 是 | — | 是 | — |
 | `size` | sm / md / lg | 否 | — | 是 | — |
 | `color` | primary / secondary / accent / success / warning / info / danger | 否 | — | 是 | — |
 | `tile` | boolean | 否 | — | 是 | — |
+| `d` | string | 否 | — | 否 | 标准 SVG 路径，最多 4096 字符、256 条命令，坐标绝对值不超过 8192 |
+| `viewBox` | string | 否 | — | 否 | 仅 d，默认 0 0 24 24，宽高 1–8192 |
+| `fill` | none / currentColor | 否 | — | 是 | 仅 d，默认 none |
+| `strokeWidth` | 1 / 1.25 / 1.5 / 1.75 / 2 / 2.5 / 3 / 4 | 否 | — | 是 | — |
 
 ## Avatar
 
@@ -380,7 +384,7 @@
 | `showGrid` | boolean | 否 | — | 是 | — |
 | `defaultOpen` | boolean | 否 | — | 否 | — |
 | `showDots` | boolean | 否 | — | 是 | — |
-| `strokeWidth` | 1 / 2 / 3 / 4 | 否 | — | 是 | — |
+| `strokeWidth` | 1 / 1.25 / 1.5 / 1.75 / 2 / 2.5 / 3 / 4 | 否 | — | 是 | — |
 | `seriesName` | string | 否 | — | 是 | — |
 | `compareName` | string | 否 | — | 是 | 与 compareValues 同时提供 |
 | `compareValues` | number[] | 否 | — | 是 | 与 compareName 同时提供，与 labels 等长且均非负 |
@@ -812,7 +816,7 @@
 | `showGrid` | boolean | 否 | — | 是 | — |
 | `defaultOpen` | boolean | 否 | — | 否 | — |
 | `showDots` | boolean | 否 | — | 是 | — |
-| `strokeWidth` | 1 / 2 / 3 / 4 | 否 | — | 是 | — |
+| `strokeWidth` | 1 / 1.25 / 1.5 / 1.75 / 2 / 2.5 / 3 / 4 | 否 | — | 是 | — |
 
 ## ScatterChart
 

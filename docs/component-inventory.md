@@ -48,10 +48,23 @@
 
 ## 资源和交互边界
 
-- 图片使用随应用打包的 `alpine`、`coast`。加载时保留比例，失败时显示替代文字。图标限[预置目录](component-reference.md#icon)中的 50 个名称，可根据状态切换。
+- 图片使用随应用打包的 `alpine`、`coast`。加载时保留比例，失败时显示替代文字。按钮的 `icon` 和 `Icon.name` 使用[本地图标目录](component-reference.md#icon)。独立图标还可用路径绘制。
 - `GeoMap` 用经纬度在离线轮廓上标记地点，采用等距圆柱投影并在反经线裁切，适合展示位置分布。[Natural Earth 陆地轮廓](https://github.com/topojson/world-atlas)
 - `Link` 使用静态 HTTPS 地址并显示目标主机。`CopyButton` 由用户点击触发，反馈复制成功或失败。受控组件通过各自的事件传递载荷，业务计算和状态更新交给运行时。
 - 日期使用 `YYYY-MM-DD`。`Formula` 通过 KaTeX 排版，超过 2048 个 UTF-16 码元时保留原文。`CodeBlock` 和普通 Markdown 代码示例只作展示。[公式实现](../packages/components/src/Formula.tsx)
+
+### 自绘图标
+
+`Icon` 在预置名称 `name` 和标准 [SVG 路径](https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Attribute/d) `d` 中选择一个。两个入口都需要 `label`。例如[山野咖啡节](../fixtures/coffee-festival.cfg)把山峰和咖啡杯画在同一个图标里。
+
+```jsx
+<Icon label="位置" name="location" />
+<Icon label="林间营地" d="M3 20 12 4l9 16H3ZM9 20l3-6 3 6" color="accent" tile />
+```
+
+- 自绘路径和可选的 `viewBox` 用静态字符串。默认坐标系为 `0 0 24 24`，宽高为 1–8192。路径可包含多条子路径、曲线或圆弧，最多 4096 个字符、256 条命令，参数和换算后的坐标绝对值不超过 8192。
+- 默认线宽 1.75。`fill="currentColor"` 用当前主题色填充，此时省略线宽即可去掉描边。需要时可同时指定 `strokeWidth`。颜色、大小和背景可绑定状态。
+- 仅传几何数据。不能输入整段 SVG、HTML、任意色值、远程地址或浏览器事件。按钮继续使用预置图标。[几何校验](../packages/protocol/src/icon-geometry.ts)
 
 ## 读数与业务复制
 

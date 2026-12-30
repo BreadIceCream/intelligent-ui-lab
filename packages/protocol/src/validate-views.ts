@@ -2,7 +2,7 @@ import { componentMetadata, type ComponentField } from './component-metadata';
 import { choiceOptions, readChoiceOptions } from './choice-options';
 import { readStateWrites } from './state-data';
 import type { ChoiceOptions, DynamicView, StateValue, UINode, ViewTemplate } from './types';
-import { readHttpsLink, validateTree } from './validate-tree';
+import { checkComponentSource, readHttpsLink, validateTree } from './validate-tree';
 import { atField, atIndex, checkFields, fail, readArray, readNonEmptyString, readObject, type Site } from './validation-data';
 
 function matchesKind(value: unknown, kind: ComponentField['kind']): boolean {
@@ -51,6 +51,7 @@ function readTemplate(input: unknown, site: Site, states: Record<string, StateVa
     }
   }
   if (type === 'Link') readHttpsLink(props.href, atField(propsSite, 'href'));
+  if (dynamic.size) checkComponentSource(type, props, propsSite, dynamic);
 
   // 含动态字段时，属性之间的约束由实际实例通过整树校验。
   if (dynamic.size === 0) {

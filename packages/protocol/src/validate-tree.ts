@@ -1,4 +1,5 @@
 import { isCalendarDate } from './calendar-date';
+import { checkIconGeometry } from './icon-geometry';
 import { choiceOptions, readChoiceOptions } from './choice-options';
 import { componentMetadata, type ComponentField } from './component-metadata';
 import { sliderStepAlignment } from './slider-step';
@@ -278,6 +279,22 @@ function checkTable({ columns, rows, columnAligns, emphasisColumn }: Extract<UIN
   }
 }
 
+// 动态模板和实际节点复用来源约束。未求值的绑定可以占据来源，不能同时提供另一项。
+export function checkComponentSource(
+  type: UINode['type'], props: DataObject, site: Site, dynamic?: ReadonlySet<string>,
+): void {
+  const sources = componentMetadata[type].sources;
+  if (!sources) return;
+  const [first, second] = sources;
+  const has = (key: string) => Object.hasOwn(props, key) || !!dynamic?.has(key);
+  if (has(first) && has(second)) fail(atField(site, second), `只能提供 ${first} 或 ${second} 其中之一`);
+  if (!has(first) && !has(second)) fail(atField(site, first), `必须提供 ${first} 或 ${second}`);
+  if (type === 'Icon') {
+    checkIconGeometry(props, site);
+    if (dynamic?.has('fill') && !has('d')) fail(atField(site, 'fill'), '仅自绘路径允许填充');
+  }
+}
+
 function checkComponentProps(node: UINode, site: Site, context: TreeContext, hasExplicitMax: boolean): void {
   const control = componentMetadata[node.type].control;
   const projected = control?.event === 'onChange' && context.projectedControls?.get(node.id)?.has(control.prop) === true;
@@ -386,12 +403,10 @@ function checkComponentProps(node: UINode, site: Site, context: TreeContext, has
       const { source, value, scale, offset } = node.props;
       if (source !== undefined) {
         const sourceSite = atField(site, 'source');
-        if (value !== undefined) fail(sourceSite, '只能提供 value 或 source 其中之一');
         context.valueSources.push({ source, scale, offset, site: sourceSite });
       } else {
-        const valueSite = atField(site, 'value');
-        if (value === undefined) fail(valueSite, '必须提供 value 或 source');
-        checkValueResult(value, scale, offset, valueSite);
+        // checkComponentSource 已保证二者有且仅有一项。
+        checkValueResult(value!, scale, offset, atField(site, 'value'));
       }
       break;
     }
@@ -418,6 +433,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
   const propSite = atField(site, 'props');
   const inputProps = readObject(data.props, propSite);
   const props = readProps(type, inputProps, propSite);
+  checkComponentSource(type, props, propSite);
   // 字段计划保证组件属性类型，容器的必需子节点在返回前从普通数据读取。
   const node = { id, type, props } as UINode;
   checkComponentProps(node, propSite, context, Object.hasOwn(inputProps, 'max'));

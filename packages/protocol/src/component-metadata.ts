@@ -1,6 +1,6 @@
 import {
   alertTones, alignments, avatarShapes, badgeTones, badgeVariants, buttonVariants, componentTypes, densities,
-  decorations, disclosureVariants, dividerVariants, dividerWeights, flexAlignments, gridColumns, headingLevels, iconNames, imageAspectRatios,
+  decorations, disclosureVariants, dividerVariants, dividerWeights, flexAlignments, gridColumns, headingLevels, iconFills, iconNames, imageAspectRatios,
   imageAssets, imageFits, imageLoadings, imageWidths, inputModes, justifications, linkVariants, listMarkers, orientations, placements, pointSizes,
   progressTones, radii, sizes, skeletonLines, spacing, stackDirections, strokeWidths, surfaces, tabVariants, textColors, tones, valueTones, verticalAlignments, weights,
   type ChoiceOptions, type CollectionKind, type UINode, type Scalar,
@@ -41,6 +41,7 @@ type FieldSpec<T> = FieldOptions & {
 type Contracts = {
   [C in Component]: {
     fields: { [P in keyof Props<C>]-?: FieldSpec<Props<C>[P]> };
+    sources?: readonly [keyof Props<C> & string, keyof Props<C> & string];
     use: string;
   } & (NodeOf<C> extends { children: UINode[] }
     ? { container: true; requiresCompleteChildren?: true; allowDecorative?: never }
@@ -118,7 +119,8 @@ const chartData = {
 };
 const defaultOpen = fixed(boolean);
 const chart = { ...chartData, tone, showGrid: visualBoolean, defaultOpen };
-const trend = { ...chart, showDots: visualBoolean, strokeWidth: recoverable(optional(strokeWidths), numberChoiceRecovery) };
+const strokeWidth = recoverable(optional(strokeWidths), numberChoiceRecovery);
+const trend = { ...chart, showDots: visualBoolean, strokeWidth };
 const dateRule = '0001–9999 年的有效公历日期，格式为 YYYY-MM-DD';
 
 const contracts: Contracts = {
@@ -147,6 +149,7 @@ const contracts: Contracts = {
   Checkbox: { fields: { ...checkControl, strikeThrough: boolean }, use: '布尔勾选，可划去已完成项。' },
   Select: { fields: { ...choiceControl, radius }, use: '下拉单选。' },
   Value: {
+    sources: ['value', 'source'],
     fields: {
       value: { ...optional('numeric', '与 source 二选一'), jsx: { required: true } },
       source: { ...fixed(optional('nonEmpty', '静态树数字控件引用')), jsx: false },
@@ -166,7 +169,17 @@ const contracts: Contracts = {
     fields: { asset: fixed(required(imageAssets, imageAssets[0])), alt: content, aspectRatio: preset(visualChoice(imageAspectRatios), '16:9'), fit: preset(visualChoice(imageFits), 'cover'), width: visualChoice(imageWidths), radius, border: visualBoolean, loading: optional(imageLoadings) },
     use: '本地图片，默认全宽，alt 写图片说明。',
   },
-  Icon: { allowDecorative: true, fields: { name: required(iconNames, iconNames[0]), label, size, color, tile: visualBoolean }, use: '单色图标，label 为可访问名称。tile 省略 color 时随主题，浅色下蓝底白图。指定 color 则前景着色、底色变淡，primary 为正文色。' },
+  Icon: {
+    allowDecorative: true,
+    sources: ['name', 'd'],
+    fields: {
+      name: optional(iconNames), label, size, color, tile: visualBoolean,
+      d: fixed({ ...optional('nonEmpty', '标准 SVG 路径，最多 4096 字符、256 条命令，坐标绝对值不超过 8192'), sample: 'M4 12l5 5L20 6' }),
+      viewBox: fixed({ ...optional('nonEmpty', '仅 d，默认 0 0 24 24，宽高 1–8192'), sample: '0 0 24 24' }),
+      fill: { ...visualChoice(iconFills), rule: '仅 d，默认 none' }, strokeWidth,
+    },
+    use: '单色图标，label 为可访问名称。name 与 d 二选一。自绘只写路径，不写 SVG 标签。tile 省略 color 时随主题，浅色下蓝底白图。指定 color 则前景着色、底色变淡，primary 为正文色。',
+  },
   Avatar: { fields: { name: label, size, tone, shape: visualChoice(avatarShapes) }, use: '姓名头像，默认圆形。' },
   Badge: { fields: { content, tone: preset(visualChoice(badgeTones), 'neutral'), variant: visualChoice(badgeVariants), size, dot: visualBoolean, radius }, use: '浅底状态徽标，可加圆点。' },
   CodeBlock: { fields: { code: fixed(content), language: fixed(optional('text')), wrap: visualBoolean, size, radius }, use: '字面代码，长行默认横滚。' },
@@ -315,6 +328,8 @@ export interface ComponentDefinition {
   readonly use: string;
   readonly container: boolean;
   readonly requiresCompleteChildren?: true;
+  /** 静态树必须提供其中一个来源。JSX 仍需遵守 jsxFields 的可用范围。 */
+  readonly sources?: readonly [string, string];
   readonly fields: Readonly<Record<string, ComponentField>>;
   readonly jsxFields: Readonly<Record<string, ComponentField>>;
   /** 仅无语义文案、无事件和无依赖的静态子节点可作装饰。 */
@@ -360,7 +375,7 @@ function projectJsxFields(fields: ComponentDefinition['fields'], specs: Readonly
 }
 
 function describeComponent(type: Component): ComponentDefinition {
-  const { fields: specs, container, requiresCompleteChildren, use, allowDecorative } = contracts[type];
+  const { fields: specs, container, requiresCompleteChildren, use, allowDecorative, sources } = contracts[type];
   const fields = Object.freeze(Object.fromEntries(Object.entries(specs).map(([key, spec]) => [key, describeField(spec)])));
   const prop = fields.checked ? 'checked' : 'value';
   let control: ComponentDefinition['control'];
@@ -373,6 +388,7 @@ function describeComponent(type: Component): ComponentDefinition {
     control = { event: 'onChange', prop, kind };
   }
   return Object.freeze({ use, container: !!container, fields, jsxFields: projectJsxFields(fields, specs),
+    ...(sources && { sources: Object.freeze(sources) }),
     ...(allowDecorative && { allowDecorative }),
     ...(requiresCompleteChildren && { requiresCompleteChildren }),
     control: control && Object.freeze(control) });

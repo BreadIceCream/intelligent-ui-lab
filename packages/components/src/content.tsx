@@ -156,15 +156,32 @@ const icons = {
   tag: Tag,
 } satisfies Record<IconName, LucideIcon>;
 
-export function IconGlyph({ name }: { name: IconName }) {
+const defaultIconStrokeWidth = 1.75;
+type IconProps = NodeProps<'Icon'>;
+
+export function IconGlyph({ name, strokeWidth = defaultIconStrokeWidth }: { name: IconName; strokeWidth?: IconProps['strokeWidth'] }) {
   const Glyph = icons[name];
-  return <Glyph aria-hidden="true" focusable="false" strokeWidth={1.75} />;
+  return <Glyph aria-hidden="true" focusable="false" strokeWidth={strokeWidth} />;
 }
 
-export function Icon({ name, label, size, color, tile }: NodeProps<'Icon'>) {
+export function Icon({ name, d, viewBox = '0 0 24 24', fill, strokeWidth, label, size, color, tile }: IconProps) {
+  const pathFill = fill === 'currentColor' ? 'currentColor' : 'none';
+  const pathStrokeWidth = strokeWidth ?? (pathFill === 'none' ? defaultIconStrokeWidth : undefined);
   return (
     <span className="iui-icon" role="img" aria-label={label} data-size={size} data-color={color} data-tile={tile}>
-      <IconGlyph name={name} />
+      {d !== undefined ? (
+        <svg aria-hidden="true" focusable="false" viewBox={viewBox} width={24} height={24}>
+          <path
+            d={d}
+            fill={pathFill}
+            fillRule="evenodd"
+            stroke={pathStrokeWidth === undefined ? 'none' : 'currentColor'}
+            strokeWidth={pathStrokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ) : name && <IconGlyph name={name} strokeWidth={strokeWidth} />}
     </span>
   );
 }

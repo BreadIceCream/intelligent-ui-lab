@@ -191,7 +191,9 @@ it.each(modelProtocols)('%s scopes optional fields to their owners even when typ
   expect(row('Dialog')).toContain('title* 非空字符串');
   expect(row('Alert')).toContain('title?* 非空字符串');
   expect(row('Avatar')).toContain('name* 非空字符串');
-  expect(row('Icon')).toContain('name* 图标名');
+  expect(row('Icon')).toContain('name?* 图标名');
+  expect(row('Icon')).toContain('d? 非空字符串');
+  expect(row('Icon')).toContain('name 与 d 二选一');
   expect(instructions.match(new RegExp(iconNames.join('/'), 'gu'))).toHaveLength(1);
   expect(instructions).toContain('字段词典只解释类型，不授予属性');
 });
