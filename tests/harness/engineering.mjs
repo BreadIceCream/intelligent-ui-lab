@@ -12,6 +12,7 @@ const suites = [
   'packages/compiler/src/data-composition.test.ts',
   'packages/compiler/src/script-views.test.ts',
   'packages/runtime/src/render-program.test.ts',
+  'packages/runtime/src/ui-budget.test.ts',
   'packages/runtime/src/reuse-tree.test.ts',
   'packages/compiler/src/repair-policy.test.ts',
   'packages/runtime/src/quickjs-isolation.test.ts',

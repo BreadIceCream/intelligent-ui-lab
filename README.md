@@ -60,7 +60,7 @@ pnpm dev
 
 点击右上角打开侧栏，在「运行记录」中查看各阶段的 [Token 用量、耗时与诊断](docs/model-evaluation.md#页面检查器与本地回放)。真实模式还可以切换到「源码」，对照模型原文、有效源码和修复记录。
 
-每次提交都是一次独立实验。切到其他页面时，当前回答会继续生成。提交新问题、刷新或关闭页面前，如需保留结果，请导出本地回放。之后可从输入框左侧导入。
+每次提交都是一次独立实验。切到其他页面时，当前回答会继续生成。提交新问题、刷新或关闭页面前，如需保留结果，请导出本地回放。之后可从输入框左侧导入。当前只接受第二版程序，包含第一版程序的旧回放需要重新生成。
 
 **回放包含模型原文和操作输入，请勿公开分享。** 反馈问题时可改用「导出脱敏摘要」。
 
@@ -69,8 +69,8 @@ pnpm dev
 | 模块 | 职责 |
 | --- | --- |
 | [Shared](packages/protocol/src/component-metadata.ts) | 定义组件属性、默认值和事件契约。模型查阅的说明与[组件参考](docs/component-reference.md)来自同一份元数据。 |
-| [Server](apps/server/README.md) | 先发按用途分组的组件索引，按需提供详细契约。借助 Babel 随流编译 JavaScript 界面程序，通过 SSE 下发程序及组件授权。 |
-| [Client](packages/runtime/README.md) | 在 Worker 中用 QuickJS WASM 执行程序，校验更新并按稳定键协调组件树。React 负责渲染。若更新失败，上一版界面仍可操作。 |
+| [Server](apps/server/README.md) | 先发按用途分组的组件索引，按需提供详细契约。借助 Babel 将可用的回答前缀编为独立 JavaScript 程序，通过 SSE 下发程序和权限。 |
+| [Client](packages/runtime/README.md) | 在 Worker 中用 QuickJS WASM 执行程序，校验返回的完整组件树并按稳定键协调更新。React 负责渲染。若更新失败，上一版界面仍可操作。 |
 
 模型脚本不能直接访问宿主页面或联网。项目面向本机使用，未提供公网部署所需的认证与容量保障。`pnpm dev` 同时启动页面和同源 API，`pnpm build` 仅生成客户端静态文件。
 

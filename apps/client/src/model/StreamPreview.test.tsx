@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 
-import { RuntimeController, type Values } from '@iui/runtime';
+import { RuntimeController } from '@iui/runtime';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { authorProgram, type SampleNode } from '../../../../fixtures/author-program';
 import { temperatureReplay } from '../../../../fixtures/runtime';
+import { temperatureReplayPlans } from '../../../../fixtures/runtime-authoring';
+import { QuickJSTestWorker } from '../runtime/quickjs-test-worker';
 import { StreamPreview } from './StreamPreview';
 
 const controllers = new Set<RuntimeController>();
@@ -19,12 +22,7 @@ afterEach(() => {
 });
 
 function createRuntime() {
-  const controller = new RuntimeController(temperatureReplay[0].answerId, {
-    async evaluate(_source, state, outputs): Promise<Values> {
-      return outputs.includes('fahrenheit') ? { fahrenheit: Number(state.s1) * 1.8 + 32 } : {};
-    },
-    dispose() {},
-  });
+  const controller = new RuntimeController(temperatureReplay[0].answerId, new QuickJSTestWorker());
   controllers.add(controller);
   return controller;
 }
@@ -107,16 +105,16 @@ it('成批到达的透明布局分组逐个出现，有界的错峰覆盖所有�
   render(<StreamPreview controller={controller} phase="running" visible preview={null} error={null} />);
   await apply(controller, 0);
   const count = animations.length;
-  const baseline = temperatureReplay[0];
-  const children = Array.from({ length: 5 }, (_, index) => ({
+  const baseline = temperatureReplayPlans[0];
+  const children = Array.from({ length: 5 }, (_, index): SampleNode => ({
     id: `batch-${index}`, type: 'Row', props: {}, children: [{
       id: `heading-${index}`, type: 'Heading', props: { content: `批次 ${index + 1}` },
     }],
   }));
   await act(async () => {
-    expect(await controller.apply({ ...baseline, version: 2, root: {
+    expect(await controller.apply(authorProgram({ ...baseline, version: 2, root: {
       ...baseline.root, children: [...baseline.root.children, { id: 'batches', type: 'Box', props: {}, children }],
-    } })).toEqual({ status: 'committed' });
+    } }))).toEqual({ status: 'committed' });
   });
   const added = animations.slice(count);
   expect(added.map(({ element }) => element.textContent)).toEqual(children.map((_, index) => `批次 ${index + 1}`));
@@ -126,18 +124,19 @@ it('成批到达的透明布局分组逐个出现，有界的错峰覆盖所有�
 it('已有正文只更新文字，不对追加段落重复播放组件渐入', async () => {
   const animations = recordAnimations();
   const controller = createRuntime();
-  const baseline = temperatureReplay[0];
-  const first = { id: 'prose', type: 'Markdown', props: { content: '第一段正文' } };
+  const baseline = temperatureReplayPlans[0];
+  const first: SampleNode = { id: 'prose', type: 'Markdown', props: { content: '第一段正文' } };
   render(<StreamPreview controller={controller} phase="running" visible preview={null} error={null} />);
   await act(async () => {
-    expect(await controller.apply({ ...baseline, root: { ...baseline.root, children: [first] } })).toEqual({ status: 'committed' });
+    expect(await controller.apply(authorProgram({ ...baseline, root: { ...baseline.root, children: [first] } })))
+      .toEqual({ status: 'committed' });
   });
   const paragraph = screen.getByText('第一段正文');
   const count = animations.length;
   await act(async () => {
-    expect(await controller.apply({ ...baseline, version: 2, root: {
+    expect(await controller.apply(authorProgram({ ...baseline, version: 2, root: {
       ...baseline.root, children: [{ ...first, props: { content: '第一段正文\n\n第二段正文' } }],
-    } })).toEqual({ status: 'committed' });
+    } }))).toEqual({ status: 'committed' });
   });
   expect(screen.getByText('第一段正文')).toBe(paragraph);
   expect(screen.getByText('第二段正文')).toBeTruthy();
@@ -151,9 +150,10 @@ it('未封口正文一旦可见，后续空提交也不会再显示等待', asyn
   rerender(<StreamPreview controller={controller} phase="running" visible preview={{ version: 0, text: '已收到正文' }} error={null} />);
   expect(screen.getByText('已收到正文')).toBeTruthy();
   expect(screen.queryByText('正在生成')).toBeNull();
-  const program = temperatureReplay[0];
+  const program = temperatureReplayPlans[0];
   await act(async () => {
-    expect(await controller.apply({ ...program, root: { ...program.root, children: [] } })).toEqual({ status: 'committed' });
+    expect(await controller.apply(authorProgram({ ...program, root: { ...program.root, children: [] } })))
+      .toEqual({ status: 'committed' });
   });
   expect(screen.queryByText('已收到正文')).toBeNull();
   expect(screen.queryByText('正在生成')).toBeNull();

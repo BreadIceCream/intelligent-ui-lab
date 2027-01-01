@@ -1,4 +1,4 @@
-// 同一份编译结果，仅移除 render 字段作为存量程序对照。仅测 Node 内的更新与协调。
+// 同一回答分别渲染 0、1、4 组列表。用独立公式核对每次更新后的整树与状态。
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -51,20 +51,23 @@ const rows=Array.from({length:10},(_,i)=>i);
 <Box><Slider label="数量" value={n} onChange={setN}/><Value value={n*2}/>${list.repeat(views)}</Box>
 @@end
 `, 'measure', 'cfg');
-  const { render, ...legacy } = program;
-  assert.ok(render);
-  const before = await setup(legacy);
-  const after = await setup(program);
+  assert.equal(program.schemaVersion, 2);
+  for (const key of ['root', 'views', 'targets', 'render']) assert.ok(!Object.hasOwn(program, key));
+  const runtime = await setup(JSON.parse(JSON.stringify(program)));
   try {
     for (let n = 1; n <= 36; n++) {
-      const [a, b] = n % 2 ? [before, after] : [after, before];
-      assert.deepStrictEqual(await a.step(n), await b.step(n));
+      const { state, tree, outputs } = await runtime.step(n);
+      assert.equal(state.n, n);
+      const [slider, total, ...rows] = tree.children[0].children;
+      assert.equal(slider.props.value, n);
+      assert.equal(total.props.value, n * 2);
+      assert.ok(Object.values(outputs).includes(n * 2));
+      assert.deepEqual(rows.map(item => item.props.value), Array.from({length: views * 10}, (_, i) => (i % 10) * n));
     }
-    assert.equal(before.report().calls, views + 1);
-    assert.equal(after.report().calls, 1);
-    console.log({ views, legacy: before.report(), render: after.report() });
+    const stats = runtime.report();
+    assert.equal(stats.calls, 1);
+    console.log({ views, ...stats });
   } finally {
-    before.dispose();
-    after.dispose();
+    runtime.dispose();
   }
 }

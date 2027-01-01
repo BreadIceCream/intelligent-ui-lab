@@ -2,7 +2,7 @@ import { modelProtocols, type ModelProtocol, type ProgramSnapshot, type UINode }
 import { expect, it } from 'vitest';
 import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
-import { compileSource, SourceCompiler } from './index';
+import { compileSource, SourceCompiler, inspectPlan } from './index';
 
 const answerId = 'block-preview';
 const setup = 'const [qty, setQty] = useState(2);';
@@ -39,7 +39,7 @@ it.each(modelProtocols)('%s 严格模式等待前一项的声明时保留后一�
   const partial = compiler.append(input.start + input.text('<Box><Value value={later}/>' + slider));
   expect(partial.diagnostic).toBeUndefined();
   expect(partial.snapshot?.bindings).toHaveLength(1);
-  expect(partial.snapshot?.root.children?.[0].children?.map(child => child.type)).toEqual(['Slider']);
+  expect(inspectPlan(partial.snapshot!).root.children?.[0].children?.map(child => child.type)).toEqual(['Slider']);
   const computation = 'const later = qty * 7;';
   const finish = protocol === 'json' ? ',' + JSON.stringify({ js: computation })
     : protocol === 'cfg' ? '@@js\n' + computation + '\n@@end\n'
@@ -57,9 +57,9 @@ it.each(blockProtocols)('%s 封口前更新同根并可操作，封口后与整�
   const runtime = new RuntimeController(answerId, await createQuickJSEngine());
   try {
     const first = compiler.append(input.start + input.text(`<Box>\n${slider}\n`)).snapshot!;
-    expect(find(first.root, 'Slider')).toBeDefined();
     expect(compiler.replace(compiler.source)).toEqual({});
     expect(await runtime.apply(first)).toEqual({ status: 'committed' });
+    expect(find(runtime.getSnapshot().tree!, 'Slider')).toBeDefined();
     const { nodeId, eventId } = first.bindings[0];
     expect(await runtime.dispatch({ type: 'change', nodeId, eventId, value: 7 }, first.version)).toEqual({ status: 'committed' });
 
@@ -83,8 +83,8 @@ it.each(blockProtocols)('%s 真实坏闭合隔离时保留已公开前缀和用�
   const runtime = new RuntimeController(answerId, await createQuickJSEngine());
   try {
     const shown = compiler.append(input.start + input.text(`<Box>${slider}<Text content={later} />`)).snapshot!;
-    expect(find(shown.root, 'Text')).toBeUndefined();
     expect(await runtime.apply(shown)).toEqual({ status: 'committed' });
+    expect(find(runtime.getSnapshot().tree!, 'Text')).toBeUndefined();
     const { nodeId, eventId } = shown.bindings[0];
     expect(await runtime.dispatch({ type: 'change', nodeId, eventId, value: 5 }, shown.version)).toEqual({ status: 'committed' });
     expect(compiler.repairTargets(false)).toEqual([]);
@@ -107,7 +107,7 @@ it.each(modelProtocols)('%s 等真实封口才把临时可见根内的错误纳�
   const missingLabel = slider.replace(' label="份数"', '');
   const compiler = new SourceCompiler(answerId, { protocol, recover: true });
   const before = compiler.append(input.start + input.text(`<Box>${missingLabel}<Text content="完成项" />`));
-  expect(before.snapshot?.root.children?.[0].children).toMatchObject([{ type: 'Text', props: { content: '完成项' } }]);
+  expect(inspectPlan(before.snapshot!).root.children?.[0].children).toMatchObject([{ type: 'Text', props: { content: '完成项' } }]);
   expect(compiler.hasUnresolvedErrors).toBe(false);
   expect([...compiler.viewFaultOffsets]).toEqual([]);
   expect(compiler.repairTargets(false)).toEqual([]);
@@ -133,7 +133,7 @@ it.each(modelProtocols)('%s 合并同块后续检查点，真实封口补齐所�
   expect(published).toBeLessThan(30);
   expect(published).toBeGreaterThan(4);
   append(input.text('</Box>') + input.seal + input.finish);
-  expect(latest?.root.children?.[0].children).toHaveLength(121);
+  expect(inspectPlan(latest!).root.children?.[0].children).toHaveLength(121);
   expect(compiler.finish()).toEqual({});
   expect({ ...latest, version: 1 }).toEqual(compileSource(compiler.source, answerId, protocol));
 });

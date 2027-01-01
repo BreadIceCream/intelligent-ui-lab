@@ -25,8 +25,10 @@ const steps: ExperimentStep[] = [
   stream(0, { type: 'answer.start' }),
   stream(2, { type: 'model.delta', delta: raw }),
   stream(10, { type: 'program.snapshot', program: {
-    ...base, version: 1, states: { note: '' }, source: 'return {};', outputs: [],
-    root: { id: 'root', type: 'Box', props: {}, children: [] }, bindings: [], targets: [],
+    ...base, schemaVersion: 2, version: 1, states: { note: '' }, outputs: [], collections: {}, regions: [],
+    source: 'return { $ui: { id: "input", type: "Input", props: { value: state.note, onChange: "note-change" } } };',
+    sites: [{ id: 'input', type: 'Input', fields: ['value'], read: 'note' }],
+    bindings: [{ nodeId: 'input', eventId: 'note-change', state: 'note' }],
   } }, commit),
   {
     kind: 'input', atMs: 12, version: 1,

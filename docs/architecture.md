@@ -41,9 +41,13 @@ flowchart LR
   renderer -->|"受控事件"| controller
 ```
 
-程序快照是传输和回放单位。服务端为每个可用版本生成 [render 入口](../packages/compiler/src/render-program.ts)，由它调用计算段、提交静态节点编号、执行可见的动态视图。常量、字段来源和事件写入范围留在授权表里，图表等大字段只传一次。动态 JSX 通过组件工厂返回带业务键的数据。模型可以在脚本块定义返回 JSX 的局部函数，在容器内用 `{items.map(renderRow)}` 生成行。
+**一次渲染只执行一份程序。** 服务端将固定 JSX、Markdown、条件与列表函数编译为同一词法作用域中的[组件工厂调用](../packages/compiler/src/render-program.ts)。例如 `items.map(renderRow)` 和旁边的汇总值读取同一轮初始化的数据。程序以当前状态为输入，返回命名计算结果和 `$ui`。后者包含每个节点的类型、稳定 ID、实际属性与子项。隐藏的 Show 不创建子项。
 
-[客户端](../packages/runtime/src/render-program.ts)在隔离环境内一次执行整帧，按声明复核静态节点的顺序、可见性、动态模板和字段，拒绝越权更新。[协调器](../packages/runtime/src/reuse-tree.ts)在同一父节点下按类型和稳定 ID 匹配，复用未变的子树、属性和子节点数组。列表条目的身份包含祖先和业务键。程序版本变化不重置整棵树。
+[第二版快照](../packages/protocol/src/validate-program.ts)封装 JavaScript 函数体、状态初值、结果类型与权限。站点声明只用于核对组件类型、计算字段和读写权限，不含组件层级、属性值或插入点。服务端另外保留本轮编译计划，供临时闭合、源码诊断与修复审核使用。它不会随 SSE 下发。外层消息仍为版本 1，旧的第一版程序不再执行。
+
+[Runtime](../packages/runtime/src/render-program.ts)检查实际返回的节点、字段、控件读取与授权。动态回调只在客体内存在，客户端根据业务键路径分配事件 ID。用户触发事件后，控制器检查当前版本和实例，按路径重建回调，验证状态写入，再用新状态执行完整渲染。通过验证后，[协调器](../packages/runtime/src/reuse-tree.ts)在同一父级内按类型和稳定 ID 复用未变的子树、属性和子项数组。React 按此身份更新界面，保留输入焦点与选区。
+
+先前的实现由客户端按照模板和属性映射组装界面。后来增加了 JavaScript 渲染入口，仍需宿主解析节点编号。改为完整程序后，宿主只需验证结果，代价是沙箱需要传出完整树。普通输出和界面分别计量，防止界面占用状态与事件的额度。
 
 ### JavaScript 语义交给引擎
 
@@ -81,7 +85,7 @@ Shared 从同一份声明生成静态树的 `fields` 和模型 JSX 的 `jsxField
 ## 4. 从源文本到用户操作
 
 1. [回答协调器](../apps/server/src/model/answer.ts)收到 `POST /api/answer`。模拟模式与真实模式共用 Responses SDK 和编译链路，查阅或过程消息在正文前单独处理。A 使用混排文本，B 使用 Structured Outputs，C 使用 CFG 工具输入。三组的边界和例子见[解析器](../packages/parser/README.md)。
-2. 解析器保留原文位置，待脚本块完整才提交。容器可用临时闭合取得语法树，让完整且依赖就绪的子树先发布。完整快照同时保留渲染入口、状态初值、静态模板、动态视图和读写绑定。见[流式恢复](../packages/compiler/README.md#流式恢复)。
+2. 解析器保留原文位置，待脚本块完整才提交。容器可用临时闭合取得语法树，让完整且依赖就绪的子树先发布。每个可用前缀都能编译为独立程序。新版本沿用原文位置预留的身份，真正闭合后再按原文校验。见[流式恢复](../packages/compiler/README.md#流式恢复)。
 3. [接收端](../apps/client/src/stream/use-answer-stream.ts)核对回答标识、消息时序与递增版本。B、C 的临时 Markdown 预览独立于程序版本，由正式快照接替。预览和正式快照共用 [React Markdown 与 remark-gfm](../packages/components/src/markdown.tsx)，表格和只读任务列表等扩展不改变宿主权限。取消或断流时清除预览，保留最后通过验证的界面。见 [SSE 消息](../apps/server/README.md#sse-消息)。
 4. [控制器](../packages/runtime/src/controller.ts)用当前状态试算快照，同名且顶层类型兼容的状态继续沿用。运行时协调后交给 React 绘制，版本号只表示发布顺序。把版本号当作组件键会重挂载输入，丢失焦点与选区。
 5. [事件入口](../packages/runtime/src/control-events.ts)核对版本、节点、载荷和授权。写入状态后重新求值，状态、视图与绑定作为一个事务提交。编辑控件可以先回显，验证计算成功要等独立读数和操作记录。见[事件与回调](../packages/runtime/README.md#事件与回调)。
@@ -98,7 +102,7 @@ Shared 从同一份声明生成静态树的 `fields` 和模型 JSX 的 `jsxField
 
 ### 客户端执行边界
 
-Worker 在 QuickJS WASM 中执行模型计算。跨边界传递有界纯数据，填入模板后还要校验实际 UI 树。沙箱没有 DOM、网络或宿主回调权限。可信组件按用户动作处理链接和复制，本地图片与地图使用登记资源。资源上限与接口见[运行时执行预算](../packages/runtime/README.md#执行预算)与[组件资源和交互边界](component-inventory.md#资源和交互边界)。
+Worker 在 QuickJS WASM 中执行模型计算。跨边界只传有界纯数据，接收端再次校验实际 UI 树。沙箱没有 DOM、网络或宿主回调权限。可信组件按用户动作处理链接和复制，本地图片与地图使用登记资源。资源上限与接口见[运行时执行预算](../packages/runtime/README.md#执行预算)与[组件资源和交互边界](component-inventory.md#资源和交互边界)。
 
 ## 6. 代码目录
 

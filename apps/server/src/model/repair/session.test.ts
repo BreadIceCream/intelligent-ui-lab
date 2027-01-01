@@ -3,6 +3,7 @@ import { applyRepairRecords, modelProtocols, type ModelProtocol } from '@iui/pro
 import { describe, expect, it } from 'vitest';
 import { RuntimeController } from '../../../../../packages/runtime/src/controller';
 import { createQuickJSEngine } from '../../../../../packages/runtime/src/quickjs';
+import { renderTestProgram } from '../../render-test-program';
 import { RepairSession } from './session';
 
 type Block = readonly [kind: 'js' | 'jsx', body: string];
@@ -27,7 +28,7 @@ const baseline = [
 
 const missingLabel = ['jsx', '<Slider value={celsius} onChange={setCelsius} />'] as const;
 
-it('允许原文分支在同一 Markdown 节点续写，保留原文、旧节点和版本顺序', () => {
+it('允许原文分支在同一 Markdown 节点续写，保留原文、旧节点和版本顺序', async () => {
   const session = new RepairSession({ mode: 'live', protocol: 'legacy', answerId: 'continued', question: '显示读数' });
   const raw = source('legacy', [
     ['js', 'const [rate,setRate]=useState(20);'],
@@ -40,21 +41,21 @@ it('允许原文分支在同一 Markdown 节点续写，保留原文、旧节点
   const proposal = session.accept([target], [{ id: target.input.id, replacement: 'rate ** 10000' }], first);
   expect(proposal).toBeDefined();
   const next = session.compile(raw + '续写文字\n', true).snapshot!;
-  const backup = session.terminalBaseline(next);
+  const backup = session.terminalBaseline(next.version);
   expect(backup?.program.version).toBe(next.version + 1);
-  expect(backup?.program.root.children?.at(-1)).toMatchObject({
-    id: first.root.children!.at(-1)!.id, type: 'Markdown', props: { content: '原有文字\n续写文字\n' },
+  expect((await renderTestProgram(backup?.program))?.children?.at(-1)).toMatchObject({
+    id: (await renderTestProgram(first)).children!.at(-1)!.id, type: 'Markdown', props: { content: '原有文字\n续写文字\n' },
   });
 });
 
 describe.each(modelProtocols)('%s 修复会话', protocol => {
-  it('定位跨块重复声明并锁定已提交的界面，严格编译仍拒绝', () => {
+  it('定位跨块重复声明并锁定已提交的界面，严格编译仍拒绝', async () => {
     const session = new RepairSession({ mode: 'live', protocol, answerId: 'hold', question: '调整温度' });
     const blocks: Block[] = [...baseline.slice(0, 2),
       ['js', 'const hint = "温度";\nconst [celsius, change] = useState(70);'],
     ];
     const initial = session.compile(source(protocol, blocks.slice(0, 2))).snapshot!;
-    expect(initial.root.children?.[0].type).toBe('Slider');
+    expect((await renderTestProgram(initial)).children?.[0].type).toBe('Slider');
     const raw = source(protocol, blocks);
     const offset = raw.indexOf('const [celsius, change]');
     const lines = raw.slice(0, offset).split('\n');
@@ -71,7 +72,7 @@ describe.each(modelProtocols)('%s 修复会话', protocol => {
     expect(session.compile(remainder, true)).toEqual({});
     expect(session.length).toBe(remainder.length);
     expect(session.markdownDelta()).toBeUndefined();
-    expect(session.terminalBaseline(initial)).toBeUndefined();
+    expect(session.terminalBaseline(initial.version)).toBeUndefined();
     expect(session.targets(1)).toEqual([]);
     expect(session.takeDecisions()).toEqual([]);
     expect(() => compileSource(source(protocol, blocks, true), 'hold', protocol)).toThrow('同一作用域不能重复声明变量');
@@ -90,7 +91,7 @@ describe.each(modelProtocols)('%s 修复会话', protocol => {
     expect(session.compile(raw, true).diagnostics).toMatchObject([at]);
     expect(session.targets(2)).toEqual([]);
     expect(session.takeDecisions()).toEqual([{ ...at, reason: 'no-safe-edit', blocker: 'boundary' }]);
-    expect(session.terminalBaseline(accepted!.result.snapshot!)).toBeUndefined();
+    expect(session.terminalBaseline(accepted!.result.snapshot!.version)).toBeUndefined();
   });
 
   const interactive: Block[] = [
@@ -151,9 +152,9 @@ describe.each(modelProtocols)('%s 修复会话', protocol => {
     const candidate = { ...repaired.result.snapshot!, version: before.version + 1 };
     const latest = session.compile(source(protocol, [...blocks, ['js', 'const rows=["后到的独立明细"];']], true), true);
     const cumulative = { ...latest.snapshot!, version: candidate.version + 1 };
-    const fallback = session.terminalBaseline(cumulative);
-    expect(fallback?.program.root).toEqual(before.root);
-    expect(fallback?.program.views).toHaveLength(1);
+    const fallback = session.terminalBaseline(cumulative.version);
+    expect(fallback?.program.sites).toEqual(before.sites);
+    expect(fallback?.program.regions).toHaveLength(1);
     const controller = new RuntimeController('dynamic', await createQuickJSEngine());
     try {
       await expect(controller.apply(before)).resolves.toMatchObject({ status: 'committed' });
@@ -171,9 +172,9 @@ describe.each(modelProtocols)('%s 修复会话', protocol => {
     const blocks = baseline.slice(0, 4);
     const first = session.compile(source(protocol, blocks)).snapshot!;
     const batch = session.targets(1);
-    const candidate = session.accept(batch, [{ id: batch[0].input.id, replacement: 'celsius + 32' }], first)!;
+    expect(session.accept(batch, [{ id: batch[0].input.id, replacement: 'celsius + 32' }], first)).toBeDefined();
     session.compile(source(protocol, [...blocks, ['js', '/* 尾注 */']], true), true);
-    expect(session.terminalBaseline({ ...candidate.result.snapshot!, version: first.version + 1 })).toBeUndefined();
+    expect(session.terminalBaseline(first.version + 1)).toBeUndefined();
   });
 
   it('在三批内保留已接受内容，坐标变化后仍跳过已拒绝目标', () => {

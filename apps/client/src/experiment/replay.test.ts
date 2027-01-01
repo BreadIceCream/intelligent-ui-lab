@@ -1,6 +1,7 @@
 import { componentTypes, maxRepairDecisions, type ProgramSnapshot, type RepairReason, type RepairRecord, type UIEvent } from '@iui/protocol';
 import { RuntimeController } from '@iui/runtime';
 import { expect, it, vi } from 'vitest';
+import { runtimeFailureCases } from '../../../../fixtures/runtime-authoring';
 import { compileSource } from '../../../../packages/compiler/src/index';
 import { createQuickJSEngine } from '../../../../packages/runtime/src/quickjs';
 import { ExperimentJournal, serializeReplay, serializeSummary, summarizeExperiment } from './journal';
@@ -100,7 +101,19 @@ it('locates the current binding for a stable dynamic node even when the remember
     expect(await interact(journal, original, program.version, {
       type: 'click', nodeId: button.id, eventId: button.props.onClick,
     })).toEqual({ status: 'committed' });
-    const record = parseExperiment(serializeReplay(journal.getSnapshot()).replace(button.props.onClick, 'dynamic_400'));
+    const serialized = serializeReplay(journal.getSnapshot()).replace(button.props.onClick, 'dynamic_400');
+    const record = parseExperiment(serialized);
+    const [region, path] = JSON.parse(button.id) as [string, [number, string | null][]];
+    for (const patch of [
+      { nodeId: JSON.stringify(['foreign-region', path]) },
+      { nodeId: JSON.stringify([region, [[program.regions[0].sites.length, path[0][1]]]]) },
+      { type: 'input', value: 'unauthorized' },
+    ]) {
+      const file = JSON.parse(serialized);
+      const input = file.steps.find((step: ExperimentStep) => step.kind === 'input');
+      Object.assign(input.event, patch);
+      expect(() => parseExperiment(JSON.stringify(file))).toThrow(/控件绑定不匹配/);
+    }
     const progress = vi.fn();
     expect(await replayExperiment(record, replay, new AbortController().signal, progress)).toEqual({ operations: 2, mismatches: 0 });
     expect(progress.mock.calls).toEqual([[1], [2]]);
@@ -169,6 +182,17 @@ function completeRecord(steps: readonly ExperimentStep[] = []) {
     steps: [stream({ ...envelope, type: 'answer.start' }), ...steps, stream({ ...envelope, type: 'answer.complete' })],
   };
 }
+
+it('拒绝内含第一版程序的实验回放文件', () => {
+  const initial = initialStep();
+  const file = completeRecord();
+  const old = {
+    ...initial,
+    message: { ...initial.message, program: { ...runtimeFailureCases.wrongSchema, answerId } },
+  };
+  expect(() => parseExperiment(JSON.stringify({ ...file, steps: [file.steps[0], old, file.steps[1]] })))
+    .toThrow('回放文件包含第一版程序');
+});
 
 const decision = (reason: RepairReason, line = 1, column = 1) => ({ ...envelope, type: 'repair.decision', reason, line, column } as const);
 const lookup = { ...envelope, type: 'model.lookup', components: ['Slider'], elapsedMs: 24 } as const;
@@ -412,13 +436,12 @@ it.each([
   const repair: RepairRecord = { method: 'model', code: 'model.jsx', start, end: start + view.length, line: 5, column: 1, replacement, setup };
   const effectiveText = rawText.slice(0, setup.at) + setup.text + rawText.slice(setup.at).replace(view, replacement);
   const compiled = compileSource(effectiveText, answerId, 'cfg');
-  if (compiled.root.type !== 'Box') throw new Error('缺少程序根容器');
   const binding = compiled.bindings[0];
   const nodeId = `ru${start}_0`;
   const program: ProgramSnapshot = {
     ...compiled,
-    root: { ...compiled.root, children: compiled.root.children.map(child => child.id === binding.nodeId ? { ...child, id: nodeId } : child) },
-    targets: compiled.targets.map(target => target.nodeId === binding.nodeId ? { ...target, nodeId } : target),
+    source: compiled.source.replaceAll(JSON.stringify(binding.nodeId), JSON.stringify(nodeId)),
+    sites: compiled.sites.map(site => site.id === binding.nodeId ? { ...site, id: nodeId } : site),
     bindings: [{ ...binding, nodeId }],
   };
   const fetch = vi.fn();

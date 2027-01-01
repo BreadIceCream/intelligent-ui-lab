@@ -1,11 +1,11 @@
-import { SourceCompiler, type CompileResult, type RepairIdentity, type RepairTarget } from '@iui/compiler';
+import { inspectPlan, SourceCompiler, type CompileResult, type RepairIdentity, type RepairTarget } from '@iui/compiler';
 import {
   applyRepairRecords, maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type ProgramSnapshot,
   type RepairBlocker, type RepairDecision, type RepairReason, type RepairRecord,
 } from '@iui/protocol';
 import { isDeepStrictEqual } from 'node:util';
 import { groupTargets, preservesIsolation, reviewGroup, type Replacement, type ReviewedEdits } from './review';
-import { mergeRecords, originalCoordinates, originalDiagnostic, preservesProgram, repairIdentities } from './overlay';
+import { mergeRecords, originalCoordinates, originalDiagnostic, preservesPlan, repairIdentities } from './overlay';
 
 type Location = Pick<RepairRecord, 'start' | 'end'>;
 type Preflight = (group: readonly RepairTarget[]) => boolean;
@@ -175,18 +175,20 @@ export class RepairSession {
   }
 
   /** 单向流不知道客户端的试算结果。仅在修复后还收到新内容时，收尾复核一次原文分支。 */
-  terminalBaseline(latest: ProgramSnapshot) {
+  terminalBaseline(publishedVersion: number) {
     const before = this.#beforeRepair;
     if (this.#conflict || !this.#final || !before || before.length >= this.#raw.length) return;
     try {
       const result = this.fresh().replace(this.#raw, true);
       const program = result.snapshot;
-      if (result.diagnostic || !program?.root.children?.length ||
-          !preservesProgram(before.program, program, program.states, { allowMarkdownAppend: true })) return;
+      if (result.diagnostic || !program) return;
+      const plan = inspectPlan(program);
+      if (!plan.root.children?.length ||
+          !preservesPlan(before.program && inspectPlan(before.program), plan, plan.states, { allowMarkdownAppend: true })) return;
       // 动态视图、派生输出或事件可独立就绪，即使静态节点树完全相同。
       if (before.program && isDeepStrictEqual({ ...before.program, version: program.version }, program)) return;
       return {
-        program: { ...program, version: latest.version + 1 },
+        program: { ...program, version: publishedVersion + 1 },
         ...(result.repairs?.length && { repairs: result.repairs }),
       };
     } catch {
@@ -234,12 +236,15 @@ export class RepairSession {
         const result = compiler.replace(effective, this.#final);
         if (result.diagnostic ||
             !preservesIsolation(selected?.compiler ?? this.#compiler, compiler, this.#raw, records, edits)) return;
-        if (!result.snapshot?.root.children?.length) {
-          if (!this.#final && !latest?.root.children?.length) this.#deferredPlan = this.#compiler.repairPlan(this.#final);
+        const plan = result.snapshot && inspectPlan(result.snapshot);
+        if (!plan?.root.children?.length) {
+          if (!this.#final && !(latest && inspectPlan(latest).root.children?.length)) {
+            this.#deferredPlan = this.#compiler.repairPlan(this.#final);
+          }
           return;
         }
-        if (!preservesProgram(selected?.result.snapshot ?? latest, result.snapshot, suspendedStates,
-          { addedStates: unit?.states })) return;
+        const previous = selected?.result.snapshot ?? latest;
+        if (!preservesPlan(previous && inspectPlan(previous), plan, suspendedStates, { addedStates: unit?.states })) return;
         result.repairs = mergeRecords(this.#raw, edits, result.repairs ?? []);
         // 已按原文报告过的错误不用重报，挂起期间才首次检查到的界面错误不能丢失。
         if (suspendedStates && result.diagnostics) {

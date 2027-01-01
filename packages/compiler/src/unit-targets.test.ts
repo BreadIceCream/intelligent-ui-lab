@@ -1,6 +1,6 @@
 import { applyRepairRecords, componentMetadata, componentTypes, modelProtocols, type ModelProtocol, type RepairRecord } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
-import { compileSource, SourceCompiler } from './index';
+import { compileSource, SourceCompiler, inspectPlan } from './index';
 import { makeUnitRepair, reviewUnitRepair, type RepairTarget } from './repair-targets';
 import { inspectUnit } from './unit-contract';
 import { readUnitJsx } from './unit-syntax';
@@ -51,7 +51,7 @@ describe.each(modelProtocols)('%s 通用单元授权', protocol => {
     const repaired = '<Box><Tooltip label="报名 📌" content="仅登记当天到场人员" /><Icon name="info" label="说明图标" /></Box>';
     const result = makeUnitRepair(target, repaired, null, protocol)!;
     expect(result.record).toMatchObject({ code: 'model.jsx', start: target.start, end: target.end });
-    expect(compileSource(apply(raw, result.record, protocol), 'unit-test', protocol).root.children?.at(-1)?.children)
+    expect(inspectPlan(compileSource(apply(raw, result.record, protocol), 'unit-test', protocol)).root.children?.at(-1)?.children)
       .toMatchObject([{ children: [{ type: 'Tooltip' }, { type: 'Icon' }] }, { type: 'Text', props: { content: '独立后文' } }]);
     for (const bad of [
       '<Box />', '<Box><Text content="报名 📌" /><Text content="仅登记当天到场人员" /><Icon name="info" /></Box>',

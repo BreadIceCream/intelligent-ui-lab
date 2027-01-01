@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { authorProgram } from '../../harness/author-sample.mjs';
 import { test } from 'node:test';
 import { createEarlyProbe } from './early.mjs';
 
 const answerId = 'offline-early-temperature';
 
-function program(version, { replaceState = false, rejectWrite = false } = {}) {
+function plan(version, { replaceState = false, rejectWrite = false } = {}) {
   const name = replaceState ? 'latest' : 'celsius';
   return {
     schemaVersion: 1, answerId, version, states: { [name]: 20 },
@@ -36,7 +37,7 @@ async function setup(t, options = {}) {
   t.after(() => probe.finish(null));
   return {
     probe, attempt, advance(ms) { time = ms; },
-    snapshot(version, opts) { probe.push({ answerId, type: 'program.snapshot', program: program(version, opts) }); },
+    snapshot(version, opts) { probe.push({ answerId, type: 'program.snapshot', program: authorProgram(plan(version, opts)) }); },
     terminal() { probe.push({ answerId, type: 'answer.complete' }); },
   };
 }
@@ -78,11 +79,11 @@ test('备用程序提交后保留早期输入与原读数，模型候选的改�
   advance(20);
   probe.upstreamDone(20);
   probe.push({ answerId, type: 'repair.records', version: 2, repairs: [{ method: 'model' }] });
-  const candidate = { ...program(2), source: 'return { result: state.celsius + 32 };' };
+  const candidate = authorProgram({ ...plan(2), source: 'return { result: state.celsius + 32 };' });
   probe.push({ answerId, type: 'program.snapshot', program: candidate });
-  const fallback = program(3);
+  const fallback = plan(3);
   fallback.root.children.push({ id: 'tail', type: 'Text', props: { content: '追加的独立正文' } });
-  probe.push({ answerId, type: 'repair.baseline', program: fallback });
+  probe.push({ answerId, type: 'repair.baseline', program: authorProgram(fallback) });
   terminal();
   const result = await probe.finish(20);
   assert.deepEqual(rejected.map(row => [row.version, row.diagnostic, row.preserveVisible]), [[2, 'tree', true]]);
@@ -192,7 +193,7 @@ for (const { example, eventType, value } of [
 ]) {
   test(`${example.type} 探针使用可提交的值，追加版本后保持结果`, async t => {
     const { probe, terminal, attempt, advance } = await setup(t);
-    const push = version => probe.push({ answerId, type: 'program.snapshot', program: singleControl(version, example) });
+    const push = version => probe.push({ answerId, type: 'program.snapshot', program: authorProgram(singleControl(version, example)) });
     push(1);
     const action = await wait(attempt);
     assert.deepEqual(action.event, { nodeId: 'sample', eventId: 'e1', type: eventType, value });
@@ -232,7 +233,7 @@ function hiddenControls(showActiveInput) {
 
 test('早期探针跳过关闭的界面并选中活跃标签页里的控件', async t => {
   const { probe, terminal, attempt, advance } = await setup(t);
-  probe.push({ answerId, type: 'program.snapshot', program: hiddenControls(true) });
+  probe.push({ answerId, type: 'program.snapshot', program: authorProgram(hiddenControls(true)) });
   const action = await wait(attempt);
   assert.equal(action.event.nodeId, 'active-input');
   assert.equal(action.status, 'committed');
@@ -244,7 +245,7 @@ test('早期探针跳过关闭的界面并选中活跃标签页里的控件', as
 
 test('只存在隐藏或禁用的输入时不确认提前交互', async t => {
   const { probe, terminal } = await setup(t);
-  probe.push({ answerId, type: 'program.snapshot', program: hiddenControls(false) });
+  probe.push({ answerId, type: 'program.snapshot', program: authorProgram(hiddenControls(false)) });
   probe.upstreamDone(20);
   terminal();
   const result = await probe.finish(20);

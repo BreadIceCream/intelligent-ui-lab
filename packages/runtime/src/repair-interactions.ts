@@ -1,6 +1,5 @@
 import { componentMetadata, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import { activeNodes, differentControlEvents, findActiveNode, readControlEvent, resolveControlEvent } from './control-events';
-import { bindingViewId } from './dynamic-views';
 import type { ExecutionEngine, Values } from './engine';
 import { evaluateActionWrite, prepareStateWrite, stateBudgetError, type WriteDiagnostic } from './event-writes';
 import { materialize, type MaterializedTree } from './materialize';
@@ -68,10 +67,10 @@ export async function probeRepairInteractions(engine: ExecutionEngine, program: 
     const id = node.id;
     const control = componentMetadata[node.type].control;
     if (control?.event !== 'onChange') continue;
-    const derived = dynamic !== undefined || program.targets.some(target =>
-      target.nodeId === id && target.prop === control.prop && target.output !== undefined);
-    // 诊断只引用模板标识，动态实例键可能包含用户数据。
-    const site = { path: '$.event', nodeId: dynamic ? bindingViewId(dynamic) : id };
+    const declaration = program.sites.find(site => site.id === id);
+    const derived = dynamic !== undefined || (declaration?.read === undefined && declaration?.fields.includes(control.prop));
+    // 诊断只引用区域标识，动态实例键可能包含用户数据。
+    const site = { path: '$.event', nodeId: dynamic?.regionId ?? id };
     const overBudget: WriteDiagnostic = { ...site, message: '修复控件试算超出预算' };
     const beforeEvaluate = () => budget.takeEvaluation() ? undefined : overBudget;
     let noChange: ProbeFailure | undefined;
@@ -88,7 +87,7 @@ export async function probeRepairInteractions(engine: ExecutionEngine, program: 
         const blocked = beforeEvaluate();
         if (blocked) return { phase: 'evaluation', diagnostic: blocked };
       }
-      const write = action ? await evaluateActionWrite(engine, state, action, stateId, input.event, dynamic?.target)
+      const write = action ? await evaluateActionWrite(engine, state, action, stateId, input.event, dynamic?.nodeId)
         : prepareStateWrite(state, stateId, event.value);
       if (!isActive()) return;
       if (!write.ok) return { ...write, diagnostic: { ...write.diagnostic, nodeId: site.nodeId } };

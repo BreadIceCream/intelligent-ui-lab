@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { componentTypes, maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type RepairRecord, type ReplayRequest, type Scalar } from '@iui/protocol';
+import { componentTypes, maxModelSourceBytes, maxRepairDecisions, type ModelRequest, type RepairRecord, type ReplayRequest } from '@iui/protocol';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { temperatureReplay } from '../../../../fixtures/runtime';
@@ -10,13 +10,7 @@ import { useAnswerStream } from './use-answer-stream';
 
 vi.mock('../runtime-engine', async (importOriginal) => ({
   ...await importOriginal<typeof import('../runtime-engine')>(),
-  WorkerEngine: class {
-    async evaluate(_source: string, state: Readonly<Record<string, Scalar>>, outputs: readonly string[]) {
-      return outputs.includes('fahrenheit') ? { fahrenheit: Number(state.s1) * 1.8 + 32 } : {};
-    }
-
-    dispose() {}
-  },
+  WorkerEngine: (await import('../runtime/quickjs-test-worker')).QuickJSTestWorker,
 }));
 
 type Frame = { type: string; [key: string]: unknown };
@@ -483,8 +477,7 @@ it.each([complete, { type: 'answer.error', message: '生成提前结束。' }])(
   const { nodeId, eventId } = runtime.getSnapshot().program!.bindings[0];
   await runtime.dispatch({ type: 'change', nodeId, eventId, value: 30 }, 2);
   const { program } = retainsDeclarations(stream.snapshot(3));
-  const changed = { ...program, root: { ...program.root, children: program.root.children.map(node => node.type === 'Heading'
-    ? { ...node, props: { content: '擅自改写的标题' } } : node) } };
+  const changed = { ...program, source: program.source.replace('温度换算', '擅自改写的标题') };
   await act(async () => stream.send(pendingRepair, candidateRepair, modelRecords, { type: 'program.snapshot', program: changed }, source('尾部')));
   expect(result.current).toMatchObject({ phase: 'running', version: 2, recovery: null, modelRepairs: [{ status: 'rejected' }] });
   const baseline = { ...retainsDeclarations(stream.snapshot(4)), type: 'repair.baseline' };

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempDisposableSync, readFileSync, unlinkSync, writeFileSy
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { authorProgram } from './author-sample.mjs';
 import { test } from 'node:test';
 import { cases } from './plan.mjs';
 import { buildReport } from './report.mjs';
@@ -57,8 +58,8 @@ function sample(item, manifest) {
   const messages = [{ type: 'answer.start' }, ...(disconnected ? [] : [
     ...(lookup ? [{ type: 'model.lookup', components: ['Slider'], elapsedMs: 4, usage: { inputTokens: 30, outputTokens: 5 } }] : []),
     { type: 'model.delta', delta: privateText },
-    { type: 'program.snapshot', program: { ...envelope, version: 1, states: {}, source: 'return {};', outputs: [],
-      targets: [], bindings: [], ...snapshot(item, arm) } },
+    { type: 'program.snapshot', program: authorProgram({ ...envelope, version: 1, states: {}, source: 'return {};', outputs: [],
+      targets: [], bindings: [], ...snapshot(item, arm) }) },
   ]), { type: end, ...(disconnected && { message: '模型请求超时。' }) }];
   return { meta: { ...manifest, ...state, id: item.id, question: item.question, index: item.index, round: item.round,
     interactive: item.interactive, model, end, runtimeEnd: end,
@@ -175,7 +176,10 @@ test('缺失槽位保持分母，假称提前操作、坏回执与错误结果�
   coffee.meta.early.completedMs = coffee.meta.upstreamDoneMs;
   coffee.meta.early.atMs = coffee.meta.upstreamDoneMs;
   coffee.meta.generation[0].usage.input_tokens = privateText;
-  coffee.events.find(({ message }) => message.type === 'program.snapshot').message.program.root.children[1].props.scale = 16;
+  const changed = coffee.events.find(({ message }) => message.type === 'program.snapshot').message.program;
+  const previous = changed.source;
+  changed.source = changed.source.replace('["scale"]:15', '["scale"]:16');
+  assert.notEqual(changed.source, previous);
   write(coffeePath, coffee);
   const result = await report();
   assert.equal(result.complete, false);
@@ -272,7 +276,10 @@ test('回执齐全但一边业务结果错误时，保留失败且不计算等�
   const { path, report } = fixture(t);
   const target = path('lookup', 'G06R1.json');
   const capture = read(target);
-  capture.events.find(({ message }) => message.type === 'program.snapshot').message.program.root.children[1].props.scale = 16;
+  const changed = capture.events.find(({ message }) => message.type === 'program.snapshot').message.program;
+  const previous = changed.source;
+  changed.source = changed.source.replace('["scale"]:15', '["scale"]:16');
+  assert.notEqual(changed.source, previous);
   write(target, capture);
   const result = await report();
   assert.equal(result.rows[0].arms.lookup.business, false);

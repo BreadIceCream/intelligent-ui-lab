@@ -94,8 +94,9 @@ it('delivers compressed text and a program before the stream ends', async () => 
   const first = delta('第一条');
   const pending = delta('后续');
   const program: StreamMessage = { ...envelope, type: 'program.snapshot', program: {
-    ...envelope, version: 1, root: { id: 'root', type: 'Box', props: {}, children: [] },
-    bindings: [], states: {}, source: '', targets: [], outputs: [],
+    ...envelope, schemaVersion: 2, version: 1,
+    source: 'return { $ui: { id: "root", type: "Box", props: {}, children: [] } };',
+    bindings: [], states: {}, outputs: [], collections: {}, regions: [], sites: [{ id: 'root', type: 'Box', fields: [] }],
   } };
   try {
     await channel.send(first);

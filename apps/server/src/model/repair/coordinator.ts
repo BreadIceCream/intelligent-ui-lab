@@ -51,6 +51,7 @@ export class RepairCoordinator {
   #resume?: Write;
   #unreported?: Progress;
   #requests = 0;
+  #published?: ProgramSnapshot;
   #halted = false;
   #closed = false;
   readonly #stopRepairs = new AbortController();
@@ -60,7 +61,6 @@ export class RepairCoordinator {
     private readonly config: ModelConfig | undefined,
     private readonly signal: AbortSignal,
     private readonly send: (message: Progress | Decision) => Promise<void>,
-    private readonly latest: () => ProgramSnapshot | undefined,
     private readonly publish: (result: CompileResult, repairCandidate?: boolean) => Promise<void>,
   ) {
     this.session = new RepairSession(request);
@@ -74,9 +74,15 @@ export class RepairCoordinator {
     return this.#tail;
   }
 
+  // 只保留编译器产物。传输层重编号、JSON 往返和客户端试算都会丢失编译期分析。
+  async #publish(result: CompileResult, candidate = false) {
+    await this.publish(result, candidate);
+    if (result.snapshot) this.#published = result.snapshot;
+  }
+
   async compile(raw: string, final = false) {
     const result = this.session.compile(raw, final);
-    await this.publish(result);
+    await this.#publish(result);
     if (this.#resume && this.session.canResume) {
       const resume = this.#resume;
       this.#resume = undefined;
@@ -157,7 +163,7 @@ export class RepairCoordinator {
       }
       const settle = received(response.usage);
       const review = async () => {
-        const candidate = this.session.accept(targets, response.repairs, this.latest());
+        const candidate = this.session.accept(targets, response.repairs, this.#published);
         await this.flushDecisions();
         if (this.session.awaitingView) {
           // 已收到回执的批次不重发。主流继续，直到下个可复核边界或收尾。
@@ -169,7 +175,7 @@ export class RepairCoordinator {
         const { diagnostics, ...program } = candidate.result;
         if (diagnostics?.length) await this.publish({ diagnostics });
         await settle('candidate', candidate.count);
-        await this.publish(program, true);
+        await this.#publish(program, true);
       };
       await this.enqueue(review);
     };

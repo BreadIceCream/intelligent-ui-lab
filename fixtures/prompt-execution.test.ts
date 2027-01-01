@@ -98,7 +98,7 @@ it.each(modelProtocols)('%s 集合派生示例可先操作滑块，后续分析�
       expect(diagnostics).toBeUndefined();
       if (!snapshot) continue;
       expect(await controller.apply(snapshot)).toEqual({ status: 'committed' });
-      if (snapshot.root.children?.length) break;
+      if (controller.getSnapshot().tree?.children?.length) break;
     }
 
     const paused = controller.getSnapshot();

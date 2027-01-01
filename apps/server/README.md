@@ -99,11 +99,12 @@
 
 ### SSE 消息
 
-响应为 `text/event-stream; charset=utf-8`，以 `data: <JSON>\n\n` 分帧，每条含 `schemaVersion`、`answerId` 和 `type`。完整字段见[流消息类型](../../packages/protocol/src/stream.ts)。
+响应为 `text/event-stream; charset=utf-8`，以 `data: <JSON>\n\n` 分帧。外层消息含 `schemaVersion: 1`、`answerId` 和 `type`。`program.snapshot` 与 `repair.baseline` 携带 `schemaVersion: 2` 的程序，客户端执行唯一的渲染函数取得整条回答的节点树。修复审核在服务端使用编译计划比较旧节点、初值、绑定与权限。完整字段见[流消息类型](../../packages/protocol/src/stream.ts)和[程序类型](../../packages/protocol/src/types.ts)。
 
 | 消息 | 流中的用途 |
 | --- | --- |
-| `answer.start`、`program.snapshot`、`answer.paused` | 开始回答、发布递增版本的完整快照、暂停固定源回放 |
+| `answer.start`、`program.snapshot`、`answer.paused` | 开始回答、发布递增版本的完整程序、暂停固定源回放 |
+| `repair.baseline` | 收尾时提供原文分支编译出的独立程序，供客户端拒绝修复候选后继续使用 |
 | `model.lookup.start`、`model.lookup` | 正文前反馈已确认的查阅动作和结果。结果含组件名、耗时和可用的用量信息。临时开始信号不写入回放 |
 | `model.delta` | 仅真实模式，保留主回答源文及协议标记。累计最多 64 KiB UTF-8 |
 | `markdown.delta` | B、C 的已确认 Markdown 增量。按块内 UTF-16 `offset` 接续，由正式快照接替，回放仅保留正式内容 |

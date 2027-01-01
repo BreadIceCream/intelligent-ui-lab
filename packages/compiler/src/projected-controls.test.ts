@@ -123,7 +123,7 @@ it('保留直接读取快路，拒绝无关或未登记的写入', () => {
   const js = 'const [a,setA]=useState("A"); const [b,setB]=useState("B"); const value=a.trim();';
   const good = compileSource(source('cfg', js, '<Input label="输入" value={a} onChange={setA}/>'), 'projection', 'cfg');
   expect(good.bindings).toEqual([{ nodeId: expect.any(String), eventId: expect.any(String), state: 'a' }]);
-  expect(good.targets).toEqual([{ nodeId: expect.any(String), prop: 'value', state: 'a' }]);
+  expect(good.sites).toContainEqual(expect.objectContaining({ fields: ['value'], read: 'a' }));
   for (const [value, handler] of [
     ['a', 'setB'], ['value', 'setB'], ['value', 'setMissing'], ['String(42)', 'setA'],
     ['value', 'x => { setA(x); setB(x); }'],

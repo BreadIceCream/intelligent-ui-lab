@@ -4,7 +4,7 @@ import {
   DefaultIntrinsics, Scope, newQuickJSWASMModuleFromVariant,
   type QuickJSContext, type QuickJSHandle, type QuickJSWASMModule,
 } from 'quickjs-emscripten-core';
-import { EngineError, outputBudget, type CollectionOutputKinds, type ExecutionEngine } from './engine';
+import { EngineError, packedBudget, uiDepth, uiEntries, type CollectionOutputKinds, type ExecutionEngine } from './engine';
 import { readPackedOutputs, readCollectionKinds, readStateSnapshot } from './output-values';
 
 const memoryLimit = 16 * 1024 * 1024;
@@ -131,6 +131,7 @@ const guestTools = `
       return compile("state", '"use strict";\\n' + parse(source))(freezeState(parse(state)));
     },
     pack(result, declared, kinds, limit) {
+      let ui = false;
       if (!isRecord(result)) return undefined;
       const expected = parse(declared);
       const collections = parse(kinds);
@@ -150,7 +151,7 @@ const guestTools = `
 
       function countEntries(count) {
         entries += count;
-        if (entries > maxEntries) throw overBudget;
+        if (entries > (ui ? ${uiEntries} : maxEntries)) throw overBudget;
       }
 
       function dataField(object, key) {
@@ -183,7 +184,7 @@ const guestTools = `
       }
 
       function data(value, depth) {
-        if (depth > maxDepth) throw overBudget;
+        if (depth > (ui ? ${uiDepth} : maxDepth)) throw overBudget;
         if (typeof value !== "object" || value === null) return scalar(value);
         if (parents.has(value)) return false;
         parents.add(value);
@@ -242,6 +243,16 @@ const guestTools = `
             case "string[][]": valid = array(value, row => array(row, item => scalar(item, "string"))); break;
             case "option[]": valid = choices(value, true); break;
             case "stringOption[]": valid = choices(value, false); break;
+            case "ui": {
+              if (key !== "$ui") return undefined;
+              const saved = entries;
+              entries = 0;
+              ui = true;
+              valid = data(value, 1);
+              ui = false;
+              entries = saved;
+              break;
+            }
             case "data":
               countEntries(1);
               valid = data(value, 1);
@@ -299,7 +310,7 @@ function evaluate(
     const guestState = scope.manage(context.newString(state));
     const guestOutputs = scope.manage(context.newString(JSON.stringify(outputs)));
     const guestCollections = scope.manage(context.newString(JSON.stringify(collections ?? null)));
-    const guestLimit = scope.manage(context.newNumber(outputBudget));
+    const guestLimit = scope.manage(context.newNumber(packedBudget(collections)));
     const deadline = performance.now() + executionLimit;
     const expired = () => performance.now() >= deadline;
     runtime.setInterruptHandler(expired);
@@ -335,7 +346,7 @@ function evaluate(
     if (type === 'boolean') throw new EngineError('limit');
     if (type !== 'string') throw new EngineError('output');
     const json = context.getString(packed);
-    if (encoder.encode(json).byteLength > outputBudget) throw new EngineError('limit');
+    if (encoder.encode(json).byteLength > packedBudget(collections)) throw new EngineError('limit');
     return json;
   } catch (error) {
     const stackTrap = error instanceof Error &&

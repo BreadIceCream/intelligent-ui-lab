@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { Scalar } from '@iui/protocol';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { temperatureReplay } from '../../../../fixtures/runtime';
@@ -11,17 +10,13 @@ const disposeEngine = vi.hoisted(() => vi.fn());
 
 vi.mock('../runtime-engine', async (importOriginal) => {
   const originals = await importOriginal<typeof import('../runtime-engine')>();
+  const { QuickJSTestWorker } = await import('./quickjs-test-worker');
   return {
     ...originals,
-    WorkerEngine: class {
-      async evaluate(source: string, state: Readonly<Record<string, Scalar>>, names: readonly string[]) {
-        if (source.includes('1 / 0')) throw new Error('test execution failure');
-        const values = { fahrenheit: Number(state.s1) * 1.8 + 32, explanation: '' };
-        return Object.fromEntries(names.map((name) => [name, values[name as keyof typeof values]]));
-      }
-
+    WorkerEngine: class extends QuickJSTestWorker {
       dispose() {
         disposeEngine();
+        super.dispose();
       }
     },
   };
@@ -158,7 +153,7 @@ describe('ReplayPage', () => {
     const slider = view.getByRole<HTMLInputElement>('slider');
 
     advance(view);
-    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('$.source'));
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('$.outputs'));
     expectVersion(2, view);
     expect(view.getByRole('slider')).toBe(slider);
     fireEvent.change(slider, { target: { value: '35' } });

@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
 import { maxTemplateNodes } from './identity';
-import { compileSource, SourceCompiler } from './index';
+import { compileSource, SourceCompiler, inspectPlan } from './index';
 
 const answerId = 'streamed-structure';
 const script = 'const [qty, setQty] = useState(20); const [tab, setTab] = useState("A"); const choices = ["A", "B"];';
@@ -66,13 +66,13 @@ it.each(modelProtocols)('%s 直接面板等待后置声明时连带暂扣外层�
   const compiler = new SourceCompiler(answerId, { protocol, recover: true });
   const pending = compiler.append(prefix);
   expect(pending.diagnostics).toBeUndefined();
-  expect(pending.snapshot?.root.children?.[0].children?.map(node => node.type)).toEqual(['Slider', 'Row']);
-  expect(find(pending.snapshot!.root, 'Row')?.children?.map(node => node.type)).toEqual(['Text']);
+  expect(inspectPlan(pending.snapshot!).root.children?.[0].children?.map(node => node.type)).toEqual(['Slider', 'Row']);
+  expect(find(inspectPlan(pending.snapshot!).root, 'Row')?.children?.map(node => node.type)).toEqual(['Text']);
   expect(compiler.hasUnresolvedErrors).toBe(false);
 
   const ready = compiler.append(tail);
   expect(ready.diagnostics).toBeUndefined();
-  const outer = find(ready.snapshot!.root, 'Tabs')!;
+  const outer = find(inspectPlan(ready.snapshot!).root, 'Tabs')!;
   expect(outer.children.map(node => node.type)).toEqual(['Tabs', 'Text']);
   expect(outer.children[0].children?.map(node => node.type)).toEqual(['Value', 'Text']);
   expect(compiler.finish()).toEqual({});
@@ -85,8 +85,8 @@ it.each([`${startTabs('缺面板')}${panel}</Tabs>`, `${startTabs('空页签').s
     const compiler = new SourceCompiler(answerId, { protocol: 'legacy', recover: true });
     const result = compiler.append(source);
     expect(result.diagnostics).toMatchObject([{ stage: 'validate', message: '面板数必须与选项数一致' }]);
-    expect(find(result.snapshot!.root, 'Slider')).toBeDefined();
-    expect(find(result.snapshot!.root, 'Tabs')).toBeUndefined();
+    expect(find(inspectPlan(result.snapshot!).root, 'Slider')).toBeDefined();
+    expect(find(inspectPlan(result.snapshot!).root, 'Tabs')).toBeUndefined();
     expect(compiler.finish()).toEqual({});
     expect(compiler.hasUnresolvedErrors).toBe(true);
     expect(() => compileSource(source, answerId, 'legacy')).toThrow('面板数必须与选项数一致');

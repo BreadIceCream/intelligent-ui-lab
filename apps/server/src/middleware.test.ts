@@ -5,6 +5,7 @@ import { parseStreamMessage, replayModes, type ReplayRequest, type StreamMessage
 import { afterEach, expect, it, vi } from 'vitest';
 import { createReplayMiddleware } from './middleware';
 import { readModelConfig } from './model/config';
+import { renderTestProgram } from './render-test-program';
 
 vi.mock('./model/config', () => ({ readModelConfig: vi.fn(async () => ({ enabled: false })) }));
 
@@ -48,8 +49,15 @@ async function* stream(response: Response, answerId: string): AsyncGenerator<Str
       pending = lines.pop()!;
       for (const line of lines) {
         expect(line.startsWith('data: ')).toBe(true);
-        const message = parseStreamMessage(JSON.parse(line.slice(6)), answerId);
+        const raw = JSON.parse(line.slice(6));
+        const message = parseStreamMessage(raw, answerId);
         expect(message).not.toBeNull();
+        if (message?.type === 'program.snapshot' || message?.type === 'repair.baseline') {
+          expect(Object.keys(raw.program).sort()).toEqual([
+            'answerId', 'bindings', 'collections', 'outputs', 'regions', 'schemaVersion', 'sites', 'source', 'states', 'version',
+          ]);
+          expect(raw.program.schemaVersion).toBe(2);
+        }
         yield message!;
       }
     }
@@ -112,22 +120,27 @@ it.each(replayModes)('serves staged snapshots and ignores premature resume (%s)'
 
   const paused = await readPause(messages);
   expect(versions(paused)).toEqual([1, 2]);
-  expect(paused[0]).toMatchObject({ program: { states: {}, outputs: [], root: { children: [
+  const [first, second] = paused.filter(message => message.type === 'program.snapshot');
+  expect(first.program).toMatchObject({ states: {}, outputs: [] });
+  expect((await renderTestProgram(first.program)).children).toMatchObject([
     { props: { content: '# 温度换算\n\n调整摄氏温度，查看对应的华氏温度。\n\n' } },
-  ] } } });
-  expect(paused[1]).toMatchObject({ program: { states: { s1: 20 }, outputs: [], root: { children: [
+  ]);
+  expect(second.program).toMatchObject({ states: { s1: 20 }, outputs: [] });
+  expect((await renderTestProgram(second.program)).children).toMatchObject([
     { type: 'Markdown' }, { type: 'Slider', props: { label: '摄氏温度' } },
-  ] } } });
+  ]);
   expect((await post(origin, '/api/resume', { answerId })).status).toBe(204);
   const resumed = await rest(messages);
   expect(versions(resumed)).toEqual([2, 1, 3, 4]);
   expect(resumed.slice(0, 2)).toEqual([paused[1], paused[0]]);
-  expect(resumed[2]).toMatchObject({ program: { source: expect.stringContaining('* 1.8'), root: { children: [
+  const [, , third, final] = resumed.filter(message => message.type === 'program.snapshot');
+  expect(third.program.source).toContain('* 1.8');
+  expect((await renderTestProgram(third.program)).children).toMatchObject([
     { type: 'Markdown' }, { type: 'Slider' }, { type: 'Box', children: [] },
-  ] } } });
-  expect(resumed[3]).toMatchObject({ program: { root: { children: [
+  ]);
+  expect((await renderTestProgram(final.program)).children).toMatchObject([
     { type: 'Markdown' }, { type: 'Slider' }, { type: 'Box', children: [{ type: 'Value' }] },
-  ] } } });
+  ]);
   expect(resumed.at(-1)).toMatchObject({ type: 'answer.complete' });
   expect((await post(origin, '/api/resume', { answerId })).status).toBe(404);
 });
@@ -183,11 +196,13 @@ it.each(['input', 'interrupt'] as const)('handles the fixed %s scenario', async 
     const second = paused[2];
     expect(second.type).toBe('program.snapshot');
     if (second.type !== 'program.snapshot') throw new Error('缺少暂停前快照。');
-    const children = 'children' in second.program.root! ? second.program.root!.children : undefined;
+    const children = (await renderTestProgram(second.program)).children;
     expect(children?.[1]).toMatchObject({ type: 'Input', props: { label: '备注' } });
-    expect(resumed[0]).toMatchObject({ program: { version: 3, root: { children: [
+    const [final] = resumed.filter(message => message.type === 'program.snapshot');
+    expect(final.program.version).toBe(3);
+    expect((await renderTestProgram(final.program)).children).toMatchObject([
       children?.[0], children?.[1], { type: 'Text', props: { content: '已追加说明' } },
-    ] } } });
+    ]);
     expect(resumed[1]).toMatchObject({ type: 'answer.complete' });
   }
 });
@@ -375,7 +390,8 @@ it.each([
   expect(messages.filter(event => event.type === 'diagnostic')).toMatchObject(recover
     ? [{ stage: 'compile', column: 1, recoverable: true, message: '组件名称未注册。' }] : []);
   if (recover) {
-    expect(messages.filter(event => event.type === 'program.snapshot').at(-1)?.program.root.children?.at(-1))
+    const program = messages.filter(event => event.type === 'program.snapshot').at(-1)?.program;
+    expect((await renderTestProgram(program))?.children?.at(-1))
       .toMatchObject({ type: 'Text', props: { content: '后续内容' } });
     expect(JSON.stringify(messages.filter(event => event.type !== 'model.delta'))).not.toContain(rejected);
   }

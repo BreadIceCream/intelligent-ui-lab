@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { CompileDiagnostic, RepairIdentity } from '@iui/compiler';
-import { applyRepairRecords, repairPieces, validateProgram, type ProgramSnapshot, type RepairRecord, type UINode } from '@iui/protocol';
+import { applyRepairRecords, repairPieces, validatePlan, type ProgramPlan, type RepairRecord, type UINode } from '@iui/protocol';
 
 function lineStarts(source: string): number[] {
   return [0, ...Array.from(source.matchAll(/\r\n|[\r\n\u2028\u2029]/gu), match => match.index + match[0].length)];
@@ -109,7 +109,7 @@ export function originalDiagnostic(raw: string, model: readonly RepairRecord[], 
   return { ...diagnostic, line, ...(diagnostic.column === undefined ? {} : { column }) };
 }
 
-type Target = ProgramSnapshot['targets'][number];
+type Target = ProgramPlan['targets'][number];
 const generatedOutput = /^\$out\d+_*$/u;
 
 function indexNodes(root: UINode): Map<string, UINode> {
@@ -142,7 +142,7 @@ function targetKey({ nodeId, prop }: Target): string {
   return JSON.stringify([nodeId, prop]);
 }
 
-function retainsTargets(before: ProgramSnapshot, after: ProgramSnapshot, existing: ReadonlyMap<string, UINode>): boolean {
+function retainsTargets(before: ProgramPlan, after: ProgramPlan, existing: ReadonlyMap<string, UINode>): boolean {
   const targets = new Map(after.targets.filter(target => existing.has(target.nodeId)).map(target => [targetKey(target), target]));
   if (before.targets.length !== targets.size) return false;
   const mappedOutputs = new Map<string, string>();
@@ -161,11 +161,11 @@ function retainsTargets(before: ProgramSnapshot, after: ProgramSnapshot, existin
   });
 }
 
-export function preservesProgram(
-  before: ProgramSnapshot | undefined, after: ProgramSnapshot, suspendedStates?: Readonly<ProgramSnapshot['states']>,
+export function preservesPlan(
+  before: ProgramPlan | undefined, after: ProgramPlan, suspendedStates?: Readonly<ProgramPlan['states']>,
   { allowMarkdownAppend = false, addedStates = [] }: { allowMarkdownAppend?: boolean; addedStates?: readonly string[] } = {},
 ): boolean {
-  const validated = validateProgram(after);
+  const validated = validatePlan(after);
   if (!validated.ok) return false;
   const candidate = validated.program;
   // 挂起时最后发布的版本可能早于主流新声明。只接受审计过的完整状态集合，并保留全部旧初值。

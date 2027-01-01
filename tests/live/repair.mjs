@@ -165,7 +165,7 @@ try {
     record('progress', event);
     status = event;
     if (gates && event.status !== 'pending' && event.status !== 'candidate') gates.requested.resolve(false);
-  }, () => latest, async (result, candidate) => {
+  }, async (result, candidate) => {
     record('compile', result);
     assert.ok(!result.diagnostic);
     if (!result.snapshot) return;

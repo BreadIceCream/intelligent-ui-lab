@@ -1,15 +1,18 @@
 import { expect, it } from 'vitest';
-import { failureReplay, multiControlReplay, runtimeFailureCases, temperatureReplay } from '../../../fixtures/runtime';
+import { authorProgram } from '../../../fixtures/author-program';
+import { failureReplay, multiControlReplay, temperatureReplay } from '../../../fixtures/runtime';
+import { runtimeFailureCases, temperatureReplayPlans } from '../../../fixtures/runtime-authoring';
 import { RuntimeController } from './controller';
 import { createQuickJSEngine } from './quickjs';
 
 it('用真实 QuickJS 执行变更和点击动作，保留标量绑定兼容性', async () => {
   const original = temperatureReplay[3];
-  const program = {
-    ...original,
+  const plan = temperatureReplayPlans[3];
+  const program = authorProgram({
+    ...plan,
     states: { s1: 20, count: 0 },
-    root: { ...original.root, children: [
-      ...original.root.children,
+    root: { ...plan.root, children: [
+      ...plan.root.children,
       { id: 'reset', type: 'Button', props: { label: '重置', onClick: 'reset_temperature' } },
     ] },
     bindings: [
@@ -25,7 +28,7 @@ it('用真实 QuickJS 执行变更和点击动作，保留标量绑定兼容性'
         },
       },
     ],
-  };
+  });
   const controller = new RuntimeController(original.answerId, await createQuickJSEngine());
   const change = (value: number, version = original.version) => controller.dispatch({
     type: 'change', nodeId: 'n2', eventId: 'event_1', value,
@@ -103,8 +106,9 @@ it('用真实的 JavaScript 函数、数组和条件切换计算规则，保留�
 
 it('从最新控件值同步计算图表、表格和文字，并回滚整个失败写入', async () => {
   const original = temperatureReplay[1];
-  const program = {
-    ...original,
+  const plan = temperatureReplayPlans[1];
+  const program = authorProgram({
+    ...plan,
     version: original.version + 1,
     source: `
       const current = state.s1;
@@ -115,22 +119,22 @@ it('从最新控件值同步计算图表、表格和文字，并回滚整个失�
       return { labels, numbers, rows, summary: String(current) + ' °C' };
     `,
     outputs: ['labels', 'numbers', 'rows', 'summary'],
-    root: { ...original.root, children: [...original.root.children,
+    root: { ...plan.root, children: [...plan.root.children,
       { id: 'chart', type: 'BarChart', props: { label: '比较', labels: ['示例'], values: [1] } },
       { id: 'table', type: 'Table', props: { caption: '明细', columns: ['地点', '温度'], rows: [['示例', '示例']] } },
       { id: 'summary', type: 'Text', props: { content: '示例' } },
     ] },
-    targets: [...original.targets,
+    targets: [...plan.targets,
       { nodeId: 'chart', prop: 'labels', output: 'labels' },
       { nodeId: 'chart', prop: 'values', output: 'numbers' },
       { nodeId: 'table', prop: 'rows', output: 'rows' },
       { nodeId: 'summary', prop: 'content', output: 'summary' },
     ],
-    bindings: original.bindings.map((binding) => ({
-      ...binding,
+    bindings: original.bindings.map(({ nodeId, eventId, state }) => ({
+      nodeId, eventId, state,
       action: { source: 'return { s1: state.$event === 42 ? [42] : state.$event };', writes: ['s1'] },
     })),
-  };
+  });
   const controller = new RuntimeController(original.answerId, await createQuickJSEngine());
   const change = (value: number, version: number) => controller.dispatch({
     type: 'change', nodeId: 'n2', eventId: 'event_1', value,

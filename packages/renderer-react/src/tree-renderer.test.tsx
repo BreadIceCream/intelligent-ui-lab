@@ -72,9 +72,7 @@ describe('TreeRenderer', () => {
       '',
     ].join('\n'));
     expect(first.diagnostic).toBeUndefined();
-    const card = first.snapshot?.root.children?.find(child => child.type === 'Card');
-    expect(card).toBeDefined();
-    expect(first.snapshot?.targets).toContainEqual({ nodeId: card?.id, prop: 'title', output: expect.any(String) });
+    expect(first.snapshot?.sites).toContainEqual({ id: expect.any(String), type: 'Card', fields: ['title'] });
 
     const controller = new RuntimeController('card-heading', await createQuickJSEngine());
     function currentTree() {

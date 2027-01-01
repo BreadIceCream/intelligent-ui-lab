@@ -1,23 +1,12 @@
 import { componentMetadata, type ProgramSnapshot, type UINode } from '@iui/protocol';
-import type { ViewBinding } from './dynamic-views';
+import type { DynamicBinding } from './render-program';
 import { sameData } from './reuse-tree';
 
 export type VisibleProgram = {
   program: ProgramSnapshot;
   tree: UINode;
-  dynamicBindings: ReadonlyMap<string, ViewBinding>;
+  dynamicBindings: ReadonlyMap<string, DynamicBinding>;
 };
-
-function targetsByNode(program: ProgramSnapshot) {
-  const byNode = new Map<string, Record<string, string | null>>();
-  for (const { nodeId, prop, state } of program.targets) {
-    const targets: Record<string, string | null> = byNode.get(nodeId) ?? Object.create(null);
-    // 内部输出编号可重排。读取状态的控件仍须读取同一状态。
-    targets[prop] = state ?? null;
-    byNode.set(nodeId, targets);
-  }
-  return byNode;
-}
 
 function preservesProps(before: UINode, after: UINode, dynamic: boolean) {
   if (before.type === 'Markdown' && after.type === 'Markdown') {
@@ -34,18 +23,22 @@ function preservesProps(before: UINode, after: UINode, dynamic: boolean) {
 
 /** 在同一份用户状态下保留已有节点、顺序、显示数据和事件权限。 */
 export function preservesVisible(before: VisibleProgram, after: VisibleProgram): boolean {
-  const oldTargets = targetsByNode(before.program);
-  const newTargets = targetsByNode(after.program);
+  const oldSites = new Map(before.program.sites.map(site => [site.id, site]));
+  const newSites = new Map(after.program.sites.map(site => [site.id, site]));
   const oldBindings = new Map(before.program.bindings.map(binding => [binding.nodeId, binding]));
   const newBindings = new Map(after.program.bindings.map(binding => [binding.nodeId, binding]));
 
   function visit(oldNode: UINode, newNode: UINode): boolean {
     const { id } = oldNode;
-    if (newNode.id !== id || oldNode.type !== newNode.type || !sameData(oldTargets.get(id), newTargets.get(id))) return false;
+    if (newNode.id !== id || oldNode.type !== newNode.type) return false;
+    const oldSite = oldSites.get(id);
+    const newSite = newSites.get(id);
+    if (oldSite?.read !== newSite?.read || oldSite?.fields.length !== newSite?.fields.length ||
+        oldSite?.fields.some(field => !newSite?.fields.includes(field))) return false;
 
     const oldDynamic = before.dynamicBindings.get(id);
     const newDynamic = after.dynamicBindings.get(id);
-    if (oldDynamic?.target !== newDynamic?.target || !preservesProps(oldNode, newNode, oldDynamic !== undefined)) return false;
+    if (oldDynamic?.regionId !== newDynamic?.regionId || !preservesProps(oldNode, newNode, oldDynamic !== undefined)) return false;
     const oldBinding = oldDynamic ?? oldBindings.get(id);
     const newBinding = newDynamic ?? newBindings.get(id);
     if (oldBinding?.state !== newBinding?.state || !Object.is(oldBinding?.value, newBinding?.value) ||

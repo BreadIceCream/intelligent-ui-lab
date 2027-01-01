@@ -1,23 +1,20 @@
-import { parse, parseExpression } from '@babel/parser';
+import type { UINode } from '@iui/protocol';
 import { expect, it } from 'vitest';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
-import { ScriptScope } from './expression';
+import { compileSource } from './index';
 
-function scopeWithRows() {
-  const scope = new ScriptScope();
-  const source = `const [rows, setRows] = useState([{ id: "a", name: "甲" }, { id: "b", name: "乙" }]);
-    const [enabled, setEnabled] = useState(true);`;
-  scope.add(parse(source, { sourceType: 'module' }).program.body);
-  return scope;
-}
+const script = [
+  'const [rows, setRows] = useState([{ id: "a", name: "甲" }, { id: "b", name: "乙" }]);',
+  'const [enabled, setEnabled] = useState(true);',
+];
 
-function view(scope: ScriptScope, source: string) {
-  return scope.view(parseExpression(source, { plugins: ['jsx'] }), 'view', 'parent', 0);
+function compile(expression: string) {
+  const source = ['@@js', ...script, '@@end', '@@jsx', `<Box>{${expression}}</Box>`, '@@end', ''].join('\n');
+  return compileSource(source, 'dynamic-view', 'cfg');
 }
 
 it('renders keyed nested JSX and reconstructs just the selected callback', async () => {
-  const scope = scopeWithRows();
-  const program = view(scope, `enabled && rows.map(({ id, name }) => {
+  const program = compile(`enabled && rows.map(({ id, name }) => {
     return <Row key={id}>
       <Input label="名称" value={name} onChange={value => setRows(previous =>
         previous.map(row => row.id === id ? { ...row, name: value } : row))} />
@@ -25,54 +22,58 @@ it('renders keyed nested JSX and reconstructs just the selected callback', async
       {name === "甲" ? <Text>{name}项</Text> : null}
     </Row>;
   })`);
-  expect(program.templates).toEqual([
-    { type: 'Row', props: {}, dynamic: [] },
-    { type: 'Input', props: { label: '名称' }, dynamic: ['value'], writes: ['rows'] },
-    { type: 'Button', props: { label: '删除' }, dynamic: [], writes: ['rows'] },
-    { type: 'Text', props: {}, dynamic: ['content'] },
+  expect(program.regions[0].sites).toEqual([
+    { type: 'Row', fields: [] },
+    { type: 'Input', fields: ['value'], writes: ['rows'] },
+    { type: 'Button', fields: [], writes: ['rows'] },
+    { type: 'Text', fields: ['content'] },
   ]);
   const engine = await createQuickJSEngine();
   try {
-    const initial = Object.fromEntries(scope.states);
-    await expect(engine.evaluate(program.source, initial, ['view'], { view: 'data' })).resolves.toEqual({
-      view: [
-        { site: 0, key: 'a', props: {}, children: [
-          { site: 1, props: { value: '甲' }, children: [] },
-          { site: 2, props: {}, children: [] },
-          { site: 3, props: { content: '甲项' }, children: [] },
-        ] },
-        { site: 0, key: 'b', props: {}, children: [
-          { site: 1, props: { value: '乙' }, children: [] },
-          { site: 2, props: {}, children: [] },
-        ] },
-      ],
-    });
-    const reordered = { ...initial, rows: [{ id: 'b', name: '乙' }, { id: 'a', name: '甲' }] };
-    const target = JSON.stringify([[0, 'a'], [1, null]]);
-    await expect(engine.evaluate(program.source, { ...reordered, $target: target, $event: '更名' }, ['rows'], { rows: 'data' }))
+    const initial = program.states;
+    const result = await engine.evaluate(program.source, initial, ['$ui'], { $ui: 'ui' });
+    const root = result.$ui as UINode;
+    const rows = root.children![0].children!;
+    expect(rows).toMatchObject([
+      { type: 'Row', props: {}, children: [
+        { type: 'Input', props: { label: '名称', value: '甲' } },
+        { type: 'Button', props: { label: '删除' } },
+        { type: 'Text', props: { content: '甲项' } },
+      ] },
+      { type: 'Row', props: {}, children: [
+        { type: 'Input', props: { label: '名称', value: '乙' } },
+        { type: 'Button', props: { label: '删除' } },
+      ] },
+    ]);
+    const reorderState = { ...initial, rows: [{ id: 'b', name: '乙' }, { id: 'a', name: '甲' }] };
+    const reordered = await engine.evaluate(program.source, reorderState, ['$ui'], { $ui: 'ui' });
+    expect((reordered.$ui as UINode).children![0].children!.map(node => node.id)).toEqual([rows[1].id, rows[0].id]);
+    const target = rows[0].children![0].id;
+    await expect(engine.evaluate(program.source, { ...reorderState, $target: target, $event: '更名' }, ['rows'], { rows: 'data' }))
       .resolves.toEqual({ rows: [{ id: 'b', name: '乙' }, { id: 'a', name: '更名' }] });
-    const removal = JSON.stringify([[0, 'b'], [2, null]]);
-    const after = await engine.evaluate(program.source, { ...reordered, $target: removal }, ['rows'], { rows: 'data' });
+    const removal = rows[1].children![1].id;
+    const after = await engine.evaluate(program.source, { ...reorderState, $target: removal }, ['rows'], { rows: 'data' });
     expect(after).toEqual({ rows: [{ id: 'a', name: '甲' }] });
-    await expect(engine.evaluate(program.source, { ...reordered, ...after, $target: removal }, ['rows'], { rows: 'data' }))
+    await expect(engine.evaluate(program.source, { ...reorderState, ...after, $target: removal }, ['rows'], { rows: 'data' }))
       .rejects.toThrow();
-    await expect(engine.evaluate(program.source, { ...initial, enabled: false }, ['view'], { view: 'data' }))
-      .resolves.toEqual({ view: [] });
+    await expect(engine.evaluate(program.source, { ...initial, enabled: false }, ['$ui'], { $ui: 'ui' }))
+      .resolves.toMatchObject({ $ui: { type: 'Box', children: [{ type: 'Box', children: [] }] } });
   } finally {
     engine.dispose();
   }
 });
 
 it('flattens nested arrays, normalizes numeric keys and supports direct setters on keyed controls', async () => {
-  const scope = scopeWithRows();
-  const program = view(scope, '[[<Checkbox key={13} label="开关" checked={enabled} onChange={setEnabled} />], null]');
+  const program = compile('[[<Checkbox key={13} label="开关" checked={enabled} onChange={setEnabled} />], null]');
   const engine = await createQuickJSEngine();
   try {
-    const initial = Object.fromEntries(scope.states);
-    await expect(engine.evaluate(program.source, initial, ['view'], { view: 'data' })).resolves.toEqual({
-      view: [{ site: 0, key: '13', props: { checked: true }, children: [] }],
-    });
-    await expect(engine.evaluate(program.source, { ...initial, $target: '[[0,"13"]]', $event: false }, ['enabled']))
+    const initial = program.states;
+    const result = await engine.evaluate(program.source, initial, ['$ui'], { $ui: 'ui' });
+    const id = JSON.stringify([program.regions[0].id, [[0, '13']]]);
+    expect((result.$ui as UINode).children![0].children).toMatchObject([
+      { id, type: 'Checkbox', props: { label: '开关', checked: true } },
+    ]);
+    await expect(engine.evaluate(program.source, { ...initial, $target: id, $event: false }, ['enabled']))
       .resolves.toEqual({ enabled: false });
   } finally {
     engine.dispose();
@@ -84,12 +85,11 @@ it.each([
   '[<Text key={1} content="甲" />, <Text key="1" content="乙" />]',
   '<Text key="" content="甲" />',
   '<Text key={undefined} content="甲" />',
-])('rejects missing, invalid or duplicate sibling keys %#', async source => {
-  const scope = scopeWithRows();
-  const program = view(scope, source);
+])('rejects missing, invalid or duplicate sibling keys %#', async expression => {
+  const program = compile(expression);
   const engine = await createQuickJSEngine();
   try {
-    await expect(engine.evaluate(program.source, Object.fromEntries(scope.states), ['view'], { view: 'data' })).rejects.toThrow();
+    await expect(engine.evaluate(program.source, program.states, ['$ui'], { $ui: 'ui' })).rejects.toThrow();
   } finally {
     engine.dispose();
   }
@@ -102,6 +102,6 @@ it.each([
   '<Text content={setRows([])} />',
   '<Button label="删除" onClick={() => fetch("https://invalid.example")} />',
   'rows.map(enabled => <Checkbox key={enabled.id} label="开关" checked={enabled} onChange={setEnabled} />)',
-])('rejects unregistered components, props, resources and event permissions %#', source => {
-  expect(() => view(scopeWithRows(), source)).toThrow();
+])('rejects unregistered components, props, resources and event permissions %#', expression => {
+  expect(() => compile(expression)).toThrow();
 });

@@ -2,24 +2,37 @@ import type { NodePath } from '@babel/traverse';
 import type { Expression, JSXAttribute, JSXElement, JSXExpressionContainer, Node } from '@babel/types';
 import { parseSource, SourceError, type SourceItem } from '@iui/parser';
 import {
-  componentMetadata, fillCollectionSamples, isCollectionKind, validateProgram,
-  type Diagnostic, type ProgramSnapshot, type SiteNode, type UINode,
+  componentMetadata, fillCollectionSamples, isCollectionKind, publishProgram, validatePlan, validateProgram,
+  type Diagnostic, type ProgramPlan, type ProgramSnapshot, type UINode,
 } from '@iui/protocol';
 import { CompileError, CompileLimitError, UnresolvedReferenceError } from './diagnostic';
 import { directControlRead } from './control-binding';
 import { literalAttribute } from './expression-rules';
 import { ScriptScope } from './expression';
-import { compileRender } from './render-program';
 import { identifyViewFault, pendingViews } from './native-policy';
 import { maxTemplateDepth, maxTemplateNodes, type IdentityPlan } from './identity';
 
 const maxSourceBytes = 64 * 1024;
 const encoder = new TextEncoder();
 
-type DraftNode = SiteNode;
-type DraftProgram = Pick<ProgramSnapshot, 'targets' | 'bindings'>;
+type DraftNode = { id: string; type: string; props: Record<string, unknown>; children?: DraftNode[] };
+type DraftProgram = Pick<ProgramPlan, 'targets' | 'bindings'>;
 type Position = { line: number; column?: number };
 type NodeSite = Position & { element?: JSXElement; attribute?: string; attributes?: ReadonlyMap<string, JSXAttribute> };
+
+const plans = new WeakMap<ProgramSnapshot, ProgramPlan>();
+
+export function inspectPlan(program: ProgramSnapshot): ProgramPlan {
+  const plan = plans.get(program);
+  if (!plan) throw new TypeError('只可检查当前编译器生成的程序');
+  return plan;
+}
+
+export function versionProgram(program: ProgramSnapshot, version: number): ProgramSnapshot {
+  const versioned = { ...program, version };
+  plans.set(versioned, { ...inspectPlan(program), version });
+  return versioned;
+}
 
 export function checkSourceSize(source: string): void {
   if (source.length <= maxSourceBytes && encoder.encode(source).byteLength <= maxSourceBytes) return;
@@ -128,7 +141,7 @@ export function compileItems(
   const scope = new ScriptScope({ reservedChecks });
   const draft: DraftProgram = { targets: [], bindings: [] };
   const outputs = new Map<string, string>();
-  const views: NonNullable<ProgramSnapshot['views']> = [];
+  const views: NonNullable<ProgramPlan['views']> = [];
   const viewNodes: { outer: JSXExpressionContainer; paths: NodePath<JSXElement>[] }[] = [];
 
   function makeNode(type: string, site: NodeSite, id = `n${sites.size}`): DraftNode {
@@ -138,7 +151,7 @@ export function compileItems(
   }
 
   function bind(node: DraftNode, prop: string, code: string, name?: string) {
-    let key = name ?? `$out${outputs.size}`;
+    let key = name && name !== '$ui' ? name : `$out${outputs.size}`;
     if (outputs.has(key) && outputs.get(key) !== code) key = `$out${outputs.size}`;
     while (outputs.has(key) && outputs.get(key) !== code) key += '_';
     outputs.set(key, code);
@@ -291,22 +304,22 @@ export function compileItems(
     }
   }
 
-  const result = validateProgram({
+  const result = validatePlan({
     schemaVersion: 1, answerId, version: 1, root, ...draft,
-    render: compileRender({ root, targets: draft.targets, views }),
     ...(views.length ? { views } : {}),
     states: Object.fromEntries(scope.states), source: scope.source(outputs), outputs: [...outputs.keys()],
   });
-  if (!result.ok) {
-    const view = /^\$\.views\[(\d+)\](?:\.templates\[(\d+)\](?:\.props\.([\w$]+))?)?/u.exec(result.error.path);
+
+  function reject(diagnostic: Diagnostic): never {
+    const view = /^\$\.views\[(\d+)\](?:\.templates\[(\d+)\](?:\.props\.([\w$]+))?)?/u.exec(diagnostic.path);
     const origin = view ? viewNodes[Number(view[1])] : undefined;
     const path = origin && view?.[2] !== undefined ? origin.paths[Number(view[2])] : undefined;
     const prop = path && view?.[3];
     const viewAttribute = prop && path?.node.openingElement.attributes.find(attr =>
       attr.type === 'JSXAttribute' && attr.name.type === 'JSXIdentifier' && attr.name.name === prop);
     const { line, column, element, attribute }: NodeSite = origin ? at(viewAttribute || path?.node || origin.outer) :
-      validationSite(result.error, sites, root, draft, items.at(-1)?.line ?? 1);
-    const { message } = result.error;
+      validationSite(diagnostic, sites, root, draft, items.at(-1)?.line ?? 1);
+    const { message } = diagnostic;
     if (message === '程序快照超过 256 KiB 的 UTF-8 大小上限' || message.startsWith('程序数据嵌套过深')) {
       throw new CompileLimitError('validate', line, message, column);
     }
@@ -317,5 +330,10 @@ export function compileItems(
     if (path) identifyViewFault(error, path, prop || undefined);
     throw error;
   }
-  return result.program;
+  if (!result.ok) reject(result.error);
+  const plan = result.program;
+  const published = validateProgram(publishProgram(plan, scope.render(plan, outputs)));
+  if (!published.ok) reject(published.error);
+  plans.set(published.program, plan);
+  return published.program;
 }

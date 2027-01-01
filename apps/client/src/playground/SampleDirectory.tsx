@@ -64,7 +64,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { brewExperiment } from '../../../../fixtures/brew-experiment';
+import brewExperiment from '../../../../fixtures/brew-experiment.json';
 import coffeeFestival from '../../../../fixtures/coffee-festival.json';
 import evaluation from '../../../../fixtures/evaluation.json';
 import { customPrimitive, primitives } from '../../../../fixtures/primitives';

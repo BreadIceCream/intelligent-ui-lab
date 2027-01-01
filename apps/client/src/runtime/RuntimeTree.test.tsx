@@ -3,8 +3,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RuntimeController, type ExecutionEngine, type Values } from '@iui/runtime';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { authorProgram } from '../../../../fixtures/author-program';
 import { multiControlReplay, temperatureReplay } from '../../../../fixtures/runtime';
+import { temperatureReplayPlans } from '../../../../fixtures/runtime-authoring';
 import { rendererRegistry } from '../../../../packages/renderer-react/src/tree-renderer';
+import { createQuickJSEngine } from '../../../../packages/runtime/src/quickjs';
 import { RuntimeTree } from './RuntimeTree';
 
 type DeferredEvaluation = {
@@ -21,33 +24,22 @@ afterEach(() => {
   controllers.clear();
 });
 
-function fixtureOutputs(state: Readonly<Values>, outputs: readonly string[]): Values {
-  const values: Values = {
-    fahrenheit: Number(state.s1) * 1.8 + 32,
-    total: 96,
-    noteText: state.note ? `备注：${state.note}` : '尚未填写备注。',
-    noteColor: state.note ? 'primary' : 'secondary',
-    resetDisabled: state.quantity === 2,
-  };
-  return Object.fromEntries(outputs.map((name) => [name, values[name]]));
-}
-
 async function setupRuntime(program: { answerId: string }) {
+  const quickjs = await createQuickJSEngine();
   const requests: DeferredEvaluation[] = [];
   let delayed = false;
   const engine: ExecutionEngine = {
-    async evaluate(_source, state, outputNames) {
-      const outputs = fixtureOutputs(state, outputNames);
-      if (!delayed) return outputs;
-      return new Promise((resolve, reject) => {
+    async evaluate(...args) {
+      if (delayed) await new Promise<void>((resolve, reject) => {
         requests.push({
-          state,
-          complete: () => resolve(outputs),
+          state: args[1],
+          complete: resolve,
           fail: () => reject(new Error('fixture failure')),
         });
       });
+      return quickjs.evaluate(...args);
     },
-    dispose() {},
+    dispose() { quickjs.dispose(); },
   };
   const controller = new RuntimeController(program.answerId, engine);
   controllers.add(controller);
@@ -207,14 +199,14 @@ describe('RuntimeTree', () => {
   });
 
   test('滑块即时回显，程序读数和线性来源读数只读取已提交的值', async () => {
-    const result = temperatureReplay[3];
-    const program = {
+    const result = temperatureReplayPlans[3];
+    const program = authorProgram({
       ...result,
       root: {
         ...result.root,
         children: [...result.root.children, { id: 'celsius-value', type: 'Value', props: { source: 'n2', unit: '°C' } }],
       },
-    };
+    });
     const { controller, requests, delay } = await setupRuntime(program);
     const { container } = render(<RuntimeTree controller={controller} />);
     const slider = findTemperature();

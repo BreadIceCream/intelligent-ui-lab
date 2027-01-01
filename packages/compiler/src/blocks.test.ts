@@ -2,7 +2,7 @@ import type { ProgramSnapshot } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
 import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
-import { compileSource, SourceCompiler, validateSourceProtocol } from './index';
+import { compileSource, SourceCompiler, validateSourceProtocol, inspectPlan } from './index';
 
 type Block = readonly [kind: 'md' | 'js' | 'jsx', content: string];
 
@@ -25,10 +25,10 @@ it.each(['cfg', 'json'] as const)('%s 复制按钮使用注册图标，拒绝未
     ['js', 'const name = "copy";'],
     ['jsx', `<CopyButton text="最新配置" label="复制结果" icon=${icon} />`],
   ]).join(''), 'icons', protocol);
-  expect(compile('"copy"').root.children?.[0].props).toMatchObject({ icon: 'copy', text: '最新配置' });
-  expect(compile('"code"').root.children?.[0].props).toMatchObject({ icon: 'code' });
+  expect(inspectPlan(compile('"copy"')).root.children?.[0].props).toMatchObject({ icon: 'copy', text: '最新配置' });
+  expect(inspectPlan(compile('"code"')).root.children?.[0].props).toMatchObject({ icon: 'code' });
   expect(() => compile('"not-an-icon"')).toThrow();
-  expect(compile('{name}').targets).toMatchObject([{ prop: 'icon', output: 'name' }]);
+  expect(inspectPlan(compile('{name}')).targets).toMatchObject([{ prop: 'icon', output: 'name' }]);
 });
 
 it.each(['cfg', 'json', 'legacy'] as const)('%s 图标与标签联动，非法值撤销事件的全部写入', async protocol => {
@@ -146,13 +146,13 @@ describe.each(['cfg', 'json'] as const)('%s 编译', protocol => {
     expect(failed.diagnostics?.map(({ stage, line, column }) => [stage, line, column])).toEqual(
       columns.map(column => ['compile', protocol === 'json' ? 1 : 3, column]),
     );
-    expect(failed.snapshot?.root.children).toMatchObject([{ children: [{ type: 'Text' }] }]);
+    expect(inspectPlan(failed.snapshot!).root.children).toMatchObject([{ children: [{ type: 'Text' }] }]);
     const following = compiler.append(parts.slice(1).join(''));
     expect(following.diagnostics).toBeUndefined();
-    expect(following.snapshot?.root.children).toMatchObject([{ children: [{ type: 'Text' }] }, { type: 'Divider' }]);
+    expect(inspectPlan(following.snapshot!).root.children).toMatchObject([{ children: [{ type: 'Text' }] }, { type: 'Divider' }]);
     const corrected = compiler.replace(compiler.source.replaceAll('Unknown', 'Divider'), true);
     expect(corrected.diagnostics).toBeUndefined();
-    expect(corrected.snapshot?.root.children?.[0].children?.map(node => node.type)).toEqual(['Divider', 'Divider', 'Text']);
+    expect(inspectPlan(corrected.snapshot!).root.children?.[0].children?.map(node => node.type)).toEqual(['Divider', 'Divider', 'Text']);
   });
 
   it('区分包络、Babel 语法及既有预算错误', () => {

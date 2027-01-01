@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { authorProgram } from '../../harness/author-sample.mjs';
 import { test } from 'node:test';
 import { auditRecord, loadRuntime } from './audit.mjs';
 import { generalizationCases } from './cases.mjs';
@@ -21,7 +22,7 @@ function fixture(index, snapshots) {
     { ...envelope, type: 'answer.start' },
     { ...envelope, type: 'model.delta', delta: '离线合成记录' },
     ...snapshots.map((program, offset) => ({ ...envelope, type: 'program.snapshot',
-      program: { ...envelope, states: {}, source: 'return {};', outputs: [], targets: [], bindings: [], ...program, version: offset + 1 } })),
+      program: authorProgram({ ...envelope, states: {}, source: 'return {};', outputs: [], targets: [], bindings: [], ...program, version: offset + 1 }) })),
     { ...envelope, type: 'answer.complete' },
   ];
   return auditRecord({ meta: { id: testCase.id, question: testCase.question },
@@ -50,7 +51,7 @@ test('拒绝改写已有读数的模型候选，终态备用保留读数和独�
   const changed = temperature(node('f', 'Value', { source: 'c', scale: 2, offset: 32, unit: '°F' }));
   const fallback = { ...original, root: box(...original.root.children, node('tail', 'Text', { content: '后续独立说明。' })) };
   const frame = (type, version, program) => ({ ...envelope, type,
-    program: { ...envelope, version, source: 'return {};', outputs: [], ...program } });
+    program: authorProgram({ ...envelope, version, source: 'return {};', outputs: [], ...program }) });
   const messages = [
     { ...envelope, type: 'answer.start' }, { ...envelope, type: 'model.delta', delta: '离线合成记录' },
     frame('program.snapshot', 1, original),

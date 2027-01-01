@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { componentMetadata, type ProgramSnapshot, type StateValue, type UIEvent, type UINode } from '@iui/protocol';
+import { authorProgram } from '../../../fixtures/author-program';
 import { RuntimeController } from './controller';
 import type { ExecutionEngine } from './engine';
 import { createQuickJSEngine } from './quickjs';
@@ -10,24 +11,40 @@ const nodeId = 'ru101_0';
 const initialLead = '原始负责人';
 type Action = NonNullable<ProgramSnapshot['bindings'][number]['action']>;
 
-const before = {
+const beforePlan = {
   schemaVersion: 1, answerId, version: 1, states: { previous: '已有值' }, source: 'return {};', outputs: [],
   root: { id: 'root', type: 'Box', props: {}, children: [
     { id: 'previous', type: 'Input', props: { label: '已有', value: '已有值', onChange: 'e1', disabled: false } },
   ] },
   targets: [{ nodeId: 'previous', prop: 'value', state: 'previous' }],
   bindings: [{ nodeId: 'previous', eventId: 'e1', state: 'previous' }],
-} satisfies ProgramSnapshot;
+} satisfies Parameters<typeof authorProgram>[0];
+const before = authorProgram(beforePlan);
 
-function proposal(action?: Action, lead = initialLead, recoveredId = nodeId): ProgramSnapshot {
+function proposalPlan(action?: Action, lead = initialLead, recoveredId = nodeId): Parameters<typeof authorProgram>[0] {
   return {
-    ...before, version: 2, states: { ...before.states, lead },
-    root: { ...before.root, children: [...before.root.children,
+    ...beforePlan, version: 2, states: { ...beforePlan.states, lead },
+    root: { ...beforePlan.root, children: [...beforePlan.root.children,
       { id: recoveredId, type: 'Input', props: { label: '负责人', value: lead, onChange: 'e2', disabled: false } },
     ] },
-    targets: [...before.targets, { nodeId: recoveredId, prop: 'value', state: 'lead' }],
-    bindings: [...before.bindings, { nodeId: recoveredId, eventId: 'e2', state: 'lead', ...(action && { action }) }],
+    targets: [...beforePlan.targets, { nodeId: recoveredId, prop: 'value', state: 'lead' }],
+    bindings: [...beforePlan.bindings, { nodeId: recoveredId, eventId: 'e2', state: 'lead', ...(action && { action }) }],
   };
+}
+
+function proposal(action?: Action, lead = initialLead, recoveredId = nodeId) {
+  return authorProgram(proposalPlan(action, lead, recoveredId));
+}
+
+function addRegion(program: ProgramSnapshot, region: ProgramSnapshot['regions'][number], render: string, action = ''): ProgramSnapshot {
+  return {
+    ...program, regions: [...program.regions, region],
+    source: `${action}\nconst result = (() => { ${program.source} })();\n${render}\nreturn result;`,
+  };
+}
+
+function rowSource(regionId: string, key: string | null, label: string, value: string) {
+  return `{ id: ${JSON.stringify(JSON.stringify([regionId, [[0, key]]]))}, type: 'Input', props: { label: ${JSON.stringify(label)}, value: ${value} } }`;
 }
 
 function deferred() {
@@ -60,17 +77,17 @@ it.each(['可读写', '读数固定', '越过写权限'])('试算经计算恢复
   const action = { source: mode === '越过写权限'
     ? 'return { lead: state.lead, selection: state.$event, previous: state.$event };'
     : 'return { lead: state.lead, selection: state.$event };', writes: ['lead', 'selection'] };
-  const candidate = proposal(action, initialLead, id);
-  const after: ProgramSnapshot = {
+  const candidate = proposalPlan(action, initialLead, id);
+  const after = authorProgram({
     ...candidate, states: { ...candidate.states, selection: '旧选项' },
     source: mode === '读数固定' ? 'return { shown: "甲" };'
       : 'return { shown: ["甲", "乙"].includes(state.selection) ? state.selection : "甲" };',
     outputs: ['shown'],
-    root: { ...before.root, children: [...before.root.children,
+    root: { ...beforePlan.root, children: [...beforePlan.root.children,
       { type: 'Select', id, props: { value: '示例', options: ['甲', '乙'], label: '选择', onChange: 'e2', disabled: false } },
     ] },
-    targets: [...before.targets, { nodeId: id, prop: 'value', output: 'shown' }],
-  };
+    targets: [...beforePlan.targets, { nodeId: id, prop: 'value', output: 'shown' }],
+  });
   const events: UIEvent[] = [];
   const runtime = new RuntimeController(answerId, await createQuickJSEngine(), { onInteraction: event => { events.push(event); } });
   try {
@@ -97,32 +114,27 @@ it.each(['可读写', '读数固定', '越过写权限'])('试算经计算恢复
   } finally { runtime.dispose(); }
 });
 
-it.each([true, false])('普通父元素的原动态视图新增有效行=%s 时，只试算新行', async writable => {
+it.each([true, false])('普通父元素的动态区域新增有效行=%s 时，只试算新行', async writable => {
   const parentId = 'n4';
-  const viewId = `${parentId}_v0`;
-  const oldRows = '{ site: 0, key: "旧行", props: { value: state.previous }, children: [] }';
-  const current: ProgramSnapshot = {
-    ...before, states: { ...before.states, lead: initialLead },
-    root: { ...before.root, children: [...before.root.children, { id: parentId, type: 'Box', props: {}, children: [] }] },
-    views: [{ id: viewId, parentId, index: 0,
-      source: `return state.$target ? { previous: state.$event, lead: state.lead } : { view: [${oldRows}] };`,
-      templates: [{ type: 'Input', props: { label: '记录' }, dynamic: ['value'], writes: ['previous', 'lead'] }] }],
-  };
-  const oldView = current.views![0];
+  const regionId = `${parentId}_v0`;
+  const oldRow = rowSource(regionId, '旧行', '记录', 'state.previous');
+  const region = { id: regionId, sites: [{ type: 'Input' as const, fields: ['value'], writes: ['previous', 'lead'] }] };
+  const container = authorProgram({
+    ...beforePlan, states: { ...beforePlan.states, lead: initialLead },
+    root: { ...beforePlan.root, children: [...beforePlan.root.children, { id: parentId, type: 'Box', props: {}, children: [] }] },
+  });
+  const current = addRegion(container, region, `result.$ui.children[1].children = [${oldRow}];`,
+    'if (state.$target) return { previous: state.$event, lead: state.lead };');
   const newReadout = writable ? 'state.lead' : JSON.stringify(initialLead);
-  const viewSource = `
-    if (state.$target) return state.$target.includes('旧行') ? { previous: state.$event, lead: state.lead }
-      : { previous: state.previous, lead: state.$event };
-    return { view: [${oldRows}, { site: 0, key: '动态私密键', props: { value: ${newReadout} }, children: [] }] };
-  `;
-  const after: ProgramSnapshot = {
-    ...current, version: 2, views: [{ ...oldView, source: viewSource }],
-  };
+  const newRow = rowSource(regionId, '动态私密键', '记录', newReadout);
+  const after = addRegion({ ...container, version: 2 }, region, `result.$ui.children[1].children = [${oldRow}, ${newRow}];`,
+    `if (state.$target) return state.$target.includes('旧行') ? { previous: state.$event, lead: state.lead }
+      : { previous: state.previous, lead: state.$event };`);
   const engine = await createQuickJSEngine();
   const attempted: unknown[] = [];
   const runtime = new RuntimeController(answerId, {
     evaluate(source, state, outputs, collections) {
-      if (source === viewSource && typeof state.$target === 'string') attempted.push(JSON.parse(state.$target));
+      if (source === after.source && typeof state.$target === 'string') attempted.push(JSON.parse(state.$target));
       return engine.evaluate(source, state, outputs, collections);
     },
     dispose: () => engine.dispose(),
@@ -132,11 +144,11 @@ it.each([true, false])('普通父元素的原动态视图新增有效行=%s 时�
     const original = runtime.getSnapshot();
     const existing = original.tree?.children?.[1]?.children?.[0];
     const result = await runtime.apply(after, undefined, protect);
-    expect(attempted).toEqual([[[0, '动态私密键']]]);
+    expect(attempted).toEqual([[regionId, [[0, '动态私密键']]]]);
     expect(runtime.getSnapshot().tree?.children?.[1]?.children?.[0]).toBe(existing);
     expect(runtime.getSnapshot()).toMatchObject({ state: original.state, stateRevision: 0, eventCount: 0 });
     if (!writable) {
-      expect(result).toMatchObject({ status: 'rejected', diagnostic: { phase: 'event', nodeId: viewId } });
+      expect(result).toMatchObject({ status: 'rejected', diagnostic: { phase: 'event', nodeId: regionId } });
       expect(runtime.getSnapshot().tree).toBe(original.tree);
       expect(runtime.getSnapshot().state).toBe(original.state);
       return;
@@ -152,21 +164,18 @@ it.each([true, false])('普通父元素的原动态视图新增有效行=%s 时�
   } finally { runtime.dispose(); }
 });
 
-it.each(['取消', '真实输入', '更高版本'])('受保护候选首轮求值遇到%s时不启动旧基线的动态视图', async operation => {
-  const viewSource = 'return { view: [] };';
-  const after: ProgramSnapshot = {
-    ...before, version: 2, source: 'return {}; // 候选首轮求值',
-    views: [{ id: 'root_v0', parentId: 'root', index: 1, source: viewSource, templates: [] }],
-  };
+it.each(['取消', '真实输入', '更高版本'])('受保护候选首轮求值遇到%s时不试算过期基线的交互', async operation => {
+  const action = { source: 'return { lead: state.$event };', writes: ['lead'] };
+  const after = proposal(action);
   const started = deferred();
   const release = deferred();
   const returned = deferred();
   const engine = await createQuickJSEngine();
-  const views: StateValue[] = [];
+  const probes: StateValue[] = [];
   let blocked = false;
   const runtime = new RuntimeController(answerId, {
     async evaluate(source, state, outputs, collections) {
-      if (source === viewSource) views.push(state.previous);
+      if (source === action.source) probes.push(state.previous);
       if (source !== after.source || blocked) return engine.evaluate(source, state, outputs, collections);
       blocked = true;
       started.resolve();
@@ -190,7 +199,7 @@ it.each(['取消', '真实输入', '更高版本'])('受保护候选首轮求值
     expect(await candidate).toEqual({ status: operation === '真实输入' ? 'committed' : 'ignored' });
     await returned.promise;
     await new Promise<void>(resolve => setImmediate(resolve));
-    expect(views).toEqual(operation === '真实输入' ? [oldEvent.value] : []);
+    expect(probes).toEqual(operation === '真实输入' ? [oldEvent.value] : []);
     if (operation === '真实输入') expect(runtime.getSnapshot()).toMatchObject({ version: 2, state: { previous: oldEvent.value }, eventCount: 1 });
     else expect(runtime.getSnapshot()).toBe(latest);
   } finally { release.resolve(); runtime.dispose(); }
@@ -244,14 +253,14 @@ it.each(sampleControls)('为 $node.type 发送由控件契约允许的不同值�
   const source = ignored === undefined ? 'return { lead: state.$event };'
     : `return { lead: state.$event === ${JSON.stringify(ignored)} ? state.lead : state.$event };`;
   const action = { source, writes: ['lead'] };
-  const candidate = proposal(action);
+  const candidate = proposalPlan(action);
   const control = componentMetadata[node.type].control;
   if (control?.event !== 'onChange') throw Error('测试控件缺少编辑事件');
-  const after: ProgramSnapshot = {
+  const after = authorProgram({
     ...candidate, states: { ...candidate.states, lead: initial },
-    root: { ...before.root, children: [...before.root.children, node] },
-    targets: [...before.targets, { nodeId, prop: control.prop, state: 'lead' }],
-  };
+    root: { ...beforePlan.root, children: [...beforePlan.root.children, node] },
+    targets: [...beforePlan.targets, { nodeId, prop: control.prop, state: 'lead' }],
+  });
   const engine = await createQuickJSEngine();
   const inputs: unknown[] = [];
   const runtime = new RuntimeController(answerId, {
@@ -303,7 +312,8 @@ it.each([
 });
 
 it('拒绝试算写入后求值失败的候选', async () => {
-  const after = { ...proposal(), source: `if (state.lead !== ${JSON.stringify(initialLead)}) throw Error(); return {};` };
+  const candidate = proposal();
+  const after = { ...candidate, source: `if (state.lead !== ${JSON.stringify(initialLead)}) throw Error();\n${candidate.source}` };
   const runtime = new RuntimeController(answerId, await createQuickJSEngine());
   try {
     expect(await runtime.apply(before)).toEqual({ status: 'committed' });
@@ -317,23 +327,21 @@ it('拒绝试算写入后求值失败的候选', async () => {
   } finally { runtime.dispose(); }
 });
 
-it('拒绝动态修复控件写入状态但仍显示常量，诊断只引用视图模板', async () => {
+it('拒绝动态修复控件写入状态但仍显示常量，诊断只引用区域', async () => {
   const parentId = 'ru103_0';
-  const viewId = `${parentId}_v0`;
-  const after: ProgramSnapshot = {
-    ...before, version: 2, states: { ...before.states, lead: initialLead },
-    root: { ...before.root, children: [...before.root.children, { id: parentId, type: 'Box', props: {}, children: [] }] },
-    views: [{
-      id: viewId, parentId, index: 0,
-      source: 'return state.$target ? { lead: state.$event } : { view: [{ site: 0, key: "私密数据", props: {}, children: [] }] };',
-      templates: [{ type: 'Input', props: { label: '负责人', value: initialLead }, dynamic: [], writes: ['lead'] }],
-    }],
-  };
+  const regionId = `${parentId}_v0`;
+  const parent = authorProgram({
+    ...beforePlan, version: 2, states: { ...beforePlan.states, lead: initialLead },
+    root: { ...beforePlan.root, children: [...beforePlan.root.children, { id: parentId, type: 'Box', props: {}, children: [] }] },
+  });
+  const row = rowSource(regionId, '私密数据', '负责人', JSON.stringify(initialLead));
+  const after = addRegion(parent, { id: regionId, sites: [{ type: 'Input', fields: [], writes: ['lead'] }] },
+    `result.$ui.children[1].children = [${row}];`, 'if (state.$target) return { lead: state.$event };');
   const runtime = new RuntimeController(answerId, await createQuickJSEngine());
   try {
     expect(await runtime.apply(before)).toEqual({ status: 'committed' });
     expect(await runtime.apply(after, undefined, protect)).toMatchObject({
-      status: 'rejected', diagnostic: { phase: 'event', nodeId: viewId },
+      status: 'rejected', diagnostic: { phase: 'event', nodeId: regionId },
     });
     expect(runtime.getSnapshot()).toMatchObject({ version: 1, state: before.states, eventCount: 0 });
     expect(await runtime.apply(after)).toEqual({ status: 'committed' });
@@ -342,22 +350,21 @@ it('拒绝动态修复控件写入状态但仍显示常量，诊断只引用视�
 });
 
 it('临时输入展示出的动态控件不会消耗实际事件标识', async () => {
-  const after: ProgramSnapshot = {
-    ...before, version: 2, states: { ...before.states, opened: false },
-    root: { ...before.root, children: [...before.root.children,
+  const parent = authorProgram({
+    ...beforePlan, version: 2, states: { ...beforePlan.states, opened: false },
+    root: { ...beforePlan.root, children: [...beforePlan.root.children,
       { id: nodeId, type: 'Checkbox', props: { ...controlProps, checked: false } },
       { id: 'details', type: 'Show', props: { when: false }, children: [
         { id: 'additional', type: 'Box', props: {}, children: [] },
       ] },
     ] },
-    targets: [...before.targets, { nodeId, prop: 'checked', state: 'opened' }, { nodeId: 'details', prop: 'when', state: 'opened' }],
-    bindings: [...before.bindings, { nodeId, eventId: 'e2', state: 'opened' }],
-    views: [{
-      id: 'additional_v0', parentId: 'additional', index: 0,
-      source: 'return { view: [{ site: 0, props: { value: state.previous }, children: [] }] };',
-      templates: [{ type: 'Input', props: { label: '详情' }, dynamic: ['value'], writes: ['previous'] }],
-    }],
-  };
+    targets: [...beforePlan.targets, { nodeId, prop: 'checked', state: 'opened' }, { nodeId: 'details', prop: 'when', state: 'opened' }],
+    bindings: [...beforePlan.bindings, { nodeId, eventId: 'e2', state: 'opened' }],
+  });
+  const row = rowSource('additional_v0', null, '详情', 'state.previous');
+  const after = addRegion(parent, { id: 'additional_v0', sites: [{ type: 'Input', fields: ['value'], writes: ['previous'] }] },
+    `if (state.opened) result.$ui.children[2].children[0].children = [${row}];`,
+    'if (state.$target) return { previous: state.$event };');
   const runtime = new RuntimeController(answerId, await createQuickJSEngine());
   try {
     expect(await runtime.apply(after, undefined, protect)).toEqual({ status: 'committed' });
@@ -455,7 +462,7 @@ it('普通提交、已通过的修复控件和无替代值的控件只运行常�
   const select: UINode = { id: nodeId, type: 'Select', props: {
     label: '唯一选项', value: initialLead, options: [initialLead], onChange: 'e2', disabled: false,
   } };
-  const selectCandidate: ProgramSnapshot = { ...after, root: { ...before.root, children: [...before.root.children, select] } };
+  const selectCandidate = authorProgram({ ...proposalPlan(action), root: { ...beforePlan.root, children: [...beforePlan.root.children, select] } });
   const engine = await createQuickJSEngine();
   let evaluations = 0;
   const counted: ExecutionEngine = {
@@ -485,14 +492,14 @@ it('普通提交、已通过的修复控件和无替代值的控件只运行常�
 
 it('超过试算控件额度的候选会整体拒绝', async () => {
   const entries = Array.from({ length: 9 }, (_, index) => ({ nodeId: `ru101_${index}`, eventId: `extra_${index}`, state: `extra_${index}` }));
-  const after: ProgramSnapshot = {
-    ...before, version: 2, states: { ...before.states, ...Object.fromEntries(entries.map(entry => [entry.state, false])) },
-    root: { ...before.root, children: [...before.root.children, ...entries.map(({ nodeId, eventId }): UINode => ({
+  const after = authorProgram({
+    ...beforePlan, version: 2, states: { ...beforePlan.states, ...Object.fromEntries(entries.map(entry => [entry.state, false])) },
+    root: { ...beforePlan.root, children: [...beforePlan.root.children, ...entries.map(({ nodeId, eventId }): UINode => ({
       type: 'Checkbox', id: nodeId, props: { ...controlProps, checked: false, onChange: eventId },
     }))] },
-    targets: [...before.targets, ...entries.map(entry => ({ nodeId: entry.nodeId, prop: 'checked', state: entry.state }))],
-    bindings: [...before.bindings, ...entries],
-  };
+    targets: [...beforePlan.targets, ...entries.map(entry => ({ nodeId: entry.nodeId, prop: 'checked', state: entry.state }))],
+    bindings: [...beforePlan.bindings, ...entries],
+  });
   const runtime = new RuntimeController(answerId, await createQuickJSEngine());
   try {
     expect(await runtime.apply(before)).toEqual({ status: 'committed' });

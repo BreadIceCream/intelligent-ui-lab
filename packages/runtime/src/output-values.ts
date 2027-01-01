@@ -2,7 +2,7 @@ import {
   isChoiceOptions, isCollectionKind, isReservedStateName, maxStateBytes, maxStateDepth, maxStateEntries,
   type Scalar, type StateValue,
 } from '@iui/protocol';
-import { outputBudget, type CollectionOutputKinds, type OutputValues, type Values } from './engine';
+import { outputBudget, packedBudget, uiBudget, uiDepth, uiEntries, type CollectionOutputKinds, type OutputValues, type Values } from './engine';
 
 type OutputResult = { ok: true; outputs: OutputValues } | { ok: false; code: 'output' | 'limit'; name?: string };
 
@@ -25,7 +25,8 @@ export function readPackedOutputs(
   json: string, names: readonly string[], collections?: CollectionOutputKinds,
 ): OutputResult {
   if (typeof json !== 'string') return { ok: false, code: 'output' };
-  if (json.length > outputBudget || encoder.encode(json).byteLength > outputBudget) return { ok: false, code: 'limit' };
+  const limit = packedBudget(collections);
+  if (json.length > limit || encoder.encode(json).byteLength > limit) return { ok: false, code: 'limit' };
   try {
     const data: unknown = JSON.parse(json, (_name, value: unknown) => {
       if (value && typeof value === 'object' && !Array.isArray(value)) plainOrigins.add(value);
@@ -76,7 +77,7 @@ class DataReader {
   private entries = 0;
   private readonly parents = new Set<object>();
 
-  constructor(private readonly budget: number, private readonly state = false) {}
+  constructor(private readonly budget: number, private readonly state = false, private readonly ui = false) {}
 
   append(text: string): void {
     if (this.json.length + text.length - this.transportBytes > this.budget) throw overBudget;
@@ -90,7 +91,7 @@ class DataReader {
 
   countEntries(count: number): void {
     this.entries += count;
-    if (this.entries > maxStateEntries) throw overBudget;
+    if (this.entries > (this.ui ? uiEntries : maxStateEntries)) throw overBudget;
   }
 
   writeScalar<T extends Scalar>(scalar: T): T {
@@ -143,7 +144,7 @@ class DataReader {
   }
 
   readData(input: unknown, depth: number): StateValue | undefined {
-    if (depth > maxStateDepth) throw overBudget;
+    if (depth > (this.ui ? uiDepth : maxStateDepth)) throw overBudget;
     if (isScalar(input)) return this.writeScalar(input);
     if (typeof input !== 'object' || input === null || this.parents.has(input)) return;
 
@@ -178,6 +179,7 @@ export function readCollectionKinds(value: unknown, names: readonly string[]): C
     for (const key of keys) {
       if (typeof key !== 'string' || !expected.has(key)) return;
       const kind = readField(value, key);
+      if (kind === 'ui' && key === '$ui') { collections[key] = kind; continue; }
       if (kind !== 'data' && kind !== 'stringOption[]' && (typeof kind !== 'string' || !isCollectionKind(kind))) return;
       collections[key] = kind;
     }
@@ -204,6 +206,14 @@ export function readOutputValues(
     reader.append('{');
     for (const [index, name] of names.entries()) {
       if (isReservedStateName(name) || Object.hasOwn(outputs, name)) return { ok: false, code: 'output' };
+      if (name === '$ui' && collections?.$ui === 'ui') {
+        const ui = new DataReader(uiBudget, false, true);
+        const tree = ui.readData(readField(value, name), 1);
+        if (tree === undefined) return { ok: false, code: 'output', name };
+        ui.finish();
+        outputs[name] = tree;
+        continue;
+      }
       if (index > 0) reader.append(',');
       reader.writeScalar(name);
       reader.append(':');

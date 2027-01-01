@@ -258,7 +258,8 @@ it.each([
   const parsed = parse(message);
   expect(parsed).toMatchObject(message);
   if (parsed?.type === 'program.snapshot') {
-    expect(parsed.program.root.children?.[2].props).toMatchObject({ min: 0, max: 100, disabled: false });
+    expect(parsed.program.sites).toContainEqual({ id: 'n2', type: 'Slider', fields: ['value'], read: 's1' });
+    expect(parsed.program).not.toHaveProperty('root');
   }
   expect(parse({ ...message, schemaVersion: 2 })).toBeNull();
   expect(parse({ ...message, answerId: 'another' })).toBeNull();
@@ -279,7 +280,7 @@ it('preserves model deltas as text and enforces the per-message UTF-8 limit', ()
 
 it('validates inner ownership and complete program before routing', () => {
   for (const invalid of [{ ...program, answerId: 'another' }, { ...program, version: 0 },
-    { ...program, bindings: [] }, { ...program, schemaVersion: 2 }, null]) {
+    { ...program, bindings: [] }, { ...program, schemaVersion: 1 }, null]) {
     expect(parse({ ...base, type: 'program.snapshot', program: invalid })).toBeNull();
   }
 });

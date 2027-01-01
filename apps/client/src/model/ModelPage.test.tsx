@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
-import { componentTypes, type ModelRequest, type RepairRecord, type Scalar } from '@iui/protocol';
+import { componentTypes, type ModelRequest, type RepairRecord } from '@iui/protocol';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Profiler } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { authorProgram } from '../../../../fixtures/author-program';
 import { temperatureReplay } from '../../../../fixtures/runtime';
+import { temperatureReplayPlans } from '../../../../fixtures/runtime-authoring';
 import labCases from '../../../../fixtures/model-lab-cases.json';
 import { ExperimentJournal } from '../experiment/journal';
 import { ModelPage } from './ModelPage';
@@ -18,19 +20,7 @@ vi.mock('../settings/context', () => ({ useSettings: () => settingsFixture }));
 
 vi.mock('../runtime-engine', async (importOriginal) => ({
   ...await importOriginal<typeof import('../runtime-engine')>(),
-  WorkerEngine: class {
-    async evaluate(_source: string, state: Readonly<Record<string, Scalar>>, outputs: readonly string[]) {
-      if (outputs.includes('recoveryTone')) {
-        const days = Number(state.days);
-        return { recoveryTone: days === 6 ? 'internal-tone' : 'accent', reading: days === 5 ? Infinity : days };
-      }
-      return Object.fromEntries(outputs
-        .filter((name) => name === 'fahrenheit')
-        .map((name) => [name, Number(state.s1) * 1.8 + 32]));
-    }
-
-    dispose() {}
-  },
+  WorkerEngine: (await import('../runtime/quickjs-test-worker')).QuickJSTestWorker,
 }));
 
 function mockAnswerTransport() {
@@ -152,10 +142,10 @@ it('空脚本继续显示单份等待，首个可见回答到达后仍可取消'
   expect(within(preview).queryByRole('status')).toBeNull();
 
   const [connection] = connections;
-  const program = temperatureReplay[0];
-  connection.send({ type: 'answer.start' }, { type: 'program.snapshot', program: {
+  const program = temperatureReplayPlans[0];
+  connection.send({ type: 'answer.start' }, { type: 'program.snapshot', program: authorProgram({
     ...program, answerId: connection.request.answerId, root: { ...program.root, children: [] },
-  } });
+  }) });
   await waitFor(() => expect(preview.querySelector('.model-flow')?.getAttribute('data-model-program')).toBe('1'));
   expect(within(preview).getByText('正在生成')).toBe(waiting);
 
@@ -318,7 +308,7 @@ it('shows local appearance recovery and rejection while the preview retains the 
   enterQuestion('调节计划天数');
   click('提交问题');
   const [connection] = connections;
-  const program = {
+  const plan = {
     schemaVersion: 1, answerId: connection.request.answerId, version: 1, states: { days: 7 },
     source: 'return { recoveryTone: state.days === 6 ? "internal-tone" : "accent", reading: state.days === 5 ? 1 / 0 : state.days };',
     outputs: ['recoveryTone', 'reading'],
@@ -334,8 +324,8 @@ it('shows local appearance recovery and rejection while the preview retains the 
       { nodeId: 'reading', prop: 'tone', output: 'recoveryTone' },
     ],
     bindings: [{ nodeId: 'days', state: 'days', eventId: 'set_days' }],
-  };
-  connection.send({ type: 'answer.start' }, { type: 'program.snapshot', program });
+  } satisfies Parameters<typeof authorProgram>[0];
+  connection.send({ type: 'answer.start' }, { type: 'program.snapshot', program: authorProgram(plan) });
   const slider = await screen.findByRole<HTMLInputElement>('slider', { name: '计划天数' });
   const reading = screen.getByTestId('model-preview').querySelector('.iui-value')!;
   expect(reading.textContent).toBe('7 天');
@@ -353,12 +343,12 @@ it('shows local appearance recovery and rejection while the preview retains the 
   expect(reading.textContent).toBe('6 天');
   expect(reading.hasAttribute('data-tone')).toBe(false);
 
-  connection.send({ type: 'program.snapshot', program: {
-    ...program, version: 2, root: {
-      ...program.root,
-      children: [...program.root.children, { id: 'note', type: 'Text', props: { content: '后续说明' } }],
+  connection.send({ type: 'program.snapshot', program: authorProgram({
+    ...plan, version: 2, root: {
+      ...plan.root,
+      children: [...plan.root.children, { id: 'note', type: 'Text', props: { content: '后续说明' } }],
     },
-  } });
+  }) });
   await screen.findByText('后续说明');
   fireEvent.change(slider, { target: { value: '5' } });
   expect((await screen.findByTestId('model-interaction-error')).textContent).toBe('操作未应用。计算结果不符合要求。');
@@ -1646,10 +1636,10 @@ it.each([false, true])('fails when a partial terminal message has no usable prev
   enterQuestion('展示控件');
   click('提交问题');
   const [connection] = connections;
-  const program = temperatureReplay[0];
-  const snapshots = empty ? [{ type: 'program.snapshot', program: {
+  const program = temperatureReplayPlans[0];
+  const snapshots = empty ? [{ type: 'program.snapshot', program: authorProgram({
     ...program, answerId: connection.request.answerId, root: { ...program.root, children: [] },
-  } }] : [];
+  }) }] : [];
   connection.send({ type: 'answer.start' }, ...snapshots,
     { type: 'answer.error', message: '部分组件无法显示。', partial: true });
   await status('生成失败');
@@ -1786,7 +1776,7 @@ it.each([
 
   const { program } = connection.snapshot(3);
   connection.send({ type: 'program.snapshot', program: {
-    ...program, outputs: ['privateMarker'], targets: temperatureReplay[1].targets,
+    ...program, outputs: ['privateMarker'],
   } }, terminal);
 
   await status('生成失败');

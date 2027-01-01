@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { ReplayRequest, Scalar } from '@iui/protocol';
+import type { ReplayRequest } from '@iui/protocol';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { temperatureReplay } from '../../../../fixtures/runtime';
@@ -8,16 +8,18 @@ import { StreamReplayPage } from './StreamReplayPage';
 
 const dispose = vi.hoisted(() => vi.fn());
 
-vi.mock('../runtime-engine', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../runtime-engine')>(),
-  WorkerEngine: class {
-    async evaluate(_source: string, state: Readonly<Record<string, Scalar>>, outputs: readonly string[]) {
-      return Object.fromEntries(outputs.map((name) => [name, Number(state.s1) * 1.8 + 32]));
-    }
-
-    dispose = dispose;
-  },
-}));
+vi.mock('../runtime-engine', async (importOriginal) => {
+  const { QuickJSTestWorker } = await import('../runtime/quickjs-test-worker');
+  return {
+    ...await importOriginal<typeof import('../runtime-engine')>(),
+    WorkerEngine: class extends QuickJSTestWorker {
+      dispose() {
+        dispose();
+        super.dispose();
+      }
+    },
+  };
+});
 
 type Sendable = { type: string; [key: string]: unknown };
 

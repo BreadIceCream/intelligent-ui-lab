@@ -17,8 +17,9 @@ function commit(atMs: number): ExperimentStep {
       ...envelope,
       type: 'program.snapshot',
       program: {
-        ...envelope, version: 1, states: {}, source: 'return {};', outputs: [], bindings: [], targets: [],
-        root: { id: 'root', type: 'Box', props: {}, children: [] },
+        ...envelope, schemaVersion: 2, version: 1, states: {}, outputs: [], bindings: [], collections: {}, regions: [],
+        source: 'return { $ui: { id: "root", type: "Box", props: {}, children: [] } };',
+        sites: [{ id: 'root', type: 'Box', fields: [] }],
       },
     },
     result: {

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
 import { isolateDependencies } from './dependencies';
-import { compileSource, makeModelRecord, SourceCompiler } from './index';
+import { compileSource, makeModelRecord, SourceCompiler, inspectPlan } from './index';
 
 type Block = { kind: 'js' | 'jsx'; content: string };
 
@@ -30,7 +30,7 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
     );
     const compiler = new SourceCompiler('blocked-view', { protocol, recover: true });
     const result = compiler.replace(raw, true);
-    expect(result.snapshot!.root.children).toHaveLength(1);
+    expect(inspectPlan(result.snapshot!).root.children).toHaveLength(1);
     expect(compiler.issues.map(issue => issue.kind)).toEqual(['missing', 'blocked']);
     const plan = compiler.repairPlan(true);
     expect(plan.targets.map(target => target.kind)).toEqual(['properties']);
@@ -74,10 +74,10 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
 
     const compiler = new SourceCompiler('charges', { protocol, recover: true });
     const partial = compiler.replace(text, true).snapshot!;
-    expect(partial.root.children?.[0].children?.map(node => node.type)).toEqual(['Slider', 'Value']);
     const controller = new RuntimeController('charges', await createQuickJSEngine());
     try {
       await expect(controller.apply(partial)).resolves.toEqual({ status: 'committed' });
+      expect(controller.getSnapshot().tree?.children?.[0].children?.map(node => node.type)).toEqual(['Slider', 'Value']);
       const { nodeId, eventId } = partial.bindings[0];
       await expect(controller.dispatch({ type: 'change', nodeId, eventId, value: 5 }, partial.version))
         .resolves.toEqual({ status: 'committed' });
@@ -141,10 +141,10 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
     const result = new SourceCompiler('native-data', { protocol, recover: true }).replace(text, true);
     expect(result.diagnostic).toBeUndefined();
     const snapshot = result.snapshot!;
-    expect(snapshot.root.children?.[0].children?.map(node => node.type)).toEqual(['Slider', 'Value']);
     const controller = new RuntimeController('native-data', await createQuickJSEngine());
     try {
       await expect(controller.apply(snapshot)).resolves.toEqual({ status: 'committed' });
+      expect(controller.getSnapshot().tree?.children?.[0].children?.map(node => node.type)).toEqual(['Slider', 'Value']);
       const { nodeId, eventId } = snapshot.bindings[0];
       await expect(controller.dispatch({ type: 'change', nodeId, eventId, value: 5 }, snapshot.version))
         .resolves.toEqual({ status: 'committed' });
@@ -167,14 +167,14 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
       { kind: 'jsx', content: '<Value value={restored} />' },
     );
     const compiler = new SourceCompiler('effect-fact', { protocol, recover: true });
-    expect(compiler.replace(text, true).snapshot?.root.children).toHaveLength(1);
+    expect(inspectPlan(compiler.replace(text, true).snapshot!).root.children).toHaveLength(1);
     expect(compiler.issues).toMatchObject([{ kind: 'missing', provides: ['restored'], writesExistingData: true }]);
 
     const [target] = compiler.repairTargets(true);
     const edit = makeModelRecord(target, 'memory', protocol);
     expect(edit).toBeDefined();
     const repaired = applyRepairRecords(text, [edit!]);
-    expect(compileSource(repaired, 'effect-fact', protocol).root.children).toHaveLength(2);
+    expect(inspectPlan(compileSource(repaired, 'effect-fact', protocol)).root.children).toHaveLength(2);
   });
 });
 
@@ -251,7 +251,7 @@ it.each(['{missing}', '[{nested: {missing}}]'])('允许独立控件在必读缺�
     { kind: 'jsx', content: '<Checkbox checked={memory} onChange={setMemory} label="记忆"/>' },
     { kind: 'js', content: `const value = JSON.stringify(${arg});` });
   const compiler = new SourceCompiler('first', { protocol: 'cfg', recover: true });
-  expect(compiler.append(raw).snapshot?.root.children?.[0].type).toBe('Checkbox');
+  expect(inspectPlan(compiler.append(raw).snapshot!).root.children?.[0].type).toBe('Checkbox');
   expect(compiler.repairTargets(false)).toHaveLength(1);
 });
 

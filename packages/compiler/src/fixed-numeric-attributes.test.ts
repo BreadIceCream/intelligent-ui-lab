@@ -22,8 +22,8 @@ it.each(modelProtocols)('%s 固定与动态 JSX 共用有限的数值常量算�
     '</Box>',
   ].join('\n');
   const program = compileSource(encode(protocol, jsx), answerId, protocol);
-  expect(program.targets.map(target => target.prop)).toEqual(['value', 'value']);
-  expect(program.views?.[0].templates).toMatchObject([{ type: 'Value', dynamic: ['value'], props: { scale: 1 / 60, offset: -1 } }]);
+  expect(program.sites.filter(site => site.fields.includes('value')).map(site => site.type)).toEqual(['Slider', 'Value']);
+  expect(program.regions[0].sites).toMatchObject([{ type: 'Value', fields: ['value'] }]);
 
   const engine = await createQuickJSEngine();
   const runtime = new RuntimeController(answerId, engine);
@@ -33,9 +33,10 @@ it.each(modelProtocols)('%s 固定与动态 JSX 共用有限的数值常量算�
     const [slider] = runtime.getSnapshot().tree!.children![0].children!;
     if (slider.type !== 'Slider') throw new Error('缺少时长控件');
     expect(slider.props).toMatchObject({ min: 0, max: 360, step: 10 });
-    const values = () => runtime.getSnapshot().tree?.children?.[0].children?.slice(1).map(node => {
+    const values = () => runtime.getSnapshot().tree?.children?.[0].children?.slice(1).map((node, index) => {
       if (node.type !== 'Value' || node.props.value === undefined) throw new Error('缺少时长读数');
       expect(node.props.scale).toBe(constants.scale);
+      expect(node.props.offset).toBe(index === 0 ? 0 : constants.offset);
       return node.props.value * node.props.scale + node.props.offset;
     });
     expect(values()).toEqual([2, 1]);
@@ -56,13 +57,20 @@ it.each([
     .toThrow(/scale 不允许动态绑定|必须是有限数值/);
 });
 
-it('普通可绑定属性和数字枚举继续输出动态值', () => {
+it('普通可绑定属性和数字枚举继续输出动态值', async () => {
   const jsx = '<Grid columns={1+1}><Value value={durationMinutes} precision={1+1} /></Grid>';
   const program = compileSource(encode('cfg', jsx), answerId, 'cfg');
-  expect(program.targets).toEqual(expect.arrayContaining([
-    expect.objectContaining({ prop: 'columns', output: expect.any(String) }),
-    expect.objectContaining({ prop: 'precision', output: expect.any(String) }),
+  expect(program.sites).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'Grid', fields: ['columns'] }),
+    expect.objectContaining({ type: 'Value', fields: expect.arrayContaining(['precision']) }),
   ]));
+  const runtime = new RuntimeController(answerId, await createQuickJSEngine());
+  try {
+    expect(await runtime.apply(program)).toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot().tree?.children).toMatchObject([
+      { type: 'Grid', props: { columns: 2 }, children: [{ type: 'Value', props: { precision: 2 } }] },
+    ]);
+  } finally { runtime.dispose(); }
 });
 
 it('静态数值算式在求值前受嵌套深度和节点数量限制', () => {

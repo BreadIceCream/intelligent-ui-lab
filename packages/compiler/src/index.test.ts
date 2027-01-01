@@ -1,6 +1,6 @@
 import { validateProgram } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
-import { CompileError, compileSource, SourceCompiler } from './index';
+import { CompileError, compileSource, SourceCompiler, inspectPlan } from './index';
 import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
 
@@ -9,7 +9,7 @@ const setup = js('const [n, setN] = useState(2);');
 const slider = '<Slider label="数量" value={n} onChange={setN} />';
 
 describe('Markdown + JavaScript + JSX', () => {
-  it('orders markdown, declarations, event targets and nested JSX', () => {
+  it('orders markdown, declarations, event targets and nested JSX', async () => {
     const source = [
       '# 表单', setup, '<Grid columns={2}>', slider,
       '<Text>数量 {n}</Text>', '<Button onClick={() => setN(n+1)}>增加</Button>',
@@ -18,8 +18,16 @@ describe('Markdown + JavaScript + JSX', () => {
     const p = compileSource(source, 'demo', 'legacy');
     expect(validateProgram(p).ok).toBe(true);
     expect(p.states).toEqual({ n: 2 });
-    expect(p.root.children?.map(node => node.type)).toEqual(['Markdown', 'Grid', 'Markdown']);
-    expect(p.root.children?.[1].children?.map(node => node.type)).toEqual(['Slider', 'Text', 'Button', 'Value']);
+    const engine = await createQuickJSEngine();
+    try {
+      await expect(engine.evaluate(p.source, p.states, [...p.outputs, '$ui'], { ...p.collections, $ui: 'ui' }))
+        .resolves.toMatchObject({ $ui: { type: 'Box', children: [
+          { type: 'Markdown' }, { type: 'Grid', children: [
+            { type: 'Slider', props: { value: 2 } }, { type: 'Text', props: { content: '数量 2' } },
+            { type: 'Button' }, { type: 'Value', props: { value: 4 } },
+          ] }, { type: 'Markdown' },
+        ] } });
+    } finally { engine.dispose(); }
     expect(p.bindings).toMatchObject([
       { nodeId: 'n3', eventId: 'e1', state: 'n' },
       { nodeId: 'n5', eventId: 'e2', state: 'n', action: { writes: ['n'] } },
@@ -31,7 +39,7 @@ describe('Markdown + JavaScript + JSX', () => {
     for (const language of ['js', 'javascript', 'jsx', 'iui']) {
       const input = ['```' + language, 'throw Error("example")', '<Button />', '```'].join('\n');
       const result = compileSource(input, 'demo', 'legacy');
-      expect(result.root.children).toMatchObject([{ type: 'Markdown', props: { content: input } }]);
+      expect(inspectPlan(result).root.children).toMatchObject([{ type: 'Markdown', props: { content: input } }]);
       expect(result.bindings).toEqual([]);
     }
   });
@@ -101,9 +109,9 @@ describe('Markdown + JavaScript + JSX', () => {
 
   it('limits raw UTF-8 and depth before publication', () => {
     const within = '温'.repeat(21845) + 'a';
-    expect(compileSource(within, 'demo', 'legacy').root.children).toHaveLength(1);
+    expect(inspectPlan(compileSource(within, 'demo', 'legacy')).root.children).toHaveLength(1);
     expect(() => compileSource('\n' + within, 'demo', 'legacy')).toThrow(expect.objectContaining({ stage: 'input', line: 2 }));
-    expect(compileSource('<Box>'.repeat(63) + '</Box>'.repeat(63), 'demo', 'legacy').root.children).toHaveLength(1);
+    expect(inspectPlan(compileSource('<Box>'.repeat(63) + '</Box>'.repeat(63), 'demo', 'legacy')).root.children).toHaveLength(1);
     expect(() => compileSource('<Box>'.repeat(64) + '</Box>'.repeat(64), 'demo', 'legacy')).toThrow(CompileError);
   });
 });
@@ -114,9 +122,9 @@ describe('SourceCompiler', () => {
     const start = '```js live\r\nconst [n, setN] = useState(';
     expect(c.append(start)).toEqual({});
     const next = '2);\r\n```\r\n<Box>\r\n<Slider label="';
-    expect(c.append(next).snapshot).toMatchObject({ states: { n: 2 }, root: { children: [
-      { id: 'n1', type: 'Box', children: [] },
-    ] } });
+    const partial = c.append(next).snapshot!;
+    expect(partial.states).toEqual({ n: 2 });
+    expect(inspectPlan(partial).root.children).toEqual([{ id: 'n1', type: 'Box', props: {}, children: [] }]);
     expect(c.source).toBe(start + next);
     const p = c.append('数量" value={n} onChange={setN} />\n').snapshot!;
     expect(p.bindings).toEqual([{ nodeId: 'n2', state: 'n', eventId: 'e1' }]);

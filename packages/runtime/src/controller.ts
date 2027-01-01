@@ -3,7 +3,7 @@ import { readControlEvent, resolveControlEvent, type EventInput } from './contro
 import type { ExecutionEngine, OutputValues, Values } from './engine';
 import { evaluateActionWrite, prepareStateWrite, stateBudgetError, type WriteDiagnostic } from './event-writes';
 import { materialize, type MaterializedTree, type VisualRecovery } from './materialize';
-import type { ViewBinding } from './dynamic-views';
+import type { DynamicBinding } from './render-program';
 import { preservesVisible } from './preserve-visible';
 import { probeRepairInteractions, repairProbeBudget } from './repair-interactions';
 import { reuseTree, sameData } from './reuse-tree';
@@ -42,6 +42,7 @@ export type RuntimeOptions = Readonly<{
 }>;
 
 type EventAction = NonNullable<ProgramSnapshot['bindings'][number]['action']>;
+type CandidateTree = MaterializedTree & { eventSerial: number };
 
 function ownValue(input: object, key: string): unknown {
   const descriptor = Object.getOwnPropertyDescriptor(input, key);
@@ -99,9 +100,8 @@ export class RuntimeController {
   private readonly onInteraction: RuntimeOptions['onInteraction'];
   private disposed = false;
   private writeTail = Promise.resolve();
-  private viewBindings = new Map<string, ViewBinding>();
+  private dynamicBindings = new Map<string, DynamicBinding>();
   private eventSerial = 0;
-  private nextEvent = () => 'dynamic_' + ++this.eventSerial;
   private readonly listeners = new Set<() => void>();
   private readonly cancellations = new Set<() => void>();
 
@@ -124,7 +124,7 @@ export class RuntimeController {
     const preserveVisible = options?.preserveVisible === true;
 
     const envelope = readEnvelope(input);
-    if (envelope.schemaVersion === 1 && envelope.version !== null && typeof envelope.answerId === 'string') {
+    if (envelope.schemaVersion === 2 && envelope.version !== null && typeof envelope.answerId === 'string') {
       if (envelope.answerId !== this.answerId) return this.rejectAnswer(envelope.version);
       if (envelope.version <= this.snapshot.version) return { status: 'ignored' };
     }
@@ -152,17 +152,14 @@ export class RuntimeController {
         });
       }
 
-      // 受保护候选的动态事件标识也只在提交后生效。
-      let candidateEventSerial = this.eventSerial;
-      const nextEvent = preserveVisible ? () => 'dynamic_' + ++candidateEventSerial : this.nextEvent;
-      const active = probeBudget && (() => !this.disposed && !signal?.aborted &&
-        this.writeTail === writes && this.isCurrent(baseline) && program.version > this.snapshot.version);
-      const trial = await this.runEvaluation(() => this.materialize(program, merged.state, nextEvent, active), signal);
+      const active = () => !this.disposed && !signal?.aborted &&
+        this.writeTail === writes && this.isCurrent(baseline) && program.version > this.snapshot.version;
+      const trial = await this.runEvaluation(() => this.materialize(program, merged.state, active), signal);
       if (this.disposed || signal?.aborted || program.version <= this.snapshot.version || trial === undefined) return { status: 'ignored' };
       if (this.writeTail !== writes || !this.isCurrent(baseline)) continue;
       if (!trial.ok) return this.reject(trial.phase, program.version, trial.diagnostic);
       const published = preserveVisible && baseline.program && baseline.tree ? {
-        program: baseline.program, tree: baseline.tree, dynamicBindings: this.viewBindings,
+        program: baseline.program, tree: baseline.tree, dynamicBindings: this.dynamicBindings,
       } : null;
       if (published) {
         if (!Object.entries(published.program.states).every(([id, initial]) =>
@@ -174,7 +171,7 @@ export class RuntimeController {
         }
       }
 
-      if (probeBudget && active) {
+      if (probeBudget) {
         const failure = await this.runEvaluation(() => probeRepairInteractions(
           this.engine, program, merged.state, trial, published, this.recoverAppearance, active, probeBudget,
         ), signal);
@@ -183,7 +180,6 @@ export class RuntimeController {
         if (failure) return this.reject(failure.phase, program.version, failure.diagnostic);
       }
 
-      if (preserveVisible) this.eventSerial = Math.max(this.eventSerial, candidateEventSerial);
       return this.commit(program, merged.state, baseline.stateRevision, trial);
     }
   }
@@ -222,7 +218,7 @@ export class RuntimeController {
     this.disposed = true;
     this.listeners.clear();
     this.snapshot = emptySnapshot(this.answerId);
-    this.viewBindings.clear();
+    this.dynamicBindings.clear();
     for (const cancel of this.cancellations) cancel();
     this.cancellations.clear();
     this.engine.dispose();
@@ -243,11 +239,11 @@ export class RuntimeController {
     if (!input.ok) return this.reject('event', version, input.diagnostic);
 
     const { event } = input;
-    const dynamic = this.viewBindings.get(event.nodeId);
+    const dynamic = this.dynamicBindings.get(event.nodeId);
     const write = resolveControlEvent(program, tree, event, dynamic);
     if (!write.ok) return this.reject('event', version, write.diagnostic);
     const { action, state, value } = write.binding;
-    if (action !== undefined) return this.writeAction(baseline, action, state, event, dynamic?.target);
+    if (action !== undefined) return this.writeAction(baseline, action, state, event, dynamic?.nodeId);
     return this.writeState(state, event.type === 'click' ? value : event.value, event);
   }
 
@@ -291,8 +287,11 @@ export class RuntimeController {
     return baseline.version === this.snapshot.version && baseline.stateRevision === this.snapshot.stateRevision;
   }
 
-  private materialize(program: ProgramSnapshot, state: Readonly<Values>, nextEvent = this.nextEvent, active?: () => boolean) {
-    return materialize(this.engine, program, state, this.viewBindings, nextEvent, this.recoverAppearance, active && { active });
+  private async materialize(program: ProgramSnapshot, state: Readonly<Values>, active?: () => boolean) {
+    let eventSerial = this.eventSerial;
+    const trial = await materialize(this.engine, program, state, this.dynamicBindings,
+      () => 'dynamic_' + ++eventSerial, this.recoverAppearance, active && { active });
+    return trial.ok ? { ...trial, eventSerial } : trial;
   }
 
   private async runEvaluation<Result>(evaluate: () => Promise<Result>, signal?: AbortSignal): Promise<Result | undefined> {
@@ -315,11 +314,12 @@ export class RuntimeController {
     program: ProgramSnapshot,
     state: Values,
     stateRevision: number,
-    { outputs, tree, bindings, visualRecoveries, visualRecoveryCount }: MaterializedTree,
+    { outputs, tree, bindings, visualRecoveries, visualRecoveryCount, eventSerial }: CandidateTree,
     event?: UIEvent,
   ): RuntimeResult {
     const { eventCount, lastEvent } = this.snapshot;
-    this.viewBindings = bindings;
+    this.dynamicBindings = bindings;
+    this.eventSerial = eventSerial;
     this.publish(freezeData({
       answerId: this.answerId, version: program.version, stateRevision,
       eventCount: event === undefined ? eventCount : eventCount + 1, lastEvent: event ?? lastEvent,

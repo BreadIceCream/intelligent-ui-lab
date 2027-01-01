@@ -48,10 +48,10 @@ describe.each(modelProtocols)('%s 单选标识关联', protocol => {
     const program = compileSource(effective, 'options', protocol);
     expect(program.states.tab).toBe('price');
     const options = [{ label: '数量 📚', value: '数量 📚' }, { label: '单价', value: 'price' }, { label: '预算', value: '预算' }];
-    expect(program.root.children![0].props).toMatchObject({ value: 'price', options });
     const runtime = new RuntimeController('options', await createQuickJSEngine());
     try {
       expect((await runtime.apply(program)).status).toBe('committed');
+      expect(runtime.getSnapshot().tree?.children?.[0].props).toMatchObject({ value: 'price', options });
       const [control, button] = program.bindings;
       expect((await runtime.dispatch({ type: 'select', eventId: control.eventId, nodeId: control.nodeId, value: '预算' }, 1)).status).toBe('committed');
       expect(runtime.getSnapshot().state.tab).toBe('预算');

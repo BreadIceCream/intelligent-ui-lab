@@ -4,7 +4,7 @@ import { BlockSourceParser, parseSource, type SourceItem } from '@iui/parser';
 import { modelProtocols, type ModelProtocol } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
 import { CompileError, CompileLimitError } from './diagnostic';
-import { compileItems } from './program';
+import { compileItems, inspectPlan } from './program';
 import { collectViewFaults, viewCandidate, viewReadPath } from './view-recovery';
 
 function parse(protocol: ModelProtocol, jsx: string, js = '') {
@@ -72,11 +72,12 @@ describe.each(modelProtocols)('%s 动态槽独立故障', protocol => {
     const candidate = viewCandidate(context!, node, element(fixedDate));
     const scripts = items.filter(item => item.kind === 'script');
     const compiled = compileItems([...scripts, { kind: 'jsx', node: candidate, line: 1 }], 'view-recovery-test');
-    expect(compiled.views?.[0].templates).toMatchObject([
+    const region = inspectPlan(compiled).views?.[0];
+    expect(region?.templates).toMatchObject([
       { type: 'Box' }, { type: 'DatePicker', props: { label: '交付日期' }, writes: ['day'] },
     ]);
-    expect(compiled.views?.[0].source).toContain('[rowId]');
-    expect(compiled.views?.[0].source).toContain('day.trim()');
+    expect(region?.source).toContain('[rowId]');
+    expect(region?.source).toContain('day.trim()');
     expect(JSON.stringify(items)).toBe(before);
     expect(() => viewCandidate(context!, element(separate), element(fixedDate))).toThrow(TypeError);
   });
@@ -108,7 +109,7 @@ it('槽表达式本身为故障元素时可在同一位置验证替换', () => {
   expect(errors).toEqual([first]);
   const replacement = viewCandidate(context!, first.viewSite!.node, element('<Text content="已修复"/>'));
   const program = compileItems([{ kind: 'jsx', node: replacement, line: 1 }], 'view-recovery-test');
-  expect(program.views?.[0].templates).toMatchObject([{ type: 'Text', props: { content: '已修复' } }]);
+  expect(inspectPlan(program).views?.[0].templates).toMatchObject([{ type: 'Text', props: { content: '已修复' } }]);
 });
 
 it('位置无法与原文中的动态槽对应时不构造上下文', () => {

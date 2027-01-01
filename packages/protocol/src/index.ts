@@ -1,4 +1,6 @@
-export { renderSites, type RenderSite, type SiteNode } from './render-sites';
+export { maxProgramBytes, maxTemplateDepth, maxTemplateNodes } from './program-input';
+export { readDynamicNodeId } from './dynamic-id';
+export type { ComponentGrant, StaticGrant, RegionGrant, ProgramPlan } from './types';
 export { defaultBaseURL, defaultModelSettings, maxRepairTargets, includesApiKey, invalidSettingsRequest, isApiKey, isModelId,
   normalizeBaseURL, parseSettingsUpdate, validateSettingsTest, validateSettingsUpdate } from './settings';
 export type { KeyReuse, ModelSettings, SettingsIssue, SettingsTest, SettingsUpdate, PublicSettings } from './settings';
@@ -22,13 +24,15 @@ export type {
 } from './types';
 export { isReservedStateName, isStateValue, maxStateBytes, maxStateDepth, maxStateEntries, reservedStateNames, sameStateKind } from './state-data';
 export { validateTree } from './validate-tree';
-export { normalizeProgramStates, validateProgram } from './validate-program';
+export { validatePlan } from './validate-plan';
+export { normalizeProgramStates } from './program-fields';
+export { validateProgram, publishProgram } from './validate-program';
 export { isAnswerId, parseReplayRequest, parseStreamMessage, replayModes, replayScenarios } from './stream';
 export type { ReplayRequest, StreamMessage } from './stream';
 export { alignments, avatarShapes, badgeVariants, buttonVariants, densities, disclosureVariants, dividerVariants, dividerWeights, gridColumns, headingLevels, imageWidths, justifications, linkVariants, listMarkers, orientations, progressTones, radii, sizes, spacing, surfaces, textColors, tones, valueTones, weights } from './types';
 export { alertTones, imageLoadings, placements, skeletonLines, stackDirections, tabVariants } from './types';
 export { matchesControlledState, targetKind } from './program-targets';
-export { collectionOutputKinds, isCollectionKind } from './program-targets';
+export { planCollectionKinds, isCollectionKind } from './program-targets';
 export { fillCollectionSamples } from './collection-samples';
 export type { CollectionKind, CollectionValue } from './types';
 export { nativeGlobalNames } from './native-globals';

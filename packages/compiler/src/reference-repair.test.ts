@@ -1,7 +1,7 @@
 import { applyRepairRecords, modelProtocols, type ModelProtocol } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
-import { compileSource, makeModelRecord, SourceCompiler, type DependencyIssue } from './index';
+import { compileSource, makeModelRecord, SourceCompiler, type DependencyIssue, inspectPlan } from './index';
 import { findRepairTargets } from './repair-targets';
 
 type Block = { js: string } | { jsx: string };
@@ -46,8 +46,11 @@ describe.each(modelProtocols)('%s 对象字段引用补全', protocol => {
     const program = compileSource(effective, 'reference', protocol);
     const engine = await createQuickJSEngine();
     try {
-      const values = await engine.evaluate(program.source, { notes: '用户当前备注', 标题: '原值' }, program.outputs);
+      const { $ui, ...values } = await engine.evaluate(
+        program.source, { notes: '用户当前备注', 标题: '原值' }, [...program.outputs, '$ui'], { ...program.collections, $ui: 'ui' },
+      );
       expect(Object.values(values)).toEqual(['用户当前备注']);
+      expect($ui).toMatchObject({ children: [{ type: 'Text', props: { content: '用户当前备注' } }] });
     } finally {
       engine.dispose();
     }
@@ -69,7 +72,7 @@ describe.each(modelProtocols)('%s 对象字段引用补全', protocol => {
     expect(full.slice(record.start, record.end)).toBe('备注');
     const program = compileSource(applyRepairRecords(full, [record]), 'reference', protocol);
     expect(program.source).toContain('JSON.stringify');
-    expect(program.root.children).toHaveLength(1);
+    expect(inspectPlan(program).root.children).toHaveLength(1);
   });
 });
 

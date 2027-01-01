@@ -508,7 +508,7 @@ async function capture(letter, protocol, id, settings, directory, tools) {
         progress = event;
         if (event.status !== 'pending') requested.resolve(false);
       }
-    }, () => runtime.getSnapshot().program ?? undefined, async (result, proposed) => {
+    }, async (result, proposed) => {
       record('compile', { diagnostics: result.diagnostics, diagnostic: result.diagnostic, snapshot: !!result.snapshot, proposed: !!proposed });
       check(!result.diagnostic, '增量编译中断了独立前缀。');
       if (!result.snapshot) return;

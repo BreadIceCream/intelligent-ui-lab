@@ -2,7 +2,7 @@ import { applyRepairRecords, modelProtocols, type ModelProtocol } from '@iui/pro
 import { expect, it } from 'vitest';
 import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
-import { compileSource, SourceCompiler } from './index';
+import { compileSource, SourceCompiler, inspectPlan } from './index';
 
 function fixture(protocol: ModelProtocol, js: string, jsx: string, tail = '<Text>后续说明</Text>'): [string, string] {
   if (protocol === 'legacy') return [['```js live', js, '```', jsx, ''].join('\r\n'), `${tail}\r\n`];
@@ -83,7 +83,7 @@ it.each(modelProtocols)('%s 容器不恢复异域、数值、资源、业务、�
     const result = compiler.replace(prefix + suffix, true);
     expect(result.repairs, element).toBeUndefined();
     expect(result.diagnostics, element).toHaveLength(1);
-    expect(result.snapshot?.root.children?.[0].children, element).toMatchObject([{ type: 'Text', props: { content: '保留' } }]);
+    expect(inspectPlan(result.snapshot!).root.children?.[0].children, element).toMatchObject([{ type: 'Text', props: { content: '保留' } }]);
     expect(result.snapshot?.bindings, element).toEqual([]);
     expect(result.snapshot?.outputs, element).toEqual([]);
   }
@@ -98,6 +98,6 @@ it.each(modelProtocols)('%s 动态容器的恶意属性表达式依然隔离', p
   const result = compiler.replace(prefix + suffix, true);
   expect(compiler.hasUnresolvedErrors).toBe(true);
   expect(result.repairs).toBeUndefined();
-  expect(result.snapshot?.views).toBeUndefined();
-  expect(result.snapshot?.root.children?.[0].children).toMatchObject([{ type: 'Text', props: { content: '保留' } }]);
+  expect(result.snapshot?.regions).toEqual([]);
+  expect(inspectPlan(result.snapshot!).root.children?.[0].children).toMatchObject([{ type: 'Text', props: { content: '保留' } }]);
 });

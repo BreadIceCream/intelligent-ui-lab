@@ -1,10 +1,17 @@
-import type { collectionOutputKinds, StateValue } from '@iui/protocol';
+import { maxProgramBytes, maxTemplateDepth, maxTemplateNodes, type ProgramSnapshot, type StateValue } from '@iui/protocol';
 
 export type Values = Record<string, StateValue>;
 export type OutputValues = Record<string, StateValue>;
-export type CollectionOutputKinds = Readonly<Record<string, ReturnType<typeof collectionOutputKinds>[string] | 'data'>>;
+export type CollectionOutputKinds = Readonly<Record<string, ProgramSnapshot['collections'][string] | 'data' | 'ui'>>;
 
 export const outputBudget = 64 * 1024;
+// 结构化界面另计预算。授权仅限渲染结果，状态、事件和普通输出不获得额外空间。
+export const uiBudget = maxProgramBytes;
+export const uiDepth = 2 * maxTemplateDepth + 4;
+export const uiEntries = 16 * maxTemplateNodes;
+export function packedBudget(collections?: CollectionOutputKinds) {
+  return outputBudget + (collections?.$ui === 'ui' ? uiBudget : 0);
+}
 
 // 仅传递可信的错误类别，避免把脚本中的值、错误对象或堆栈带出虚拟机。
 const messages = {

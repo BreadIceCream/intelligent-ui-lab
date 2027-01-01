@@ -1,6 +1,7 @@
 import { compileSource } from '@iui/compiler';
 import { componentGroups, componentTopics, componentTypes, modelProtocols } from '@iui/protocol';
 import { expect, it } from 'vitest';
+import { renderTestProgram } from '../render-test-program';
 import { componentExample, expandedCatalog } from './catalog';
 import { buildGenerationInstructions, generationFormat, lookupContent, lookupToolName, parseLookup } from './discovery';
 import { encodeExample, renderToolName, requestFormat } from './formats';
@@ -52,18 +53,18 @@ it.each(modelProtocols)('keeps %s final format and adds one strict lookup action
   expect(buildGenerationInstructions(protocol, false)).not.toContain(lookupToolName);
 });
 
-it.each(modelProtocols)('同组 %s 示例组合时，各控件的顶层状态和事件不冲突', protocol => {
+it.each(modelProtocols)('同组 %s 示例组合时，各控件的顶层状态和事件不冲突', async protocol => {
   for (const components of Object.values(componentTopics)) {
     const blocks = components.flatMap(componentExample);
     const program = compileSource(encodeExample(protocol, blocks), 'topic-examples', protocol);
-    expect(program.root.children?.map(node => node.type)).toEqual(components);
+    expect((await renderTestProgram(program)).children?.map(node => node.type)).toEqual(components);
     const controls = blocks.filter(block => block.kind === 'js').length;
     expect(Object.keys(program.states)).toHaveLength(controls);
     expect(program.bindings).toHaveLength(controls);
   }
 });
 
-it.each(modelProtocols)('returns complete %s new contracts and only names for earlier results', protocol => {
+it.each(modelProtocols)('returns complete %s new contracts and only names for earlier results', async protocol => {
   const selected = ['Slider', 'MultiSelect', 'ScatterChart', 'Icon'];
   const document = JSON.parse(lookupContent(selected, protocol, new Set(['Slider', 'Table'])));
   const rows = expandedCatalog();
@@ -76,7 +77,7 @@ it.each(modelProtocols)('returns complete %s new contracts and only names for ea
   expect(document.examples.map(({ component }: { component: string }) => component)).toEqual(['MultiSelect', 'Icon', 'ScatterChart']);
   for (const { component, source } of document.examples) {
     const program = compileSource(source, 'discovery-example', protocol);
-    expect(program.root.children?.[0]?.type).toBe(component);
+    expect((await renderTestProgram(program)).children?.[0]?.type).toBe(component);
   }
   const cached = JSON.parse(lookupContent(selected, protocol, new Set(selected)));
   expect(cached.contracts).toEqual([]);

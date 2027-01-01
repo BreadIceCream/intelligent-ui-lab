@@ -1,9 +1,9 @@
 import type { JSXElement, JSXExpressionContainer } from '@babel/types';
 import type { JsxPreview, JsxPreviewCandidate, SourceItem } from '@iui/parser';
-import { componentMetadata, type ProgramSnapshot, type RepairRecord, type UINode } from '@iui/protocol';
+import { componentMetadata, type RepairRecord, type UINode } from '@iui/protocol';
 import { CompileError, CompileLimitError } from './diagnostic';
 import { createIdentityPlan, type RepairIdentity } from './identity';
-import { compileItems } from './program';
+import { compileItems, inspectPlan } from './program';
 import { maxSkippedElements, omitElements } from './view-recovery';
 
 type SavedPreview = JsxPreview & { excluded: ReadonlySet<number>; rendered: ReadonlySet<string> };
@@ -109,16 +109,17 @@ export class JsxPreviews {
           waiting.clear();
           const program = compileItems(skipped.size ? omitElements(visible, skipped) : visible, this.answerId,
             identities, completed.reservedChecks, waiting, skipped, !final && this.options.recover ? undefined : roots);
+          const plan = inspectPlan(program);
           let shown: SavedPreview | undefined;
           if (active) {
             const rootIds = new Set(active.items.map(({ node }) => node.start == null ? undefined : identities.elements.get(node.start)?.nodeId));
-            const displayed = program.root.children?.filter(node => rootIds.has(node.id)) ?? [];
+            const displayed = plan.root.children?.filter(node => rootIds.has(node.id)) ?? [];
             const rendered = new Set<string>();
             for (const node of displayed) {
               rendered.add(node.id);
               if (node.children) displayed.push(...node.children);
             }
-            for (const view of program.views ?? []) if (rendered.has(view.parentId)) rendered.add(view.id);
+            for (const view of plan.views ?? []) if (rendered.has(view.parentId)) rendered.add(view.id);
             const previous = this.#shownPreview;
             if (previous?.blockStart === active.blockStart && [...previous.rendered].some(id => !rendered.has(id))) return;
             if (rendered.size) {
@@ -127,7 +128,7 @@ export class JsxPreviews {
               shown = { ...active, excluded, rendered };
             }
           }
-          if (program.root.children?.length || !waiting.size && !skipped.size) return { program, shown };
+          if (plan.root.children?.length || !waiting.size && !skipped.size) return { program, shown };
           return;
         } catch (error) {
           if (!(error instanceof CompileError) || error instanceof CompileLimitError || error.stage === 'input') throw error;

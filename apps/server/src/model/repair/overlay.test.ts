@@ -1,7 +1,7 @@
-import { SourceCompiler, type CompileDiagnostic } from '@iui/compiler';
+import { inspectPlan, SourceCompiler, type CompileDiagnostic } from '@iui/compiler';
 import { applyRepairRecords, type RepairRecord } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
-import { mergeRecords, originalDiagnostic, preservesProgram } from './overlay';
+import { mergeRecords, originalDiagnostic, preservesPlan } from './overlay';
 
 function recordAt(source: string, start: number, end: number, replacement: string, method: RepairRecord['method']): RepairRecord {
   const lines = source.slice(0, start).split(/\r\n|[\r\n\u2028\u2029]/u);
@@ -71,11 +71,13 @@ function compilePair() {
     '</Box>\n@@end\n',
   ].join('\n');
   const repaired = raw.replace('missing + value', 'value * 1.8 + 32').replace('<Slider value=', '<Slider label="已补回" value=');
-  const compile = (source: string) => new SourceCompiler('repair-check', { protocol: 'cfg', recover: true }).replace(source, true).snapshot!;
+  const compile = (source: string) => inspectPlan(
+    new SourceCompiler('repair-check', { protocol: 'cfg', recover: true }).replace(source, true).snapshot!,
+  );
   return { before: compile(raw), after: compile(repaired) };
 }
 
-describe('核对候选快照', () => {
+describe('核对候选编译计划', () => {
   it('允许恢复原有缺失控件和计算，保留旧绑定并接受临时输出重编号', () => {
     const { before, after } = compilePair();
     expect(before.outputs).toEqual(['$out0']);
@@ -83,31 +85,31 @@ describe('核对候选快照', () => {
     expect(before.bindings).toHaveLength(1);
     expect(after.bindings).toHaveLength(2);
     expect(after.bindings[1].action?.source).not.toBe(before.bindings[0].action?.source);
-    expect(preservesProgram(before, after)).toBe(true);
+    expect(preservesPlan(before, after)).toBe(true);
   });
 
   it('拒绝覆盖原有内容、节点顺序、状态、写权限和目标', () => {
     const { before, after } = compilePair();
     let changed = structuredClone(after);
     Object.assign(changed.root.children![0].children![3].props, { text: '换一个复制目标' });
-    expect(preservesProgram(before, changed)).toBe(false);
+    expect(preservesPlan(before, changed)).toBe(false);
     changed = structuredClone(after);
     changed.root.children![0].children!.reverse();
-    expect(preservesProgram(before, changed)).toBe(false);
+    expect(preservesPlan(before, changed)).toBe(false);
     changed = structuredClone(after);
     changed.states.value = 30;
-    expect(preservesProgram(before, changed)).toBe(false);
+    expect(preservesPlan(before, changed)).toBe(false);
     changed = structuredClone(after);
     changed.bindings[1].action!.writes.push('other');
-    expect(preservesProgram(before, changed)).toBe(false);
+    expect(preservesPlan(before, changed)).toBe(false);
     changed = structuredClone(after);
     changed.bindings[1].state = 'other';
     changed.bindings[1].action!.writes = ['other'];
     changed.targets.find(target => target.nodeId === changed.bindings[1].nodeId)!.state = 'other';
-    expect(preservesProgram(before, changed)).toBe(false);
+    expect(preservesPlan(before, changed)).toBe(false);
     changed = structuredClone(after);
     changed.targets.at(-1)!.output = 'missing';
-    expect(preservesProgram(before, changed)).toBe(false);
-    expect(preservesProgram(undefined, changed)).toBe(false);
+    expect(preservesPlan(before, changed)).toBe(false);
+    expect(preservesPlan(undefined, changed)).toBe(false);
   });
 });

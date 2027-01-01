@@ -11,11 +11,12 @@ export type { DependencyIssue } from './dependencies';
 import { createIdentityPlan, type RepairIdentity } from './identity';
 export type { RepairIdentity } from './identity';
 import { CompileError, CompileLimitError, DeclarationConflictError, UnresolvedReferenceError, type CompileDiagnostic } from './diagnostic';
-import { checkSourceSize, compileItems, parse } from './program';
+import { checkSourceSize, compileItems, inspectPlan, parse, versionProgram } from './program';
 import { findRepairTargets, findUnitTargets, type RepairSkip, type RepairTarget, type UnitFault } from './repair-targets';
 
 export { CompileError, type CompileDiagnostic } from './diagnostic';
 export { nativeGlobals } from './native-policy';
+export { inspectPlan } from './program';
 export { makeModelRecord, reviewUnitRepair, type RepairTarget, type RepairTargetInput } from './repair-targets';
 
 function translateSourceError(error: unknown): never {
@@ -211,9 +212,11 @@ export class SourceCompiler {
   }
 
   #publish(result: CompileResult, program?: ProgramSnapshot): CompileResult {
-    if (!program || isDeepStrictEqual(program, this.#lastPublished)) return result;
-    this.#lastPublished = structuredClone(program);
-    return { ...result, snapshot: { ...program, version: ++this.#version } };
+    if (!program) return result;
+    const detached = structuredClone(program);
+    if (isDeepStrictEqual(detached, this.#lastPublished)) return result;
+    this.#lastPublished = detached;
+    return { ...result, snapshot: versionProgram(program, ++this.#version) };
   }
 
   replace(fullText: string, final = false): CompileResult {
@@ -378,7 +381,7 @@ export class SourceCompiler {
       this.#legacyRepairs = legacyItems ? result.repairs : undefined;
       this.#completed = this.#blockParser && { raw, visible: [...items], reservedChecks, repairs: result.repairs };
       const failed = this.hasUnresolvedErrors || waiting?.size || skipped.size > this.#skipped.size;
-      const formal = failed && !program.root.children?.length ? undefined : program;
+      const formal = failed && !inspectPlan(program).root.children?.length ? undefined : program;
       const published = this.#display(result, formal, active, final);
       if (published.snapshot && legacyPreviewStart !== undefined) this.#previews.published(legacyPreviewStart);
       return published;

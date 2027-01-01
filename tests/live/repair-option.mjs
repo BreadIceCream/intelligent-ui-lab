@@ -233,7 +233,7 @@ export async function runOptionBatch(mode, batch, offlineReplacement = labels[0]
         status = event;
         if (event.status !== 'pending') requested.resolve(false);
       }
-    }, () => runtime.getSnapshot().program ?? undefined, async (compiled, candidate) => {
+    }, async (compiled, candidate) => {
       record('compile', { ...compiled, candidate: candidate === true });
       check(!compiled.diagnostic, '增量编译未能保留原程序。');
       if (!compiled.snapshot) return;

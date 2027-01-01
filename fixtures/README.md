@@ -48,7 +48,7 @@
 
 ## Runtime 固定快照
 
-[Runtime 样本](runtime.ts)使用 `schemaVersion: 1`。`root` 是静态树模板，`states` 声明初值，`bindings` 将事件连接到状态，`targets` 将状态或具名输出映射到节点属性。样本的 `source` 在隔离引擎中读取 `state`，返回 `outputs` 声明的结果。[Runtime 契约](../packages/runtime/README.md) · [快照形状测试](runtime.test.ts)
+[Runtime 样本](runtime.json)使用 `schemaVersion: 2`。`states` 声明初值，`bindings` 将静态事件连接到状态，`sites` 和 `regions` 分别声明固定节点和动态区域的权限。`source` 在隔离引擎中读取 `state`，返回 `outputs` 声明的结果及 `$ui` 完整树。`authorProgram` 从[手写样本](runtime-authoring.ts)生成预编译文件，浏览器加载该文件。[Runtime 契约](../packages/runtime/README.md) · [快照形状测试](runtime.test.ts)
 
 | 导出 | 操作与预期 |
 | --- | --- |
@@ -57,7 +57,7 @@
 | `dualAnswerReplay` | 两条回答具有相同的状态、节点和事件标识，`answerId` 不同。只调整 A 时，B 保留 20°C |
 | `failureReplay` | 从 V2 的 30°C 提交失败版本，保留 V2 的状态与旧事件。随后把原滑块调到 35°C，再提交修复后的 V3，结果为 95°F 并启用新事件 |
 
-`runtimeFailureCases` 可单独提交。版本格式、缺失引用和外部资源由静态校验拒绝，回答归属由宿主核对。异常、非有限输出、运行限制及事件回滚由对应的运行时用例覆盖。`eventResult` 可先成功提交，温度调到 40°C 时撤回这次操作，后续合法输入仍可生效。
+`runtimeFailureCases` 可单独提交。程序校验拒绝旧版格式与缺失的状态声明，回答归属由宿主核对，渲染结果校验拒绝外部资源。异常、非有限输出、运行限制及事件回滚由对应的运行时用例覆盖。`eventResult` 可先成功提交，温度调到 40°C 时撤回这次操作，后续合法输入仍可生效。
 
 ## 源文回放
 
@@ -69,6 +69,8 @@
 
 | 派生文件 | 来源 | 更新命令 |
 | --- | --- | --- |
+| [Runtime 回放快照](runtime.json) | [Runtime 手写样本](runtime-authoring.ts) | `pnpm test fixtures/runtime.test.ts -u -t '保持 Runtime'` |
+| [手冲实验快照](brew-experiment.json) | [手冲实验手写样本](brew-experiment.ts) | `pnpm test fixtures/primitives.test.ts -u -t '保持手冲实验'` |
 | [实验评估快照](evaluation.json) | [实验评估源码](evaluation.md) | `pnpm test fixtures/evaluation.test.ts -u` |
 | [咖啡节快照](coffee-festival.json) | [咖啡节源码](coffee-festival.cfg) | `pnpm test fixtures/coffee-festival.test.ts -u` |
 | [模型实验公开题](model-lab-cases.json) | [题号清单与专项样本](model-lab-cases.test.ts) | `pnpm test fixtures/model-lab-cases.test.ts -u` |

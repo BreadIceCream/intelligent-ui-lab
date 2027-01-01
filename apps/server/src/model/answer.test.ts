@@ -1,9 +1,10 @@
-import { maxModelSourceBytes, type StreamMessage } from '@iui/protocol';
+import { maxModelSourceBytes, type ProgramSnapshot, type StreamMessage } from '@iui/protocol';
 import { SourceCompiler } from '@iui/compiler';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { runAnswer, shouldCompile } from './answer';
 import { RuntimeController } from '../../../../packages/runtime/src/controller';
 import { createQuickJSEngine } from '../../../../packages/runtime/src/quickjs';
+import { renderTestProgram } from '../render-test-program';
 import { readModelConfig } from './config';
 import { ModelError, streamModel } from './provider';
 
@@ -72,9 +73,11 @@ it('reports visual repairs against the untouched live source with no follow-up c
   expect(output.log).toMatchObject([
     { type: 'answer.start' }, { type: 'model.delta', delta: raw },
     { type: 'repair.records', version: 1, repairs: [{ method: 'local', code: 'visual.alias' }] },
-    { type: 'program.snapshot', program: { version: 1, root: { children: [{ props: { size: 'lg' } }] } } },
+    { type: 'program.snapshot', program: { schemaVersion: 2, version: 1 } },
     { type: 'answer.complete' },
   ]);
+  const [snapshot] = output.log.filter(event => event.type === 'program.snapshot');
+  expect((await renderTestProgram(snapshot.program)).children).toMatchObject([{ props: { size: 'lg' } }]);
   expect(streamModel).toHaveBeenCalledTimes(1);
 });
 
@@ -88,7 +91,7 @@ it.each(['cfg', 'json'] as const)('publishes the first complete %s control befor
   const tail = protocol === 'cfg' ? `@@jsx\n${readout}\n@@end\n` : `,${JSON.stringify({ jsx: readout })}]}`;
   const output = channel();
   const snapshots = () => output.log.filter(event => event.type === 'program.snapshot');
-  let atPause;
+  let atPause: ProgramSnapshot | undefined;
   vi.mocked(streamModel).mockImplementationOnce(async function* (_req, _signal, _settings, hooks) {
     yield prefix.slice(0, -1);
     yield prefix.slice(-1);
@@ -98,10 +101,10 @@ it.each(['cfg', 'json'] as const)('publishes the first complete %s control befor
   });
   const observe = vi.fn();
   await runAnswer({ ...live, protocol }, output, undefined, { onUsage: observe });
-  expect(atPause).toMatchObject({ root: { children: [
+  expect((await renderTestProgram(atPause))?.children).toMatchObject([
     { type: 'Slider', props: { size: 'lg', tone: 'accent', unit: '℃' } },
-  ] } });
-  expect(snapshots().at(-1)?.program.root.children?.at(-1)?.type).toBe('Value');
+  ]);
+  expect((await renderTestProgram(snapshots().at(-1)?.program))?.children?.at(-1)?.type).toBe('Value');
   expect(output.log.filter(m => m.type === 'model.delta').map(m => m.delta).join('')).toBe(prefix + tail);
   expect(output.log.at(-1)?.type).toBe('answer.complete');
   expect(observe).toHaveBeenCalledWith(live.answerId, { input_tokens: 123, output_tokens: 45 });
@@ -237,7 +240,8 @@ it.each(['cfg', 'json'] as const)('keeps a published %s subtree if the same bloc
   const snapshots = output.log.filter(event => event.type === 'program.snapshot');
   const index = snapshots.findIndex(event => event.program.bindings.length === 1);
   expect(snapshots.slice(index).every(event => event.program.bindings.length === 1)).toBe(true);
-  expect(snapshots.at(-1)?.program.root.children?.at(-1)).toMatchObject({ type: 'Markdown', props: { content: '后文仍可阅读' } });
+  expect((await renderTestProgram(snapshots.at(-1)?.program))?.children?.at(-1))
+    .toMatchObject({ type: 'Markdown', props: { content: '后文仍可阅读' } });
   expect(output.log.filter(event => event.type === 'diagnostic')).toMatchObject([{ stage: 'parse', recoverable: true }]);
   expect(output.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
 });
@@ -279,7 +283,8 @@ it.each(['cfg', 'json'] as const)('flushes batched %s Markdown while upstream pa
     expect(atPause).toMatchObject([{ offset: 0, delta: '半' }, { offset: 1, delta: '句' }]);
     expect(preview()).toMatchObject([{ offset: 0, delta: '半' }, { offset: 1, delta: '句' }, { offset: 0, delta: '下一' }]);
     const snapshots = output.log.filter(message => message.type === 'program.snapshot');
-    expect(snapshots.map(({ program }) => program.root.children)).toMatchObject([
+    const trees = await Promise.all(snapshots.map(({ program }) => renderTestProgram(program)));
+    expect(trees.map(tree => tree.children)).toMatchObject([
       [{ type: 'Markdown', props: { content: '半句' } }],
       [{ type: 'Markdown', props: { content: '半句' } }, { type: 'Markdown', props: { content: '下一段' } }, { type: 'Divider' }],
     ]);
@@ -384,9 +389,10 @@ it('batches rapid offline Markdown without publishing program versions for its p
     expect(previews.length).toBeGreaterThan(1);
     expect(compile.mock.calls.length).toBeLessThan(20);
     expect(output.log.filter(message => message.type === 'model.delta')).toEqual([]);
-    expect(output.log.filter(message => message.type === 'program.snapshot')).toMatchObject([
-      { program: { version: 1, root: { children: [{ type: 'Markdown', props: { content: '首' + text } }] } } },
-    ]);
+    const snapshots = output.log.filter(message => message.type === 'program.snapshot');
+    expect(snapshots).toMatchObject([{ program: { version: 1 } }]);
+    expect((await renderTestProgram(snapshots[0].program)).children)
+      .toMatchObject([{ type: 'Markdown', props: { content: '首' + text } }]);
     expect(output.log.at(-1)).toMatchObject({ type: 'answer.complete' });
   } finally {
     compile.mockRestore();
@@ -427,7 +433,7 @@ it('coalesces fine-grained live chunks but preserves text, JSX boundaries and th
   expect(output.log.filter(m => m.type === 'model.delta').map(m => m.delta)).toEqual(chunks);
   const programs = output.log.filter(m => m.type === 'program.snapshot');
   expect(programs.length).toBeLessThan(chunks.length);
-  expect(programs.at(-1)?.program.root.children).toMatchObject([
+  expect((await renderTestProgram(programs.at(-1)?.program))?.children).toMatchObject([
     { type: 'Markdown' }, { type: 'Text' }, { type: 'Markdown', props: { content: '尾文' } },
   ]);
   expect(output.log.at(-1)?.type).toBe('answer.complete');
@@ -574,8 +580,8 @@ it('relays all live text, publishes multiple safe diagnostics with a snapshot an
     { stage: 'validate', line: 8, column: expect.any(Number), recoverable: true, message: '数值的数量必须与数据标签一致。' },
   ]);
   const programs = output.log.filter(event => event.type === 'program.snapshot').map(event => event.program);
-  const initialSlider = programs[0].root.children?.[0].children?.[0];
-  expect(programs.at(-1)?.root.children?.[0].children).toMatchObject([
+  const initialSlider = (await renderTestProgram(programs[0])).children?.[0].children?.[0];
+  expect((await renderTestProgram(programs.at(-1)))?.children?.[0].children).toMatchObject([
     { id: initialSlider?.id, type: 'Slider' },
     { type: 'Text', props: { content: '有效兄弟' } },
     { type: 'Text', props: { content: '后来内容' } },

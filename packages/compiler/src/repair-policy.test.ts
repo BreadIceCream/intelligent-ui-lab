@@ -185,7 +185,7 @@ describe.each(modelProtocols)('%s 独立故障', protocol => {
     const replacement = '<Text key={item} content={item}/>';
     const edit = makeUnitRepair(target, replacement, null, protocol);
     expect(edit).toBeDefined();
-    expect(compileSource(applyRepairRecords(raw, [edit!.record]), 'policy', protocol).views).toHaveLength(1);
+    expect(compileSource(applyRepairRecords(raw, [edit!.record]), 'policy', protocol).regions).toHaveLength(1);
     for (const invalid of [replacement.replace(' key={item}', ''), replacement.replace('key={item}', 'key="same"'),
       replacement.replace('content={item}', 'content={item+cost}'), replacement + '<Text content="extra"/>']) {
       expect(makeUnitRepair(target, invalid, null, protocol), invalid).toBeUndefined();

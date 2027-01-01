@@ -44,7 +44,7 @@ describe.each(modelProtocols)('%s 动态槽内的独立故障', protocol => {
       const secondResult = session.accept([second], [{ id: second.input.id, replacement: '<Text content={item}/>' }],
         firstResult?.result.snapshot ?? initial);
       const program = secondResult?.result.snapshot;
-      expect(program?.views).toHaveLength(1);
+      expect(program?.regions).toHaveLength(1);
       expect(program?.bindings).toContainEqual(expect.objectContaining({ state: 'note', nodeId, eventId }));
       expect(await runtime.apply({ ...program!, version: initial.version + 1 }, undefined, { preserveVisible: true }))
         .toEqual({ status: 'committed' });

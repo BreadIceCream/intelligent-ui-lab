@@ -48,13 +48,22 @@ it.each(modelProtocols)('%s 同一回答可并用预置图标与自绘动态列�
       program.version)).toEqual({ status: 'committed' });
     expect(items()).toMatchObject([{ props: { checked: true } }, { props: { name: 'star' } },
       { id: custom.id, props: { d: path, color: 'accent' } }]);
-  } finally { runtime.dispose(); }
 
-  const invalid = structuredClone(program);
-  const template = invalid.views?.flatMap(view => view.templates).find(view => view.type === 'Icon')!;
-  expect(template.dynamic).toContain('color');
-  template.props.d = '<svg/>';
-  expect(validateProgram(invalid)).toMatchObject({ ok: false, error: { path: expect.stringMatching(/\.props\.d$/u) } });
+    expect(program.regions[0].sites).toMatchObject([{ type: 'Icon', fields: ['color'] }]);
+    const invalid = { ...program, version: program.version + 1, source: program.source.replace(path, '<svg/>') };
+    expect(invalid.source).not.toBe(program.source);
+    expect(validateProgram(invalid).ok).toBe(true);
+    const committed = runtime.getSnapshot();
+    expect(await runtime.apply(invalid)).toMatchObject({ status: 'rejected', diagnostic: {
+      phase: 'tree', path: expect.stringMatching(/\.props\.d$/u),
+    } });
+    const after = runtime.getSnapshot();
+    expect(after.tree).toBe(committed.tree);
+    expect(after.state).toBe(committed.state);
+    expect(after.outputs).toBe(committed.outputs);
+    expect(after.version).toBe(committed.version);
+    expect(after.eventCount).toBe(committed.eventCount);
+  } finally { runtime.dispose(); }
 });
 
 it.each(modelProtocols)('%s 路径静态校验覆盖动态子树，不允许控件借用几何入口', protocol => {

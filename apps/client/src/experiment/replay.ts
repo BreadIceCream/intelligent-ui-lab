@@ -1,6 +1,6 @@
 import {
   applyRepairRecords, componentMetadata, isAnswerId, isReservedStateName, isStateValue, maxModelSourceBytes, Utf8ByteCounter,
-  modelProtocols, parseStreamMessage, sameStateKind,
+  modelProtocols, parseStreamMessage, readDynamicNodeId, sameStateKind,
   type ProgramSnapshot, type RepairRecord, type StateValue, type UIEvent, type UINode,
 } from '@iui/protocol';
 import { readControlEvent, type RuntimeController, type RuntimeSnapshot, type VisualRecovery } from '@iui/runtime';
@@ -297,31 +297,23 @@ function findNode(node: UINode, id: string): UINode | undefined {
 }
 
 function dynamicType(program: ProgramSnapshot, event: UIEvent): UINode['type'] | undefined {
-  if (!program.views?.length || !/^dynamic_[1-9][0-9]*$/u.test(event.eventId)) return;
-  let identity: unknown;
-  try {
-    identity = JSON.parse(event.nodeId);
-  } catch {
-    return;
+  if (!/^dynamic_[1-9][0-9]*$/u.test(event.eventId)) return;
+  const identity = readDynamicNodeId(event.nodeId);
+  if (!identity) return;
+  const region = program.regions.find(item => item.id === identity.regionId);
+  if (!region) return;
+  let site: (typeof region.sites)[number] | undefined;
+  for (const [index] of identity.path) {
+    if (site && !componentMetadata[site.type].container) return;
+    site = region.sites[index];
+    if (!site) return;
   }
-  if (!Array.isArray(identity) || identity.length !== 2) return;
-  const [id, branch] = identity;
-  const view = program.views.find(item => item.id === id);
-  if (!view || !Array.isArray(branch) || !branch.length || branch.length > 256) return;
-  let type: UINode['type'] | undefined;
-  for (const segment of branch) {
-    if (!Array.isArray(segment) || segment.length !== 2) return;
-    const [site, key] = segment;
-    if (!count(site) || !view.templates[site] || (key !== null && (!nonEmpty(key) || key.length > 128))) return;
-    if (type && !componentMetadata[type].container) return;
-    type = view.templates[site].type;
-  }
-  return JSON.stringify(identity) === event.nodeId ? type : undefined;
+  if (site?.writes?.length) return site.type;
 }
 
 function allowedEvent(program: ProgramSnapshot, event: UIEvent): boolean {
   const staticallyBound = program.bindings.some(binding => binding.nodeId === event.nodeId && binding.eventId === event.eventId);
-  const component = staticallyBound ? findNode(program.root, event.nodeId)?.type : dynamicType(program, event);
+  const component = staticallyBound ? program.sites.find(site => site.id === event.nodeId)?.type : dynamicType(program, event);
   return component !== undefined && eventType(component) === event.type;
 }
 
@@ -341,7 +333,12 @@ function readStep(input: unknown, answerId: string): ExperimentStep {
   if (!object(input) || !timestamp(input.atMs)) reject('回放步骤格式无效。');
   const { kind, atMs } = input;
   if (kind === 'stream') {
-    const message = parseStreamMessage(input.message, answerId);
+    const raw = input.message;
+    if (object(raw) && (raw.type === 'program.snapshot' || raw.type === 'repair.baseline') &&
+        object(raw.program) && raw.program.schemaVersion === 1) {
+      reject('回放文件包含第一版程序，请重新生成实验记录。');
+    }
+    const message = parseStreamMessage(raw, answerId);
     if (!message) reject('记录中包含无效的流消息或程序快照。');
     if (message.type === 'markdown.delta') reject('实验记录不能包含临时正文。');
     if (message.type === 'model.lookup.start') reject('实验记录不能包含临时组件查阅。');

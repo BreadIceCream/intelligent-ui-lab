@@ -1,4 +1,4 @@
-import type { ProgramSnapshot } from '../packages/protocol/src/index';
+import { authorProgram } from './author-program';
 
 const origins = [
   { label: '云南保山', value: 'baoshan' },
@@ -65,7 +65,7 @@ const results = [
   { nodeId: 'brew-table', prop: 'rows', output: 'rows' },
 ];
 
-export const brewExperiment = {
+export const brewExperiment = authorProgram({
   schemaVersion: 1,
   answerId: 'brew-experiment',
   version: 1,
@@ -173,4 +173,4 @@ export const brewExperiment = {
     nodeId: 'brew-reset', eventId: 'reset_brew_filters', state: 'temperature',
     action: { source: `return ${JSON.stringify(states)};`, writes: Object.keys(states) },
   }],
-} satisfies ProgramSnapshot;
+});

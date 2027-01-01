@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { choiceOptions, componentTypes, validateProgram, validateTree, type UINode } from '../packages/protocol/src/index';
-import { brewExperiment } from './brew-experiment';
+import { brewExperiment as authoredBrewExperiment } from './brew-experiment';
+import brewExperiment from './brew-experiment.json';
 import markdown from './markdown.json';
 import { customPrimitive, customPrimitiveProps, primitives } from './primitives';
 import recipe from './recipe.json';
@@ -63,6 +64,10 @@ describe('基础组件样本', () => {
 });
 
 describe('组合示例', () => {
+  test('保持手冲实验快照与手写样本一致', async () => {
+    await expect(JSON.stringify(authoredBrewExperiment)).toMatchFileSnapshot('./brew-experiment.json');
+  });
+
   test('手冲实验的程序快照可在检查器中往返并通过校验', () => {
     const result = validateProgram(JSON.parse(JSON.stringify(brewExperiment)));
     expect(result).toMatchObject({ ok: true, program: { answerId: 'brew-experiment', states: brewExperiment.states } });

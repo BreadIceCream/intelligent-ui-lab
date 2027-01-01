@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { runtimeFailureCases } from '../../fixtures/runtime-authoring';
 
 const blockedRequests = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => {
@@ -124,7 +125,7 @@ test('D2 首次非法候选后修复，重复和乱序不改变已提交状态',
   await expect(version(a)).toHaveText('V1');
   const first = await load(a, '当前');
   const invalid = structuredClone(first);
-  invalid.schemaVersion = 2;
+  invalid.schemaVersion = 1;
   await submit(a, invalid, true);
   await expect(version(a)).toHaveText('V0');
   await expect(a.getByRole('alert')).toContainText('schemaVersion');
@@ -190,7 +191,7 @@ test('D2 事件导致非法值时回滚控件与计数，后续有效事件恢�
   await next(a, 4);
   const candidate = await load(a, '当前');
   candidate.version = 5;
-  candidate.source = 'return { fahrenheit: state.s1 === 40 ? 1 / 0 : state.s1 * 1.8 + 32 };';
+  candidate.source = runtimeFailureCases.eventResult.source;
   await submit(a, candidate);
   await expect(version(a)).toHaveText('V5');
   await setTemperature(page, a, 30);
@@ -222,26 +223,27 @@ test('D3 宿主、存储和网络标记不可读写且诊断脱敏', async ({ pa
     document.cookie = 'runtimeSecurityMarker=PRIVATE_HOST_MARKER; path=/';
   });
   const candidate = await load(a, '下一版');
-  for (const source of [
-    'return { fahrenheit: document.cookie.length };',
-    "return { fahrenheit: localStorage.getItem('runtimeSecurityMarker').length };",
-    "fetch('https://example.invalid/runtime-forbidden-probe'); return { fahrenheit: 1 };",
+  const validSource = candidate.source;
+  for (const probe of [
+    'void document.cookie.length;',
+    "void localStorage.getItem('runtimeSecurityMarker').length;",
+    "fetch('https://example.invalid/runtime-forbidden-probe');",
   ]) {
-    candidate.source = source;
+    candidate.source = `${probe}\n${validSource}`;
     await submit(a, candidate);
     await expect(a.getByRole('alert')).toBeVisible();
     await expect(a.getByRole('alert')).not.toContainText('PRIVATE_HOST_MARKER');
     await expect(version(a)).toHaveText('V2');
     await expect(slider(a)).toHaveValue('20');
   }
-  candidate.source = "globalThis.runtimeSecurityMarker = 'OVERWRITTEN'; return { fahrenheit: state.s1 * 1.8 + 32 };";
+  candidate.source = `globalThis.runtimeSecurityMarker = 'OVERWRITTEN';\n${validSource}`;
   await submit(a, candidate);
   await expect(a.getByRole('alert')).toBeVisible();
   await expect(a.getByRole('alert')).not.toContainText('PRIVATE_HOST_MARKER');
   await expect(version(a)).toHaveText('V2');
   await expect(slider(a)).toHaveValue('20');
   expect(await page.evaluate(() => ({ marker: (window as typeof window & { runtimeSecurityMarker?: string }).runtimeSecurityMarker, storage: localStorage.getItem('runtimeSecurityMarker'), cookie: document.cookie.includes('runtimeSecurityMarker=PRIVATE_HOST_MARKER') }))).toEqual({ marker: 'PRIVATE_HOST_MARKER', storage: 'PRIVATE_HOST_MARKER', cookie: true });
-  candidate.source = 'return { fahrenheit: state.s1 * 1.8 + 32 };';
+  candidate.source = validSource;
   await submit(a, candidate);
   await expect(version(a)).toHaveText('V3');
   await expect(a.getByRole('alert')).toHaveCount(0);

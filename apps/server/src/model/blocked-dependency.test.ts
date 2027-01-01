@@ -3,6 +3,7 @@ import { applyRepairRecords, modelProtocols, type ModelProtocol, type StreamMess
 import { beforeEach, expect, it, vi } from 'vitest';
 import { RuntimeController } from '../../../../packages/runtime/src/controller';
 import { createQuickJSEngine } from '../../../../packages/runtime/src/quickjs';
+import { renderTestProgram } from '../render-test-program';
 import { runAnswer } from './answer';
 import { readModelConfig } from './config';
 import { encodeExample, type OutputBlock } from './formats';
@@ -232,7 +233,7 @@ it('keeps declarations received while suspended, including two interdependent re
   );
   const current = output.log.filter(m => m.type === 'program.snapshot').at(-1)!.program;
   expect(current.states).toEqual({ n: 2, notes: '首稿', show: false });
-  expect(current.root.children?.map(c => c.type)).toEqual(['Markdown', 'Slider', 'Checkbox', 'Text']);
+  expect((await renderTestProgram(current)).children?.map(c => c.type)).toEqual(['Markdown', 'Slider', 'Checkbox', 'Text']);
 });
 
 it('sends a candidate and its matching version together even if new JSX was invalid while held', async () => {

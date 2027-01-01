@@ -1,8 +1,9 @@
-import { compileSource, nativeGlobals } from '@iui/compiler';
+import { compileSource, inspectPlan, nativeGlobals } from '@iui/compiler';
 import { componentGroups, componentMetadata, componentTopics, componentTypes, iconNames, imageAssets, modelProtocols, type UINode } from '@iui/protocol';
 import { expect, it, vi } from 'vitest';
 import dynamicCases from '../../../../tests/live/dynamic.json';
 import foundationCases from '../../../../tests/live/foundations.json';
+import { renderTestProgram } from '../render-test-program';
 import { componentExample } from './catalog';
 import { encodeExample } from './formats';
 import { buildGenerationInstructions, buildInstructions } from './prompt';
@@ -87,12 +88,12 @@ it('lists the full shared registry exactly once and documents compilable propert
     ...componentTypes.map(name => components[name]),
   ].join('\n');
   const snapshot = compileSource(source, 'prompt-contract', 'legacy');
-  expect(snapshot.root.children?.map(node => node.type)).toEqual(componentTypes);
+  const root = inspectPlan(snapshot).root;
+  expect(root.children?.map(node => node.type)).toEqual(componentTypes);
   expect(snapshot.bindings).toHaveLength(16);
-  const text = snapshot.root.children?.find(node => node.type === 'Text');
-  expect(snapshot.targets.filter(target => target.nodeId === text?.id).map(target => target.prop))
-    .toEqual(['content', 'color']);
-  for (const [index, node] of (snapshot.root.children ?? []).entries()) {
+  const text = root.children?.find(node => node.type === 'Text');
+  expect(snapshot.sites.find(site => site.id === text?.id)?.fields).toEqual(['content', 'color']);
+  for (const [index, node] of (root.children ?? []).entries()) {
     const [, , shape, description] = entries[index];
     expect(shape).toBe(node.children ? '容器' : '叶节点');
     for (const field of Object.keys(node.props)) {
@@ -235,7 +236,7 @@ it.each(modelProtocols)('%s explains how to publish a usable first section witho
   }
 });
 
-it.each(modelProtocols)('%s keeps numeric input bounds on the control and captions the readout separately', protocol => {
+it.each(modelProtocols)('%s keeps numeric input bounds on the control and captions the readout separately', async protocol => {
   const prompt = buildInstructions(protocol);
   for (const { question, expected } of foundationCases) {
     expect(prompt).not.toContain(question);
@@ -243,14 +244,15 @@ it.each(modelProtocols)('%s keeps numeric input bounds on the control and captio
   }
   const selection = prompt.split(exampleHeading)[4];
   const program = compileSource(selection, 'prompt-readout', protocol);
-  const [marks, range, result] = program.root.children!;
+  const [marks, range, result] = (await renderTestProgram(program)).children!;
   expect(marks.type).toBe('MultiSelect');
   expect(range).toMatchObject({ type: 'RangeSlider', props: { label: expect.any(String), min: 0, max: 10 } });
   expect(result.type).toBe('Row');
   const [name, output] = result.children!;
   expect(name).toMatchObject({ type: 'Text', props: { content: expect.stringMatching(/\S/u) } });
-  expect(output.type).toBe('Value');
-  expect(program.targets).toContainEqual({ nodeId: output.id, prop: 'value', output: expect.any(String) });
+  expect(output).toMatchObject({ type: 'Value', props: { value: 4 } });
+  expect(program.sites).toContainEqual({ id: output.id, type: 'Value', fields: ['value'] });
+  expect(program.outputs).toHaveLength(1);
   for (const prop of ['label', 'min', 'max', 'onChange']) expect(output.props).not.toHaveProperty(prop);
   for (const property of ['label', 'min', 'max']) {
     const value = property === 'label' ? "'说明'" : '1';
@@ -259,48 +261,57 @@ it.each(modelProtocols)('%s keeps numeric input bounds on the control and captio
   }
 });
 
-it('compiles the actual mixed-source example in the SDK instructions', () => {
+it('compiles the actual mixed-source example in the SDK instructions', async () => {
   const prompt = buildInstructions('legacy');
   const [, example] = prompt.split(exampleHeading);
   expect(example).toBeDefined();
   const snapshot = compileSource(example, 'prompt-example', 'legacy');
-  expect(snapshot.root.children?.map(node => node.type)).toEqual(['Markdown', 'Checkbox', 'Box']);
-  const children = snapshot.root.children?.[2].children;
+  const root = await renderTestProgram(snapshot);
+  expect(root.children?.map(node => node.type)).toEqual(['Markdown', 'Checkbox', 'Box']);
+  const children = root.children?.[2].children;
   expect(children?.map(node => node.type)).toEqual(['Text', 'Text', 'Button']);
   expect(children?.[0].props).toMatchObject({ content: '预览状态' });
+  expect(children?.[1].props).toMatchObject({ content: '已关闭' });
   expect(snapshot.states).toEqual({ show: false });
-  expect(snapshot.outputs).toHaveLength(1);
-  expect(snapshot.targets).toContainEqual({ nodeId: children?.[1].id, prop: 'content', output: snapshot.outputs[0] });
+  expect(snapshot.outputs).toEqual(['status']);
+  expect(snapshot.sites).toContainEqual({ id: children?.[1].id, type: 'Text', fields: ['content'] });
   expect(snapshot.bindings).toMatchObject([
-    { nodeId: snapshot.root.children?.[1].id, state: 'show' },
+    { nodeId: root.children?.[1].id, state: 'show' },
     { nodeId: children?.[2].id, state: 'show' },
   ]);
 });
 
-it('compiles the chart and table collection example in the SDK instructions', () => {
+it('compiles the chart and table collection example in the SDK instructions', async () => {
   const [, , example] = buildInstructions('legacy').split(exampleHeading);
   expect(example).toBeDefined();
   const snapshot = compileSource(example, 'prompt-collection', 'legacy');
-  const [slider, chart, table] = snapshot.root.children ?? [];
-  expect(snapshot.root.children?.map(node => node.type)).toEqual(['Slider', 'BarChart', 'Table']);
+  const children = (await renderTestProgram(snapshot)).children ?? [];
+  const [slider, chart, table] = children;
+  expect(children.map(node => node.type)).toEqual(['Slider', 'BarChart', 'Table']);
   expect(snapshot.states).toEqual({ n: 2 });
-  expect(snapshot.targets).toMatchObject([
-    { nodeId: slider.id, prop: 'value', state: 'n' },
-    { nodeId: chart.id, prop: 'labels', output: 'labels' },
-    { nodeId: chart.id, prop: 'values', output: expect.any(String) },
-    { nodeId: table.id, prop: 'rows', output: 'rows' },
-  ]);
+  expect(snapshot.sites).toEqual(expect.arrayContaining([
+    { id: slider.id, type: 'Slider', fields: ['value'], read: 'n' },
+    { id: chart.id, type: 'BarChart', fields: ['labels', 'values'] },
+    { id: table.id, type: 'Table', fields: ['rows'] },
+  ]));
+  expect(snapshot.outputs).toEqual(expect.arrayContaining(['labels', 'rows']));
+  expect(chart.props).toMatchObject({ labels: ['基准', '当前'], values: [4, 2] });
+  expect(table.props).toMatchObject({ rows: [['基准', '4'], ['当前', '2']] });
 });
 
-it.each(['cfg', 'legacy', 'json'] as const)('compiles the keyed dynamic view example in %s', protocol => {
+it.each(['cfg', 'legacy', 'json'] as const)('compiles the keyed dynamic view example in %s', async protocol => {
   const prompt = buildInstructions(protocol);
   const [, , , example] = prompt.split(exampleHeading);
   expect(example).toBeDefined();
   const snapshot = compileSource(example, 'prompt-dynamic-view', protocol);
   expect(snapshot.states).toEqual({ items: [{ id: 'a', name: '样本' }], preview: false });
-  expect(snapshot.root.children?.map(node => node.type)).toEqual(['Box']);
-  expect(snapshot.views).toHaveLength(1);
-  expect(snapshot.views?.[0].templates).toEqual(expect.arrayContaining([
+  const children = (await renderTestProgram(snapshot)).children;
+  expect(children?.map(node => node.type)).toEqual(['Box']);
+  expect(children?.[0].children).toMatchObject([
+    { type: 'Checkbox' }, { type: 'Row', children: [{ type: 'Input', props: { value: '样本' } }] },
+  ]);
+  expect(snapshot.regions).toHaveLength(1);
+  expect(snapshot.regions[0].sites).toEqual(expect.arrayContaining([
     expect.objectContaining({ type: 'Row' }),
     expect.objectContaining({ type: 'Input' }),
     expect.objectContaining({ type: 'Text' }),
@@ -311,7 +322,7 @@ it.each(['cfg', 'legacy', 'json'] as const)('compiles the keyed dynamic view exa
   }
 });
 
-it.each(['js', 'jsx', 'JSX', 'iui', 'text'])('keeps ordinary %s fenced code as prose', language => {
+it.each(['js', 'jsx', 'JSX', 'iui', 'text'])('keeps ordinary %s fenced code as prose', async language => {
   const prose = [
     fence + language,
     'const [show, setShow] = useState(false);',
@@ -319,7 +330,7 @@ it.each(['js', 'jsx', 'JSX', 'iui', 'text'])('keeps ordinary %s fenced code as p
     fence,
   ].join('\n');
   const snapshot = compileSource(prose, 'prompt-prose', 'legacy');
-  expect(snapshot.root.children).toMatchObject([{ type: 'Markdown', props: { content: prose } }]);
+  expect((await renderTestProgram(snapshot)).children).toMatchObject([{ type: 'Markdown', props: { content: prose } }]);
   expect(snapshot.states).toEqual({});
   expect(snapshot.bindings).toEqual([]);
   expect(snapshot.outputs).toEqual([]);
@@ -363,7 +374,7 @@ it('covers the same component registry in the page groups and production topics'
   }
 });
 
-it.each(modelProtocols)('compiles the %s initial example and all generated component examples', protocol => {
+it.each(modelProtocols)('compiles the %s initial example and all generated component examples', async protocol => {
   const prompt = buildGenerationInstructions(protocol, false);
   expect(prompt.startsWith('Intelligent UI 输出指令 v18\n')).toBe(true);
   expect(Buffer.byteLength(prompt)).toBeLessThan(Buffer.byteLength(buildInstructions(protocol)));
@@ -372,11 +383,11 @@ it.each(modelProtocols)('compiles the %s initial example and all generated compo
   expect(prompt).toContain('始终沿用本轮协议');
   const example = prompt.split('\n最小交互示例\n')[1];
   const generated = compileSource(example, 'prompt-initial', protocol);
-  expect(generated.root.children?.map(node => node.type)).toEqual(['Markdown', 'Slider', 'Value']);
+  expect((await renderTestProgram(generated)).children?.map(node => node.type)).toEqual(['Markdown', 'Slider', 'Value']);
   expect(generated.bindings).toHaveLength(1);
   for (const component of componentTypes) {
     const document = compileSource(encodeExample(protocol, componentExample(component)), 'prompt-lookup', protocol);
-    expect(document.root.children?.[0].type, component).toBe(component);
+    expect((await renderTestProgram(document)).children?.[0].type, component).toBe(component);
   }
 });
 

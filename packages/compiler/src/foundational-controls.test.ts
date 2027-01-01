@@ -1,4 +1,4 @@
-import { collectionOutputKinds, modelProtocols, validateProgram, type ModelProtocol, type UIEvent, type UINode } from '@iui/protocol';
+import { modelProtocols, validateProgram, type ModelProtocol, type UIEvent, type UINode } from '@iui/protocol';
 import { expect, it } from 'vitest';
 import { RuntimeController, readControlEvent } from '../../runtime/src/index';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
@@ -45,9 +45,10 @@ const view = `<Box>
 
 it.each(modelProtocols)('%s 通过 QuickJS 计算新控件、支持记录选项并封锁非活动面板', async protocol => {
   const program = compileSource(source(protocol, code, view), 'foundational', protocol);
-  expect(collectionOutputKinds(program)).toMatchObject({ paneOptions: 'option[]', cityOptions: 'option[]' });
-  expect(program.targets).toEqual(expect.arrayContaining([
-    expect.objectContaining({ prop: 'value', state: 'tags' }), expect.objectContaining({ prop: 'value', state: 'range' }),
+  expect(program.collections).toMatchObject({ paneOptions: 'option[]', cityOptions: 'option[]' });
+  expect(program.sites).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'MultiSelect', fields: expect.arrayContaining(['value']), read: 'tags' }),
+    expect.objectContaining({ type: 'RangeSlider', fields: expect.arrayContaining(['value']), read: 'range' }),
   ]));
   const controller = new RuntimeController(program.answerId, await createQuickJSEngine());
   try {
@@ -145,16 +146,16 @@ it('保留字符串集合复用，并拒绝伪造受控数组状态或其他直�
   const markup = '<Box><Combobox label="地区" options={labels} value={selected} onChange={setSelected}/>' +
     '<BarChart label="对比" labels={labels} values={series}/></Box>';
   const program = compileSource(source('legacy', settings, markup), 'shared-collection', 'legacy');
-  expect(collectionOutputKinds(program)).toMatchObject({ labels: 'stringOption[]', series: 'number[]' });
-  const derived = program.targets.find(target => target.prop === 'values')!;
-  expect(validateProgram({ ...program, targets: program.targets.map(target => target === derived ? {
-    nodeId: target.nodeId, prop: target.prop, state: 'series',
-  } : target) })).toMatchObject({ ok: false, error: { message: '集合属性只能绑定派生输出' } });
+  expect(program.collections).toMatchObject({ labels: 'stringOption[]', series: 'number[]' });
+  const sites = program.sites.map(site => site.type === 'BarChart' ? { ...site, read: 'series' } : site);
+  expect(validateProgram({ ...program, sites })).toMatchObject({
+    ok: false, error: { path: expect.stringMatching(/^\$\.sites\[\d+\]\.read$/u) },
+  });
 
   const registered = compileSource(source('cfg', code, view), 'foundational', 'cfg');
   for (const invalid of [{ tags: [1] }, { tags: ['art', 'art'] }, { range: [4, 2] }, { range: [1, 2, 3] }]) {
     expect(validateProgram({ ...registered, states: { ...registered.states, ...invalid } })).toMatchObject({
-      ok: false, error: { message: '状态初值的类型与节点属性不兼容' },
+      ok: false, error: { message: '事件载荷的类型与状态初值不兼容' },
     });
   }
   const controller = new RuntimeController(program.answerId, await createQuickJSEngine());
@@ -173,7 +174,7 @@ it('隐藏选项与可见集合共享一次求值时，仍拒绝无效的字符�
     <Table caption="可见表格" columns={options} rows={[]}/></Box>`;
   const program = compileSource(source('cfg', settings, markup), 'shared-options', 'cfg');
   expect(program.outputs).toEqual(['options']);
-  expect(collectionOutputKinds(program)).toEqual({ options: 'stringOption[]' });
+  expect(program.collections).toEqual({ options: 'stringOption[]' });
   const engine = await createQuickJSEngine();
   const controller = new RuntimeController(program.answerId, engine);
   try {
@@ -186,7 +187,7 @@ it('隐藏选项与可见集合共享一次求值时，仍拒绝无效的字符�
     expect(controller.getSnapshot().state).toBe(committed.state);
     expect(controller.getSnapshot().eventCount).toBe(0);
 
-    const kinds = collectionOutputKinds(program);
+    const kinds = program.collections;
     for (const invalid of [[], ['甲', '甲'], [{ label: '甲', value: '甲' }]]) {
       expect(readOutputValues({ options: invalid }, ['options'], kinds)).toMatchObject({ ok: false, code: 'output' });
       await expect(engine.evaluate(`return { options: ${JSON.stringify(invalid)} };`, {}, ['options'], kinds))

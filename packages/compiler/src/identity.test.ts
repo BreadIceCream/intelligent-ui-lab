@@ -48,15 +48,15 @@ describe.each(modelProtocols)('%s 恢复的节点和事件身份', protocol => {
     expect(recovered.diagnostic).toBeUndefined();
     expect(recovered.diagnostics).toHaveLength(1);
     const initial = recovered.snapshot!;
-    expect(initial.root.children?.[1].children?.map(node => node.type)).toEqual(['Slider', 'Text']);
     expect(initial.bindings).toHaveLength(1);
     const binding = initial.bindings[0];
     const { nodeId, eventId } = binding;
-    expect(initial.targets).toContainEqual({ nodeId, prop: 'value', state: 'rate' });
+    expect(initial.sites).toContainEqual({ id: nodeId, type: 'Slider', fields: ['value'], read: 'rate' });
 
     const controller = new RuntimeController(answerId, await createQuickJSEngine());
     try {
       await expect(controller.apply(initial)).resolves.toEqual({ status: 'committed' });
+      expect(controller.getSnapshot().tree?.children?.[1].children?.map(node => node.type)).toEqual(['Slider', 'Text']);
       const event = { type: 'change', nodeId, eventId, value: 35 } as const;
       await expect(controller.dispatch(event, initial.version)).resolves.toEqual({ status: 'committed' });
 
@@ -65,7 +65,7 @@ describe.each(modelProtocols)('%s 恢复的节点和事件身份', protocol => {
       const next = replacement.snapshot!;
       expect({ ...next, version: 1 }).toEqual(compileSource(correctedSource, answerId, protocol));
       expect(next.bindings).toContainEqual(binding);
-      expect(next.targets).toEqual(initial.targets);
+      expect(next.sites).toEqual(expect.arrayContaining(initial.sites));
       await expect(controller.apply(next)).resolves.toEqual({ status: 'committed' });
       expect(controller.getSnapshot()).toMatchObject({ state: { rate: 35 } });
       expect(controller.getSnapshot().tree?.children?.[1].children?.slice(-2)).toMatchObject([

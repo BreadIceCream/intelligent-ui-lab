@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
+import { createQuickJSEngine } from '../../runtime/src/quickjs';
 import { compileSource, SourceCompiler } from './index';
 
-it('publishes changes when a dynamic expression closes or earlier source is replaced', () => {
+it('publishes changes when a dynamic expression closes or earlier source is replaced', async () => {
   const compiler = new SourceCompiler('legacy-incremental', { protocol: 'legacy', recover: true });
   const setup = '```js live\nconst rows = [{ id: "a", label: "甲" }];\n```\n';
   const first = compiler.append(setup + '<Box>\n<Text content="原文" />\n');
@@ -10,7 +11,19 @@ it('publishes changes when a dynamic expression closes or earlier source is repl
   expect(compiler.append('<Text key={row.id} ')).toEqual({});
 
   const next = compiler.append('content={row.label} />)}\n');
-  expect(next.snapshot).toMatchObject({ version: 2, views: [{ index: 1 }] });
+  expect(next.snapshot).toMatchObject({ version: 2, schemaVersion: 2 });
+  const program = next.snapshot!;
+  const engine = await createQuickJSEngine();
+  try {
+    const result = await engine.evaluate(program.source, program.states, [...program.outputs, '$ui'],
+      { ...program.collections, $ui: 'ui' });
+    expect(result.$ui).toMatchObject({
+      children: [{ type: 'Box', children: [
+        { type: 'Text', props: { content: '原文' } },
+        { type: 'Text', props: { content: '甲' } },
+      ] }],
+    });
+  } finally { engine.dispose(); }
   expect(compiler.append('</Box>\n')).toEqual({});
   expect(compiler.finish()).toEqual({});
 

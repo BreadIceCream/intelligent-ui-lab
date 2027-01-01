@@ -44,6 +44,6 @@ it.each(modelProtocols)('%s 不能修复动态表达式中的事件越权', prot
   const stream = new SourceCompiler('deny', {protocol,recover:true});
   const result = stream.replace(encode(protocol, jsx.replace('setRows([])', 'fetch("x")')), true);
   expect(stream.hasUnresolvedErrors).toBe(true);
-  expect(result.snapshot?.views).toBeUndefined();
+  expect(result.snapshot?.regions).toEqual([]);
   expect(result.snapshot?.bindings).toHaveLength(1);
 });

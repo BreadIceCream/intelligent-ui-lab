@@ -1,5 +1,5 @@
 import { componentMetadata, type ComponentField } from './component-metadata';
-import type { CollectionKind, ProgramSnapshot, StateValue, UINode } from './types';
+import type { CollectionKind, ProgramPlan, StateValue, UINode } from './types';
 import { atField, atIndex, fail, type Site } from './validation-data';
 
 export type TargetKind = NonNullable<ComponentField['target']>;
@@ -47,8 +47,8 @@ export function matchesControlledState(value: StateValue, kind: TargetKind): boo
   return typeof value === kind;
 }
 
-// Derive the execution contract from a validated snapshot without extending its wire format.
-export function collectionOutputKinds(program: ProgramSnapshot): Record<string, CollectionOutputKind> {
+// 编译期根据目标字段推导输出类型。
+export function planCollectionKinds(program: ProgramPlan): Record<string, CollectionOutputKind> {
   const nodes = new Map<string, UINode>();
   const pending = [program.root];
   while (pending.length > 0) {

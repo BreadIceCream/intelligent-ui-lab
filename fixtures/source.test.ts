@@ -161,7 +161,7 @@ it('scales two ingredients and preserves surrounding prose', async () => {
   } finally { client.dispose(); }
 });
 
-it('decodes split UTF-8 and treats fenced examples as prose', () => {
+it('decodes split UTF-8 and treats fenced examples as prose', async () => {
   const compiler = new SourceCompiler('prose', { protocol: 'legacy' });
   for (const chunk of splitSource(proseSource, 'byte')) {
     const { snapshot, diagnostic } = compiler.append(chunk);
@@ -171,6 +171,12 @@ it('decodes split UTF-8 and treats fenced examples as prose', () => {
   expect(compiler.finish().diagnostic).toBeUndefined();
   expect(compiler.source).toBe(proseSource);
   const program = compileSource(proseSource, 'prose', 'legacy');
-  expect(nodes(program.root).map(n => n.type)).toEqual(['Box', 'Markdown']);
   expect(program.states).toEqual({});
+  const controller = new RuntimeController(program.answerId, await createQuickJSEngine());
+  try {
+    expect(await controller.apply(program)).toEqual({ status: 'committed' });
+    expect(nodes(controller.getSnapshot().tree).map(n => n.type)).toEqual(['Box', 'Markdown']);
+  } finally {
+    controller.dispose();
+  }
 });

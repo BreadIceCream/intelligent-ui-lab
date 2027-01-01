@@ -223,7 +223,7 @@ async function capture(letter, protocol, settings, dir, tools) {
         record('progress', event);
         if (event.status !== 'pending') requested.resolve(false);
       }
-    }, () => latest, async (result, candidate) => {
+    }, async (result, candidate) => {
       record('compile', { candidate: candidate === true, ...result });
       check(!result.diagnostic, '增量编译产生阻断诊断。');
       if (!result.snapshot) return;

@@ -95,7 +95,7 @@ async function installStream(page: Page) {
       expect(result.diagnostics ?? []).toHaveLength(0);
     }
     expect(state.snapshot).toBeDefined();
-    expect(state.snapshot!.root.children ?? []).toHaveLength(0);
+    expect(state.snapshot!.sites.map(({ type }) => type)).toEqual(['Box']);
     expect(first.snapshot).toBeDefined();
     expect(next.snapshot).toBeDefined();
     const event = (message: object) => `data: ${JSON.stringify({ schemaVersion: 1, answerId: body.answerId, ...message })}\n\n`;

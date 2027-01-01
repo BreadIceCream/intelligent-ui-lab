@@ -25,11 +25,11 @@ const f = c * 1.8 + 32;
 
 ## 源文和执行边界
 
-- [渲染入口](src/render-program.ts) `render` 是 JavaScript 函数体。它调用计算段，按源文顺序提交节点，在条件成立时执行对应视图。两端按[同一顺序](../protocol/src/render-sites.ts)生成节点编号。编号只在本版内有效，跨版本身份来自节点 ID。
-- 顶层 `const [值, setter] = useState(字面量初值)` 声明状态。`root` 保存静态模板，`states` 保存初值，`source` 与 `outputs` 声明计算和导出。
-- `targets` 将状态或计算结果映射到组件字段。字段可取标量、`number[]`、`string[]`、`string[][]` 或 `option[]`，由[组件契约](../../docs/component-reference.md)决定。例如 `BarChart.values` 可绑定 `[64, rate]`，`Table.rows` 可绑定 `series.map(item => [item.name, String(item.score)])`。固定数值字段的纯数字字面量算式经结构与预算检查后由 Babel 静态求值。
+- 第二版快照的 `source` 是完整 JavaScript 函数体。顶层 `const [值, setter] = useState(字面量初值)` 声明状态。`states` 提供初值。每轮渲染只运行一次脚本，返回 `outputs` 中声明的值与 `$ui` 完整树。静态节点、Markdown 和动态 JSX 共用[组件工厂](src/render-program.ts)。
+- [编译计划](src/program.ts)中的模板、字段映射与视图位置用于编译、流式预览和审核。只有原编译器持有的快照能通过 `inspectPlan` 取得计划。JSON 往返后仍可独立执行程序，不能再用它代替服务端审核依据。
+- 组件属性表达式直接编入程序。字段可取标量、`number[]`、`string[]`、`string[][]` 或 `option[]`，由[组件契约](../../docs/component-reference.md)决定。例如 `BarChart.values` 可绑定 `[64, rate]`，`Table.rows` 可绑定 `series.map(item => [item.name, String(item.score)])`。固定数值字段的纯数字字面量算式经结构与预算检查后由 Babel 静态求值。
 - `bindings` 描述控件事件及授权写入。直接 setter 绑定对应的状态。派生读取按 Babel 词法绑定核对依赖，回调以 `action.writes` 显式声明可写状态。单次回调可以调用多个已声明的 setter，由运行时统一校验与提交。见[事件与回调](../runtime/README.md#事件与回调)。
-- [动态 JSX 编译](src/dynamic-view.ts)把容器内的表达式转为组件工厂调用。每个 `views` 条目记录插入位置、计算和模板授权，实际行数与条件由运行时求值。JS 块中可定义返回 JSX 的顶层函数声明或 `const` 函数，在容器中用 `{items.map(renderRow)}`。按词法绑定追踪包装函数。视图函数不可用于普通数据、属性值和事件计算。函数体内的 JSX 保留原文定位，独立 JSX 块的局部修复策略不直接用于函数体。普通 JSX、动态模板和局部恢复共用 Shared 的 `jsxFields`。
+- [动态 JSX 编译](src/dynamic-view.ts)把容器内的表达式转为组件工厂调用。执行时决定实际行数、顺序和条件。JS 块中可定义返回 JSX 的顶层函数声明或 `const` 函数，在容器中用 `{items.map(renderRow)}`。按词法绑定追踪包装函数。视图函数不可用于普通数据、属性值和事件计算。函数体内的 JSX 保留原文定位，独立 JSX 块的局部修复策略不直接用于函数体。普通 JSX、动态模板和局部恢复共用 Shared 的 `jsxFields`。
 - 同步代码可用局部变量、函数、循环、解构、集合和动态下标。编译器校验[全局能力](../protocol/src/native-globals.ts)、保留字段与写入边界。模块、宿主访问、任意 HTML、动态求值和异步调用不在授权内。函数调用、成员查找与类型转换由 QuickJS 处理。源文、快照和执行上限见[执行预算](../runtime/README.md#执行预算)。
 
 ## 编译接口

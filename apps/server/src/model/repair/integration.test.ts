@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { applyRepairRecords, parseStreamMessage, type StreamMessage } from '@iui/protocol';
 import { RuntimeController } from '../../../../../packages/runtime/src/controller';
 import { createQuickJSEngine } from '../../../../../packages/runtime/src/quickjs';
+import { renderTestProgram } from '../../render-test-program';
 import { runAnswer } from '../answer';
 import { readModelConfig } from '../config';
 import { streamModel } from '../provider';
@@ -87,7 +88,8 @@ it.each(['cfg', 'json'] as const)('%s 的临时子树不触发修复，封口后
     .toBe(start + encode(first + valid) + '</Card>' + close);
   const last = output.log.filter(m => m.type === 'program.snapshot').at(-1)!.program;
   expect(last.bindings).toEqual(firstProgram?.bindings);
-  expect(last.root.children?.[0].children).toMatchObject([{ type: 'Slider' }, { type: 'Text', props: { content: '温度说明' } }]);
+  expect((await renderTestProgram(last)).children?.[0].children)
+    .toMatchObject([{ type: 'Slider' }, { type: 'Text', props: { content: '温度说明' } }]);
 });
 
 const conflict = '@@js\nconst [celsius, change] = useState(70);\n@@end\n';
@@ -385,7 +387,8 @@ it.each(['early', 'late'] as const)('keeps a valid partial proposal until its vi
   expect(out.log.filter(m => m.type === 'repair.status').map(m => m.status)).toEqual(['pending', 'candidate']);
   expect(out.log.filter(m => m.type === 'repair.decision' && m.reason === 'declined')).toHaveLength(1);
   expect(out.log.some(m => m.type === 'repair.decision' && m.reason === 'validation')).toBe(false);
-  expect(out.log.filter(m => m.type === 'program.snapshot').at(-1)?.program.root.children?.[0]?.type).toBe('CopyButton');
+  const program = out.log.filter(m => m.type === 'program.snapshot').at(-1)?.program;
+  expect((await renderTestProgram(program))?.children?.[0]?.type).toBe('CopyButton');
   expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
 });
 
@@ -505,7 +508,6 @@ it.each(['', ' size="large"'])('provides one independent terminal program when a
   const fallback = out.log.at(-2);
   if (fallback?.type !== 'repair.baseline') throw new Error('缺少收尾程序');
   expect(fallback.program.version).toBe(frames.at(-1)!.program.version + 1);
-  expect(fallback.program.root.children?.map(n => n.type)).toEqual(['Slider', 'Text']);
   expect(fallback.program.source).not.toContain('10000');
   if (attribute) {
     const raw = out.log.filter(m => m.type === 'model.delta').map(m => m.delta).join('');
@@ -526,6 +528,7 @@ it.each(['', ' size="large"'])('provides one independent terminal program when a
     }
     expect((await runtime.apply(fallback.program, undefined, { preserveVisible: true })).status).toBe('committed');
     expect(runtime.getSnapshot().state.celsius).toBe(35);
+    expect(runtime.getSnapshot().tree?.children?.map(n => n.type)).toEqual(['Slider', 'Text']);
     expect(runtime.getSnapshot().tree?.children?.at(-1)?.props).toMatchObject({ content: '后续独立说明' });
   } finally { runtime.dispose(); }
   expect(requestRepair).toHaveBeenCalledOnce();
@@ -568,7 +571,8 @@ it('continues the same Markdown offset through an asynchronous repair candidate'
     await run;
     const programs = out.log.filter(event => event.type === 'program.snapshot');
     expect(programs).toHaveLength(3);
-    expect(programs.at(-1)?.program.root.children?.at(-1)).toMatchObject({ type: 'Markdown', props: { content: '已经继续' } });
+    expect((await renderTestProgram(programs.at(-1)?.program))?.children?.at(-1))
+      .toMatchObject({ type: 'Markdown', props: { content: '已经继续' } });
     expect(out.log.filter(event => event.type === 'model.delta').map(({ delta }) => delta).join('')).toBe(first + '继续' + last);
     expect(out.log.at(-1)).toMatchObject({ type: 'answer.complete' });
   } finally {
@@ -602,7 +606,7 @@ it.each(['early', 'late'] as const)('runs one concurrent repair with %s result a
   const run = runAnswer(live, out);
   await vi.waitFor(() => expect(statuses()).toEqual(['pending']));
   expect(premature).toBe(false);
-  expect(snapshots().at(-1)?.root.children?.map(n => n.type)).toEqual(['Slider']);
+  expect((await renderTestProgram(snapshots().at(-1)))?.children?.map(n => n.type)).toEqual(['Slider']);
   const runtime = new RuntimeController(live.answerId, await createQuickJSEngine());
   try {
     const initial = snapshots()[0];
@@ -612,11 +616,13 @@ it.each(['early', 'late'] as const)('runs one concurrent repair with %s result a
       .toMatchObject({ status: 'committed' });
     if (order === 'early') {
       gate.release();
-      await vi.waitFor(() => expect(snapshots().at(-1)?.root.children?.map(n => n.type)).toEqual(['Slider', 'Value']));
+      await vi.waitFor(async () =>
+        expect((await renderTestProgram(snapshots().at(-1)))?.children?.map(n => n.type)).toEqual(['Slider', 'Value']));
       allowTail.release();
     } else {
       allowTail.release();
-      await vi.waitFor(() => expect(snapshots().at(-1)?.root.children?.map(n => n.type)).toEqual(['Slider', 'Text']));
+      await vi.waitFor(async () =>
+        expect((await renderTestProgram(snapshots().at(-1)))?.children?.map(n => n.type)).toEqual(['Slider', 'Text']));
       gate.release();
     }
     await run;
@@ -660,12 +666,12 @@ it('does not let newly eligible missing names displace the one request already i
     return { repairs: [{ id: targets[0].id, replacement: fixed }] };
   });
   const run = runAnswer(live, out);
-  await vi.waitFor(() => expect(out.log.filter(m => m.type === 'program.snapshot').at(-1)?.program.root.children?.at(-1)?.type)
-    .toBe('Text'));
+  const latest = () => out.log.filter(m => m.type === 'program.snapshot').at(-1)?.program;
+  await vi.waitFor(async () => expect((await renderTestProgram(latest()))?.children?.at(-1)?.type).toBe('Text'));
   gate.release();
   await run;
   expect(requestRepair).toHaveBeenCalledTimes(1);
-  expect(out.log.filter(m => m.type === 'program.snapshot').at(-1)?.program.root.children?.map(n => n.type))
+  expect((await renderTestProgram(latest()))?.children?.map(n => n.type))
     .toEqual(['Slider', 'Value', 'Text']);
   expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
 });
@@ -763,7 +769,8 @@ it('publishes three cumulative batches with original offsets and preserves slide
     await expect(change(30)).resolves.toEqual({ status: 'committed' });
 
     more.release();
-    await vi.waitFor(() => expect(snapshots().at(-1)?.root.children?.map(node => node.type)).toEqual(['Slider', 'Text']));
+    await vi.waitFor(async () =>
+      expect((await renderTestProgram(snapshots().at(-1)))?.children?.map(node => node.type)).toEqual(['Slider', 'Text']));
     expect(requestRepair).toHaveBeenCalledTimes(1);
     expect(candidates()).toEqual([]);
     gates[0].release();
@@ -920,8 +927,8 @@ it('halts the remaining batch budget after an upstream request fails', async () 
   await runAnswer(live, out);
   expect(requestRepair).toHaveBeenCalledOnce();
   expect(out.log.filter(message => message.type === 'repair.status').map(({ status }) => status)).toEqual(['pending', 'failed']);
-  expect(out.log.filter(message => message.type === 'program.snapshot').at(-1)?.program.root.children?.map(node => node.type))
-    .toEqual(['Slider', 'Text']);
+  const program = out.log.filter(message => message.type === 'program.snapshot').at(-1)?.program;
+  expect((await renderTestProgram(program))?.children?.map(node => node.type)).toEqual(['Slider', 'Text']);
   expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
 });
 
@@ -945,8 +952,8 @@ it('reports a rejected repair effort for its targets and halts the remaining bud
   expect(decisions).toHaveLength(1);
   expect(out.log.indexOf(decisions[0])).toBeGreaterThan(out.log.indexOf(status[0]));
   expect(out.log.indexOf(decisions[0])).toBeLessThan(out.log.indexOf(status[1]));
-  expect(out.log.filter(message => message.type === 'program.snapshot').at(-1)?.program.root.children?.map(node => node.type))
-    .toEqual(['Slider', 'Text']);
+  const program = out.log.filter(message => message.type === 'program.snapshot').at(-1)?.program;
+  expect((await renderTestProgram(program))?.children?.map(node => node.type)).toEqual(['Slider', 'Text']);
   expect(out.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
 });
 

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { multiControlReplay, runtimeFailureCases, temperatureReplay } from '../../../fixtures/runtime';
+import { multiControlReplay, temperatureReplay } from '../../../fixtures/runtime';
+import { runtimeFailureCases } from '../../../fixtures/runtime-authoring';
 import type { ExecutionEngine, Values } from './engine';
 import { createQuickJSEngine } from './quickjs';
 
@@ -18,10 +19,10 @@ describe('QuickJS WASM', () => {
     const [original, discounted] = multiControlReplay;
     const state = { quantity: 3, note: '周五', includeExtras: true, plan: '手冲套装' };
     const expected = { total: 180, noteText: '备注：周五', noteColor: 'primary', resetDisabled: false };
-    await expect(engine.evaluate(original.source, state, original.outputs)).resolves.toEqual(expected);
-    await expect(engine.evaluate(discounted.source, state, discounted.outputs)).resolves.toEqual({
-      ...expected, total: 171,
-    });
+    await expect(engine.evaluate(original.source, state, [...original.outputs, '$ui'], { ...original.collections, $ui: 'ui' }))
+      .resolves.toMatchObject({ ...expected, $ui: { id: 'coffee-order-runtime', type: 'Box' } });
+    await expect(engine.evaluate(discounted.source, state, [...discounted.outputs, '$ui'], { ...discounted.collections, $ui: 'ui' }))
+      .resolves.toMatchObject({ ...expected, total: 171, $ui: { id: 'coffee-order-runtime', type: 'Box' } });
   });
 
   it('深冻结客体状态并保留可写的局部数据及全新的执行作用域', async () => {
@@ -44,7 +45,8 @@ describe('QuickJS WASM', () => {
       'return { isolated: typeof localOnly === "undefined", celsius: state.s1 };', state, ['isolated', 'celsius'],
     )).resolves.toEqual({ isolated: true, celsius: 30 });
     const snapshot = temperatureReplay[3];
-    await expect(engine.evaluate(snapshot.source, state, snapshot.outputs)).resolves.toEqual({ fahrenheit: 86 });
+    await expect(engine.evaluate(snapshot.source, state, [...snapshot.outputs, '$ui'], { ...snapshot.collections, $ui: 'ui' }))
+      .resolves.toMatchObject({ fahrenheit: 86, $ui: { id: 'temperature-runtime', type: 'Box' } });
   });
 
   it.each([

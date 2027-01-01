@@ -154,7 +154,12 @@ for (const width of [1280, 375]) {
     await page.screenshot({ path: testInfo.outputPath(`repair-inspector-${width}.png`), fullPage: true, animations: 'disabled' });
 
     await page.getByRole('button', { name: '关闭模型响应' }).click();
+    // 发送后清空草稿。重新输入同一问题，确认这是新请求，再核对是否重置。
+    const composer = page.getByRole('textbox', { name: '问题' });
+    await expect(composer).toHaveValue('');
+    await composer.fill(question);
     await page.getByRole('button', { name: '提交问题', exact: true }).click();
+    await expect.poll(() => network.requests.length).toBe(2);
     await openModelSource(page);
     await expect(raw(page)).toHaveText(original);
     await page.getByRole('button', { name: '关闭模型响应' }).click();

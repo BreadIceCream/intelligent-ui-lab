@@ -152,9 +152,9 @@ try {
       const initial = await snapshot('initial');
       if (suite) {
         // 编译器总会生成根 Box；只有 Markdown 子节点时这层不是额外界面。
-        const root = messages.filter(isProgramFrame).at(-1)?.program?.root;
-        const markdownOnly = root?.type === 'Box' && Array.isArray(root.children) &&
-          root.children.every(child => child.type === 'Markdown');
+        const program = messages.filter(isProgramFrame).at(-1)?.program;
+        const markdownOnly = program?.sites[0]?.type === 'Box' && program.regions.length === 0 &&
+          program.sites.slice(1).every(site => site.type === 'Markdown');
         result.hasUI = !markdownOnly && await preview.locator('[class*="iui-"]:not(.iui-markdown):not(.iui-markdown *)').count() > 0;
       } else result.hasUI = initial.componentNames.length > 0;
       result.controls = initial.controls;

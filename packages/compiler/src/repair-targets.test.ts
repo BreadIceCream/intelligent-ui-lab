@@ -1,7 +1,7 @@
 import { applyRepairRecords, modelProtocols, type ModelProtocol } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
-import { compileSource, makeModelRecord, SourceCompiler } from './index';
+import { compileSource, makeModelRecord, SourceCompiler, inspectPlan } from './index';
 
 type Block = { js: string } | { jsx: string };
 function encode(protocol: ModelProtocol, blocks: Block[], final = true): string {
@@ -47,7 +47,12 @@ describe.each(modelProtocols)('%s 可验证的修复目标', protocol => {
     const candidate = compileSource(effective, 'temperature', protocol);
     const runtime = await createQuickJSEngine();
     try {
-      await expect(runtime.evaluate(candidate.source, { celsius: 30 }, candidate.outputs)).resolves.toEqual({ fahrenheit: 86 });
+      await expect(runtime.evaluate(
+        candidate.source, { celsius: 30 }, [...candidate.outputs, '$ui'], { ...candidate.collections, $ui: 'ui' },
+      )).resolves.toMatchObject({ fahrenheit: 86, $ui: { children: [
+        { type: 'Slider', props: { value: 30 } }, { type: 'Value', props: { value: 86 } },
+        { type: 'Text', props: { content: '生成后的说明 😀' } },
+      ] } });
     } finally {
       runtime.dispose();
     }
@@ -65,7 +70,7 @@ describe.each(modelProtocols)('%s 可验证的修复目标', protocol => {
     const effective = applyRepairRecords(original, [record]);
     expect(effective).toContain('onChange={setCelsius}');
     const recovered = new SourceCompiler('temperature', { protocol, recover: true }).replace(effective, true).snapshot!;
-    expect(recovered.root.children?.[0]).toMatchObject({ type: 'Slider', props: { label, unit: '°C', value: 20 } });
+    expect(inspectPlan(recovered).root.children?.[0]).toMatchObject({ type: 'Slider', props: { label, unit: '°C', value: 20 } });
     expect(recovered.bindings[0]).toMatchObject({ nodeId: 'n1', eventId: 'e1', state: 'celsius' });
     for (const invalid of ['多行\n标签', '<Text />', '', '长'.repeat(81)]) expect(makeModelRecord(target, invalid, protocol)).toBeUndefined();
   });
@@ -82,7 +87,7 @@ it.each(modelProtocols)('%s 使用原有语法树中的运算范围，保留括�
   const record = makeModelRecord(target, 'celsius + 32', protocol)!;
   const effective = applyRepairRecords(original, [record]);
   expect(effective).toContain('const 结果 = (celsius + 32);');
-  expect(compileSource(effective, 'temperature', protocol).root.children?.[0].type).toBe('Value');
+  expect(inspectPlan(compileSource(effective, 'temperature', protocol)).root.children?.[0].type).toBe('Value');
 });
 
 it('仅主流结束时允许替换单个找不到的计算项', () => {

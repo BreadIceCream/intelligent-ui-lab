@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compileSource, SourceCompiler } from './index';
+import { compileSource, SourceCompiler, inspectPlan } from './index';
 
 const prefix = [
   '```js live',
@@ -32,8 +32,8 @@ describe('recovering model stream', () => {
     ]);
     const next = compiler.append(suffix);
     expect(next.diagnostics).toBeUndefined();
-    expect(next.snapshot?.root.children?.[0].children?.map(n => n.type)).toEqual(['Slider', 'Card', 'BarChart']);
-    expect(next.snapshot?.root.children?.[0].children?.[1].children?.map(n => n.type)).toEqual(['Button', 'Text']);
+    expect(inspectPlan(next.snapshot!).root.children?.[0].children?.map(n => n.type)).toEqual(['Slider', 'Card', 'BarChart']);
+    expect(inspectPlan(next.snapshot!).root.children?.[0].children?.[1].children?.map(n => n.type)).toEqual(['Button', 'Text']);
     expect(next.snapshot?.bindings[0]).toEqual(first.bindings[0]);
     expect(compiler.finish()).toEqual({});
     expect(compiler.source).toBe(prefix + invalid + suffix);
@@ -48,8 +48,8 @@ describe('recovering model stream', () => {
     expect(result.diagnostics).toHaveLength(2);
     expect(result.snapshot?.bindings).toHaveLength(1);
     expect(result.snapshot?.outputs).toHaveLength(1);
-    expect(result.snapshot?.targets).toHaveLength(2);
-    expect(result.snapshot?.root.children?.[0].children?.map(n => n.type)).toEqual(['Slider','BarChart']);
+    expect(inspectPlan(result.snapshot!).targets).toHaveLength(2);
+    expect(inspectPlan(result.snapshot!).root.children?.[0].children?.map(n => n.type)).toEqual(['Slider','BarChart']);
   });
 
   it('keeps diagnostics stable for character streaming and resets exclusions for a corrected source', () => {
@@ -59,7 +59,7 @@ describe('recovering model stream', () => {
     expect(errors.map(e => [e.line, e.column])).toEqual([[2, 3], [2, 14]]);
     expect(compiler.finish()).toEqual({});
     const fixed = compiler.replace(source.replaceAll('Invalid', 'Divider'), true);
-    expect(fixed.snapshot?.root.children?.[0].children?.map(n => n.type)).toEqual(['Divider', 'Divider', 'Text']);
+    expect(inspectPlan(fixed.snapshot!).root.children?.[0].children?.map(n => n.type)).toEqual(['Divider', 'Divider', 'Text']);
   });
 
   it('keeps malformed source, global code and resource errors fatal', () => {

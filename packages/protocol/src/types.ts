@@ -207,12 +207,11 @@ export type DynamicView = {
   templates: ViewTemplate[];
 };
 
-export type ProgramSnapshot = {
+/** 仅供编译期检查、源码定位与修复审核。 */
+export type ProgramPlan = {
   schemaVersion: 1;
   answerId: string;
   version: number;
-  /** 编译器生成的隔离渲染入口。旧回放可能仅提供计算和静态模板。 */
-  render?: string;
   states: Record<string, StateValue>;
   source: string;
   outputs: string[];
@@ -226,4 +225,22 @@ export type ProgramSnapshot = {
     | { value?: Scalar; action?: never }
     | { value?: never; action: { source: string; writes: string[] } }
   )>;
+};
+
+/** 权限清单没有属性值、父子关系和插入点。界面只能由程序执行产生。 */
+export type ComponentGrant = { type: UINode['type']; fields: string[] };
+export type StaticGrant = ComponentGrant & { id: string; read?: string };
+export type RegionGrant = { id: string; sites: (ComponentGrant & { writes?: string[] })[] };
+export type ProgramSnapshot = {
+  schemaVersion: 2;
+  answerId: string;
+  version: number;
+  states: Record<string, StateValue>;
+  /** 同步 JavaScript 函数体。返回命名输出与完整 $ui 树，事件调用只返回授权状态。 */
+  source: string;
+  outputs: string[];
+  collections: Record<string, CollectionKind | 'stringOption[]'>;
+  bindings: ProgramPlan['bindings'];
+  sites: StaticGrant[];
+  regions: RegionGrant[];
 };

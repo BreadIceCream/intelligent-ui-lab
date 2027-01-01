@@ -65,8 +65,7 @@ describe.each(modelProtocols)('%s 绑定授权与诊断顺序独立', protocol =
       const repair = makeUnitRepair(target, valid, null, protocol);
       expect(repair, target.input.source).toBeDefined();
       const actual = compileSource(applyRepairRecords(raw, [repair!.record]), 'binding-order', protocol);
-      expect(actual.targets).toEqual(expected.targets);
-      expect(actual.bindings).toEqual(expected.bindings);
+      expect(actual).toEqual(expected);
       expect(makeUnitRepair(target, range(projection, 'pair => { setStored(pair.join(":")); setOther(pair.join(":")); }'),
         null, protocol)).toBeUndefined();
     }
@@ -87,7 +86,7 @@ describe.each(modelProtocols)('%s 绑定授权与诊断顺序独立', protocol =
     })}</Box>`;
     const valid = '<DatePicker key={rowId} label="交付日期" value={display} onChange={setDay} />';
     const expected = compileSource(encode(protocol, js, wrap(valid)), 'binding-order', protocol);
-    expect(expected.views?.[0].templates[0].writes).toEqual(['day']);
+    expect(expected.regions[0].sites[0].writes).toEqual(['day']);
     const malformed = valid.replace('label="交付日期"', 'label={true}');
     const parts = [malformed, malformed.replace('<DatePicker', '<DatePicker outsideContract'),
       malformed.replace('/>', 'outsideContract />')];
@@ -108,13 +107,13 @@ describe.each(modelProtocols)('%s 绑定授权与诊断顺序独立', protocol =
       const repair = makeUnitRepair(target, valid, null, protocol);
       expect(repair, target.input.source).toBeDefined();
       const actual = compileSource(applyRepairRecords(raw, [repair!.record]), 'binding-order', protocol);
-      expect(actual.views).toEqual(expected.views);
+      expect(actual).toEqual(expected);
       for (const changed of [
         valid.replace('value={display}', 'value={display + ""}'),
         valid.replace('onChange={setDay}', 'onChange={date => setDay(date.trim())}'),
         valid.replace('key={rowId}', 'key={rowId + 1}'),
       ]) {
-        expect(compileSource(encode(protocol, js, wrap(changed)), 'binding-order', protocol).views?.[0].templates[0].writes)
+        expect(compileSource(encode(protocol, js, wrap(changed)), 'binding-order', protocol).regions[0].sites[0].writes)
           .toEqual(['day']);
         expect(makeUnitRepair(target, changed, null, protocol), changed).toBeUndefined();
       }

@@ -3,14 +3,15 @@ import type { Binding, NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import {
   isReservedStateName, isStateValue, maxStateBytes, maxStateDepth, maxStateEntries, reservedStateNames,
-  type DynamicView, type StateValue, type ViewTemplate,
+  type DynamicView, type ProgramPlan, type StateValue, type ViewTemplate,
 } from '@iui/protocol';
 import { controlReader, resolveControlEvent, type ControlKind, type ReadControl } from './control-binding';
 import { CompileLimitError, DeclarationConflictError } from './diagnostic';
-import { compileDynamicView, viewSetup } from './dynamic-view';
+import { compileDynamicView } from './dynamic-view';
 import { checkExpressionBudget, fail, stateLiteral } from './expression-rules';
 import { maxTemplateNodes } from './identity';
 import { auditNative, inspectExpressionPath, isViewData, type NativeEvent } from './native-policy';
+import { compileRender, renderSetup } from './render-program';
 import { scriptViews } from './script-views';
 
 type ScriptOptions = { auditMissing?: ReadonlySet<t.Identifier>; reservedChecks?: number };
@@ -85,8 +86,8 @@ const dataSetterBridge = `const $iuiUpdate = (current, change) => {
   return next;
 };`;
 
-function returnValues(outputs: ReadonlyMap<string, string>): string {
-  return 'return {' + Array.from(outputs, ([key, code]) => `[${JSON.stringify(key)}]:(${code})`).join(',') + '};';
+function emitValues(outputs: ReadonlyMap<string, string>): string {
+  return '{' + Array.from(outputs, ([key, code]) => `[${JSON.stringify(key)}]:(${code})`).join(',') + '}';
 }
 
 /** 编译器仅识别 UI 状态、输出和事件边界。模型脚本在 QuickJS 里按原生 JS 运行。 */
@@ -101,6 +102,8 @@ export class ScriptScope {
   readonly #viewTemplates: ViewTemplate[] = [];
   readonly #viewPaths: NodePath<t.JSXElement>[] = [];
   readonly #viewWrites = new Set<string>();
+  readonly #renderWrites = new Set<string>();
+  readonly #inlineSites = new Map<string, number>();
   #visited: number;
 
   constructor(private readonly options: ScriptOptions = {}) {
@@ -206,8 +209,23 @@ export class ScriptScope {
   }
 
   source(outputs: ReadonlyMap<string, string>): string {
-    if (!this.#blocks.length) return returnValues(outputs);
-    return ['return (($iuiState) => {', ...this.#blocks, returnValues(outputs), '})(state);'].join('\n');
+    const result = 'return ' + emitValues(outputs) + ';';
+    if (!this.#blocks.length) return result;
+    return ['return (($iuiState) => {', ...this.#blocks, result, '})(state);'].join('\n');
+  }
+
+  render(plan: ProgramPlan, outputs: ReadonlyMap<string, string>): string {
+    const dynamic = !!plan.views?.length;
+    const bridge = [...this.#setters].filter(([, state]) => this.#renderWrites.has(state)).map(([setter, state]) =>
+      `const ${setter} = change => $iuiWrite(${JSON.stringify(state)}, change);`);
+    return [
+      ...(bridge.length ? [this.#setterBridge(this.#renderWrites)] : []), ...renderSetup(dynamic),
+      'return (($iuiState) => {', ...this.#blocks, ...bridge,
+      'const $iuiValues = ' + emitValues(outputs) + ';',
+      'const $iuiUI = ' + compileRender(plan, this.#inlineSites) + ';',
+      ...(dynamic ? ['if ($iuiTarget !== undefined) return $iuiRunEvent();'] : []),
+      'return { ...$iuiValues, "$ui": $iuiUI };', '})(state);',
+    ].join('\n');
   }
 
   #setterBridge(writes: ReadonlySet<string>): string {
@@ -234,14 +252,10 @@ export class ScriptScope {
     paths?.push(...view.paths);
     if (usesScriptViews) paths?.push(...this.#viewPaths);
     const templates = usesScriptViews ? [...view.templates, ...this.#viewTemplates] : view.templates;
-    const writes = usesScriptViews ? new Set([...view.writes, ...this.#viewWrites]) : view.writes;
-    const bridge = [...this.#setters].filter(([, state]) => writes.has(state)).map(([setter, state]) =>
-      `const ${setter} = change => $iuiWrite(${JSON.stringify(state)}, change);`);
-    const source = [bridge.length ? this.#setterBridge(writes) : '', ...viewSetup(templates),
-      ...(usesScriptViews ? [`const $iuiViewOffset = ${view.templates.length};`] : []),
-      'return (($iuiState) => {', ...this.#blocks, ...bridge,
-      `return $iuiResolve(${emit(view.node)});`, '})(state);'].join('\n');
-    return { id, parentId, index, source, templates };
+    for (const state of view.writes) this.#renderWrites.add(state);
+    if (usesScriptViews) for (const state of this.#viewWrites) this.#renderWrites.add(state);
+    this.#inlineSites.set(id, view.templates.length);
+    return { id, parentId, index, source: emit(view.node), templates };
   }
 
   action(node: t.Expression, controlState?: string, projection?: Projection): EventBinding {
@@ -266,7 +280,7 @@ export class ScriptScope {
     }
     const invoke = `(${emit(node)})(${read ? '$iuiState.$event' : ''});`;
     const source = [this.#setterBridge(allowed), 'return (($iuiState) => {', ...this.#blocks, ...bridge,
-      invoke, returnValues(drafts), '})(state);'].join('\n');
+      invoke, 'return ' + emitValues(drafts) + ';', '})(state);'].join('\n');
     return { state, action: { source, writes } };
   }
 }

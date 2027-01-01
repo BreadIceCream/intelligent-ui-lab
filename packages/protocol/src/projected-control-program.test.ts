@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { validateProgram } from './validate-program';
+import { validatePlan } from './validate-plan';
 import { validateTree } from './validate-tree';
 
 function program(type: string, props: Record<string, unknown>, prop = 'value', initial: unknown = '旧值') {
@@ -26,29 +26,29 @@ it.each([
 ] as const)('只在程序模板中延迟 %s 的派生值约束', (type, props) => {
   const input = program(type, props);
   expect(validateTree(input.root).ok).toBe(false);
-  expect(validateProgram(input)).toMatchObject({ ok: true });
+  expect(validatePlan(input)).toMatchObject({ ok: true });
 });
 
 it('允许派生布尔值通过显式动作写入声明过的数值状态', () => {
   const input = program('Switch', { checked: true }, 'checked', 3);
-  expect(validateProgram(input)).toMatchObject({ ok: true });
+  expect(validatePlan(input)).toMatchObject({ ok: true });
 });
 
 it('保留直接绑定、结构、静态边界和写入集合限制', () => {
   const input = program('Select', { value: '甲', options: ['甲', '乙'] });
   const bare = { ...input, bindings: [{ nodeId: 'projection', eventId: 'event', state: 'original' }] };
-  expect(validateProgram(bare)).toMatchObject({ ok: false });
-  expect(validateProgram({ ...input, outputs: [] })).toMatchObject({ ok: false });
+  expect(validatePlan(bare)).toMatchObject({ ok: false });
+  expect(validatePlan({ ...input, outputs: [] })).toMatchObject({ ok: false });
   const unknown = { ...input.bindings[0], action: { source: 'return {};', writes: ['missing'] } };
-  expect(validateProgram({ ...input, bindings: [unknown] })).toMatchObject({ ok: false });
-  expect(validateProgram({ ...input, targets: [{ nodeId: 'projection', prop: 'value', state: 'other' }] }))
+  expect(validatePlan({ ...input, bindings: [unknown] })).toMatchObject({ ok: false });
+  expect(validatePlan({ ...input, targets: [{ nodeId: 'projection', prop: 'value', state: 'other' }] }))
     .toMatchObject({ ok: false });
   for (const options of [['甲', '甲'], [], 42]) {
-    expect(validateProgram(program('Select', { value: '示例', options }))).toMatchObject({ ok: false });
+    expect(validatePlan(program('Select', { value: '示例', options }))).toMatchObject({ ok: false });
   }
-  expect(validateProgram(program('Stepper', { value: 1, min: 50, max: 20 }))).toMatchObject({ ok: false });
-  expect(validateProgram(program('Slider', { value: 3, min: 0, max: 11, step: 2 }))).toMatchObject({ ok: false });
-  expect(validateProgram(program('DatePicker', { value: '2025-01-01', min: '2029-04-30', max: '2029-04-01' })))
+  expect(validatePlan(program('Stepper', { value: 1, min: 50, max: 20 }))).toMatchObject({ ok: false });
+  expect(validatePlan(program('Slider', { value: 3, min: 0, max: 11, step: 2 }))).toMatchObject({ ok: false });
+  expect(validatePlan(program('DatePicker', { value: '2025-01-01', min: '2029-04-30', max: '2029-04-01' })))
     .toMatchObject({ ok: false });
-  expect(validateProgram(program('Select', { value: 7, options: ['甲', '乙'] }))).toMatchObject({ ok: false });
+  expect(validatePlan(program('Select', { value: 7, options: ['甲', '乙'] }))).toMatchObject({ ok: false });
 });

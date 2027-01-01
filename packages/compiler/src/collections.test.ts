@@ -1,4 +1,4 @@
-import { collectionOutputKinds, validateProgram } from '@iui/protocol';
+import { validateProgram } from '@iui/protocol';
 import { expect, it } from 'vitest';
 import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
@@ -60,42 +60,54 @@ it('computes a mixed chart array, a named conditional array and mapped table row
   ].join('\n');
   const program = compileSource(source, 'collections', 'legacy');
   expect(validateProgram(program).ok).toBe(true);
-  expect(program.root.children).toMatchObject([
-    { type: 'BarChart', props: { labels: ['基线', '当前'] } },
-    { type: 'LineChart', props: { values: [64, 64] } },
-    { type: 'Table', props: { columns: ['项目', '分数'] } },
+  expect(program.sites.slice(1)).toEqual([
+    { id: 'n1', type: 'BarChart', fields: ['values'] },
+    { id: 'n2', type: 'LineChart', fields: ['compareValues'] },
+    { id: 'n3', type: 'Table', fields: ['rows'] },
   ]);
-  expect(program.targets).toEqual([
-    { nodeId: 'n1', prop: 'values', output: '$out0' },
-    { nodeId: 'n2', prop: 'compareValues', output: 'compare' },
-    { nodeId: 'n3', prop: 'rows', output: 'rows' },
-  ]);
-  const kinds = collectionOutputKinds(program);
+  const kinds = program.collections;
   expect(kinds).toEqual({ $out0: 'number[]', compare: 'number[]', rows: 'string[][]' });
   const engine = await createQuickJSEngine();
   try {
-    await expect(engine.evaluate(program.source, program.states, program.outputs, kinds)).resolves.toEqual({
+    const render = (n: number) => engine.evaluate(program.source, { n }, [...program.outputs, '$ui'], { ...kinds, $ui: 'ui' });
+    await expect(render(8)).resolves.toMatchObject({
       $out0: [64, 72], compare: [72, 64], rows: [['苹果', '9']],
+      $ui: { type: 'Box', children: [
+        { type: 'BarChart', props: { labels: ['基线', '当前'], values: [64, 72] } },
+        { type: 'LineChart', props: { values: [64, 64], compareValues: [72, 64] } },
+        { type: 'Table', props: { columns: ['项目', '分数'], rows: [['苹果', '9']] } },
+      ] },
     });
-    await expect(engine.evaluate(program.source, { n: 4 }, program.outputs, kinds)).resolves.toEqual({
+    await expect(render(4)).resolves.toMatchObject({
       $out0: [64, 68], compare: [64, 68], rows: [['苹果', '9'], ['梨', '5']],
+      $ui: { type: 'Box', children: [
+        { type: 'BarChart', props: { values: [64, 68] } },
+        { type: 'LineChart', props: { compareValues: [64, 68] } },
+        { type: 'Table', props: { rows: [['苹果', '9'], ['梨', '5']] } },
+      ] },
     });
   } finally {
     engine.dispose();
   }
 });
 
-it('keeps all-literal collection properties in the template', () => {
+it('renders literal collection properties without declaring computed outputs', async () => {
   const program = compileSource([
     '<DonutChart label="频次" labels={["甲", "乙"]} values={[0, 6]} />',
     '<Table caption="结果" columns={["项目", "分数"]} rows={[["甲", ""], ["乙", "6"]]} />',
   ].join('\n'), 'static', 'legacy');
-  expect(program.root.children).toMatchObject([
-    { props: { labels: ['甲', '乙'], values: [0, 6] } },
-    { props: { columns: ['项目', '分数'], rows: [['甲', ''], ['乙', '6']] } },
-  ]);
-  expect(program.targets).toEqual([]);
+  expect(program.sites.every(site => site.fields.length === 0)).toBe(true);
   expect(program.outputs).toEqual([]);
+  expect(program.collections).toEqual({});
+  const engine = await createQuickJSEngine();
+  try {
+    await expect(engine.evaluate(program.source, program.states, ['$ui'], { $ui: 'ui' })).resolves.toMatchObject({
+      $ui: { type: 'Box', children: [
+        { type: 'DonutChart', props: { labels: ['甲', '乙'], values: [0, 6] } },
+        { type: 'Table', props: { columns: ['项目', '分数'], rows: [['甲', ''], ['乙', '6']] } },
+      ] },
+    });
+  } finally { engine.dispose(); }
 });
 
 it('passes native spread and sorting to the engine while retaining collection output validation', async () => {
@@ -112,11 +124,16 @@ it('passes native spread and sorting to the engine while retaining collection ou
   ].join('\n'), 'sparse', 'legacy');
   const engine = await createQuickJSEngine();
   try {
-    await expect(engine.evaluate(program.source, { n: 1 }, program.outputs, collectionOutputKinds(program)))
-      .resolves.toEqual({ $out0: [1, 2, 4] });
-    await expect(engine.evaluate(program.source, { n: 3 }, program.outputs, collectionOutputKinds(program)))
-      .resolves.toEqual({ $out0: [2, 3, 4] });
-    await expect(engine.evaluate(sparse.source, sparse.states, sparse.outputs, collectionOutputKinds(sparse)))
+    const render = (n: number) => engine.evaluate(
+      program.source, { n }, [...program.outputs, '$ui'], { ...program.collections, $ui: 'ui' },
+    );
+    await expect(render(1)).resolves.toMatchObject({
+      $out0: [1, 2, 4], $ui: { children: [{ type: 'BarChart', props: { values: [1, 2, 4] } }] },
+    });
+    await expect(render(3)).resolves.toMatchObject({
+      $out0: [2, 3, 4], $ui: { children: [{ type: 'BarChart', props: { values: [2, 3, 4] } }] },
+    });
+    await expect(engine.evaluate(sparse.source, sparse.states, [...sparse.outputs, '$ui'], { ...sparse.collections, $ui: 'ui' }))
       .rejects.toMatchObject({ code: 'output' });
   } finally {
     engine.dispose();

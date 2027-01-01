@@ -1,10 +1,14 @@
-import type { StateValue, UINode } from '@iui/protocol';
-import { describe, expect, it, vi } from 'vitest';
-import { dualAnswerReplay, failureReplay, runtimeFailureCases, temperatureReplay } from '../../../fixtures/runtime';
+import type { ProgramSnapshot, StateValue, UINode } from '@iui/protocol';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { authorProgram } from '../../../fixtures/author-program';
+import { dualAnswerReplay, failureReplay, temperatureReplay } from '../../../fixtures/runtime';
+import { runtimeFailureCases, temperatureReplayPlans } from '../../../fixtures/runtime-authoring';
 import { RuntimeController, type RuntimeSnapshot } from './controller';
 import type { ExecutionEngine, OutputValues, Values } from './engine';
+import { createQuickJSEngine } from './quickjs';
 
 const [v1, v2, v3, v4] = temperatureReplay;
+const [, v2Plan] = temperatureReplayPlans;
 const actionSource = 'return { s1: state.$event, count: state.count + 1 };';
 const actionProgram = {
   ...v2,
@@ -16,11 +20,17 @@ function change(value: number) {
   return { type: 'change', nodeId: 'n2', eventId: 'event_1', value } as const;
 }
 
-const temperatureOutputs: ExecutionEngine['evaluate'] = async (_source, state, outputs): Promise<Values> => {
-  return Object.fromEntries(outputs.map((name) => [name, name === 'fahrenheit' ? Number(state.s1) * 1.8 + 32 : '']));
-};
+let quickjs: ExecutionEngine;
+beforeAll(async () => { quickjs = await createQuickJSEngine(); });
+afterAll(() => quickjs.dispose());
 
-function fakeEngine(evaluate: ExecutionEngine['evaluate'] = temperatureOutputs) {
+const evaluateProgram: ExecutionEngine['evaluate'] = (...args) => quickjs.evaluate(...args);
+
+function evaluateSnapshot(program: ProgramSnapshot, state: Values) {
+  return evaluateProgram(program.source, state, [...program.outputs, '$ui'], { ...program.collections, $ui: 'ui' });
+}
+
+function fakeEngine(evaluate: ExecutionEngine['evaluate'] = evaluateProgram) {
   return { evaluate: vi.fn(evaluate), dispose: vi.fn() };
 }
 
@@ -62,7 +72,8 @@ describe('RuntimeController', () => {
     ]);
     expect(findNode(observed[3].tree, 'fahrenheit-value')).toBeUndefined();
     expect(findNode(observed[4].tree, 'fahrenheit-value')?.props).toMatchObject({ value: 86, unit: '°F' });
-    expect(findNode(observed[4].program?.root ?? null, 'n2')?.props).toMatchObject({ value: 20 });
+    expect(observed[4].program).toMatchObject({ states: { s1: v4.states.s1 } });
+    expect(observed[4].program?.source).toBe(v4.source);
     unsubscribe();
     await controller.setState('s1', 100);
     expect(observed).toHaveLength(5);
@@ -77,7 +88,7 @@ describe('RuntimeController', () => {
     const current = controller.getSnapshot();
 
     expect(await controller.apply(v2)).toEqual({ status: 'ignored' });
-    expect(await controller.apply({ ...v1, root: null })).toEqual({ status: 'ignored' });
+    expect(await controller.apply({ ...v1, source: 'throw Error();' })).toEqual({ status: 'ignored' });
     expect(engine.evaluate).toHaveBeenCalledTimes(2);
     expect(controller.getSnapshot()).toBe(current);
 
@@ -110,14 +121,14 @@ describe('RuntimeController', () => {
     expect(await controller.apply({ ...v1, version: 3, states: { s1: 'new type' } })).toMatchObject({
       status: 'rejected', diagnostic: { phase: 'state', version: 3, stateId: 's1' },
     });
-    const smallerRange = {
-      ...v2,
+    const smallerRange = authorProgram({
+      ...v2Plan,
       version: 3,
       root: {
-        ...v2.root,
-        children: v2.root.children.map((node) => node.id === 'n2' ? { ...node, props: { ...node.props, max: 25 } } : node),
+        ...v2Plan.root,
+        children: v2Plan.root.children.map((node) => node.id === 'n2' ? { ...node, props: { ...node.props, max: 25 } } : node),
       },
-    };
+    });
     expect(await controller.apply(smallerRange)).toMatchObject({
       status: 'rejected', diagnostic: { phase: 'tree', version: 3, nodeId: 'n2' },
     });
@@ -131,10 +142,7 @@ describe('RuntimeController', () => {
   });
 
   it('does not publish new state or bindings from a failed program and permits the same version to recover', async () => {
-    const engine = fakeEngine(async (...args) => {
-      if (args[0] === failureReplay.failure.source) return { fahrenheit: Infinity, explanation: '' };
-      return temperatureOutputs(...args);
-    });
+    const engine = fakeEngine();
     const controller = new RuntimeController(v1.answerId, engine);
     await controller.apply(failureReplay.initial);
     await controller.setState('s1', 30);
@@ -161,7 +169,7 @@ describe('RuntimeController', () => {
     const candidateResult = deferred<Values>();
     const writing = deferred<void>();
     const inputResult = deferred<Values>();
-    const engine = fakeEngine(async (source, state, outputs) => {
+    const engine = fakeEngine(async (source, state, outputs, kinds) => {
       if (source === v4.source && state.s1 === 30) {
         calculating.resolve(undefined);
         return candidateResult.promise;
@@ -170,7 +178,7 @@ describe('RuntimeController', () => {
         writing.resolve(undefined);
         return inputResult.promise;
       }
-      return temperatureOutputs(source, state, outputs);
+      return evaluateProgram(source, state, outputs, kinds);
     });
     const controller = new RuntimeController(v1.answerId, engine);
     await controller.apply(v2);
@@ -182,9 +190,9 @@ describe('RuntimeController', () => {
     await calculating.promise;
     const write = controller.setState('s1', 35);
     await writing.promise;
-    candidateResult.resolve({ fahrenheit: 86 });
+    candidateResult.resolve(await evaluateSnapshot(v4, { s1: 30 }));
     expect(controller.getSnapshot()).toMatchObject({ version: 2, state: { s1: 30 } });
-    inputResult.resolve({});
+    inputResult.resolve(await evaluateSnapshot(v2, { s1: 35 }));
 
     expect(await write).toEqual({ status: 'committed' });
     expect(await apply).toEqual({ status: 'committed' });
@@ -196,12 +204,12 @@ describe('RuntimeController', () => {
   it('ignores an aborted candidate without disposing the committed answer', async () => {
     const started = deferred<void>();
     const late = deferred<Values>();
-    const engine = fakeEngine(async (source, state, outputs) => {
+    const engine = fakeEngine(async (source, state, outputs, kinds) => {
       if (source === v4.source) {
         started.resolve(undefined);
         return late.promise;
       }
-      return temperatureOutputs(source, state, outputs);
+      return evaluateProgram(source, state, outputs, kinds);
     });
     const controller = new RuntimeController(v1.answerId, engine);
     await controller.apply(v2);
@@ -212,7 +220,7 @@ describe('RuntimeController', () => {
 
     expect(await pending).toEqual({ status: 'ignored' });
     expect(await controller.setState('s1', 35)).toEqual({ status: 'committed' });
-    late.resolve({ fahrenheit: 68 });
+    late.resolve(await evaluateSnapshot(v4, { s1: 20 }));
     expect(await controller.apply(v4, abort.signal)).toEqual({ status: 'ignored' });
     expect(controller.getSnapshot()).toMatchObject({ version: 2, state: { s1: 35 }, diagnostic: null });
     expect(engine.dispose).not.toHaveBeenCalled();
@@ -227,7 +235,7 @@ describe('RuntimeController', () => {
         started.resolve(undefined);
         return late.promise;
       }
-      return temperatureOutputs(...args);
+      return evaluateProgram(...args);
     });
     const controller = new RuntimeController(v1.answerId, engine);
     const older = controller.apply({ ...v3, source });
@@ -242,8 +250,8 @@ describe('RuntimeController', () => {
 
   it('serializes local writes and rolls back an unsuccessful write without blocking later input', async () => {
     const engine = fakeEngine(async (...args) => {
-      if (args[1].s1 === 40) return { fahrenheit: Infinity };
-      return temperatureOutputs(...args);
+      const values = await evaluateProgram(...args);
+      return args[1].s1 === 40 ? { ...values, fahrenheit: Infinity } : values;
     });
     const controller = new RuntimeController(v1.answerId, engine);
     await controller.apply(v4);
@@ -276,18 +284,30 @@ describe('RuntimeController', () => {
     { raw: { fahrenheit: 86, undeclared: true }, phase: 'output' },
     { raw: { fahrenheit: null }, phase: 'output' },
     { raw: { fahrenheit: '温'.repeat(23000) }, phase: 'output' },
-    { raw: { fahrenheit: '无效读数' }, phase: 'tree' },
   ])('validates engine output before version and tree publication ($phase)', async ({ raw, phase }) => {
-    const engine = fakeEngine(async () => raw as Values);
+    const engine = fakeEngine(async (...args) => {
+      const { $ui } = await evaluateProgram(...args);
+      return { ...raw, $ui } as Values;
+    });
     const controller = new RuntimeController(v1.answerId, engine);
     expect(await controller.apply(v4)).toMatchObject({ status: 'rejected', diagnostic: { phase, version: 4 } });
+    expect(controller.getSnapshot()).toMatchObject({ version: 0, program: null, tree: null, state: {} });
+  });
+
+  it('validates tree fields separately from well-formed named outputs', async () => {
+    const source = v4.source.replace('state.s1 * 1.8 + 32', "'无效读数'");
+    const controller = new RuntimeController(v4.answerId, fakeEngine());
+    expect(await controller.apply({ ...v4, source })).toMatchObject({
+      status: 'rejected', diagnostic: { phase: 'tree', nodeId: 'fahrenheit-value', version: 4 },
+    });
     expect(controller.getSnapshot()).toMatchObject({ version: 0, program: null, tree: null, state: {} });
   });
 
   it('ignores output accessors and keeps underlying engine exceptions out of diagnostics', async () => {
     const getter = vi.fn(() => 86);
     const engine = fakeEngine();
-    engine.evaluate.mockResolvedValueOnce(Object.defineProperty({}, 'fahrenheit', { get: getter, enumerable: true }));
+    const { $ui } = await evaluateSnapshot(v4, v4.states);
+    engine.evaluate.mockResolvedValueOnce(Object.defineProperty({ $ui }, 'fahrenheit', { get: getter, enumerable: true }));
     engine.evaluate.mockRejectedValueOnce(new Error('private adapter detail'));
     const controller = new RuntimeController(v1.answerId, engine);
 
@@ -299,20 +319,22 @@ describe('RuntimeController', () => {
   });
 
   it('复核引擎返回的集合，跳过读取器并冻结独立副本', async () => {
-    const source = 'return { rows: [[String(state.s1)]] };';
-    const program = {
-      ...v2, version: 3, source, outputs: ['rows'],
-      root: { ...v2.root, children: [...v2.root.children, {
+    const program = authorProgram({
+      ...v2Plan, version: 3, source: 'return { rows: [[String(state.s1)]] };', outputs: ['rows'],
+      root: { ...v2Plan.root, children: [...v2Plan.root.children, {
         id: 'table', type: 'Table', props: { caption: '温度', columns: ['读数'], rows: [['示例']] },
       }] },
-      targets: [...v2.targets, { nodeId: 'table', prop: 'rows', output: 'rows' }],
-    };
-    const engine = fakeEngine(async (_source, state) => ({ rows: [[String(state.s1)]] }));
+      targets: [...v2Plan.targets, { nodeId: 'table', prop: 'rows', output: 'rows' }],
+    });
+    const engine = fakeEngine();
     const controller = new RuntimeController(v1.answerId, engine);
     const rawRows = [['20']];
-    engine.evaluate.mockResolvedValueOnce({ rows: rawRows });
+    const kinds = { rows: 'string[][]', $ui: 'ui' } as const;
+    const expectedOutputs = ['rows', '$ui'];
+    const { $ui } = await evaluateProgram(program.source, { s1: 20 }, expectedOutputs, kinds);
+    engine.evaluate.mockResolvedValueOnce({ rows: rawRows, $ui });
     expect(await controller.apply(program)).toEqual({ status: 'committed' });
-    expect(engine.evaluate).toHaveBeenCalledWith(source, { s1: 20 }, ['rows'], { rows: 'string[][]' });
+    expect(engine.evaluate).toHaveBeenCalledWith(program.source, { s1: 20 }, expectedOutputs, kinds);
     const previous = controller.getSnapshot();
     expect(previous.outputs.rows).toEqual([['20']]);
     expect(Object.isFrozen(previous.outputs.rows)).toBe(true);
@@ -321,7 +343,7 @@ describe('RuntimeController', () => {
     expect(previous.outputs.rows).toEqual([['20']]);
 
     const getter = vi.fn(() => '不可读取');
-    const malicious: unknown[] = [
+    const malicious = [
       { rows: [Object.defineProperty(['cell'], 0, { get: getter })] },
       { rows: Object.defineProperty([['cell']], 'toJSON', { get: getter }) },
       { rows: [[, 'cell']] },
@@ -332,7 +354,7 @@ describe('RuntimeController', () => {
       { rows: [['cell']], ['__proto__']: { polluted: true } },
     ];
     for (const raw of malicious) {
-      engine.evaluate.mockResolvedValueOnce(raw as OutputValues);
+      engine.evaluate.mockResolvedValueOnce({ ...raw, $ui } as OutputValues);
       expect(await controller.setState('s1', 30)).toMatchObject({ status: 'rejected', diagnostic: { phase: 'output' } });
       const after = controller.getSnapshot();
       expect(after.state).toBe(previous.state);
@@ -343,7 +365,7 @@ describe('RuntimeController', () => {
 
     engine.evaluate.mockImplementationOnce(async (_source, _state, _outputs, kinds) => {
       Object.assign(kinds!, { rows: 'number[]' });
-      return { rows: [30] };
+      return { rows: [30], $ui };
     });
     expect(await controller.setState('s1', 30)).toMatchObject({ status: 'rejected', diagnostic: { phase: 'output' } });
     expect(controller.getSnapshot().state).toBe(previous.state);
@@ -353,8 +375,8 @@ describe('RuntimeController', () => {
   });
 
   it('provides copies to the engine and publishes immutable state, program and tree data', async () => {
-    const engine = fakeEngine(async (source, state, outputs) => {
-      const result = await temperatureOutputs(source, state, outputs);
+    const engine = fakeEngine(async (source, state, outputs, kinds) => {
+      const result = await evaluateProgram(source, state, outputs, kinds);
       Object.assign(state, { s1: 99 });
       Array.prototype.push.call(outputs, 'undeclared');
       return result;
@@ -373,12 +395,12 @@ describe('RuntimeController', () => {
   it('isolates same-named slots and cancels pending work and subscriptions when disposed', async () => {
     const started = deferred<void>();
     const late = deferred<Values>();
-    const engine = fakeEngine(async (source, state, outputs) => {
-      if (outputs.length > 0) {
+    const engine = fakeEngine(async (source, state, outputs, kinds) => {
+      if (outputs.includes('fahrenheit')) {
         started.resolve(undefined);
         return late.promise;
       }
-      return temperatureOutputs(source, state, outputs);
+      return evaluateProgram(source, state, outputs, kinds);
     });
     const a = new RuntimeController(dualAnswerReplay.A[0].answerId, engine);
     const b = new RuntimeController(dualAnswerReplay.B[0].answerId, fakeEngine());
@@ -398,7 +420,7 @@ describe('RuntimeController', () => {
     expect(await a.apply(dualAnswerReplay.A[1])).toEqual({ status: 'ignored' });
     const replacement = new RuntimeController(a.answerId, fakeEngine());
     await replacement.apply(dualAnswerReplay.A[1]);
-    late.resolve({ fahrenheit: 86 });
+    late.resolve(await evaluateSnapshot(v4, { s1: 30 }));
 
     expect(engine.dispose).toHaveBeenCalledTimes(1);
     expect(a.getSnapshot()).toMatchObject({ version: 0, state: {}, tree: null, program: null });
@@ -416,7 +438,7 @@ describe('RuntimeController', () => {
         started.resolve(undefined);
         return late.promise;
       }
-      return temperatureOutputs(...args);
+      return evaluateProgram(...args);
     });
     const controller = new RuntimeController(v1.answerId, engine);
     await controller.apply(v2);
@@ -438,8 +460,8 @@ describe('事件计算', () => {
   it('按顺序读取最新状态，原子提交每个动作并以新值试算后续版本', async () => {
     const calculating = deferred<void>();
     const release = deferred<void>();
-    const engine = fakeEngine(async (source, state, outputs) => {
-      if (source !== actionSource) return temperatureOutputs(source, state, outputs);
+    const engine = fakeEngine(async (source, state, outputs, kinds) => {
+      if (source !== actionSource) return evaluateProgram(source, state, outputs, kinds);
       if (state.$event === 30) {
         calculating.resolve(undefined);
         await release.promise;
@@ -480,8 +502,8 @@ describe('事件计算', () => {
     { values: { s1: 30, count: '1' }, phase: 'state' },
     { values: { s1: 101, count: 1 }, phase: 'tree' },
   ])('拒绝 $phase 错误并保留整份已提交界面', async ({ values, phase }) => {
-    const engine = fakeEngine(async (source, state, outputs) => {
-      if (source !== actionSource) return temperatureOutputs(source, state, outputs);
+    const engine = fakeEngine(async (source, state, outputs, kinds) => {
+      if (source !== actionSource) return evaluateProgram(source, state, outputs, kinds);
       return state.$event === 30 ? values : { s1: state.$event, count: 1 };
     });
     const controller = new RuntimeController(v2.answerId, engine);
@@ -499,8 +521,8 @@ describe('事件计算', () => {
   it('忽略输入校验未通过的动作并在销毁时释放等待中的计算', async () => {
     const calculating = deferred<void>();
     const result = deferred<Values>();
-    const engine = fakeEngine(async (source, state, outputs) => {
-      if (source !== actionSource) return temperatureOutputs(source, state, outputs);
+    const engine = fakeEngine(async (source, state, outputs, kinds) => {
+      if (source !== actionSource) return evaluateProgram(source, state, outputs, kinds);
       calculating.resolve(undefined);
       return result.promise;
     });

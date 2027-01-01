@@ -4,7 +4,6 @@ import { makeModelRecord, SourceCompiler } from '../../compiler/src/index';
 import { RuntimeController } from './controller';
 import type { ExecutionEngine } from './engine';
 import { materialize } from './materialize';
-import { prepareRender } from './render-program';
 import { preservesVisible } from './preserve-visible';
 import { createQuickJSEngine } from './quickjs';
 
@@ -67,18 +66,15 @@ it('用试算期间的新输入重算候选，保留已有控件、派生读数�
     jsx('<Slider label="温度" value={rate} onChange={setRate} />') +
     js('const config = JSON.stringify({temperature});') + jsx('<CopyButton text={String(config)} label="复制" />') +
     jsx('<Value value={rate + 1} />'), 'rate', markdown('后续内容'));
-  const previousOutput = before.targets.find(target => target.prop === 'value' && target.output)?.output;
-  const nextOutput = after.targets.find(target => target.prop === 'value' && target.output)?.output;
-  expect(previousOutput).toBeDefined();
-  expect(nextOutput).toBeDefined();
-  expect(nextOutput).not.toBe(previousOutput);
+  expect(before.sites).toContainEqual(expect.objectContaining({ type: 'Value', fields: ['value'] }));
+  expect(after.sites).toContainEqual(expect.objectContaining({ type: 'Value', fields: ['value'] }));
+  expect(after.outputs).not.toEqual(before.outputs);
 
   const engine = await createQuickJSEngine();
   const started = deferred();
   const release = deferred();
   const trials: number[] = [];
-  // 引擎收到链接后的完整候选，单独的计算段不会再触发暂停。
-  const candidateSource = prepareRender(after).linked!.source;
+  const candidateSource = after.source;
   const gated: ExecutionEngine = {
     async evaluate(source, state, outputs, collections) {
       if (source === candidateSource && typeof state.rate === 'number') {
@@ -117,7 +113,8 @@ it('允许追加正文并保留动态控件的实际交互', async () => {
   const controls = jsx('<Box>{[1].map(id => <Checkbox key={id} label="动态选项" checked={enabled} onChange={value => setEnabled(value)} />)}</Box>');
   const before = build(setup + controls + markdown('已有')).program;
   const after = build(setup + js('const extra = 3;') + controls + markdown('已有及后文') + jsx('<Value value={extra} />')).program;
-  expect(after.views?.[0].source).not.toBe(before.views?.[0].source);
+  expect(after.source).not.toBe(before.source);
+  expect(after.regions).toEqual(before.regions);
   const engine = await createQuickJSEngine();
   const runtime = new RuntimeController(answerId, engine);
   try {

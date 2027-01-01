@@ -60,7 +60,9 @@ describe.each(modelProtocols)('%s scoped repairs', protocol => {
     const program = compileSource(effective, 'edits', protocol);
     const engine = await createQuickJSEngine();
     try {
-      const values = await engine.evaluate(program.source, { memory: false, rank: true }, program.outputs);
+      const values = await engine.evaluate(
+        program.source, { memory: false, rank: true }, [...program.outputs, '$ui'], { ...program.collections, $ui: 'ui' },
+      );
       expect(JSON.parse(values.config as string)).toEqual({ 记忆: false });
     } finally { engine.dispose(); }
   });
@@ -87,7 +89,9 @@ describe.each(modelProtocols)('%s scoped repairs', protocol => {
     const engine = await createQuickJSEngine();
     try {
       for (const memory of [true, false]) {
-        const values = await engine.evaluate(program.source, { memory, rank: false }, program.outputs);
+        const values = await engine.evaluate(
+          program.source, { memory, rank: false }, [...program.outputs, '$ui'], { ...program.collections, $ui: 'ui' },
+        );
         expect(JSON.parse(values.config as string)).toEqual({ 实验名: 'private-value😀', 记忆: memory, 排序: false });
       }
     } finally { engine.dispose(); }

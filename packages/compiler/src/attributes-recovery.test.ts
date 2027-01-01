@@ -2,7 +2,7 @@ import { BlockSourceParser } from '@iui/parser';
 import { applyRepairRecords, modelProtocols, type ModelProtocol } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
 import { repairAttributes } from './attributes-recovery';
-import { compileSource, SourceCompiler } from './index';
+import { compileSource, SourceCompiler, inspectPlan } from './index';
 
 function wrap(protocol: ModelProtocol, jsx: string): string {
   const example = '🧪\n```jsx\n<Text content="样例" size="medium" />\n```';
@@ -27,7 +27,7 @@ describe.each(modelProtocols)('%s 的本地属性修复', protocol => {
     expect(result.diagnostic).toBeUndefined();
     expect(result.diagnostics).toBeUndefined();
     expect(compiler.source).toBe(source);
-    expect(result.snapshot?.root.children?.at(-1)).toMatchObject({
+    expect(inspectPlan(result.snapshot!).root.children?.at(-1)).toMatchObject({
       type: 'Grid', props: { columns: 2 }, children: [{
         type: 'Card', props: { border: false }, children: [
           { type: 'Badge', props: { content: '🧪', size: 'lg', tone: 'neutral' } },
@@ -74,7 +74,7 @@ describe.each(modelProtocols)('%s 的本地属性修复', protocol => {
     const result = new SourceCompiler('strict', { recover: true, protocol }).replace(source, true);
     expect(result.diagnostics).toHaveLength(unsupported.length);
     expect(result.repairs).toBeUndefined();
-    const box = result.snapshot?.root.children?.at(-1);
+    const box = inspectPlan(result.snapshot!).root.children?.at(-1);
     expect(box?.children).toHaveLength(1);
     expect(box?.children?.[0].props).toMatchObject({ content: '保留' });
     expect(result.snapshot?.bindings).toEqual([]);

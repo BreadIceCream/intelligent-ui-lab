@@ -31,35 +31,42 @@ function reverified(worker: WorkerEngine): ExecutionEngine {
 
 function values(count: number) {
   return Array.from({ length: count }, (_, index) => ({
-    site: 0, key: `row-${index}`, props: { value: index === 0 ? -0 : index * count, tone: count === 10 ? 'accent' : 'unknown' }, children: [],
+    id: JSON.stringify(['items', [[0, `row-${index}`]]]), type: 'Value',
+    props: { value: index === 0 ? -0 : index * count, tone: count === 10 ? 'accent' : 'unknown' },
   }));
 }
 
 function snapshot(count: number): ProgramSnapshot {
   return {
-    schemaVersion: 1, answerId: 'worker-boundary', version: 1, states: { count }, source: 'state', outputs: [],
-    root: { id: 'root', type: 'Box', props: {}, children: [
-      { id: 'count', type: 'Slider', props: { label: '数量', value: count, min: 1, max: 100, disabled: false, onChange: 'e1' } },
-      { id: 'list', type: 'List', props: { ordered: false }, children: [] },
-    ] },
-    targets: [{ nodeId: 'count', prop: 'value', state: 'count' }],
+    schemaVersion: 2, answerId: 'worker-boundary', version: 1, states: { count }, source: 'return {};', outputs: [], collections: {},
+    sites: [
+      { id: 'root', type: 'Box', fields: [] },
+      { id: 'count', type: 'Slider', fields: ['value'], read: 'count' },
+      { id: 'list', type: 'List', fields: [] },
+    ],
     bindings: [{ nodeId: 'count', eventId: 'e1', state: 'count' }],
-    views: [{ id: 'items', parentId: 'list', index: 0, source: 'view', templates: [
-      { type: 'Value', props: {}, dynamic: ['value', 'tone'] },
-    ] }],
+    regions: [{ id: 'items', sites: [{ type: 'Value', fields: ['value', 'tone'] }] }],
   };
 }
 
+function tree(count: number, children = values(count)) {
+  return { id: 'root', type: 'Box', props: {}, children: [
+    { id: 'count', type: 'Slider', props: { label: '数量', value: count, min: 1, max: 100, disabled: false, onChange: 'e1' } },
+    { id: 'list', type: 'List', props: { ordered: false }, children },
+  ] };
+}
+
 function reply(request: WorkerRequest): WorkerReply<unknown> {
-  const { id, source, state } = request;
-  if (source !== 'view') return { type: 'packed', id, json: '{}' };
+  const { id, state } = request;
+  expect(request.outputs).toEqual(['$ui']);
+  expect(request.collections).toEqual({ $ui: 'ui' });
   const count = state.count as number;
-  if (count === 4) return { type: 'packed', id, json: '{"view":{"__proto__":true}}' };
+  if (count === 4) return { type: 'packed', id, json: '{"$ui":{"__proto__":true}}' };
   if (count === 6) return { type: 'error', id, code: 'limit' };
-  if (count === 7) return { type: 'packed', id, json: JSON.stringify({ view: '字'.repeat(22_000) }) };
-  const view = values(count);
-  if (count === 5) view[1].key = view[0].key;
-  return { type: 'result', id, values: { view } };
+  if (count === 7) return { type: 'packed', id, json: JSON.stringify({ $ui: '字'.repeat(200_000) }) };
+  const children = values(count);
+  if (count === 5) children[1].id = children[0].id;
+  return { type: 'result', id, values: { $ui: tree(count, children) } };
 }
 
 it('原生 Worker 的一次回包校验与通用复核结果一致，保留键、事务及恢复语义', async () => {
@@ -150,20 +157,20 @@ it('原生结果与迁移中的传输对象没有可变引用共享', async () =
 // $env:IUI_BENCH_WORKER='1'; node_modules/.bin/vitest.cmd run packages/runtime/src/worker-boundary.test.ts
 it.runIf(process.env.IUI_BENCH_WORKER === '1')('对照同一 packed 回包的主线程校验成本', async () => {
   for (const length of [10, 100, 240]) {
-    const json = JSON.stringify({ view: values(length) });
+    const json = JSON.stringify({ $ui: tree(length) });
     const { engine } = fixtureEngine(({ id }) => ({ type: 'packed', id, json }));
     const choices = [reverified(engine), engine];
     async function run(target: ExecutionEngine, count: number): Promise<number> {
       const started = performance.now();
       for (let i = 0; i < count; i++) {
-        const result = await evaluateOutputs(target, '', {}, ['view'], { view: 'data' });
+        const result = await evaluateOutputs(target, '', {}, ['$ui'], { $ui: 'ui' });
         if (!result.ok) throw Error('基准回包无效');
       }
       return (performance.now() - started) / count;
     }
     try {
-      const expected = await evaluateOutputs(choices[0], '', {}, ['view'], { view: 'data' });
-      expect(await evaluateOutputs(choices[1], '', {}, ['view'], { view: 'data' })).toStrictEqual(expected);
+      const expected = await evaluateOutputs(choices[0], '', {}, ['$ui'], { $ui: 'ui' });
+      expect(await evaluateOutputs(choices[1], '', {}, ['$ui'], { $ui: 'ui' })).toStrictEqual(expected);
       const repeats = 90;
       const times: number[][] = [[], []];
       for (const target of choices) await run(target, 50);

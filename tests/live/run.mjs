@@ -334,12 +334,12 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
         }
         if (message.type === 'program.snapshot') {
           meta.firstProgram ??= ms;
-          const views = message.program.views ?? [];
-          if (message.program.bindings.length || views.some(view => view.templates.some(t => t.writes?.length))) {
+          const { regions, sites } = message.program;
+          if (message.program.bindings.length || regions.some(region => region.sites.some(t => t.writes?.length))) {
             meta.firstBinding ??= ms;
           }
-          if (message.program.targets.length || views.length) meta.firstComputed ??= ms;
-          if (views.length) meta.firstView ??= ms;
+          if (sites.some(site => site.fields.length) || regions.length) meta.firstComputed ??= ms;
+          if (regions.length) meta.firstView ??= ms;
           meta.versions++;
         }
       }

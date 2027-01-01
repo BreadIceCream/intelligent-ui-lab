@@ -1,4 +1,4 @@
-import type { CompileDiagnostic, CompileResult } from '@iui/compiler';
+import { inspectPlan, type CompileDiagnostic, type CompileResult } from '@iui/compiler';
 import { RepairCoordinator } from './repair/coordinator';
 import { componentMetadata, includesApiKey, maxModelSourceBytes, Utf8ByteCounter, type AnswerUsage, type ModelLookup, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import type { openSse } from '../sse';
@@ -128,6 +128,7 @@ export async function runAnswer(
   let previewOpen = previewsMarkdown;
   let markdownCursor: Parameters<RepairCoordinator['session']['markdownDelta']>[0];
   let latest: ProgramSnapshot | undefined;
+  let publishedVersion = 0;
   let usage: AnswerUsage | undefined;
   let providerMessage: string | undefined;
   const terminalEnvelope = () => {
@@ -160,12 +161,14 @@ export async function runAnswer(
     if (result.diagnostic) throw await rejectOutput(result.diagnostic);
     if (result.snapshot) {
       // 试编译使用独立的编译器，外部版本只由已发布的序列决定。
-      const program = { ...result.snapshot, version: (latest?.version ?? 0) + 1 };
+      const program = { ...result.snapshot, version: publishedVersion + 1 };
       if (request.mode === 'live' && result.repairs?.length) {
         await channel.send({ ...envelope, type: 'repair.records', version: program.version, repairs: result.repairs });
       }
       await channel.send({ ...envelope, type: 'program.snapshot', program });
-      latest = program;
+      publishedVersion = program.version;
+      // 修复复核需要编译器关联到原快照的计划。
+      latest = result.snapshot;
       if (!repairCandidate) markdownCursor = undefined;
     }
   }
@@ -182,7 +185,7 @@ export async function runAnswer(
     const deadline = settings?.enabled ? settings.timeoutMs ?? timeoutMs : timeoutMs;
     // 同一问题的所有查阅、正文及修复共享显式时限，留空时仅响应取消和断开。
     if (deadline !== undefined) timer = setTimeout(() => stop.abort(), deadline);
-    const work = new RepairCoordinator(request, settings, signal, m => channel.send(m), () => latest, publish);
+    const work = new RepairCoordinator(request, settings, signal, m => channel.send(m), publish);
     coordinator = work;
     let source = '';
     const bytes = new Utf8ByteCounter();
@@ -268,12 +271,13 @@ export async function runAnswer(
     await work.drain();
     const hadRecoverableError = work.session.incomplete;
     signal.throwIfAborted();
-    if (!latest?.root.children?.length ||
-        latest.root.children.every(node => node.type === 'Markdown' && !node.props.content.trim()) ||
-        (hadRecoverableError && !isRenderable(latest.root))) {
+    const root = latest && inspectPlan(latest).root;
+    if (!root?.children?.length ||
+        root.children.every(node => node.type === 'Markdown' && !node.props.content.trim()) ||
+        (hadRecoverableError && !isRenderable(root))) {
       throw new OutputError('模型未返回可显示的内容。');
     }
-    const baseline = work.session.terminalBaseline(latest);
+    const baseline = work.session.terminalBaseline(publishedVersion);
     if (baseline) {
       await channel.send({ ...envelope, type: 'repair.baseline', ...baseline });
       signal.throwIfAborted();

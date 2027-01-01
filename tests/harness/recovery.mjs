@@ -60,7 +60,6 @@ async function localCase({ id, code, healthy, broken }, recovery, tools) {
           throw new Error('本地案例意外派发了模型修复。');
         }
       },
-      () => runtime.getSnapshot().program ?? undefined,
       async ({ diagnostics, diagnostic, snapshot, repairs }) => {
         assert(!diagnostic && !diagnostics?.length, '恢复编译留下诊断。');
         if (repairs) records.push(...repairs);

@@ -156,7 +156,8 @@ test('末版运行时拒绝不误报完成、不泄露内部标识并保留控�
   await page.route('**/api/answer', async route => {
     const { answerId } = route.request().postDataJSON() as { answerId: string };
     const valid = { ...temperatureReplay[1], answerId };
-    const rejected = { ...temperatureReplay[2], answerId, source: 'return { privateMarker: 1 / 0 };', outputs: ['privateMarker'], targets: valid.targets };
+    const rejected = { ...valid, version: 3, outputs: ['privateMarker'],
+      source: valid.source.replace('return {};', 'return { privateMarker: 1 / 0 };') };
     const messages = [
       { type: 'answer.start' },
       { type: 'program.snapshot', program: valid },

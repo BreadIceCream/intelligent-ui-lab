@@ -1,4 +1,4 @@
-import type { ProgramSnapshot, StreamMessage } from '@iui/protocol';
+import type { ProgramSnapshot, StreamMessage, UINode } from '@iui/protocol';
 import type { RuntimeSnapshot } from '@iui/runtime';
 import { expect, it, vi } from 'vitest';
 import { ExperimentJournal, serializeReplay, serializeSummary, summarizeExperiment } from './journal';
@@ -10,9 +10,10 @@ const meta = { answerId, mode: 'live', protocol: 'legacy' } as const;
 const start = { ...envelope, type: 'answer.start' } as const;
 const delta = { ...envelope, type: 'model.delta', delta: 'private-model-output' } as const;
 const complete = { ...envelope, type: 'answer.complete', usage: { inputTokens: 0, outputTokens: 10 } } as const;
+const tree: UINode = { id: 'root', type: 'Box', props: {}, children: [] };
 const program: ProgramSnapshot = {
-  ...envelope, version: 1, source: 'return {}; // private-source', outputs: [], states: {},
-  root: { id: 'root', type: 'Box', props: {}, children: [] }, bindings: [], targets: [],
+  ...envelope, schemaVersion: 2, version: 1, source: `return { $ui: ${JSON.stringify(tree)} }; // private-source`,
+  outputs: [], states: {}, bindings: [], collections: {}, regions: [], sites: [{ id: tree.id, type: tree.type, fields: [] }],
 };
 const event = { type: 'input', nodeId: 'private-node', eventId: 'e1', value: 'private-user-input' } as const;
 const diagnostic = { answerId, version: 1, phase: 'tree', path: '$.props', message: 'private-rejection' } as const;
@@ -20,7 +21,7 @@ const diagnostic = { answerId, version: 1, phase: 'tree', path: '$.props', messa
 function snapshot(overrides: Partial<RuntimeSnapshot> = {}): RuntimeSnapshot {
   return {
     answerId, version: 1, stateRevision: 0, eventCount: 0, lastEvent: null, state: {}, outputs: {}, program,
-    tree: program.root, diagnostic: null, visualRecoveryCount: 0, visualRecoveries: [], ...overrides,
+    tree, diagnostic: null, visualRecoveryCount: 0, visualRecoveries: [], ...overrides,
   };
 }
 
