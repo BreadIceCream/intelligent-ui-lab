@@ -40,6 +40,16 @@ function apply(raw: string, record: RepairRecord, protocol: ModelProtocol): stri
 }
 
 describe.each(modelProtocols)('%s 通用单元授权', protocol => {
+  it.each(['save', 'v => save(v)'])('修复标签属性时保留已验证的同步事件 %s', handler => {
+    const js = 'const [n,write]=useState(0); function save(v){write(v+1)}';
+    const jsx = '<Slider caption="数量" value={n} onChange={' + handler + '}/>';
+    const target = find(protocol, source(protocol, { js }, { jsx }), true);
+    const repaired = jsx.replace('caption', 'label');
+    expect(makeUnitRepair(target, repaired, null, protocol)).toBeDefined();
+    expect(makeUnitRepair(target, repaired.replace(handler, 'v => save(0)'), null, protocol)).toBeUndefined();
+    expect(makeUnitRepair(target, repaired.replace(handler, 'write'), null, protocol)).toBeUndefined();
+  });
+
   it('重组嵌套叶节点并保留原提示与图标', () => {
     const original = '<Tooltip label="报名 📌" content="仅登记当天到场人员"><Icon name="info" label="说明图标" /></Tooltip>';
     const raw = source(protocol, { md: '开始 🚀' }, { jsx: '<Box>' + original + '<Text content="独立后文" /></Box>' });

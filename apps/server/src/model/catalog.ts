@@ -4,13 +4,13 @@ import type { OutputBlock } from './formats';
 type Parameter = { name: string; label: string; detail: string };
 const componentSpecificFields = new Set(['tone', 'variant', 'weight', 'value', 'onChange', 'title']);
 
-const changeHandler = (prop: string) => `与 ${prop} 对应的 setter`;
+const changeHandler = (prop: string) => `与 ${prop} 对应的 setter 或同步回调`;
 
 function describeParameter(
   name: string, field: ComponentField, control: ComponentDefinition['control'],
 ): Parameter {
   if (name === control?.event) {
-    return { name, label: name, detail: control.event === 'onChange' ? changeHandler(control.prop) : 'setter 回调' };
+    return { name, label: name, detail: control.event === 'onChange' ? changeHandler(control.prop) : '无参同步回调' };
   }
   const optional = !field.required;
   const details = [field.rule];
@@ -108,7 +108,7 @@ export function compactCatalog(): string[] {
   const date = describeParameter('value', componentMetadata.DatePicker.jsxFields.value, undefined).detail;
   const types = new Map([[icons, '图标名'], [date, '日期']]);
   for (const { control } of Object.values(componentMetadata)) {
-    if (control?.event === 'onChange') types.set(changeHandler(control.prop), `${control.prop} setter`);
+    if (control?.event === 'onChange') types.set(changeHandler(control.prop), `${control.prop} 事件`);
   }
   const short = (detail: string) => types.get(detail) ?? detail;
   const lookup = new Map<string, string>();

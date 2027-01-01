@@ -5,6 +5,7 @@ import { controlBindings } from './binding-evidence';
 import type { ControlKind, ControlRead } from './control-binding';
 import { CompileError, CompileLimitError } from './diagnostic';
 import { hasProtectedChoiceConflict } from './option-edits';
+import type { EventEffects } from './event-effects';
 import { attributeValue, checkExpressionBudget, literal } from './expression-rules';
 import { auditNative, deniedNativeReferences, nativeGlobals } from './native-policy';
 import { allowedName, type UnitState } from './unit-syntax';
@@ -13,6 +14,7 @@ const visit = typeof traverse === 'function' ? traverse : (traverse as { default
 
 export type UnitEnvironment = {
   names: ReadonlySet<string>;
+  effects?: EventEffects;
   states: ReadonlyMap<string, UnitState>;
   scalars: ReadonlySet<string>;
   missing?: ReadonlySet<string>;
@@ -218,6 +220,13 @@ export function inspectUnit(
   const missing = new Set<t.Identifier>();
   const permitsEffects = effectBoundary(env, setters);
   const fixedReads = new Set<t.Expression>();
+  const fixedEvents = new Set<UnitControl>();
+  function retainedHelper(path: NodePath<t.Identifier>) {
+    if (path.scope.getBinding(path.node.name)) return;
+    const effect = env.effects?.get(path.node.name);
+    const control = effect && enabledEvent(path, hosts);
+    return control && fixedEvents.has(control) ? effect : undefined;
+  }
   const body = [t.expressionStatement(node)];
   let allowed = true;
   let checked = 0;
@@ -236,7 +245,8 @@ export function inspectUnit(
         // 仍逐节点检查自由引用、写入、权限和预算，新增或改写调用必须通过独立的副作用检查。
         const lockedCall = invocation(path) && (fixedReads.has(path.node) ||
           path.findParent(parent => parent.isExpression() && fixedReads.has(parent.node)));
-        if (!lockedCall && !permitsEffects(path)) {
+        const callee = path.isCallExpression() && path.get('callee');
+        if (!lockedCall && !(callee && callee.isIdentifier() && retainedHelper(callee)) && !permitsEffects(path)) {
           allowed = false;
           deny?.('effects');
         }
@@ -274,6 +284,10 @@ export function inspectUnit(
                 (previous?.projection && !previous.setup && t.isNodesEquivalent(previous.projection, control.projection)))) {
               fixedReads.add(control.projection);
             }
+            // 已证明的事件可以原样随控件保留，不允许候选改写内部调用或复用其权限。
+            const handler = control.bindings.get(control.event);
+            const prior = previous?.bindings.get(control.event);
+            if (handler && (original || (prior && t.isNodesEquivalent(prior, handler)))) fixedEvents.add(control);
             hosts.set(current, control);
             result.controls.push(control);
             result.reserved.events++;
@@ -316,6 +330,16 @@ export function inspectUnit(
         if (path.scope.getBinding(name)) return;
         const setter = setters.get(name);
         const control = enabledEvent(path, hosts);
+        if (env.effects?.has(name)) {
+          const helper = retainedHelper(path);
+          if (!helper || !control || !env.names.has(name)) {
+            allowed = false;
+            deny?.('effects');
+            path.stop();
+            return;
+          }
+          for (const state of helper.writes) control.writes.add(state);
+        }
         if (setter !== undefined) {
           const parent = path.parentPath;
           const direct = parent.isJSXExpressionContainer();

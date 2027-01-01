@@ -3,6 +3,7 @@ import type { JSXElement, JSXExpressionContainer } from '@babel/types';
 import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type JsxPreview, type MarkdownCursor, type SourceItem } from '@iui/parser';
 import { applyRepairRecords, modelProtocols, type ModelProtocol, type ProgramSnapshot, type RepairRecord } from '@iui/protocol';
 import { repairAttributes } from './attributes-recovery';
+import type { EventEffects } from './event-effects';
 import { repairScope } from './repair-scope';
 import { collectViewFaults, maxSkippedElements, omitElements } from './view-recovery';
 import { JsxPreviews, type CompletedInput } from './jsx-previews';
@@ -11,7 +12,7 @@ export type { DependencyIssue } from './dependencies';
 import { createIdentityPlan, type RepairIdentity } from './identity';
 export type { RepairIdentity } from './identity';
 import { CompileError, CompileLimitError, DeclarationConflictError, UnresolvedReferenceError, type CompileDiagnostic } from './diagnostic';
-import { checkSourceSize, compileItems, inspectPlan, parse, versionProgram } from './program';
+import { checkSourceSize, compileDraft, compileItems, inspectPlan, parse, versionProgram } from './program';
 import { findRepairTargets, findUnitTargets, type RepairSkip, type RepairTarget, type UnitFault } from './repair-targets';
 
 export { CompileError, type CompileDiagnostic } from './diagnostic';
@@ -115,6 +116,7 @@ export class SourceCompiler {
   readonly #viewSites = new Map<number, ViewFailure>();
   #lastFenceHint?: number;
   #issues: DependencyIssue[] = [];
+  #effects?: EventEffects;
   #suspendedStates?: ProgramSnapshot['states'];
   #repairItems: SourceItem[] = [];
   #plan?: RepairPlan;
@@ -165,7 +167,7 @@ export class SourceCompiler {
     if (!this.options.recover || !this.hasUnresolvedErrors || !this.#repairItems.length) {
       return this.#plan = { final, targets: [], skipped };
     }
-    const scope = repairScope(this.#originalItems, this.#issues);
+    const scope = repairScope(this.#originalItems, this.#issues, this.#effects);
     const faults: UnitFault[] = [];
     for (const [start, site] of this.#viewSites) {
       if (site.kind === 'located' && !scope.awaitsDeclaration(site.fault)) faults.push(site.fault);
@@ -283,6 +285,7 @@ export class SourceCompiler {
           try { applyRepairRecords(fullText, repaired.repairs); }
           catch { throw new CompileLimitError('compile', 1, '修复记录或有效源码超过限制'); }
         }
+        this.#effects = undefined;
         const isolated = isolateDependencies(repaired.items, fullText, protocol);
         items = isolated.items;
         this.#originalItems = repaired.items.filter(completedLegacy);
@@ -327,8 +330,10 @@ export class SourceCompiler {
         try {
           // 重新构造完整草案，失败节点已经登记的输出、动作、ID 不得进入下一次尝试。
           waiting?.clear();
-          program = compileItems(items, this.answerId, identities, reservedChecks, waiting, skipped,
+          const draft = compileDraft(items, this.answerId, identities, reservedChecks, waiting, skipped,
             this.options.recover ? undefined : legacyRoots);
+          program = draft.program;
+          this.#effects = draft.effects;
           break;
         } catch (error) {
           if (!this.options.recover || !(error instanceof CompileError) ||

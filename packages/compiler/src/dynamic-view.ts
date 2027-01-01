@@ -155,7 +155,8 @@ export function compileDynamicView(node: t.Program | t.Expression, audit: AuditV
         let callback = event.expression;
         if (t.isIdentifier(callback)) {
           const value = t.identifier('$iuiValue');
-          callback = t.arrowFunctionExpression([value], t.callExpression(callback, [value]));
+          const args = event.change ? [value] : [];
+          callback = t.arrowFunctionExpression(args, t.callExpression(callback, args));
         }
         handler = t.arrayExpression([
           t.arrayExpression([...event.writes].map(state => t.stringLiteral(state))),

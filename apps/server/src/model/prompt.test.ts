@@ -107,11 +107,11 @@ it('includes shared defaults, allowed values and the distinction between event a
   expect(prompt).toMatch(/^Slider .*value\* 数值，min\? 数值（默认 0），max\? 数值（默认 100）/mu);
   expect(prompt).toMatch(/^Image .*aspectRatio\?\* 16:9\/4:3\/1:1\/3:2\/2:3\/3:4\/9:16（默认 "16:9"），fit\?\* cover\/contain（默认 "cover"）/mu);
   expect(prompt).toMatch(/^Badge .*tone\?\* neutral\/success\/warning\/info\/danger\/accent（默认 "neutral"）/mu);
-  expect(prompt).toMatch(/^Button .*onClick setter 回调，disabled\?\* 布尔（默认 false）/mu);
-  expect(prompt).toMatch(/^Checkbox .*onChange 与 checked 对应的 setter/mu);
+  expect(prompt).toMatch(/^Button .*onClick 无参同步回调，disabled\?\* 布尔（默认 false）/mu);
+  expect(prompt).toMatch(/^Checkbox .*onChange 与 checked 对应的 setter 或同步回调/mu);
   expect(prompt).toMatch(/^Value .*scale\? 数值（默认 1），offset\? 数值（默认 0），precision\?\* .*默认 2/mu);
-  expect(prompt).toContain('value={n} onChange={setN} 绑定同一已声明状态');
-  expect(prompt).toContain('onClick={() => setN(n + 1)}');
+  expect(prompt).toContain('onChange 接收新值，可绑定匹配的 setter 或同步回调');
+  expect(prompt).toContain('onClick 为无参回调');
   expect(prompt).not.toMatch(/\bfallback\b|\bsetTo\b/u);
 });
 
@@ -131,7 +131,7 @@ it.each(modelProtocols)('expands every compact %s field back to the shared contr
   expect(containers).toEqual(componentTypes.filter(type => componentMetadata[type].container));
   expect(catalog).toContain('每个组件只允许自己这一行列出的属性，未列出就不能用');
   expect(catalog).not.toContain('公共属性');
-  expect(catalog).toContain('仅动态列表项的根组件另需 key');
+  expect(catalog).toContain('动态列表项根需稳定的 key');
   const [, typeAndEntries] = catalog.split('\n类型\n');
   const [typeText, commonAndEntries] = typeAndEntries.split('\n字段词典\n');
   const types = new Map(typeText.split('\n').map(line => {
@@ -172,7 +172,7 @@ it.each(modelProtocols)('expands every compact %s field back to the shared contr
       if (field === control?.event) {
         expect(definition.required).toBe(true);
         expect(definition.target).toBeUndefined();
-        return [field, control.event === 'onClick' ? 'setter 回调' : `与 ${control.prop} 对应的 setter`];
+        return [field, control.event === 'onClick' ? '无参同步回调' : `与 ${control.prop} 对应的 setter 或同步回调`];
       }
       const requiresValue = name === 'Value' && field === 'value';
       const label = `${field}${definition.required || requiresValue ? '' : '?'}${definition.target === undefined ? '' : '*'}`;
@@ -209,8 +209,8 @@ it.each(modelProtocols)('%s names the state property next to each change handler
     const control = componentMetadata[type].control;
     if (control?.event !== 'onChange') continue;
     const row = catalog.split('\n').find(line => line.startsWith(type + ' '));
-    expect(row).toContain(`onChange ${control.prop} setter`);
-    expect(prompt).toContain(`${control.prop} setter = 与 ${control.prop} 对应的 setter`);
+    expect(row).toContain(`onChange ${control.prop} 事件`);
+    expect(prompt).toContain(`${control.prop} 事件 = 与 ${control.prop} 对应的 setter 或同步回调`);
   }
 });
 
@@ -228,8 +228,8 @@ it.each(modelProtocols)('%s explains how to publish a usable first section witho
     const guidance = buildInstructions(protocol, style).split('每个组件只允许')[0];
     expect(guidance).toContain('依赖就绪的完整组件或分组可在外层闭合前预览');
     expect(guidance).toMatch(/长界面.*先.*控件.*结果/u);
-    expect(guidance).toContain('同组布局保持完整');
-    expect(guidance).toContain('条件和列表表达式只放在静态容器内');
+    expect(guidance).toContain('容器子项支持条件、列表和返回 JSX 的函数');
+    expect(guidance).toContain('最终闭合所有标签及执行边界');
     expect(guidance).toContain('初值、重置值须匹配选项字符串或 value');
     expect(guidance).toContain('复制与显示同单位、同精度');
     expect(guidance).not.toMatch(/Agent Evaluation|评估台|烧瓶/u);
@@ -346,8 +346,8 @@ it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations i
 });
 
 it.each([
-  ['expanded', 'Intelligent UI 输出指令 v18-expanded'],
-  ['compact', 'Intelligent UI 输出指令 v18'],
+  ['expanded', 'Intelligent UI 输出指令 v19-expanded'],
+  ['compact', 'Intelligent UI 输出指令 v19'],
 ] as const)('builds versioned %s instructions without SDK settings, secrets or evaluation topics', (layout, heading) => {
   const instructions = () => layout === 'expanded' ? buildInstructions('legacy', 'expanded') : buildInstructions('legacy');
   const baseline = instructions();
@@ -376,9 +376,9 @@ it('covers the same component registry in the page groups and production topics'
 
 it.each(modelProtocols)('compiles the %s initial example and all generated component examples', async protocol => {
   const prompt = buildGenerationInstructions(protocol, false);
-  expect(prompt.startsWith('Intelligent UI 输出指令 v18\n')).toBe(true);
+  expect(prompt.startsWith('Intelligent UI 输出指令 v19\n')).toBe(true);
   expect(Buffer.byteLength(prompt)).toBeLessThan(Buffer.byteLength(buildInstructions(protocol)));
-  expect(prompt).toContain('静态内容直接用 Markdown');
+  expect(prompt).toContain('静态内容可用 Markdown');
   expect(prompt).toContain('空数组和空字符串是否适用于某字段，以该字段契约为准');
   expect(prompt).toContain('始终沿用本轮协议');
   const example = prompt.split('\n最小交互示例\n')[1];
@@ -414,5 +414,21 @@ it.each(['cfg', 'json'] as const)('gives %s its own format and keeps the shared 
     expect(collectionBlocks.map(Object.keys)).toEqual([['js'], ['jsx'], ['js'], ['jsx'], ['jsx']]);
     expect(collectionBlocks[4].jsx).toContain('<Table');
     expect(JSON.parse(dynamicView).blocks.map(Object.keys)).toEqual([['js'], ['jsx']]);
+  }
+});
+
+it.each(modelProtocols)('%s 实际各轮指令说明可选能力，示例不指定实现方式', protocol => {
+  for (const lookup of [true, false]) {
+    const prompt = buildGenerationInstructions(protocol, lookup);
+    const guidance = prompt.split('组件索引')[0];
+    expect(guidance).toContain('示例仅供参考');
+    expect(guidance).toContain('具名回调');
+    expect(guidance).toContain('key 是单独的身份标识');
+    if (!lookup) expect(guidance).toContain('无法确认必填项或约束时，改用已知合法的组件或 Markdown');
+    if (protocol === 'legacy') expect(guidance).toContain('JSX 表达式可求值，事件回调在触发时执行');
+    if (protocol === 'cfg') expect(guidance).not.toContain('改选 B');
+    expect(guidance).toContain('事件是唯一的状态写入口');
+    expect(guidance).not.toMatch(/推荐用 setX|必须用 map|\.map\(|onClick=|行内回调按 ID|条件和列表表达式只放在静态容器/u);
+    expect(guidance).toContain('始终沿用本轮协议');
   }
 });

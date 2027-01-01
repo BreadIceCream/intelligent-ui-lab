@@ -2,6 +2,7 @@ import type { Binding, NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import { matchesControlledState, type ComponentDefinition, type StateValue } from '@iui/protocol';
 import { checkEventCallback, fail } from './expression-rules';
+import type { EventEffects } from './event-effects';
 import { nativeStateReader } from './native-policy';
 
 export type ControlKind = Extract<ComponentDefinition['control'], { event: 'onChange' }>['kind'];
@@ -52,9 +53,14 @@ export function checkControlWrites(node: t.Expression, read: ControlRead | undef
 export function resolveControlEvent(
   node: t.Expression, read: ControlRead | undefined, setters: ReadonlyMap<string, string>,
   audit: (callback: t.Expression, writes: Set<string>) => void,
+  effects?: EventEffects,
 ) {
   const writes = new Set<string>();
-  if (t.isIdentifier(node)) {
+  const helper = t.isIdentifier(node) && effects?.get(node.name);
+  if (helper) {
+    if (helper.arity > (read ? 1 : 0)) fail(node, '事件函数的参数数量与控件不匹配');
+    for (const name of helper.writes) writes.add(name);
+  } else if (t.isIdentifier(node)) {
     const state = setters.get(node.name);
     if (!state || !acceptsSetter(read, state)) fail(node, '直接 setter 必须对应控件绑定的状态');
     writes.add(state);

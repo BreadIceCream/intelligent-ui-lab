@@ -2,6 +2,7 @@ import traverse, { type Binding, type NodePath, type Scope } from '@babel/traver
 import * as t from '@babel/types';
 import { componentMetadata, nativeGlobalNames, type UINode } from '@iui/protocol';
 import { CompileError, CompileLimitError, UnresolvedReferenceError } from './diagnostic';
+import { eventEffects, type EventEffects } from './event-effects';
 import { fail } from './expression-rules';
 
 // Babel 7 的 CommonJS 入口在原生 ESM 与 Vite 中展开方式不同。
@@ -33,12 +34,15 @@ type NativeContext = {
   writes?: Set<string>;
   view?: (node: t.JSXElement, path: NodePath<t.JSXElement>) => void;
   events?: ReadonlyMap<t.Expression, NativeEvent>;
+  effects?: EventEffects;
+  publishEffects?: (effects: EventEffects) => void;
   reference?: (path: NodePath<t.Identifier>) => void;
   auditMissing?: ReadonlySet<t.Identifier>;
   check: (node: t.Node, depth: number) => void;
 };
 
 export type NativeEvent = {
+  change?: boolean;
   writes: Set<string>;
   acceptsSetter?: (state: string) => boolean;
 };
@@ -219,15 +223,16 @@ function usesMissingAsCallable(path: NodePath<t.Identifier>): boolean {
   return false;
 }
 
-function checkReference(path: NodePath<t.Identifier>, context: NativeContext, written: Set<string>): void {
+function checkReference(path: NodePath<t.Identifier>, context: NativeContext, written: Set<string>,
+  effects?: ReturnType<typeof eventEffects>): void {
   const { name } = path.node;
   const binding = path.scope.getBinding(name);
   if (internalName(name) || name === 'arguments') fail(path.node, '不能访问保留的内部变量');
 
   const state = context.setters.get(name);
   const event = context.events?.get(path.node);
-  if (event) {
-    if ((binding && !hookBinding(binding, context)) || state === undefined || !event.acceptsSetter?.(state)) {
+  if (event && state !== undefined && (!binding || hookBinding(binding, context))) {
+    if (!event.acceptsSetter?.(state)) {
       fail(path.node, '直接 setter 必须对应控件绑定的状态');
     }
     event.writes.add(state);
@@ -248,6 +253,7 @@ function checkReference(path: NodePath<t.Identifier>, context: NativeContext, wr
           return;
         }
       }
+      if (effects) { effects.setter(path, state); return; }
     }
     fail(path.node, 'setter 仅可在事件中直接传入一个参数调用');
   }
@@ -352,6 +358,7 @@ export function auditNative(body: t.Statement[], context: NativeContext) {
   checkBudget(body, context.check);
   if (!body.length) return;
   const written = new Set<string>();
+  const effects = context.effects && eventEffects(context.effects, context.events, context.writes && written);
   let declared: Readonly<Record<string, Binding>> | undefined;
   function rethrow(error: unknown, path: NodePath): never {
     if (context.view) identifyViewFault(error, path);
@@ -381,7 +388,8 @@ export function auditNative(body: t.Statement[], context: NativeContext) {
       ReferencedIdentifier(path) {
         if (!path.isIdentifier()) return;
         try {
-          checkReference(path, context, written);
+          checkReference(path, context, written, effects);
+          effects?.reference(path);
           context.reference?.(path);
         } catch (error) {
           rethrow(error, path);
@@ -391,6 +399,10 @@ export function auditNative(body: t.Statement[], context: NativeContext) {
   } catch (error) {
     if (error instanceof RangeError) fail(body[0], '计算语法最多允许 64 层嵌套', CompileLimitError);
     throw error;
+  }
+  if (effects) {
+    const summary = effects.finish(declared);
+    context.publishEffects?.(summary);
   }
   if (context.writes) for (const state of written) context.writes.add(state);
   if (context.declared && declared) for (const name of Object.keys(declared)) context.declared.add(name);

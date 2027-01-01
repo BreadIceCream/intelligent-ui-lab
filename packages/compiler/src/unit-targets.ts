@@ -129,7 +129,7 @@ export function findUnitTargets(
       ...(needsSetup && { setupAt: options.setupAt }),
       reserved: options.rawJsx || locals ? { nodes: 0, events: 0 } : original.reserved,
       contract: {
-        environment: { names: available, states, scalars: env.scalars }, occupied, original, scripts,
+        environment: { names: available, states, scalars: env.scalars, effects: env.effects }, occupied, original, scripts,
         ...(options.fault?.view && { view: { context: options.fault.view, node: options.fault.node } }),
         declaration: declaration === undefined ? undefined : { name: declaration, initializer: expression },
       },
@@ -235,7 +235,7 @@ export function reviewUnitRepair(
   const value = replacement.trim();
   const environment = {
     names: new Set(contract.environment.names), states: new Map(contract.environment.states),
-    scalars: new Set(contract.environment.scalars), originalControls: contract.original.controls,
+    scalars: new Set(contract.environment.scalars), effects: contract.environment.effects, originalControls: contract.original.controls,
   };
   const added = new Set<string>();
   let insert: RepairRecord['setup'];

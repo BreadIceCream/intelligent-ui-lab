@@ -12,6 +12,7 @@ import { checkExpressionBudget, fail, stateLiteral } from './expression-rules';
 import { maxTemplateNodes } from './identity';
 import { auditNative, inspectExpressionPath, isViewData, type NativeEvent } from './native-policy';
 import { compileRender, renderSetup } from './render-program';
+import type { EventEffect, EventEffects } from './event-effects';
 import { scriptViews } from './script-views';
 
 type ScriptOptions = { auditMissing?: ReadonlySet<t.Identifier>; reservedChecks?: number };
@@ -93,6 +94,8 @@ function emitValues(outputs: ReadonlyMap<string, string>): string {
 /** 编译器仅识别 UI 状态、输出和事件边界。模型脚本在 QuickJS 里按原生 JS 运行。 */
 export class ScriptScope {
   readonly states = new Map<string, StateValue>();
+  readonly #effects = new Map<string, EventEffect>();
+  get eventEffects(): EventEffects { return this.#effects; }
   readonly #names = new Set<string>();
   readonly #setters = new Map<string, string>();
   readonly #definitions = new Map<string, Binding>();
@@ -121,6 +124,7 @@ export class ScriptScope {
     setters?: ReadonlyMap<string, string>;
     view?: (node: t.JSXElement, path: NodePath<t.JSXElement>) => void;
     events?: ReadonlyMap<t.Expression, NativeEvent>;
+    publishEffects?: (effects: EventEffects) => void;
     reference?: (path: NodePath<t.Identifier>) => void;
   } = {}) {
     const reference = options.reference ?? (path => {
@@ -129,7 +133,7 @@ export class ScriptScope {
       }
     });
     return auditNative(body, {
-      names: this.#names, setters: this.#setters, ...options, reference,
+      names: this.#names, effects: this.#effects, setters: this.#setters, ...options, reference,
       auditMissing: this.options.auditMissing,
       check: (node, depth) => checkExpressionBudget(node, depth, ++this.#visited),
     });
@@ -158,11 +162,13 @@ export class ScriptScope {
       return { ...statement, declarations };
     });
     const views = scriptViews(body, this.#viewNames);
+    let effects: EventEffects = new Map();
     let declarations: Readonly<Record<string, Binding>> | undefined;
     let readScriptControl: ReadControl | undefined;
     const compiled = compileDynamicView(t.program(program), (onElement, events) => {
       declarations = this.#audit(body, {
         hooks, declared: bindings, setters, events, reference: views.reference,
+        publishEffects: summary => { effects = summary; },
         view: (node, path) => {
           views.element(path);
           onElement(node, path);
@@ -177,7 +183,10 @@ export class ScriptScope {
       }
       return readScriptControl(path, kind);
     }, this.#viewTemplates.length);
-    const viewNames = views.names(declarations);
+    const viewNames = [...views.names(declarations)];
+    for (const name of viewNames) if (effects.has(name)) {
+      fail(declarations![name].identifier, '视图函数不能在渲染中调用 setter');
+    }
     for (const name of bindings) {
       if (!this.declares(name)) continue;
       const statement = declarations?.[name]?.path.getStatementParent()?.node;
@@ -192,6 +201,7 @@ export class ScriptScope {
     }
     for (const name of bindings) if (!this.#setters.has(name)) this.#names.add(name);
     for (const [name, binding] of Object.entries(declarations ?? {})) this.#definitions.set(name, binding);
+    for (const [name, effect] of effects) this.#effects.set(name, effect);
     for (const name of viewNames) this.#viewNames.add(name);
     this.#viewTemplates.push(...compiled.templates);
     this.#viewPaths.push(...compiled.paths);
@@ -264,10 +274,10 @@ export class ScriptScope {
       : controlState ? { directState: controlState } : undefined;
     const allowed = resolveControlEvent(node, read, this.#setters, (callback, writes) => {
       this.#audit([t.expressionStatement(callback)], { writes });
-    });
+    }, this.#effects);
     const writes = [...allowed];
     const state = controlState ?? writes[0];
-    if (t.isIdentifier(node) && controlState) return { state };
+    if (t.isIdentifier(node) && controlState && this.#setters.has(node.name)) return { state };
 
     const drafts = new Map<string, string>();
     const bridge: string[] = [];

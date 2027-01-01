@@ -1,7 +1,7 @@
 import { componentTopics, componentTypes, parseLookupComponents, type ModelProtocol, type UINode } from '@iui/protocol';
 import { componentContract, componentExample } from './catalog';
 import { encodeExample } from './formats';
-import { fieldGuidance } from './prompt';
+import { fieldGuidance, instructionVersion } from './prompt';
 
 export { generationFormat, lookupToolName } from './formats';
 export { buildGenerationInstructions } from './prompt';
@@ -44,8 +44,8 @@ export function lookupContent(components: readonly string[], protocol: ModelProt
   const selections = new Set(fresh);
   const examples = [...examplePriority.filter(component => selections.has(component)), ...fresh];
   return JSON.stringify({
-    version: 'v18',
-    ...(fresh.length ? { guide: `${fieldGuidance} onChange 使用已声明 setter 或接收新值的同步回调，onClick 使用调用 setter 的回调。` }
+    version: instructionVersion,
+    ...(fresh.length ? { guide: `${fieldGuidance} 示例仅供参考。事件可内联或引用具名同步函数。` }
       : { instruction: '这些契约已在此前提供。请用已查文档直接按本轮协议提交最终回答。' }),
     contracts: fresh.map(component => ({ component, contract: componentContract(component) })),
     examples: [...new Set(examples)].slice(0, 3).map(component => ({ component, source: encodeExample(protocol, componentExample(component)) })),

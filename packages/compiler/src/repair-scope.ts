@@ -4,6 +4,7 @@ import type { SourceFault, SourceItem } from '@iui/parser';
 import type { StateValue } from '@iui/protocol';
 import { controlReader, type ControlKind } from './control-binding';
 import type { DependencyIssue } from './dependencies';
+import type { EventEffects } from './event-effects';
 import { inspectExpressionPath } from './native-policy';
 import { allowedName, readUnitDeclaration, readUnitState, type UnitState } from './unit-syntax';
 import { viewReadPath, type ViewContext } from './view-recovery';
@@ -26,7 +27,7 @@ export function unitNames(body: t.Statement[]) {
 type IndexedBinding = { name: string; end: number; scalar?: boolean; state?: UnitState };
 
 // 全部程序级词法绑定都可成为读取依赖。只有用 useState 声明的写入口才赋予状态身份。
-export function repairScope(items: readonly SourceItem[], issues: readonly DependencyIssue[]) {
+export function repairScope(items: readonly SourceItem[], issues: readonly DependencyIssue[], verified?: EventEffects) {
   const occupied = new Set<string>();
   const unavailable = new Set(issues.flatMap(issue => issue.provides));
   const definitions = new Map<string, Binding>();
@@ -106,7 +107,8 @@ export function repairScope(items: readonly SourceItem[], issues: readonly Depen
       const path = viewReadPath(view, value);
       return path && read(path, kind);
     }
-    return { names, states, scalars, readControl };
+    const effects = verified && new Map([...verified].filter(([name]) => names.has(name) && !locals?.has(name)));
+    return { names, states, scalars, readControl, effects };
   }
   return { occupied, at, awaitsDeclaration, scriptFaults, recoverableDeclarations, conflictingDeclarations };
 }

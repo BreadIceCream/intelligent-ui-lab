@@ -3,12 +3,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { componentMetadata, isChoiceOptions, matchesControlledState, type UINode } from '@iui/protocol';
 import { resolveControlEvent, type ControlKind, type ControlRead } from './control-binding';
 import { CompileError, CompileLimitError } from './diagnostic';
+import type { EventEffects } from './event-effects';
 import { attributeExpression, checkExpressionBudget, literal, literalAttribute } from './expression-rules';
 import { auditNative } from './native-policy';
 import type { UnitState } from './unit-syntax';
 
 type Context = {
   names: ReadonlySet<string>;
+  effects?: EventEffects;
   states: ReadonlyMap<string, UnitState>;
   readControl?: (expression: t.Expression, kind: ControlKind) => ControlRead | undefined;
 };
@@ -46,7 +48,7 @@ export function controlBindings(node: t.JSXElement, type: UINode['type'], env: C
   let checked = 0;
   function audit(expr: t.Expression, writes?: Set<string>) {
     auditNative([t.expressionStatement(expr)], {
-      names: env.names, setters, writes, check: (current, depth) => checkExpressionBudget(current, depth, ++checked),
+      names: env.names, effects: env.effects, setters, writes, check: (current, depth) => checkExpressionBudget(current, depth, ++checked),
     });
   }
 
@@ -68,7 +70,7 @@ export function controlBindings(node: t.JSXElement, type: UINode['type'], env: C
   }
   const setup = change && !state && (!value || initial !== undefined);
   const eventRead = read ?? (state ? { directState: state } : undefined);
-  if (handler && (!change || eventRead) && prove(() => resolveControlEvent(handler, eventRead, setters, audit))) {
+  if (handler && (!change || eventRead) && prove(() => resolveControlEvent(handler, eventRead, setters, audit, env.effects))) {
     bindings.set(control.event, handler);
   }
 

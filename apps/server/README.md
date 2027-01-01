@@ -24,7 +24,7 @@
 
 ### Responses 请求与指令
 
-[模型适配器](src/model/provider.ts)使用官方 `openai` SDK，请求发往所选根地址下的 `/responses`，默认使用 `https://api.openai.com/v1`。首轮以当前问题为 `input`，`instructions` 由 [生成指令](src/model/prompt.ts)从 Shared 构建，提供能力索引、协议、权限规则和最小示例。请求设置 `stream: true`、`store: false`，关闭 SDK 自动重试、日志和 HTTP 重定向。模型需支持流式 Responses 与所选输出协议。服务端按用户选定的协议提交，不按地址或模型名限制选项，也不自动换协议重发。使用官方服务时参见 [OpenAI 数据控制](https://developers.openai.com/api/docs/guides/your-data)。其他服务的留存与计费规则由各厂商决定。
+[模型适配器](src/model/provider.ts)使用官方 `openai` SDK，请求发往所选根地址下的 `/responses`，默认使用 `https://api.openai.com/v1`。首轮以当前问题为 `input`，`instructions` 由 [生成指令](src/model/prompt.ts)从 Shared 构建，提供能力索引、协议、权限规则和最小示例。示例只说明可行写法，模型自行选择命名、遍历方式与同步事件组织形式。动态列表的 key 属于节点身份，不占用组件属性。无法确认必填字段时可以选择其他组件或 Markdown。请求设置 `stream: true`、`store: false`，关闭 SDK 自动重试、日志和 HTTP 重定向。模型需支持流式 Responses 与所选输出协议。服务端按用户选定的协议提交，不按地址或模型名限制选项，也不自动换协议重发。使用官方服务时参见 [OpenAI 数据控制](https://developers.openai.com/api/docs/guides/your-data)。其他服务的留存与计费规则由各厂商决定。
 
 模型每轮可直接提交正文，或调用只读的 [`get_component_docs`](src/model/discovery.ts)。参数为严格校验的 `targets` 数组，可混合[共享目录](../../packages/protocol/src/component-groups.ts)内的组件名与功能组。例如 `{"targets":["Slider","数值输入","Value"]}` 按顺序展开为 Slider、RangeSlider、Stepper、NumberInput、Value，并去除重复项。
 

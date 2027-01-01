@@ -131,11 +131,16 @@ function validationSite(
   return site ?? { line: error.path === '$.answerId' ? 1 : lastLine };
 }
 
-export function compileItems(
+export function compileItems(...args: Parameters<typeof compileDraft>): ProgramSnapshot {
+  return compileDraft(...args).program;
+}
+
+// 事件权限证明仅供本次编译和恢复复用，不写入客户端快照。
+export function compileDraft(
   items: SourceItem[], answerId: string, identities?: IdentityPlan,
   reservedChecks = 0, waiting?: Set<JSXElement | JSXExpressionContainer>, skipped?: ReadonlySet<number>,
   waitingRoots?: ReadonlySet<number>,
-): ProgramSnapshot {
+) {
   const root = { id: 'root', type: 'Box', props: {}, children: [] as DraftNode[] };
   const sites = new Map<string, NodeSite>([[root.id, { line: 1 }]]);
   const scope = new ScriptScope({ reservedChecks });
@@ -335,5 +340,5 @@ export function compileItems(
   const published = validateProgram(publishProgram(plan, scope.render(plan, outputs)));
   if (!published.ok) reject(published.error);
   plans.set(published.program, plan);
-  return published.program;
+  return { program: published.program, effects: scope.eventEffects };
 }
