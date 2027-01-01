@@ -1,11 +1,22 @@
 import type { CompileDiagnostic, CompileResult } from '@iui/compiler';
 import { RepairCoordinator } from './repair/coordinator';
-import { componentMetadata, maxModelSourceBytes, Utf8ByteCounter, type AnswerUsage, type ModelLookup, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
+import { componentMetadata, includesApiKey, maxModelSourceBytes, Utf8ByteCounter, type AnswerUsage, type ModelLookup, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import type { openSse } from '../sse';
 import { readModelConfig } from './config';
 import { ModelError, streamModel, type ModelOutputBoundary, type ModelUsage } from './provider';
 
 class OutputError extends Error {}
+
+// 只用于当前本机页面。疑似回显的凭据、请求、地址或堆栈一律用本地分类提示替代。
+function providerDetail(raw: unknown, status: number | undefined, key: string, question: string, baseURL?: string) {
+  if (typeof raw !== 'string' || raw.length > 8192) return;
+  const text = raw.trim();
+  if (!text || includesApiKey(key, [], text) || (baseURL && text.includes(new URL(baseURL).host)) ||
+      (question.length >= 4 && text.includes(question)) ||
+      /(?:authorization|bearer\s|sk-[\w-]{6,}|api[_ -]?key\s*[:=]|https?:\/\/|\n\s*at |traceback|<html|<!doctype|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u202a-\u202e])/iu.test(text)) return;
+  const prefix = status && status >= 400 && status <= 599 ? 'HTTP ' + status + ' · ' : '';
+  return prefix + (text.length > 960 ? text.slice(0, 959) + '…' : text);
+}
 
 const componentFields = Object.values(componentMetadata).flatMap(component => Object.entries(component.fields));
 const propertyNames = new Set(componentFields.map(([name]) => name));
@@ -89,11 +100,13 @@ export function shouldCompile(delta: string, pendingLength: number, elapsedMs: n
 
 /** 仅由本机服务在构造时提供。HTTP 请求不能指定配置读取函数或观察器。 */
 export type AnswerOptions = {
+  showProviderErrors?: boolean;
   resolveModelConfig?: typeof readModelConfig;
   onLookup?: (answerId: string, lookup: ModelLookup) => void;
   onUsage?: (answerId: string, usage: ModelUsage) => void;
   onOutputBoundary?: (answerId: string, boundary: ModelOutputBoundary) => void;
   onGenerationEnd?: (answerId: string) => void;
+  onModelError?: (answerId: string, kind: ModelError['kind']) => void;
 };
 
 export async function runAnswer(
@@ -116,6 +129,7 @@ export async function runAnswer(
   let markdownCursor: Parameters<RepairCoordinator['session']['markdownDelta']>[0];
   let latest: ProgramSnapshot | undefined;
   let usage: AnswerUsage | undefined;
+  let providerMessage: string | undefined;
   const terminalEnvelope = () => {
     const repairWaitMs = coordinator?.timing.waitMs;
     return { ...envelope, ...(usage && { usage }), ...(repairWaitMs !== undefined && { repairWaitMs }) };
@@ -217,6 +231,9 @@ export async function runAnswer(
 
     const { onOutputBoundary } = options;
     const stream = streamModel(request, signal, settings, {
+      onProviderError: options.showProviderErrors && settings?.enabled ? (raw, status) => {
+        providerMessage = providerDetail(raw, status, settings.apiKey, request.question, settings.baseURL);
+      } : undefined,
       onUsage: request.mode === 'live' ? recordUsage : undefined,
       onBoundary: onOutputBoundary && (boundary => onOutputBoundary(answerId, boundary)),
       onLookup: request.mode === 'live' ? publishLookup : undefined,
@@ -277,7 +294,9 @@ export async function runAnswer(
       }
       const message = stop.signal.aborted && !backgroundFailure ? '模型请求超时。'
         : failure instanceof ModelError || failure instanceof OutputError ? failure.message : '模型生成失败。';
-      await channel.send({ ...terminalEnvelope(), type: 'answer.error', message });
+      if (request.mode === 'live' && failure instanceof ModelError) options.onModelError?.(answerId, failure.kind);
+      await channel.send({ ...terminalEnvelope(), type: 'answer.error', message,
+        ...(providerMessage && failure instanceof ModelError && !signal.aborted && { providerMessage }) });
     }
   } finally {
     clearTimeout(timer);

@@ -346,13 +346,112 @@ it('does not retry HTTP errors and suppresses their body', async () => {
   network.mockResolvedValue(new Response(JSON.stringify({ error: { message: `${upstreamCanary} ${keyCanary} ${base.question}` } }), {
     status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '0' },
   }));
-  await expect(collect(live)).rejects.toMatchObject({ kind: 'upstream', message: '模型请求失败。' });
+  const error = await collect(live).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ kind: 'upstream', message: expect.stringContaining('检查服务状态') });
+  expect(String(error)).not.toContain(upstreamCanary);
+  expect(String(error)).not.toContain(keyCanary);
   expect(network).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [400, null, 'Responses API'],
+  [400, 'context_length_exceeded', '缩短问题'],
+  [401, null, 'API 密钥'],
+  [402, null, '账户余额'],
+  [403, null, '调用该模型的权限'],
+  [404, null, 'API 根地址和模型 ID'],
+  [405, null, '不支持生成请求'],
+  [408, null, '超时'],
+  [409, null, '检查接口设置'],
+  [413, null, '缩短问题'],
+  [422, null, '生成参数'],
+  [429, null, '生成频率'],
+  [429, 'insufficient_quota', '可用额度'],
+  [504, null, '超时'],
+] as const)('为兼容服务的生成 HTTP %s %s 提供安全提示', async (status, code, expected) => {
+  const baseURL = 'https://private-tenant.example/compat/v1';
+  const model = 'vendor/private-model';
+  await store.saveSettings({ models: [model], baseURL, apiKey: keyCanary, repairEnabled: false });
+  network.mockResolvedValueOnce(Response.json({ error: { code, message: `${upstreamCanary} ${keyCanary} ${baseURL} ${model}` } }, {
+    status, headers: { 'x-request-id': 'private-request-id' },
+  }));
+  const error = await collect({ ...live, model }).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ kind: 'upstream', message: expect.stringContaining(expected) });
+  expect(String(error)).toContain(`HTTP ${status}`);
+  for (const privateValue of [upstreamCanary, keyCanary, baseURL, model, 'private-request-id']) {
+    expect(String(error)).not.toContain(privateValue);
+  }
+  expect(error).not.toHaveProperty('cause');
+  expect(network).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [new TypeError(`fetch failed at ${upstreamCanary}`), '无法连接模型服务'],
+  [new TypeError('fetch failed', { cause: new Error(`Connect Timeout Error ${upstreamCanary}`) }), '连接模型服务超时'],
+] as const)('区分 SDK 连接异常且不回显私有网络信息 %#', async (failure, expected) => {
+  await enableLive();
+  network.mockRejectedValueOnce(failure);
+  const error = await collect(live).catch((caught: unknown) => caught);
+  expect(error).toMatchObject({ kind: 'upstream', message: expect.stringContaining(expected) });
+  expect(error).not.toHaveProperty('cause');
+  expect(String(error)).not.toContain(upstreamCanary);
+  expect(network).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [event('error', { error: { code: 'rate_limit_exceeded', message: upstreamCanary } }), 'upstream', '生成频率'],
+  [`data: ${JSON.stringify({ type: 'error', code: 'context_length_exceeded', message: upstreamCanary })}\n\n`, 'upstream', '缩短问题'],
+  [event('response.failed', { response: { error: { code: 'server_error', message: upstreamCanary } } }), 'failed', '检查服务状态'],
+  [event('response.incomplete', { response: { incomplete_details: { reason: 'max_output_tokens', detail: upstreamCanary } } }), 'incomplete', '最大输出 Token'],
+  [event('response.incomplete', { response: { incomplete_details: { reason: 'content_filter', detail: upstreamCanary } } }), 'incomplete', '内容过滤'],
+] as const)('为流内结构化失败提供安全提示且保留终态分类 %#', async (frame, kind, expected) => {
+  await enableLive();
+  network.mockResolvedValueOnce(sse(frame));
+  const error = await collect(live).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ kind, message: expect.stringContaining(expected) });
+  expect(String(error)).not.toContain(upstreamCanary);
+  expect(network).toHaveBeenCalledOnce();
 });
 
 const cfg = { ...live, protocol: 'cfg' } as const;
 
 const discoveryTool = 'get_component_docs';
+
+it('离线 C 不使用已保存的服务配置', async () => {
+  expect((await collect({ ...base, mode: 'mock', scenario: 'prose', protocol: 'cfg' })).join('')).toContain('学习笔记');
+  expect(config).not.toHaveBeenCalled();
+  expect(network).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['https://api.deepseek.com/v1', 'cfg'],
+  ['https://api.deepseek.com/v1', 'legacy'],
+  ['https://api.deepseek.com/v1', 'json'],
+  ['https://api.deepseek.com.example.org/v1', 'cfg'],
+] as const)('对所有来源按提交的协议发起一次请求 %s %s', async (baseURL, protocol) => {
+  await store.saveSettings({ models: ['deepseek-chat'], baseURL, apiKey: keyCanary, repairEnabled: false });
+  const final = finalDiscoveryAnswer(protocol);
+  network.mockResolvedValueOnce(final.response);
+  expect(await collect({ ...live, protocol })).toEqual([final.content]);
+  expect(new Request(...network.mock.calls[0]).url).toBe(`${baseURL}/responses`);
+  expect(network).toHaveBeenCalledOnce();
+});
+
+it.each(['tools[1].name', 'tools.1.format', 'tools[1].type'])('区分自定义渲染工具错误 %s', async param => {
+  await enableLive();
+  network.mockResolvedValueOnce(sse(event('error', { param, message: upstreamCanary })));
+  const error = await collect(cfg).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ kind: 'rejectedFormat', message: expect.stringContaining('输出协议') });
+  expect(String(error)).not.toContain(upstreamCanary);
+});
+
+it('查阅工具参数错误保留组件查阅提示', async () => {
+  await enableLive();
+  network.mockResolvedValueOnce(Response.json({ error: { param: 'tools[0].parameters', message: upstreamCanary } }, { status: 400 }));
+  const error = await collect(cfg).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ kind: 'rejectedLookup', message: expect.stringContaining('组件查阅工具') });
+  expect(String(error)).not.toContain(upstreamCanary);
+});
 
 function lookupFrames(args: string, serial: number, index = 0) {
   const item = { type: 'function_call', name: discoveryTool, id: `function-private-${serial}`,
@@ -1109,7 +1208,7 @@ it.each([
     status: 400, headers: { 'Content-Type': 'application/json' },
   }));
   const error = await collect(request).catch((failure: unknown) => failure);
-  expect(error).toMatchObject({ kind: 'rejectedFormat', message: '上游拒绝了所选输出协议。' });
+  expect(error).toMatchObject({ kind: 'rejectedFormat', message: expect.stringContaining('所选输出协议') });
   expect(String(error)).not.toContain(upstreamCanary);
   expect(network).toHaveBeenCalledTimes(1);
 });

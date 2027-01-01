@@ -635,6 +635,17 @@ it('ends as a failure when a recoverable problem is followed by an unfinished co
   });
 });
 
+it('观察器只记录生成失败类别，服务提示通过原错误事件显示', async () => {
+  const onModelError = vi.fn();
+  const output = channel();
+  vi.mocked(streamModel).mockImplementationOnce(async function* () {
+    throw new ModelError('upstream', '服务暂时不可用。');
+  });
+  await runAnswer(live, output, undefined, { onModelError });
+  expect(onModelError.mock.calls).toEqual([[live.answerId, 'upstream']]);
+  expect(output.log.at(-1)).toEqual({ schemaVersion: 1, answerId: live.answerId, type: 'answer.error', message: '服务暂时不可用。' });
+});
+
 it('keeps the live prefix when the upstream stream fails', async () => {
   const prefix = '# 有效预览\n';
   const partial = '<Box';

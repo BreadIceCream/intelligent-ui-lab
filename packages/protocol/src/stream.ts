@@ -138,7 +138,7 @@ export type StreamMessage = { schemaVersion: 1; answerId: string } & (
   | { type: 'diagnostic'; stage: string; line: number; message: string; column?: number; recoverable?: boolean }
   | { type: 'answer.paused' }
   | { type: 'answer.complete'; usage?: AnswerUsage; repairWaitMs?: number }
-  | { type: 'answer.error'; message: string; partial?: boolean; usage?: AnswerUsage; repairWaitMs?: number }
+  | { type: 'answer.error'; message: string; providerMessage?: string; partial?: boolean; usage?: AnswerUsage; repairWaitMs?: number }
 );
 
 export function isAnswerId(value: unknown): value is string {
@@ -404,8 +404,9 @@ export function parseStreamMessage(input: unknown, answerId: string): StreamMess
         ...(nonnegativeInteger(input.repairWaitMs) ? { repairWaitMs: input.repairWaitMs } : {}),
       };
       if (type === 'answer.complete') return fields(...Object.keys(usage)) ? { ...base, type, ...usage } : null;
-      const { message, partial } = input;
-      const completion = typeof partial === 'boolean' ? { partial } : {};
+      const { message, partial, providerMessage } = input;
+      if (providerMessage !== undefined && !text(providerMessage, 1024)) return null;
+      const completion = { ...(typeof partial === 'boolean' && { partial }), ...(providerMessage && { providerMessage }) };
       return fields('message', ...Object.keys(completion), ...Object.keys(usage)) && text(message, 1024)
         ? { ...base, type, message, ...completion, ...usage } : null;
     }

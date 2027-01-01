@@ -403,7 +403,11 @@ export function useAnswerStream<Request extends { answerId: string }>({
               const { version, repairs } = lastRepair;
               committed = { version, recovery: recoverSource(session.rawText, repairs) };
             }
-            session.journal?.stream(message);
+            // 上游说明只在当前页面显示，回放与导出继续使用本机分类。
+            if (message.type === 'answer.error' && message.providerMessage) {
+              const { providerMessage, ...record } = message;
+              session.journal?.stream(record);
+            } else session.journal?.stream(message);
             const hasPreview = hasVisibleAnswer(controller.getSnapshot().tree);
             const entry = { type: message.type };
             if (publications.unresolved) {
@@ -412,7 +416,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
             } else if (message.type === 'answer.complete') {
               finish(session, 'complete', entry, undefined, committed);
             } else {
-              const reason = message.partial && !hasPreview ? '模型未返回可显示的内容。' : message.message;
+              const reason = message.partial && !hasPreview ? '模型未返回可显示的内容。' : message.providerMessage ?? message.message;
               finish(session, message.partial && hasPreview ? 'partial' : 'failed', entry, reason);
             }
             return;

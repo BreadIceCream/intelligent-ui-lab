@@ -8,7 +8,7 @@ import { createMockFetch } from './mock';
 import { createProviderClient } from './openai-client';
 import { isToolIdentity, ModelOutputError, ModelOutputItems, type IndexedOutput, type ModelOutputBoundary } from './output-items';
 import { buildInstructions } from './prompt';
-import { rejectedReasoningEffort } from './reasoning';
+import { isReasoningParameter } from './reasoning';
 
 const mockApiKey = 'iui-offline-placeholder';
 const mockModel = 'iui-offline';
@@ -24,7 +24,7 @@ const messages = {
   upstream: '模型请求失败。',
   protocol: '模型输出与所选协议不符。',
   sourceLimit: '原文超过 64 KiB 的 UTF-8 大小上限。',
-  rejectedFormat: '上游拒绝了所选输出协议。',
+  rejectedFormat: '模型服务拒绝了所选输出协议。请改选服务支持的协议后重新提交。',
   rejectedLookup: '上游拒绝了组件查阅工具或工具组合。请检查模型是否支持函数调用和所选协议。',
   invalidEffort: '推理强度无效。请选择低、中、高、超高或最高。',
   rejectedEffort: '上游拒绝了所选推理强度。请选择其他档位。',
@@ -34,7 +34,7 @@ const messages = {
 export class ModelError extends Error {
   override readonly name = 'ModelError';
 
-  constructor(readonly kind: keyof typeof messages) { super(messages[kind]); }
+  constructor(readonly kind: keyof typeof messages, message: string = messages[kind]) { super(message); }
 }
 
 export type ModelUsage = Pick<OpenAI.Responses.ResponseUsage, 'input_tokens' | 'output_tokens'>;
@@ -108,12 +108,76 @@ function readUsage(usage: OpenAI.Responses.Response['usage']): ModelUsage | unde
 function rejectedFormat(param: unknown, code: unknown, protocol: ModelProtocol, allowLookup: boolean) {
   const parameter = typeof param === 'string' ? param.split(/[.\[]/u)[0] : undefined;
   if (parameter === 'tools' || parameter === 'tool_choice' || parameter === 'parallel_tool_calls') {
-    if (allowLookup && (protocol !== 'cfg' || typeof param === 'string' && !/\.format(?:[.\[]|$)/u.test(param))) return 'rejectedLookup';
-    if (protocol === 'cfg') return 'rejectedFormat';
+    // 启用查阅时，函数工具在第 0 项，C 的渲染工具在第 1 项。
+    if (protocol === 'cfg' && (!allowLookup || typeof param === 'string' &&
+        (/^tools(?:\[1\]|\.1)(?:[.\[]|$)/u.test(param) || /\.format(?:[.\[]|$)/u.test(param)))) return 'rejectedFormat';
+    if (allowLookup) return 'rejectedLookup';
   }
   if (protocol === 'json' && (parameter === 'text' || parameter === 'response_format' || code === 'invalid_json_schema')) {
     return 'rejectedFormat';
   }
+}
+
+type RejectionContext = { protocol: ModelProtocol; allowLookup: boolean; hasEffort: boolean };
+
+const remoteMessages = {
+  authentication: '模型服务未接受 API 密钥。请检查密钥是否有效，且与当前 API 根地址匹配。',
+  permission: '模型服务拒绝生成请求。请检查当前密钥是否有调用该模型的权限。',
+  notFound: '模型服务未找到生成接口或模型。请检查 API 根地址和模型 ID，并确认服务支持 Responses API。',
+  quota: '模型服务拒绝了计费请求。请检查账户余额或可用额度。',
+  rateLimit: '模型服务限制了生成频率。请稍等后再提交。',
+  requestSize: '模型服务拒绝了过长的生成请求。请缩短问题或选用支持更长上下文的模型。',
+  rejected: '模型服务拒绝了生成参数。请确认模型支持 Responses API、流式输出和所选协议。',
+  unsupported: '该地址不支持生成请求。请确认 API 根地址对应支持 Responses API 的服务。',
+  connection: '无法连接模型服务。请检查 API 根地址和网络连接。',
+  timeout: '连接模型服务超时。请检查网络和请求超时设置后再提交。',
+  upstreamTimeout: '模型服务返回请求超时。请稍后再提交，或缩短问题。',
+  unavailable: '模型服务暂时无法处理生成请求。请检查服务状态或稍后再提交。',
+} as const;
+
+function codeMessage(code: unknown): string | undefined {
+  switch (code) {
+    case 'invalid_api_key': return remoteMessages.authentication;
+    case 'model_not_found': return remoteMessages.notFound;
+    case 'insufficient_quota': return remoteMessages.quota;
+    case 'rate_limit_exceeded': return remoteMessages.rateLimit;
+    case 'context_length_exceeded': return remoteMessages.requestSize;
+    case 'invalid_prompt': return '模型服务拒绝了输入。请修改问题后再提交。';
+    case 'server_error': return remoteMessages.unavailable;
+  }
+}
+
+function statusMessage(status: number | undefined, code: unknown): string | undefined {
+  switch (status) {
+    case undefined: return codeMessage(code);
+    case 400:
+    case 422: return codeMessage(code) ?? remoteMessages.rejected;
+    case 401: return remoteMessages.authentication;
+    case 402: return remoteMessages.quota;
+    case 403: return remoteMessages.permission;
+    case 404: return remoteMessages.notFound;
+    case 405:
+    case 501: return remoteMessages.unsupported;
+    case 408:
+    case 504: return remoteMessages.upstreamTimeout;
+    case 413: return remoteMessages.requestSize;
+    case 429: return code === 'insufficient_quota' ? remoteMessages.quota : remoteMessages.rateLimit;
+    default: return status >= 500 ? remoteMessages.unavailable : undefined;
+  }
+}
+
+function upstreamFailure(kind: 'upstream' | 'failed', { status, param, code }: { status?: number; param?: unknown; code?: unknown },
+  { protocol, allowLookup, hasEffort }: RejectionContext): ModelError {
+  if (status === undefined || status === 400 || status === 422) {
+    const refusal = hasEffort && isReasoningParameter(param)
+      ? 'rejectedEffort' : rejectedFormat(param, code, protocol, allowLookup);
+    if (refusal) return new ModelError(kind === 'failed' ? kind : refusal, messages[refusal]);
+  }
+  const message = statusMessage(status, code);
+  if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599) {
+    return new ModelError(kind, `HTTP ${status} · ${message ?? '模型服务拒绝了请求。请检查接口设置和服务状态。'}`);
+  }
+  return new ModelError(kind, message);
 }
 
 type LookupRound = {
@@ -125,21 +189,17 @@ type LookupRound = {
 };
 
 type StreamModelOptions = {
+  onProviderError?: (message: unknown, status?: number) => void;
   onUsage?: (usage: ModelUsage) => void;
   onBoundary?: (boundary: ModelOutputBoundary) => void;
   onLookup?: (lookup: ModelLookup) => Promise<void>;
   onLookupStart?: () => Promise<void>;
 };
 
-type RoundOptions = Pick<StreamModelOptions, 'onUsage' | 'onBoundary' | 'onLookupStart'> & {
-  live: boolean;
-  protocol: ModelProtocol;
-  allowLookup: boolean;
-  hasEffort: boolean;
-};
+type RoundOptions = Pick<StreamModelOptions, 'onUsage' | 'onBoundary' | 'onLookupStart' | 'onProviderError'> & RejectionContext & { live: boolean };
 
 async function* readRound(stream: AsyncIterable<OpenAI.Responses.ResponseStreamEvent>, signal: AbortSignal,
-  { live, protocol, allowLookup, hasEffort, onUsage, onBoundary, onLookupStart }: RoundOptions,
+  { live, protocol, allowLookup, hasEffort, onUsage, onBoundary, onLookupStart, onProviderError }: RoundOptions,
 ): AsyncGenerator<string, LookupRound | undefined> {
   const round: { action?: 'text' | 'render' | 'lookup' } = {};
   function claim(kind: NonNullable<typeof round.action>) {
@@ -225,17 +285,24 @@ async function* readRound(stream: AsyncIterable<OpenAI.Responses.ResponseStreamE
       case 'response.content_part.done':
         items.part(event);
         break;
-      case 'response.failed':
-      case 'response.incomplete':
+      case 'response.failed': {
         verifyResponse(event.response.id);
         report(readUsage(event.response.usage));
-        throw new ModelError(event.type === 'response.failed' ? 'failed' : 'incomplete');
-      case 'error': {
-        if (hasEffort && (event.param === 'reasoning' || event.param === 'reasoning.effort' || event.param === 'reasoning[effort]')) {
-          throw new ModelError('rejectedEffort');
-        }
-        throw new ModelError(rejectedFormat(event.param, event.code, protocol, allowLookup) ?? 'upstream');
+        const { param, code, message } = event.response.error ?? {};
+        onProviderError?.(message);
+        throw upstreamFailure('failed', { param, code }, { protocol, allowLookup, hasEffort });
       }
+      case 'response.incomplete': {
+        verifyResponse(event.response.id);
+        report(readUsage(event.response.usage));
+        const reason = event.response.incomplete_details?.reason;
+        if (reason === 'max_output_tokens') throw new ModelError('incomplete', '生成达到了输出 Token 上限。请缩短问题或调整最大输出 Token。');
+        if (reason === 'content_filter') throw new ModelError('incomplete', '模型服务的内容过滤中止了生成。请修改问题后再提交。');
+        throw new ModelError('incomplete');
+      }
+      case 'error':
+        onProviderError?.(event.message);
+        throw upstreamFailure('upstream', { param: event.param, code: event.code }, { protocol, allowLookup, hasEffort });
       case 'response.completed': {
         const { id, status, output, output_text: outputText } = event.response;
         verifyResponse(id);
@@ -272,7 +339,7 @@ async function* readRound(stream: AsyncIterable<OpenAI.Responses.ResponseStreamE
 
 export async function* streamModel(
   request: ModelRequest, signal: AbortSignal, settings?: ModelConfig,
-  { onUsage, onBoundary, onLookup, onLookupStart }: StreamModelOptions = {},
+  { onUsage, onBoundary, onLookup, onLookupStart, onProviderError }: StreamModelOptions = {},
 ): AsyncGenerator<string> {
   const { protocol } = request;
   const live = request.mode === 'live';
@@ -315,7 +382,7 @@ export async function* streamModel(
       }, { signal });
       let publishDelay = 0;
       const next = yield* readRound(stream, signal, {
-        live, protocol, allowLookup, hasEffort: effort !== undefined, onUsage, onBoundary,
+        live, protocol, allowLookup, hasEffort: effort !== undefined, onUsage, onBoundary, onProviderError,
         onLookupStart: onLookupStart && (async () => {
           const publishing = performance.now();
           await onLookupStart();
@@ -351,10 +418,13 @@ export async function* streamModel(
     if (signal.aborted) throw new ModelError('cancelled');
     if (error instanceof ModelError) throw error;
     if (error instanceof ModelOutputError) throw new ModelError(error.kind);
-    if (effort !== undefined && rejectedReasoningEffort(error)) throw new ModelError('rejectedEffort');
-    if (error instanceof OpenAI.BadRequestError) {
-      const kind = rejectedFormat(error.param, error.code, protocol, allowLookup);
-      if (kind) throw new ModelError(kind);
+    if (error instanceof OpenAI.APIConnectionTimeoutError) throw new ModelError('upstream', remoteMessages.timeout);
+    if (error instanceof OpenAI.APIConnectionError) throw new ModelError('upstream', remoteMessages.connection);
+    if (error instanceof OpenAI.APIError) {
+      // SDK 的 Error.message 可能包含整个响应体，只读取服务提供的结构化消息。
+      const body = error.error;
+      if (body && typeof body === 'object' && 'message' in body) onProviderError?.(body.message, error.status);
+      throw upstreamFailure('upstream', error, { protocol, allowLookup, hasEffort: effort !== undefined });
     }
     throw new ModelError('upstream');
   }

@@ -191,6 +191,7 @@ let browser;
 let collectUsage;
 let collectLookup;
 let collectGenerationEnd;
+let collectModelError;
 let collectOutputBoundary;
 let activeSettings;
 const local = globalThis.fetch;
@@ -258,6 +259,7 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
     lookups: new ComponentLookups(), containsEvaluationMaterial, fetch: local, record, now, apiKey: activeSettings.apiKey });
   collectUsage = (key, usage) => { if (guard && key === answerId) guard.onUsage(usage); };
   collectLookup = (key, lookup) => { if (guard && key === answerId) guard.onLookup(lookup); };
+  collectModelError = (key, kind) => { if (guard && key === answerId) meta.modelErrorKind = kind; };
   collectGenerationEnd = key => {
     if (!guard || key !== answerId) return;
     guard.onGenerationEnd();
@@ -382,6 +384,7 @@ async function collect({ id, question, interactive, url, answerId, meta, events,
     collectUsage = undefined;
     collectLookup = undefined;
     collectGenerationEnd = undefined;
+    collectModelError = undefined;
     collectOutputBoundary = undefined;
     if (streamProbe) {
       try { meta.early = await probe?.finish(meta.upstreamDoneMs); }
@@ -513,6 +516,7 @@ async function runBatch() {
     onUsage(id, usage) { collectUsage?.(id, usage); },
     onLookup(id, lookup) { collectLookup?.(id, lookup); },
     onGenerationEnd(id) { collectGenerationEnd?.(id); },
+    onModelError(id, kind) { collectModelError?.(id, kind); },
     onOutputBoundary(id, boundary) { collectOutputBoundary?.(id, boundary); },
   });
   const server = createServer((req, res) => middleware(req, res, () => res.end()));

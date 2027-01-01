@@ -116,6 +116,14 @@ test('无法重命名时移除本次空占位和临时文件，保留逐条日�
   assert.equal(readFileSync(file + '.ndjson', 'utf8'), '{"kind":"event"}\n');
 });
 
+test('生成失败按观察器类别停测，不依赖服务提示文案', () => {
+  const result = { id: 'TEMP', mode: '--live', http: 200, end: 'answer.error', error: '服务暂时不可用。' };
+  for (const modelErrorKind of ['failed', 'upstream', 'rejectedFormat', 'rejectedLookup', 'rejectedEffort']) {
+    assert.throws(() => requireCaptureSuccess({ ...result, modelErrorKind }), /上游流失败/);
+  }
+  assert.doesNotThrow(() => requireCaptureSuccess({ ...result, modelErrorKind: 'refusal' }));
+});
+
 test('普通、自然与基线共用上游故障判断，保留模型内容终态', () => {
   for (const config of [{}, { repair: { requests: [] } }, { baseline: true, repair: { requests: [] } }]) {
     const captured = { ...config, id: 'TEMP', mode: '--live', calls: 1, end: 'answer.error' };

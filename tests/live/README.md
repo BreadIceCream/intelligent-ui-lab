@@ -29,7 +29,7 @@ node tests/live/run.mjs --offline baseline-smoke --protocol cfg --baseline G01R1
 
 读取工具也识别旧布局 `test-results/<批次>/`。迁移需整批移动。读取时拒绝新旧位置同名或大小写冲突。中断保留已有的原始材料，续跑规则见对应命令。
 
-- NDJSON 保存请求设置、HTTP 状态、事件与回执。JSON 保存题目元数据、程序快照与回放事件。断流后先核对最后一条完整事件。并发采集遇连接或上游异常可能停止派发，已开始的题仍保存证据。进程退出状态与实际业务成功率分别看。
+- NDJSON 保存请求设置、HTTP 状态、事件与回执。JSON 保存题目元数据、程序快照与回放事件。断流后先核对最后一条完整事件。生成异常时优先按本机记录的 `modelErrorKind` 判断上游故障，旧记录仍按提示文案识别。并发采集遇连接或上游异常可能停止派发，已开始的题仍保存证据。进程退出状态与实际业务成功率分别看。
 - 排查多段原文时按 `round` 和 `index` 对应 NDJSON 中 `kind: output-boundary` 的 `added`、`done`。记录含项类别及 `phase`（`commentary`、`final_answer` 或 `unspecified`）。同一边界编号的两端属于同一上游输出项。断流可能只有 `added`，回放仍读取 JSON 的下游答题事件。
 - 原文、截图、剪贴板与 Trace 留在本机。共享前移除标识、输入和敏感数据。采集不记录认证头。
 

@@ -74,6 +74,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('上游错误详情只在页面显示，回放与摘要不记录', async () => {
+  const streams = transport();
+  const { result } = renderModelStream();
+  act(() => { result.current.start(request); });
+  const providerMessage = 'HTTP 400 · Unsupported tool render_ui';
+  const message = '模型服务拒绝了所选输出协议。';
+  await act(async () => streams[0].send(begin, { type: 'answer.error', message, providerMessage }));
+  expect(result.current).toMatchObject({ phase: 'failed', error: providerMessage });
+  const data = result.current.journal!.getSnapshot();
+  expect(serializeReplay(data)).toContain(message);
+  expect(serializeReplay(data)).not.toContain(providerMessage);
+  expect(serializeSummary(data)).not.toContain(providerMessage);
+});
+
 it('查阅活动在开始与完成时更新，正文期间保留已确认组件的引用', async () => {
   const streams = transport();
   const { result } = renderModelStream();

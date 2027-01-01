@@ -288,6 +288,43 @@ it('routes local SDK output through the compiler and refuses client routing over
 });
 
 it.each([
+  ['http', 'Custom tool render_ui is not supported', 'HTTP 400 · Custom tool render_ui is not supported'],
+  ['failed', 'Tool call failed', 'Tool call failed'],
+  ['error', 'Unknown parameter: reasoning.effort', 'Unknown parameter: reasoning.effort'],
+  ['http', 'Credential secret-canary rejected', undefined],
+  ['http', 'Credential secret%2Dcanary rejected', undefined],
+  ['http', 'Authorization: Bearer abc', undefined],
+  ['http', 'Invalid request to https://internal.example/path', undefined],
+  ['http', 'Echo private-question', undefined],
+  ['http', ' ', undefined],
+] as const)('本机页面只展示安全的上游错误字段 %#', async (kind, detail, expected) => {
+  const origin = await listen({ showProviderErrors: true });
+  const answerId = 'provider-error';
+  const apiKey = 'secret-canary';
+  vi.mocked(readModelConfig).mockResolvedValueOnce({
+    enabled: true, model: 'test', apiKey, baseURL: 'https://api.deepseek.com',
+  });
+  const local = globalThis.fetch;
+  const provider = vi.fn(() => {
+    const error = { message: detail, debug: apiKey };
+    if (kind === 'http') return Response.json({ error }, { status: 400 });
+    const frame = kind === 'failed' ? { type: 'response.failed', response: { error } } : { type: 'error', error };
+    return new Response('event: ' + frame.type + '\ndata: ' + JSON.stringify(frame) + '\n\n', {
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  });
+  vi.stubGlobal('fetch', async (url: string | URL | Request, init?: RequestInit) =>
+    new URL(new Request(url, init).url).origin === origin ? local(url, init) : provider());
+  const response = await post(origin, '/api/answer', { answerId, mode: 'live', protocol: 'cfg', question: 'private-question' });
+  const messages = await rest(stream(response, answerId));
+  const last = messages.at(-1);
+  expect(last?.type).toBe('answer.error');
+  if (last?.type === 'answer.error') expect(last.providerMessage).toBe(expected);
+  expect(JSON.stringify(messages)).not.toContain(apiKey);
+  expect(provider).toHaveBeenCalledOnce();
+});
+
+it.each([
   ['completed', false], ['completed', true], ['failed', true], ['interrupted', true],
 ] as const)('relays live text over SSE after upstream %s with recovery set to %s', async (outcome, recover) => {
   const origin = await listen();

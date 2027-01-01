@@ -114,10 +114,17 @@ export function comparisonUsage(meta) {
   };
 }
 
+// 旧记录只有提示文案。新记录按本机分类判断，避免可操作的错误提示影响停测。
+const upstreamKinds = new Set(['interrupted', 'cancelled', 'upstream', 'failed', 'rejectedLookup', 'rejectedFormat', 'rejectedEffort']);
+function upstreamStreamFailed(meta) {
+  return meta.end === 'answer.error' && (meta.modelErrorKind
+    ? upstreamKinds.has(meta.modelErrorKind) : upstreamErrors.has(meta.error));
+}
+
 // 分类与并发队列的停止条件分开。完整的拒答或协议诊断不当作网络故障。
 export function hasUpstreamFailure(meta) {
   return meta.mode !== '--offline' && (meta.http !== 200 || !!meta.network ||
-    (meta.end === 'answer.error' && upstreamErrors.has(meta.error)) ||
+    upstreamStreamFailed(meta) ||
     !!meta.generation?.some(turn => turn.http !== 200 || turn.network) ||
     !!meta.repair?.requests?.some(request => request.http !== 200 || request.network));
 }
@@ -154,7 +161,7 @@ export function requireCaptureSuccess(meta) {
       throw new EvaluationFailure(`${id} 生成轮次缺少有效 HTTP 回执或完成边界，停止后续请求。`);
     }
   }
-  if (mode === '--live' && end === 'answer.error' && upstreamErrors.has(error)) {
+  if (mode === '--live' && upstreamStreamFailed(meta)) {
     throw new EvaluationFailure(`${id} 上游流失败（HTTP 200）：${error}停止后续请求。`);
   }
   if (repair?.requests.some(attempt => attempt.http !== 200 || attempt.network)) {
