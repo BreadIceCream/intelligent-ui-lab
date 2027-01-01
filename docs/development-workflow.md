@@ -1,6 +1,6 @@
 # 开发流程
 
-从一项可观察的用户行为开始，用 OpenSpec 规定预期，按依赖顺序实施，先离线、再真实。涉及多个阶段时，每阶段单独验收、同步规格、归档和提交，再进入下一阶段。
+从一项可观察的用户行为开始，用 OpenSpec 规定预期，按依赖顺序实施，先离线、再真实。同一变更可以分阶段实施和验证。全部任务验收后，以变更为单位同步规格、归档并提交，再开始下一个变更。
 
 ## 1. 确定范围
 
@@ -17,6 +17,7 @@ openspec list --specs
 先明确输入、操作、预期值和失败时必须保留的内容。对照[架构职责](architecture.md#2-职责与依赖)与[验收标准](acceptance-criteria.md)确定改动范围。
 
 | 变更对象 | 从哪里开始 | 必查项 |
+| --- | --- | --- |
 | 组件外观、属性、事件 | [组件选型与视觉规范](component-inventory.md)、Shared 字段 | 对照静态树和 JSX，核对生成目录、预设、渲染、修复与[属性参考](component-reference.md)。按[界面验收](acceptance-criteria.md#界面与业务结果)核对交互和显示 |
 | 协议与流式发布 | Server 分块和 Shared 消息 | 三种协议的源码位置、开放容器、封口、迟到版本与中断 |
 | 语言和权限 | 最小示例与 QuickJS | 区分引擎限制、项目误拒和权限拒绝，检查新增授权、资源和取消 |
@@ -96,6 +97,6 @@ pnpm test:e2e --workers=2 --output="test-results/browser/$change-$run"
 1. 核对新增文件、`git diff` 和验收清单。失败时先验证原因，不降低门槛或删除断言。只有能证明测试本身错误时才修正测试，保留首轮结果与复测依据。
 2. 在 `verification.md` 写明环境、样本、命令、结果、失败和未覆盖项。禁止提交凭据、原始对话、浏览器追踪和临时结果。
 3. 检查对外契约、职责和文档是否一致。依次运行 `openspec validate $change --strict` 和 `openspec instructions archive --change $change --json`，使用 `$openspec-archive-change`，或在确认差异后运行 `openspec archive $change` 同步规格并归档。已有规格增量时先审阅合并，核对未变场景保留且主规格不含增量标题。无增量时核对跳过原因和主规格未变。
-4. 运行 `openspec validate --all --strict`、`openspec list --json` 和 `git diff --check`。检查暂存范围，按阶段提交并核对工作区。
+4. 运行 `openspec validate --all --strict`、`openspec list --json` 和 `git diff --check`。用 `git diff --cached --check` 和 `git diff --cached --stat` 核对暂存内容。将该变更的实现、测试、文档、主规格和归档一起提交，保留其他工作的未提交改动。
 
 历史设计与证据见[归档变更](../openspec/changes/archive/)。单项变更归档不能替代 [L3 综合验收](acceptance-criteria.md#1-如何判定通过)。

@@ -24,8 +24,12 @@
 | 所属层 | 职责与边界 |
 | --- | --- |
 | Shared | 定义两端共用的[组件元数据](../packages/protocol/src/component-metadata.ts)、[程序结构](../packages/protocol/src/types.ts)、事件和[流消息](../packages/protocol/src/stream.ts)，不依赖两端实现 |
-| Server | 组织模型生成与只读资料查询，解析原文、校验契约、生成渲染入口和组件授权、隔离错误、复核修复候选并发布快照。模型代码在编译阶段保持为数据。见[服务端说明](../apps/server/README.md) |
-| Client | 持有当前输入和最后可用版本，隔离执行，经验证后提交树、状态和事件绑定。组件库负责外观、焦点与手势。见[运行时说明](../packages/runtime/README.md) |
+| [Server](../apps/server/README.md) | 调用模型，处理组件查阅与修复请求，按生成进度通过 SSE 发送原文、程序快照和诊断 |
+| Server · [Parser](../packages/parser/README.md) | 识别三种协议的内容边界，保留原文位置，区分展示文本、可执行脚本与 JSX |
+| Server · [Compiler](../packages/compiler/README.md) | 借助 Babel 转换 JSX，生成 JavaScript 程序和授权声明，定位故障并复核修复范围。编译时不执行模型代码 |
+| Client · [Runtime](../packages/runtime/README.md) | 持有回答状态和版本，调度隔离求值，校验实际写入与组件树，原子提交状态、树和事件绑定 |
+| Client · [QuickJS](../packages/runtime/src/quickjs.ts) | 在 Worker 中执行 JavaScript，返回受限数据。渲染时生成组件树，事件回调执行时收集实际写入 |
+| Client · [Renderer](../packages/renderer-react/src/tree-renderer.tsx) | 将已校验的树映射为 React 组件，转发用户事件。基础组件负责外观、焦点与手势 |
 
 ### 从回答到界面
 
