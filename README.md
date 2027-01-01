@@ -9,9 +9,9 @@ Intelligent UI Lab 是一个以学习为目的的开源项目。我们参考 Ope
 
 模型用 Markdown、JavaScript 和 JSX 组织回答，浏览器逐步渲染界面。**回答还在生成时，你就能操作已经出现的控件。** 后续出现的图表、数值和列表会沿用你的最新输入。
 
-![左侧为组件目录，中间是山野咖啡节运营工作台的报名人数、预计收入和票价表，右侧运行记录显示耗时、Token 用量和本地操作次数。](assets/model-experiment.jpg)
+![左侧是组件目录，中间的山野咖啡节工作台显示 68 人报名、预计收入 2,584 元，右侧是本次生成的运行记录。](assets/model-experiment.png)
 
-*图为 `deepseek-flash` 使用 A 协议（Markdown）生成的「山野咖啡节运营工作台」。可在[真实模式](#真实模式)下选择同名用例，实际结果会随生成而变化。*
+*图为 `gpt-6.1-terra` 在高推理强度（`high`）下使用「C · Custom Tools + CFG」生成的「山野咖啡节运营工作台」。可在[真实模式](#真实模式)下选择同名用例，实际结果会随生成而变化。*
 
 ## 快速开始
 
@@ -50,8 +50,10 @@ pnpm dev
 
 1. 打开左下角的「设置」。使用 OpenAI 时将「API 根地址」留空。使用兼容服务时填写厂商提供的根地址，例如 `https://api.example.com/v1`。
 2. 输入该服务的 API key 和模型 ID（例如 `gpt-6-luna`），点击「保存设置」。可先用「测试连通」检查能否读取模型信息，实际生成还取决于模型支持的功能。
-3. 回到「模型实验」，切换到「真实模式」，选择模型、推理强度（默认 `high`）和[输出协议](packages/parser/README.md)（默认 C）。
+3. 回到「模型实验」，切换到「真实模式」，选择模型、推理强度（默认 `high`）和[输出协议](packages/parser/README.md)（默认「C · Custom Tools + CFG」）。
 4. 选择预设用例或输入自己的问题。按 `Enter` 发送，`Shift+Enter` 换行。生成失败时，可根据服务返回的错误调整设置，点击「恢复本轮问题」后再提交。
+
+**使用 DeepSeek 官方接口时，请将输出协议切换为「A · 现有 Markdown」。** 「C · Custom Tools + CFG」需要自定义工具 `render_ui`，而 [DeepSeek Responses API](https://api-docs.deepseek.com/api/create-response/) 目前只允许名为 `apply_patch` 的自定义工具，其他名称会返回 HTTP 400。
 
 > [!IMPORTANT]
 > 只填写可信的服务地址。该服务会收到密钥和请求内容，组件查阅、生成和[模型修复](apps/server/README.md#局部修复)都可能产生费用。自动修复默认关闭。兼容服务需支持流式 Responses API、函数工具和所选输出协议。详见[模型配置与密钥存储](apps/server/README.md#模型配置)。
