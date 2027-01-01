@@ -45,7 +45,7 @@
 - 图片使用随应用打包的 `alpine`、`coast`。加载时保留比例，失败时显示替代文字。按钮的 `icon` 和 `Icon.name` 使用[本地图标目录](component-reference.md#icon)。独立图标还可用路径绘制。
 - `GeoMap` 用经纬度在离线轮廓上标记地点，采用等距圆柱投影并在反经线裁切，适合展示位置分布。[Natural Earth 陆地轮廓](https://github.com/topojson/world-atlas)
 - `Link` 使用静态 HTTPS 地址并显示目标主机。`CopyButton` 由用户点击触发，反馈复制成功或失败。受控组件通过各自的事件传递载荷，业务计算和状态更新交给运行时。
-- 日期使用 `YYYY-MM-DD`。`Formula` 通过 KaTeX 排版，超过 2048 个 UTF-16 码元时保留原文。`CodeBlock` 和普通 Markdown 代码示例只作展示。[公式实现](../packages/components/src/Formula.tsx)
+- 日期使用 `YYYY-MM-DD`。`Formula` 通过 KaTeX 排版，超过 2048 个 UTF-16 码元时保留原文。`CodeBlock` 和普通 Markdown 代码示例只作展示。Markdown 由 React Markdown 和 remark-gfm 排版，支持表格、删除线、脚注和只读任务列表。宽表可单独横向滚动。链接与图片保留文字，原始 HTML 不执行。需要可排序的数据列时使用 `Table`。[公式实现](../packages/components/src/Formula.tsx)
 
 ### 自绘图标
 

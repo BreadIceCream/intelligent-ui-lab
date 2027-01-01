@@ -13,7 +13,7 @@
 | `#runtime` | [程序回放](../apps/client/src/runtime/ReplayPage.tsx)从快照开始，检查求值和状态更新 |
 | `#components`、`#lab`、`#coffee-festival` | [工作区](../apps/client/src/playground/Playground.tsx)展示组件树或组合示例，按样例保留编辑和预览状态 |
 
-模型实验的[检查器与本地回放](model-evaluation.md#页面检查器与本地回放)记录原文、程序、诊断和本地操作。导入时在独立控制器中重放，通过校验后切换数据源。关闭回放后回到原会话。本机密钥由服务端保管，浏览器设置接口仅返回公开字段。见[模型配置](../apps/server/README.md#模型配置)。
+模型实验的[检查器与本地回放](model-evaluation.md#页面检查器与本地回放)记录原文、程序、诊断和本地操作。导入时在独立控制器中重放，通过校验后切换数据源。关闭回放后回到原会话。服务端从同一份本机配置读取 API 根地址和凭据，按回答固定连接参数。模型查询、生成与修复共用 [SDK 客户端工厂](../apps/server/src/model/openai-client.ts)。浏览器设置接口仅返回公开字段，提交问题不能覆盖地址。见[模型配置](../apps/server/README.md#模型配置)。
 
 ## 2. 职责与依赖
 
@@ -62,7 +62,7 @@ Shared 从同一份声明生成静态树的 `fields` 和模型 JSX 的 `jsxField
 
 1. [回答协调器](../apps/server/src/model/answer.ts)收到 `POST /api/answer`。模拟模式与真实模式共用 Responses SDK 和编译链路，查阅或过程消息在正文前单独处理。A 使用混排文本，B 使用 Structured Outputs，C 使用 CFG 工具输入。三组的边界和例子见[解析器](../packages/parser/README.md)。
 2. 解析器保留原文位置，待脚本块完整才提交。容器可用临时闭合取得语法树，让完整且依赖就绪的子树先发布。完整快照同时保留状态初值、静态模板、动态视图和读写绑定。见[流式恢复](../packages/compiler/README.md#流式恢复)。
-3. [接收端](../apps/client/src/stream/use-answer-stream.ts)核对回答标识、消息时序与递增版本。B、C 的临时 Markdown 预览独立于程序版本，由正式快照接替。取消或断流时清除预览，保留最后通过验证的界面。见 [SSE 消息](../apps/server/README.md#sse-消息)。
+3. [接收端](../apps/client/src/stream/use-answer-stream.ts)核对回答标识、消息时序与递增版本。B、C 的临时 Markdown 预览独立于程序版本，由正式快照接替。预览和正式快照共用 [React Markdown 与 remark-gfm](../packages/components/src/markdown.tsx)，表格和只读任务列表等扩展不改变宿主权限。取消或断流时清除预览，保留最后通过验证的界面。见 [SSE 消息](../apps/server/README.md#sse-消息)。
 4. [控制器](../packages/runtime/src/controller.ts)用当前状态试算快照，同名且顶层类型兼容的状态继续沿用。React 按节点身份协调，版本号只表示发布顺序。把版本号当作组件键会重挂载输入，丢失焦点与选区。
 5. [事件入口](../packages/runtime/src/control-events.ts)核对版本、节点、载荷和授权。写入状态后重新求值，状态、视图与绑定作为一个事务提交。编辑控件可以先回显，验证计算成功要等独立读数和操作记录。见[事件与回调](../packages/runtime/README.md#事件与回调)。
 
