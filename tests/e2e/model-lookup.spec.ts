@@ -15,6 +15,12 @@ const second = { components: ['Row', 'Text'], elapsedMs: 245, usage: { inputToke
 const third = { components: ['Text', 'Value'], elapsedMs: 70, usage: { inputTokens: 6, outputTokens: 4 } };
 // A no-new-information lookup is a valid receipt. The following frame is the answer.
 const repeated = { components: ['Text', 'Value'], elapsedMs: 30, usage: { inputTokens: 3, outputTokens: 2 } };
+const captions = [
+  '第 1 批 · 已查阅 1 个组件',
+  '第 2 批 · 已查阅 2 个组件',
+  '第 3 批 · 已查阅 2 个组件',
+  '第 4 批 · 已查阅 2 个组件',
+];
 const preview = (page: Page) => page.getByTestId('model-preview');
 const slider = (page: Page) => preview(page).getByRole('slider', { name: '摄氏温度' });
 
@@ -133,7 +139,7 @@ for (const width of [1280, 375]) {
     await expect(activity.getByRole('button', { name: /已查阅/ })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`lookup-active-${width}.png`), fullPage: true, animations: 'disabled' });
     await release(page, 1);
-    const summaryButton = activity.getByRole('button', { name: '已查阅 1 个组件' });
+    const summaryButton = activity.getByRole('button', { name: captions[0], exact: true });
     await expect(summaryButton).toBeVisible();
     await expect(preview(page).locator('.model-waiting')).toContainText('正在生成回答');
     await summaryButton.click();
@@ -142,14 +148,23 @@ for (const width of [1280, 375]) {
     await summaryButton.evaluate(el => { (window as any).__lookupSummary = el; });
     await release(page, 2);
     await expect(activity).toContainText('正在查阅组件');
-    const pendingButton = activity.getByRole('button', { name: '正在查阅组件' });
-    await expect(pendingButton).toHaveAttribute('aria-expanded', 'true');
-    expect(await pendingButton.evaluate(el => el === (window as any).__lookupSummary)).toBe(true);
+    await expect(activity.getByRole('status')).toHaveText('正在查阅组件');
+    await expect(activity.getByRole('button')).toHaveText(captions.slice(0, 1));
+    await expect(summaryButton).toHaveAttribute('aria-expanded', 'true');
     await release(page, 3);
-    const combined = activity.getByRole('button', { name: '已查阅 4 个组件' });
-    await expect(combined).toHaveAttribute('aria-expanded', 'true');
-    for (const name of ['Slider', 'Row', 'Text', 'Value']) await expect(activity.getByText(name, { exact: true })).toBeVisible();
-    for (const topic of ['数值输入', '布局排列', '文字与排版', '读数与表格']) await expect(activity.getByText(topic, { exact: true })).toBeVisible();
+    await expect(activity.getByRole('status')).toHaveCount(0);
+    await expect(activity.getByRole('button')).toHaveText(captions);
+    for (const [index, batch] of [first, second, third, repeated].entries()) {
+      const button = activity.getByRole('button', { name: captions[index], exact: true });
+      if (index > 0) {
+        await expect(button).toHaveAttribute('aria-expanded', 'false');
+        await button.press('Enter');
+      }
+      await expect(button).toHaveAttribute('aria-expanded', 'true');
+      await expect(activity.getByRole('region', { name: captions[index], exact: true }).locator('dd > span')).toHaveText(batch.components);
+    }
+    await expect(activity.getByText('Text', { exact: true })).toHaveCount(3);
+    await expect(activity.getByText('Value', { exact: true })).toHaveCount(2);
     await expect(preview(page).locator('.model-waiting')).toBeVisible();
     await expect(activity).not.toContainText(/token|耗时|诊断|123\s*ms|245\s*ms/i);
     expect(await activity.evaluate(el => !el.closest('[data-testid="model-preview"]'))).toBe(true);
@@ -160,7 +175,7 @@ for (const width of [1280, 375]) {
       return !!user && !!row && !!output && !!(user.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) &&
         !!(row.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING);
     })).toBe(true);
-    expect(await combined.evaluate(el => el === (window as any).__lookupSummary)).toBe(true);
+    expect(await summaryButton.evaluate(el => el === (window as any).__lookupSummary)).toBe(true);
     await page.screenshot({ path: info.outputPath(`lookup-expanded-${width}.png`), fullPage: true, animations: 'disabled' });
     let record = await openRunRecord(page);
     const timing = record.locator('.experiment-timing .experiment-facts > div');
@@ -175,8 +190,8 @@ for (const width of [1280, 375]) {
     await closeRecord(page);
     await release(page, 4);
     await expect(slider(page)).toHaveValue('20');
-    await expect(combined).toHaveAttribute('aria-expanded', 'true');
-    expect(await combined.evaluate(el => el === (window as any).__lookupSummary)).toBe(true);
+    await expect(summaryButton).toHaveAttribute('aria-expanded', 'true');
+    expect(await summaryButton.evaluate(el => el === (window as any).__lookupSummary)).toBe(true);
     await slider(page).focus();
     await slider(page).press('ArrowRight');
     await expect(slider(page)).toHaveValue('21');
@@ -186,15 +201,16 @@ for (const width of [1280, 375]) {
     await expect(preview(page).locator('.iui-value')).toHaveText('69.80 °F');
     await expect(slider(page)).toBeFocused();
     expect(await slider(page).evaluate(el => el === (window as any).__lookupSlider)).toBe(true);
-    await expect(combined).toHaveAttribute('aria-expanded', 'true');
-    await combined.focus();
+    await expect(summaryButton).toHaveAttribute('aria-expanded', 'true');
+    await summaryButton.focus();
     await page.keyboard.press('Escape');
-    await expect(combined).toHaveAttribute('aria-expanded', 'false');
-    await expect(combined).toBeFocused();
-    await combined.click();
-    await expect(combined).toHaveAttribute('aria-expanded', 'true');
-    await combined.click();
-    await expect(combined).toHaveAttribute('aria-expanded', 'false');
+    await expect(summaryButton).toHaveAttribute('aria-expanded', 'false');
+    await expect(summaryButton).toBeFocused();
+    await expect(activity.getByRole('button', { name: captions[1], exact: true })).toHaveAttribute('aria-expanded', 'true');
+    await summaryButton.click();
+    await expect(summaryButton).toHaveAttribute('aria-expanded', 'true');
+    await summaryButton.click();
+    await expect(summaryButton).toHaveAttribute('aria-expanded', 'false');
     await openModelSource(page);
     await expect(page.getByTestId('model-raw')).toContainText('PRIVATE_LOOKUP_SOURCE');
     await expect(page.getByTestId('model-raw')).not.toContainText('model.lookup');
@@ -245,7 +261,15 @@ for (const width of [1280, 375]) {
     const replay = page.getByTestId('experiment-replay');
     await expect(replay).toContainText('回放完成', { timeout: 30000 });
     await expect(page.getByTestId('replay-preview').locator('.iui-value')).toHaveText('69.80 °F');
-    await expect(page.getByTestId('model-lookup-activity').getByRole('button', { name: '已查阅 4 个组件' })).toBeVisible();
+    const replayActivity = replay.getByTestId('model-lookup-activity');
+    await expect(replayActivity.getByRole('button')).toHaveText(captions);
+    for (const index of [2, 3]) {
+      const button = replayActivity.getByRole('button', { name: captions[index], exact: true });
+      await expect(button).toHaveAttribute('aria-expanded', 'false');
+      await button.click();
+      await expect(replayActivity.getByRole('region', { name: captions[index], exact: true }).locator('dd > span'))
+        .toHaveText(repeated.components);
+    }
     await page.screenshot({ path: info.outputPath(`lookup-replay-${width}.png`), fullPage: true, animations: 'disabled' });
     const exhausted = JSON.parse(replayText);
     const lastLookup = exhausted.steps.map((step: any) => step.message?.type).lastIndexOf('model.lookup');
@@ -355,7 +379,7 @@ for (const confirmed of [false, true]) {
     await expect(activity).toContainText('正在查阅组件');
     if (confirmed) {
       await release(page, 1);
-      await expect(activity.getByRole('button', { name: '已查阅 1 个组件' })).toBeVisible();
+      await expect(activity.getByRole('button', { name: captions[0], exact: true })).toBeVisible();
       await release(page, 2);
       await expect(activity).toContainText('正在查阅组件');
     }
@@ -363,7 +387,7 @@ for (const confirmed of [false, true]) {
     await expect(page.getByTestId('model-status')).toHaveText('已取消');
     await expect(page.getByText('正在查阅组件', { exact: true })).toHaveCount(0);
     await expect(preview(page).locator('.model-waiting')).toHaveCount(0);
-    if (confirmed) await expect(activity.getByRole('button', { name: '已查阅 1 个组件' })).toBeVisible();
+    if (confirmed) await expect(activity.getByRole('button', { name: captions[0], exact: true })).toBeVisible();
     else await expect(activity.getByRole('button', { name: /已查阅/ })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`lookup-cancel-${confirmed ? 'confirmed' : 'pending'}.png`), animations: 'disabled' });
     expect(network.requests).toEqual(['/api/answer']);

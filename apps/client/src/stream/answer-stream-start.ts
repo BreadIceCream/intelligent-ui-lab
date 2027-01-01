@@ -11,10 +11,6 @@ export class AnswerStreamStart {
     return this.phase !== 'waiting';
   }
 
-  get knownComponents(): ReadonlySet<string> {
-    return this.lookups.known;
-  }
-
   check(message: StreamMessage): string | undefined {
     if (message.type === 'answer.start') {
       if (this.started) return '流消息顺序无效。';

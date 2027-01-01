@@ -357,6 +357,14 @@
   margin-block-start: var(--iui-space-unit);
 }
 
+.iui-markdown .task-list-item { list-style-type: none; }
+
+.iui-markdown .task-list-item input[type='checkbox'] {
+  margin: 0;
+  margin-inline-end: 0.25em;
+  vertical-align: middle;
+}
+
 .iui-markdown blockquote {
   margin-inline: 0;
   padding-inline-start: var(--iui-space-md);
@@ -395,6 +403,34 @@
   background: transparent;
   font: inherit;
 }
+
+.iui-markdown-table {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--iui-border);
+  border-radius: var(--iui-radius-md);
+}
+
+.iui-markdown-table table {
+  inline-size: max-content;
+  min-inline-size: 100%;
+  border-collapse: collapse;
+}
+
+.iui-markdown-table :is(th, td) {
+  max-inline-size: 24rem;
+  padding: var(--iui-space-unit) var(--iui-space-sm);
+  text-align: start;
+  vertical-align: top;
+}
+
+.iui-markdown-table th {
+  background-color: var(--iui-subtle-surface);
+  font-weight: 600;
+}
+
+.iui-markdown-table tbody tr { border-block-start: 1px solid var(--iui-border); }
+.iui-markdown-table :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--iui-border); }
 
 :is(.iui-slider, .iui-progress) {
   min-inline-size: 0;
@@ -679,6 +715,7 @@
 .iui-button:focus-visible,
 .iui-field input:focus-visible,
 .iui-checkbox input:focus-visible,
+.iui-markdown-table:focus-visible,
 .iui-markdown pre:focus-visible {
   outline: var(--iui-focus-outline);
   outline-offset: var(--iui-focus-offset);

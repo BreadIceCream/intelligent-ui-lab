@@ -161,6 +161,16 @@ for (const [width, reducedMotion] of [[1280, 'no-preference'], [375, 'reduce']] 
     await expect(field).toHaveValue('');
     const bubble = page.getByTestId('model-user-message');
     await expect(bubble).toHaveText(text);
+    const bar = await page.locator('.model-chat-bar').boundingBox();
+    expect(bar!.y).toBeLessThan(2);
+    const frame = page.locator('.model-bubble');
+    await expect(frame).toBeVisible();
+    const inset = await bubble.evaluate(node => {
+      const text = node.getBoundingClientRect();
+      const outer = node.parentElement!.getBoundingClientRect();
+      return Math.min(text.top - outer.top, outer.bottom - text.bottom, outer.right - text.right);
+    });
+    expect(inset).toBeGreaterThan(4);
     const bubbleMetrics = await bubble.evaluate(node => {
       const el = node as HTMLElement;
       el.scrollTop = el.scrollHeight;
@@ -171,7 +181,7 @@ for (const [width, reducedMotion] of [[1280, 'no-preference'], [375, 'reduce']] 
     expect(bubbleMetrics.overflow).toMatch(/auto|scroll/);
     await expect(preview(page).getByRole('slider', { name: '摄氏温度' })).toBeEnabled();
     if (reducedMotion === 'reduce') {
-      expect(await bubble.evaluate(node => node.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0);
+      expect(await frame.evaluate(node => node.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0);
     }
     await page.screenshot({ path: info.outputPath(`long-bubble-${width}.png`), animations: 'disabled' });
     await page.evaluate(() => (window as any).__releaseChat());

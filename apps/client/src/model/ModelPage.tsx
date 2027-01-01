@@ -245,7 +245,9 @@ export function ModelPage() {
             <div className="model-messages" role="list" aria-label="本次对话">
               {answerSettings && (
                 <div role="listitem" className="model-user" aria-label="用户消息">
-                  <div key={controller?.answerId} className="model-bubble" data-testid="model-user-message">{answerSettings.question}</div>
+                  <div key={controller?.answerId} className="model-bubble">
+                    <div className="model-bubble-text" data-testid="model-user-message">{answerSettings.question}</div>
+                  </div>
                 </div>
               )}
               <div role="listitem" className="model-reply" aria-label="模型回答">
@@ -253,7 +255,7 @@ export function ModelPage() {
                 <div className="model-preview" data-testid="model-preview">
                   {controller && <StreamPreview key={controller.answerId} controller={controller}
                     phase={phase} visible={!active} preview={answer.markdownPreview} error={displayError} lookingUp={answer.lookup.pending}
-                    afterLookup={answer.lookup.components.length > 0} receiving={answer.rawText.length > 0} />}
+                    afterLookup={answer.lookup.batches.length > 0} receiving={answer.rawText.length > 0} />}
                 </div>
                 {controller && <ModelRuntimeFeedback controller={controller} />}
                 {displayError && <p className="stream-error" data-testid="model-error" role="alert">{displayError}</p>}

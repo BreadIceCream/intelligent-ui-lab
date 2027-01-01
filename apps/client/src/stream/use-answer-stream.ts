@@ -43,7 +43,7 @@ interface MarkdownPreview {
   version: number;
 }
 
-type LookupActivity = Readonly<{ pending: boolean; components: readonly string[] }>;
+type LookupActivity = Readonly<{ pending: boolean; batches: readonly (readonly string[])[] }>;
 
 interface AnswerView {
   journal?: ExperimentJournal;
@@ -85,7 +85,7 @@ interface StreamOptions<Request> {
   interruptedMessage: string;
 }
 
-const emptyLookup: LookupActivity = Object.freeze({ pending: false, components: Object.freeze([]) });
+const emptyLookup: LookupActivity = Object.freeze({ pending: false, batches: Object.freeze([]) });
 
 const emptyView: AnswerView = {
   phase: 'idle', controller: null, rawText: '', markdownPreview: null, lookup: emptyLookup,
@@ -206,7 +206,7 @@ export function useAnswerStream<Request extends { answerId: string }>({
     }
     session.phase = phase;
     if (session.lookup.pending) {
-      session.lookup = session.lookup.components.length ? Object.freeze({ ...session.lookup, pending: false }) : emptyLookup;
+      session.lookup = session.lookup.batches.length ? Object.freeze({ ...session.lookup, pending: false }) : emptyLookup;
     }
     session.markdownText = '';
     session.journal?.finish(phase);
@@ -267,13 +267,9 @@ export function useAnswerStream<Request extends { answerId: string }>({
             continue;
           case 'model.lookup': {
             session.journal?.stream(message);
-            const known = streamStart.knownComponents;
-            const previous = session.lookup;
-            const components = known.size === previous.components.length ? previous.components : Object.freeze([...known]);
-            if (previous.pending || components !== previous.components) {
-              session.lookup = Object.freeze({ pending: false, components });
-              update(session);
-            }
+            const batch = Object.freeze([...message.components]);
+            session.lookup = Object.freeze({ pending: false, batches: Object.freeze([...session.lookup.batches, batch]) });
+            update(session);
             continue;
           }
           case 'model.delta': {

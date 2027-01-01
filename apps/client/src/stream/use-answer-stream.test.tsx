@@ -84,21 +84,24 @@ it('查阅活动在开始与完成时更新，正文期间保留已确认组件�
   await act(async () => stream.send(begin));
   const initialRecord = result.current.journal!.getSnapshot();
   await act(async () => stream.send(lookupStart));
-  expect(result.current.lookup).toEqual({ pending: true, components: [] });
-  expect(result.current.lookup.components).toBe(idle.components);
+  expect(result.current.lookup).toEqual({ pending: true, batches: [] });
+  expect(result.current.lookup.batches).toBe(idle.batches);
   expect(result.current).toMatchObject({ rawText: '', markdownPreview: null, version: 0, entries: [begin] });
   expect(result.current.journal!.getSnapshot()).toBe(initialRecord);
 
   await act(async () => stream.send(lookup));
   const first = result.current.lookup;
-  expect(first).toEqual({ pending: false, components: ['Slider', 'Value'] });
+  expect(first).toEqual({ pending: false, batches: [['Slider', 'Value']] });
   await act(async () => stream.send(lookupStart));
-  expect(result.current.lookup).toEqual({ pending: true, components: ['Slider', 'Value'] });
-  expect(result.current.lookup.components).toBe(first.components);
+  expect(result.current.lookup).toEqual({ pending: true, batches: [['Slider', 'Value']] });
+  expect(result.current.lookup.batches).toBe(first.batches);
   await act(async () => stream.send({ ...lookup, components: ['Box', 'Slider', 'Text'] }));
+  // 最后一个已接受回执即使没有新组件，也对应一条独立的摘要。
+  await act(async () => stream.send(lookup));
   const confirmed = result.current.lookup;
-  expect(confirmed).toEqual({ pending: false, components: ['Slider', 'Value', 'Box', 'Text'] });
-  expect(Object.isFrozen(confirmed) && Object.isFrozen(confirmed.components)).toBe(true);
+  expect(confirmed).toEqual({ pending: false, batches: [['Slider', 'Value'], ['Box', 'Slider', 'Text'], ['Slider', 'Value']] });
+  expect(confirmed.batches[0]).toBe(first.batches[0]);
+  expect(Object.isFrozen(confirmed) && Object.isFrozen(confirmed.batches) && confirmed.batches.every(Object.isFrozen)).toBe(true);
 
   await act(async () => stream.send(source('回答'), text('回答'), stream.snapshot(2), complete));
   expect(result.current).toMatchObject({ phase: 'complete', version: 2, rawText: '回答' });
@@ -106,7 +109,7 @@ it('查阅活动在开始与完成时更新，正文期间保留已确认组件�
   const saved = serializeReplay(result.current.journal!.getSnapshot());
   expect(saved).not.toContain(lookupStart.type);
   expect(summarizeExperiment(parseExperiment(saved)).lookupBatches.map(batch => batch.components))
-    .toEqual([['Slider', 'Value'], ['Box', 'Slider', 'Text']]);
+    .toEqual(confirmed.batches);
 });
 
 it('保留多轮查阅和最终生成的独立回执，只有正文进入修复和首个程序计时', async () => {
@@ -184,6 +187,7 @@ it.each([
   expect(result.current).toMatchObject({ phase: 'interrupted', diagnosticFailure: true, version: 0, error: expect.stringMatching(error) });
   expect(stream.signal.aborted).toBe(true);
   expect(result.current.lookup.pending).toBe(false);
+  expect(result.current.lookup.batches).toHaveLength(accepted);
   const record = result.current.journal!.getSnapshot();
   expect(summarizeExperiment(record).lookupBatches).toHaveLength(accepted);
   expect(parseExperiment(serializeReplay(record)).steps).toEqual(record.steps);
@@ -212,19 +216,19 @@ it('查阅期间取消只保留已知回执，下一个回答从零开始', asyn
   act(() => { result.current.start(request); });
   const [first] = streams;
   await act(async () => first.send(begin, lookup, lookupStart));
-  const { components } = result.current.lookup;
+  const { batches } = result.current.lookup;
   expect(result.current.lookup.pending).toBe(true);
   act(() => result.current.cancel());
   expect(first.signal.aborted).toBe(true);
   expect(result.current.lookup.pending).toBe(false);
-  expect(result.current.lookup.components).toBe(components);
+  expect(result.current.lookup.batches).toBe(batches);
   const record = result.current.journal!.getSnapshot();
   expect(summarizeExperiment(parseExperiment(serializeReplay(record)))).toMatchObject({
     phase: 'cancelled', lookupBatches: [{ usage: lookup.usage }], mainUsage: null, totalUsage: null,
   });
 
   act(() => { result.current.start(request); });
-  expect(result.current.lookup).toEqual({ pending: false, components: [] });
+  expect(result.current.lookup).toEqual({ pending: false, batches: [] });
   const usage = { inputTokens: 7, outputTokens: 4 };
   await act(async () => streams[1].send(begin, source('回答'), { ...complete, usage }));
   expect(summarizeExperiment(result.current.journal!.getSnapshot())).toMatchObject({
@@ -243,7 +247,7 @@ it.each(['interrupted', 'failed'] as const)('查阅中的连接中断或上游�
     if (phase === 'failed') stream.send({ type: 'answer.error', message: '无法查阅。' });
     else stream.close();
   });
-  expect(result.current).toMatchObject({ phase, lookup: { pending: false, components: [] } });
+  expect(result.current).toMatchObject({ phase, lookup: { pending: false, batches: [] } });
   const record = parseExperiment(serializeReplay(result.current.journal!.getSnapshot()));
   expect(summarizeExperiment(record)).toMatchObject({ phase, lookupBatches: [], mainUsage: null, totalUsage: null });
 });

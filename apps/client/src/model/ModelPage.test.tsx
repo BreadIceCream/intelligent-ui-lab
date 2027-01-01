@@ -872,7 +872,7 @@ it('在正文外实时显示查阅进度，保留已确认组件与交互，不�
   connection.send({
     type: 'model.lookup', components: ['Avatar', 'CodeBlock'], elapsedMs: 12, usage: { inputTokens: 5, outputTokens: 0 },
   });
-  const summary = await activity.findByRole('button', { name: '已查阅 2 个组件' });
+  const summary = await activity.findByRole('button', { name: '第 1 批 · 已查阅 2 个组件' });
   expect(summary.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(summary);
   expect(activity.getByText('Avatar')).toBeTruthy();
@@ -888,10 +888,14 @@ it('在正文外实时显示查阅进度，保留已确认组件与交互，不�
 
   connection.send({ type: 'model.lookup.start' });
   await activity.findByText('正在查阅组件');
+  expect(activity.getAllByRole('button')).toEqual([summary]);
   expect(activity.getByText('Avatar')).toBeTruthy();
   connection.send({ type: 'model.lookup', components: ['Avatar', 'Slider'], elapsedMs: 6 });
-  await activity.findByRole('button', { name: '已查阅 3 个组件' });
-  expect(activity.getAllByText('Avatar')).toHaveLength(1);
+  const second = await activity.findByRole('button', { name: '第 2 批 · 已查阅 2 个组件' });
+  expect(activity.getAllByRole('button')).toEqual([summary, second]);
+  expect(second.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(second);
+  expect(activity.getAllByText('Avatar')).toHaveLength(2);
   expect(activity.getByText('Slider')).toBeTruthy();
   const raw = '@@md\n这是实际回答。\n@@end\n';
   connection.send({ type: 'model.delta', delta: raw }, connection.snapshot(2), { type: 'answer.complete' });
@@ -901,6 +905,9 @@ it('在正文外实时显示查阅进度，保留已确认组件与交互，不�
   fireEvent.keyDown(summary, { key: 'Escape' });
   expect(summary.getAttribute('aria-expanded')).toBe('false');
   expect(document.activeElement).toBe(summary);
+  expect(second.getAttribute('aria-expanded')).toBe('true');
+  expect(activity.queryByText('CodeBlock')).toBeNull();
+  expect(activity.getByText('Avatar')).toBeTruthy();
   expect(within(preview).getByRole('slider')).toBe(direct);
   expect(preview.textContent).not.toMatch(/查阅组件|Avatar|CodeBlock/);
   click('源码');

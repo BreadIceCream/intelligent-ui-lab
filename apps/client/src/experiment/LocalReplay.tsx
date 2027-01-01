@@ -83,10 +83,7 @@ export function useLocalReplay() {
 export function ReplayAnswer({ replay, close }: { replay: Replay; close: () => void }) {
   const { controller, record, operations, mismatches } = replay;
   const Icon = mismatches ? CircleAlert : CircleCheck;
-  const components = useMemo(() => {
-    const { lookupBatches } = summarizeExperiment(record);
-    return [...new Set(lookupBatches.flatMap(batch => batch.components))];
-  }, [record]);
+  const batches = useMemo(() => summarizeExperiment(record).lookupBatches.map(batch => batch.components), [record]);
   return (
     <section className="model-answer" aria-label="本地回放" data-testid="experiment-replay">
       <header className="model-chat-bar">
@@ -104,7 +101,7 @@ export function ReplayAnswer({ replay, close }: { replay: Replay; close: () => v
             <Icon size={16} aria-hidden="true" />
             <span>回放完成 · 已复核 {operations} 次操作{mismatches ? `，${mismatches} 处与记录不一致` : '，未发现操作与状态差异'}</span>
           </p>
-          <LookupActivity components={components} />
+          <LookupActivity batches={batches} />
           <div className="model-preview" data-testid="replay-preview">
             {controller.getSnapshot().tree ? <RuntimeTree controller={controller} /> : <p>此记录没有可显示的程序。</p>}
           </div>

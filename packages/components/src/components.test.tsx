@@ -188,22 +188,60 @@ describe('Markdown', () => {
     );
   });
 
+  it('在表格分隔行到达后按行列显示后续流式内容', () => {
+    const header = '| 项目 | 进度 |\n';
+    const separator = '| :--- | ---: |\n';
+    const firstRow = '| ~~草案~~ | **完成** |\n';
+    const lastRow = '| 复核 | `2/3` |';
+    const { rerender } = render(<Markdown content={header} />);
+    expect(screen.queryByRole('table')).toBeNull();
+
+    rerender(<Markdown content={header + separator + firstRow} />);
+    const region = screen.getByRole('region', { name: '表格滚动区域' });
+    expect(region.tabIndex).toBe(0);
+    expect(screen.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['项目', '进度']);
+    expect(screen.getByText('草案').tagName).toBe('DEL');
+    expect(screen.getByText('完成').tagName).toBe('STRONG');
+
+    region.focus();
+    rerender(<Markdown content={header + separator + firstRow + lastRow} />);
+    expect(document.activeElement).toBe(region);
+    expect(screen.getAllByRole('row')).toHaveLength(3);
+    expect(screen.getAllByRole('cell').map(cell => cell.textContent)).toEqual(['草案', '完成', '复核', '2/3']);
+    expect(screen.getByText('2/3').tagName).toBe('CODE');
+  });
+
+  it('将任务列表状态显示为不可编辑的复选框', () => {
+    render(<Markdown content={'- [x] 已完成\n- [ ] 待处理'} />);
+    const [done, pending] = screen.getAllByRole<HTMLInputElement>('checkbox');
+
+    expect(done.checked).toBe(true);
+    expect(pending.checked).toBe(false);
+    expect(done.disabled && pending.disabled).toBe(true);
+    pending.click();
+    expect(pending.checked).toBe(false);
+  });
+
   it('将链接、图片和原始 HTML 呈现为不可执行的文字', () => {
     const html = '<script>window.previewChanged = true</script>';
     const content = [
       '[文档链接](https://example.test/docs)',
       '![图示](https://example.test/diagram.png)',
+      'https://example.test/自动链接',
       '',
       html,
       '',
       '<img src="https://example.test/raw.png" onerror="alert(1)">',
+      '',
+      '<input type="checkbox" checked>',
     ].join('\n');
     const { container } = render(<Markdown content={content} />);
 
     expect(container.textContent).toContain('文档链接');
     expect(container.textContent).toContain('图示');
+    expect(container.textContent).toContain('https://example.test/自动链接');
     expect(container.textContent).toContain(html);
-    expect(container.querySelector('a, img, script, [href], [src], [onerror]')).toBeNull();
+    expect(container.querySelector('a, img, input, script, [href], [src], [onerror]')).toBeNull();
   });
 });
 
