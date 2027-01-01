@@ -72,7 +72,9 @@ const [next, setNext] = useState(1);
 
 ## 交互性能与等价性
 
-动态表达式各自求值，同组列表可在一个表达式中生成，减少上下文启动。QuickJS 按契约生成有界 JSON，Worker 转发文本，浏览器接收端根据原请求复核。运行时可复用该次复核结果。自定义 `ExecutionEngine` 可返回对象，由输出映射校验。两类实现都需最终整树验证和事务提交。
+[渲染模块](src/render-program.ts)将本版计算段、视图段和入口链接为一次隔离求值。已冻结版本可复用链接结果，不缓存输入、回调或求值结果。渲染入口引用节点编号，受控属性从同一份状态和导出值读取。隐藏分支的动态视图不执行。存量快照没有 `render` 时按段求值，新入口失败时拒绝该次更新。事件写入仍单独求值。QuickJS 按契约生成有界 JSON，Worker 转发文本，浏览器接收端根据原请求复核。运行时可复用该次复核结果。自定义 `ExecutionEngine` 可返回对象，由输出映射校验。两类实现都需最终整树验证和事务提交。
+
+新版渲染的计算和可见视图共享单次执行与输出预算。视图段仍有独立词法作用域，可能重复执行脚本中的初始化。执行 `node tests/live/benchmark-render.mjs` 对照同一快照有无入口时的树、输出、状态、调用次数和中位耗时。
 
 在仓库根目录执行 `node tests/live/benchmark-views.mjs`，用本地 QuickJS 测量 10、50、100 行列表的勾选操作，覆盖事件求值、状态校验和重建结果树。浏览器通信与绘制按[端到端性能标准](../../docs/acceptance-criteria.md#5-性能与测量方法)另测。[历史同输入对照](../../openspec/changes/archive/2026-12-27-accelerate-dynamic-interactions/verification.md)记录专项的测量与树、状态等价性结果。
 

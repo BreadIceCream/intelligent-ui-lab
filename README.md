@@ -69,8 +69,8 @@ pnpm dev
 | 模块 | 职责 |
 | --- | --- |
 | [Shared](packages/protocol/src/component-metadata.ts) | 定义组件属性、默认值和事件契约。模型查阅的说明与[组件参考](docs/component-reference.md)来自同一份元数据。 |
-| [Server](apps/server/README.md) | 先发按用途分组的组件索引，按需提供详细契约。逐块解析回答，借助 Babel 将状态、组件和事件绑定编译成程序快照，通过 SSE 下发。 |
-| [Client](packages/runtime/README.md) | 在 Worker 中用 QuickJS WASM 执行计算。React 渲染通过校验的组件树，按稳定键保留用户输入。若更新失败，上一版界面仍可操作。 |
+| [Server](apps/server/README.md) | 先发按用途分组的组件索引，按需提供详细契约。借助 Babel 随流编译 JavaScript 界面程序，通过 SSE 下发程序及组件授权。 |
+| [Client](packages/runtime/README.md) | 在 Worker 中用 QuickJS WASM 执行程序，校验更新并按稳定键协调组件树。React 负责渲染。若更新失败，上一版界面仍可操作。 |
 
 模型脚本不能直接访问宿主页面或联网。项目面向本机使用，未提供公网部署所需的认证与容量保障。`pnpm dev` 同时启动页面和同源 API，`pnpm build` 仅生成客户端静态文件。
 

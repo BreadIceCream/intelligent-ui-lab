@@ -3,19 +3,20 @@ import type { Expression, JSXAttribute, JSXElement, JSXExpressionContainer, Node
 import { parseSource, SourceError, type SourceItem } from '@iui/parser';
 import {
   componentMetadata, fillCollectionSamples, isCollectionKind, validateProgram,
-  type Diagnostic, type ProgramSnapshot, type UINode,
+  type Diagnostic, type ProgramSnapshot, type SiteNode, type UINode,
 } from '@iui/protocol';
 import { CompileError, CompileLimitError, UnresolvedReferenceError } from './diagnostic';
 import { directControlRead } from './control-binding';
 import { literalAttribute } from './expression-rules';
 import { ScriptScope } from './expression';
+import { compileRender } from './render-program';
 import { identifyViewFault, pendingViews } from './native-policy';
 import { maxTemplateDepth, maxTemplateNodes, type IdentityPlan } from './identity';
 
 const maxSourceBytes = 64 * 1024;
 const encoder = new TextEncoder();
 
-type DraftNode = { id: string; type: string; props: Record<string, unknown>; children?: DraftNode[] };
+type DraftNode = SiteNode;
 type DraftProgram = Pick<ProgramSnapshot, 'targets' | 'bindings'>;
 type Position = { line: number; column?: number };
 type NodeSite = Position & { element?: JSXElement; attribute?: string; attributes?: ReadonlyMap<string, JSXAttribute> };
@@ -292,6 +293,7 @@ export function compileItems(
 
   const result = validateProgram({
     schemaVersion: 1, answerId, version: 1, root, ...draft,
+    render: compileRender({ root, targets: draft.targets, views }),
     ...(views.length ? { views } : {}),
     states: Object.fromEntries(scope.states), source: scope.source(outputs), outputs: [...outputs.keys()],
   });

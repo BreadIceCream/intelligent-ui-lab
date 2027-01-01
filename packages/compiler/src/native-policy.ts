@@ -33,6 +33,7 @@ type NativeContext = {
   writes?: Set<string>;
   view?: (node: t.JSXElement, path: NodePath<t.JSXElement>) => void;
   events?: ReadonlyMap<t.Expression, NativeEvent>;
+  reference?: (path: NodePath<t.Identifier>) => void;
   auditMissing?: ReadonlySet<t.Identifier>;
   check: (node: t.Node, depth: number) => void;
 };
@@ -99,6 +100,16 @@ export function inspectExpressionPath<T>(node: t.Expression, inspect: (path: Nod
     },
   });
   return result;
+}
+
+export function isViewData(path: NodePath): boolean {
+  return !!path.findParent(parent => {
+    if (parent.isJSXAttribute()) return true;
+    if (!parent.isJSXExpressionContainer() || !parent.parentPath?.isJSXElement()) return false;
+    const tag = parent.parentPath.node.openingElement.name;
+    return t.isJSXIdentifier(tag) && Object.hasOwn(componentMetadata, tag.name) &&
+      !componentMetadata[tag.name as UINode['type']].container;
+  });
 }
 
 export function identifyViewFault(error: unknown, path: NodePath, attribute?: string) {
@@ -216,7 +227,7 @@ function checkReference(path: NodePath<t.Identifier>, context: NativeContext, wr
   const state = context.setters.get(name);
   const event = context.events?.get(path.node);
   if (event) {
-    if (binding || state === undefined || !event.acceptsSetter?.(state)) {
+    if ((binding && !hookBinding(binding, context)) || state === undefined || !event.acceptsSetter?.(state)) {
       fail(path.node, '直接 setter 必须对应控件绑定的状态');
     }
     event.writes.add(state);
@@ -261,7 +272,7 @@ function checkSyntax(path: NodePath<t.Node>, context: NativeContext): void {
     fail(node, '不允许模块、宿主或动态界面语法');
   }
   if (path.isJSXElement() && context.view) {
-    if (path.findParent(parent => parent.isJSXAttribute())) fail(node, '属性和事件中不能嵌套 JSX');
+    if (isViewData(path)) fail(node, '属性、事件和文本子内容中不能嵌套 JSX');
     context.view(path.node, path);
   }
   if (t.isAwaitExpression(node) || t.isYieldExpression(node) || (t.isFunction(node) && (node.async || node.generator)) ||
@@ -371,6 +382,7 @@ export function auditNative(body: t.Statement[], context: NativeContext) {
         if (!path.isIdentifier()) return;
         try {
           checkReference(path, context, written);
+          context.reference?.(path);
         } catch (error) {
           rethrow(error, path);
         }

@@ -195,11 +195,17 @@ type AuditView = (
   events: ReadonlyMap<t.Expression, ViewEvent>,
 ) => void;
 
-export function compileDynamicView(node: t.Expression, audit: AuditView, readControl: ReadControl) {
+export function viewSetup(templates: readonly ViewTemplate[]) {
+  return [`const $iuiEvents = ${JSON.stringify(templates.map(template => template.writes ?? []))};`, guestView];
+}
+
+export function compileDynamicView(node: t.Program | t.Expression, audit: AuditView, readControl: ReadControl, scriptOffset?: number) {
   const sites = new Map<t.JSXElement, ViewSite>();
   const events = new Map<t.Expression, ViewEvent>();
   audit((jsx, path) => {
-    if (sites.size >= maxTemplateNodes) fail(jsx, `动态模板最多 ${maxTemplateNodes} 个节点`, CompileLimitError);
+    if (sites.size + (scriptOffset ?? 0) >= maxTemplateNodes) {
+      fail(jsx, `动态模板最多 ${maxTemplateNodes} 个节点`, CompileLimitError);
+    }
     const site = readElement(jsx, path, sites.size, readControl);
     sites.set(jsx, site);
     if (site.event) events.set(site.event.expression, site.event);
@@ -234,8 +240,11 @@ export function compileDynamicView(node: t.Expression, audit: AuditView, readCon
           t.objectProperty(t.identifier('callback'), callback),
         ]);
       }
+      const position = t.numericLiteral(site + (scriptOffset ?? 0));
       return t.callExpression(t.identifier('$iuiElement'), [
-        t.numericLiteral(site), t.arrayExpression(key ? [key] : []), t.objectExpression(props),
+        // 脚本站点排在内联站点之后，追加脚本时两者的既有索引都保持稳定。
+        scriptOffset === undefined ? position : t.binaryExpression('+', t.identifier('$iuiViewOffset'), position),
+        t.arrayExpression(key ? [key] : []), t.objectExpression(props),
         t.arrayExpression(children.map(child => lower(child) as t.Expression)), handler,
       ]);
     }
@@ -249,6 +258,5 @@ export function compileDynamicView(node: t.Expression, audit: AuditView, readCon
     return copy;
   }
 
-  const setup = [`const $iuiEvents = ${JSON.stringify(templates.map(template => template.writes ?? []))};`, guestView];
-  return { node: lower(node), setup, templates, writes, paths: orderedSites.map(({ path }) => path) };
+  return { node: sites.size ? lower(node) : node, templates, writes, paths: orderedSites.map(({ path }) => path) };
 }

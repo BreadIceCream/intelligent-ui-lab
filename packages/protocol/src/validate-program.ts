@@ -228,7 +228,7 @@ export function validateProgram(input: unknown): { ok: true; program: ProgramSna
   try {
     const site = { path: '$' };
     const data = readObject(readProgramInput(input, site), site);
-    checkFields(data, ['schemaVersion', 'answerId', 'version', 'states', 'source', 'outputs', 'root', 'targets', 'bindings', 'views'], site);
+    checkFields(data, ['schemaVersion', 'answerId', 'version', 'states', 'source', 'outputs', 'root', 'targets', 'bindings', 'views', 'render'], site);
     if (data.schemaVersion !== 1) {
       fail(atField(site, 'schemaVersion'), '仅支持程序格式版本 1');
     }
@@ -239,7 +239,11 @@ export function validateProgram(input: unknown): { ok: true; program: ProgramSna
     }
     const states = readStates(data.states, atField(site, 'states'));
     const source = readString(data.source, atField(site, 'source'));
+    const render = Object.hasOwn(data, 'render') ? readNonEmptyString(data.render, atField(site, 'render')) : undefined;
     const outputs = readOutputs(data.outputs, atField(site, 'outputs'));
+    if (render && [...outputs].some(name => name.startsWith('$ui.'))) {
+      fail(atField(site, 'outputs'), '输出名不能使用渲染入口保留的 $ui. 前缀');
+    }
     const rootSite = atField(site, 'root');
     const tree = validateTemplateTree(data.root, projectedControls(data.targets, outputs));
     if (!tree.ok) {
@@ -254,6 +258,7 @@ export function validateProgram(input: unknown): { ok: true; program: ProgramSna
       ok: true,
       program: {
         schemaVersion: 1, answerId, version, states, source, outputs: [...outputs], root: tree.tree, targets, bindings,
+        ...(render === undefined ? {} : { render }),
         ...(views === undefined ? {} : { views }),
       },
     };

@@ -1,3 +1,4 @@
+export { renderSites, type RenderSite, type SiteNode } from './render-sites';
 export { defaultBaseURL, defaultModelSettings, maxRepairTargets, includesApiKey, invalidSettingsRequest, isApiKey, isModelId,
   normalizeBaseURL, parseSettingsUpdate, validateSettingsTest, validateSettingsUpdate } from './settings';
 export type { KeyReuse, ModelSettings, SettingsIssue, SettingsTest, SettingsUpdate, PublicSettings } from './settings';

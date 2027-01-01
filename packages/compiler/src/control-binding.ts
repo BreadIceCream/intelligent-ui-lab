@@ -22,8 +22,11 @@ export function directControlRead(node: t.Identifier, initial: StateValue, kind:
 export function controlReader(definitions: ReadonlyMap<string, Binding>, states: ReadonlyMap<string, StateValue>): ReadControl {
   const readStates = nativeStateReader(definitions, states);
   return (path, kind) => {
-    if (path.isIdentifier() && states.has(path.node.name) && !path.scope.getBinding(path.node.name)) {
-      return directControlRead(path.node, states.get(path.node.name)!, kind);
+    if (path.isIdentifier() && states.has(path.node.name)) {
+      const binding = path.scope.getBinding(path.node.name);
+      if (!binding || binding === definitions.get(path.node.name)) {
+        return directControlRead(path.node, states.get(path.node.name)!, kind);
+      }
     }
     const { reads, localInput } = readStates(path);
     const directWriteStates = new Set([...reads].filter(name => matchesControlledState(states.get(name)!, kind)));

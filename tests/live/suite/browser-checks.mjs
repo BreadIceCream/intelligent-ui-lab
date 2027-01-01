@@ -31,16 +31,28 @@ export async function observe(preview) {
 }
 
 export async function verifyLookup(page, messages) {
-  const names = [...new Set(messages.filter(message => message.type === 'model.lookup').flatMap(message => message.components))];
+  const batches = messages.filter(message => message.type === 'model.lookup');
   const activity = page.getByTestId('model-lookup-activity');
-  if (!names.length) return await activity.count() === 0;
-  if (await activity.count() !== 1) return false;
-  const button = activity.getByRole('button', { name: `已查阅 ${names.length} 个组件`, exact: true });
-  if (await button.count() !== 1) return false;
-  await button.click();
-  const same = (await Promise.all(names.map(name => activity.getByText(name, { exact: true }).count()))).every(count => count === 1);
-  await button.click();
-  return same;
+  if (!batches.length) return await activity.count() === 0;
+  const buttons = activity.getByRole('button');
+  if (await activity.count() !== 1 || await buttons.count() !== batches.length) return false;
+  for (const [index, { components }] of batches.entries()) {
+    const caption = '第 ' + (index + 1) + ' 批 · 已查阅 ' + components.length + ' 个组件';
+    const button = buttons.nth(index);
+    if (await button.innerText() !== caption) return false;
+    await button.click();
+    try {
+      const panel = activity.getByRole('region', { name: caption, exact: true });
+      if (await panel.count() !== 1) return false;
+      // 页面按功能分组，组内的展示次序不影响本批查阅结果。
+      const actual = (await panel.locator('dd span').allTextContents()).sort();
+      const expected = [...components].sort();
+      if (actual.length !== expected.length || actual.some((name, i) => name !== expected[i])) return false;
+    } finally {
+      await button.click();
+    }
+  }
+  return true;
 }
 
 async function actionOn(page, preview, action) {

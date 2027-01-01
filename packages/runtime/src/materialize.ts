@@ -6,6 +6,7 @@ import { EngineError, type CollectionOutputKinds, type ExecutionEngine, type Out
 import { isScalar, readOutputValues, readPackedOutputs } from './output-values';
 import { ViewError, viewBuilder, type Draft, type ViewBinding } from './dynamic-views';
 import { getVerifiedWorkerEvaluator } from './worker-engine';
+import { prepareRender, readRender } from './render-program';
 
 type MaterializationError = { ok: false; phase: 'evaluation' | 'output' | 'tree'; diagnostic: Diagnostic };
 type Evaluated<Result> = { ok: true; outputs: Result } | MaterializationError;
@@ -32,31 +33,6 @@ const noVisualRecoveries: VisualRecoveries = { visualRecoveries: Object.freeze([
 
 function outputError(message: string, path = '$.outputs'): MaterializationError {
   return { ok: false, phase: 'output', diagnostic: { path, message } };
-}
-
-function applyTargets(
-  program: ProgramSnapshot, state: Readonly<Values>, outputs: Readonly<OutputValues>, evaluated?: EvaluatedProps,
-) {
-  const overrides = new Map<string, OutputValues>();
-  for (const target of program.targets) {
-    const properties: OutputValues = overrides.get(target.nodeId) ?? Object.create(null);
-    properties[target.prop] = target.state === undefined ? outputs[target.output] : state[target.state];
-    overrides.set(target.nodeId, properties);
-  }
-
-  function visit(node: UINode): Draft {
-    const changes = overrides.get(node.id);
-    const props: Record<string, unknown> = { ...node.props, ...changes };
-    const mapped: Draft = { id: node.id, type: node.type, props };
-    if (changes !== undefined) evaluated?.set(mapped, { names: Object.keys(changes) });
-    // 模板与输出已校验。只为激活的分支构造当前视图，重新显示时从原模板完整生成。
-    if (node.children !== undefined) {
-      mapped.children = node.type === 'Show' && props.when === false ? [] : node.children.map(visit);
-    }
-    return mapped;
-  }
-
-  return visit(program.root);
 }
 
 function recoverVisualProps(root: Draft, evaluated: EvaluatedProps): VisualRecoveries {
@@ -150,25 +126,44 @@ export async function materialize(
   if (guard?.active() === false) return inactiveEvaluation;
   const blocked = guard?.beforeEvaluate?.();
   if (blocked) return { ok: false, phase: 'evaluation', diagnostic: blocked };
-  const result = await evaluateOutputs(engine, program.source, state, program.outputs, collectionOutputKinds(program));
+  const module = prepareRender(program);
+  const { linked } = module;
+  const result = linked
+    ? await evaluateOutputs(engine, linked.source, state, linked.outputs, linked.kinds)
+    : await evaluateOutputs(engine, program.source, state, program.outputs, collectionOutputKinds(program));
   if (guard?.active() === false) return inactiveEvaluation;
   if (!result.ok) return result;
 
   const evaluated: EvaluatedProps | undefined = recoverAppearance ? new Map() : undefined;
-  const root = applyTargets(program, state, result.outputs, evaluated);
+  let frame: ReturnType<typeof readRender>;
+  try {
+    frame = readRender(program, state, module, result.outputs,
+      evaluated && ((node, names) => evaluated.set(node, { names })));
+  } catch (error) {
+    if (!(error instanceof ViewError)) throw error;
+    return { ok: false, phase: 'tree', diagnostic: { path: '$.render', message: error.message } };
+  }
+  const { root, outputs, slots } = frame;
   const trackProps = evaluated && ((node: Draft, names: readonly string[]) => {
     evaluated.set(node, { names, fromView: true });
   });
   const builder = program.views?.length ? viewBuilder(root, prior, nextEvent, trackProps) : undefined;
-  for (const view of program.views ?? []) {
-    if (!builder?.visible(view)) continue;
-    const blocked = guard?.beforeEvaluate?.();
-    if (blocked) return { ok: false, phase: 'evaluation', diagnostic: blocked };
-    const value = await evaluateOutputs(engine, view.source, state, ['view'], { view: 'data' });
-    if (guard?.active() === false) return inactiveEvaluation;
-    if (!value.ok) return value;
+  for (const [index, view] of (program.views ?? []).entries()) {
+    if (!builder?.visible(view)) {
+      if (slots && slots[index] !== false) return outputError('隐藏分支不能提交视图');
+      continue;
+    }
+    let data = slots?.[index];
+    if (!slots) {
+      const blocked = guard?.beforeEvaluate?.();
+      if (blocked) return { ok: false, phase: 'evaluation', diagnostic: blocked };
+      const value = await evaluateOutputs(engine, view.source, state, ['view'], { view: 'data' });
+      if (guard?.active() === false) return inactiveEvaluation;
+      if (!value.ok) return value;
+      data = value.outputs.view;
+    }
     try {
-      builder.add(view, value.outputs.view);
+      builder.add(view, data!);
     } catch (error) {
       if (!(error instanceof ViewError)) throw error;
       return { ok: false, phase: 'tree', diagnostic: { path: '$.views', nodeId: view.parentId, message: error.message } };
@@ -178,6 +173,6 @@ export async function materialize(
   const recovery = evaluated?.size ? recoverVisualProps(root, evaluated) : noVisualRecoveries;
   const rendered = validateTree(root);
   return rendered.ok
-    ? { ok: true, outputs: result.outputs, tree: rendered.tree, bindings: builder?.bindings ?? new Map(), ...recovery }
+    ? { ok: true, outputs, tree: rendered.tree, bindings: builder?.bindings ?? new Map(), ...recovery }
     : { ok: false, phase: 'tree', diagnostic: { ...rendered.error, path: '$.root' + rendered.error.path.slice(1) } };
 }

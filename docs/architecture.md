@@ -1,6 +1,6 @@
 # Intelligent UI Lab 架构设计
 
-服务端把模型输出编译为完整的程序快照。客户端持有每条回答的状态，在隔离引擎中求值，由 React 渲染校验过的结果树。流仍在生成时，用户可以操作已就绪的控件，后续内容首次出现便使用最新输入。
+服务端随模型输出编译 JavaScript 界面程序。客户端在 Worker 内用 QuickJS 运行它，按当前状态生成受控界面更新。React 只接收通过校验的组件树和事件接口。流仍在生成时，用户可以操作已就绪的控件，后续内容首次出现便使用最新输入。
 
 ## 1. 总体架构
 
@@ -24,8 +24,26 @@
 | 所属层 | 职责与边界 |
 | --- | --- |
 | Shared | 定义两端共用的[组件元数据](../packages/protocol/src/component-metadata.ts)、[程序结构](../packages/protocol/src/types.ts)、事件和[流消息](../packages/protocol/src/stream.ts)，不依赖两端实现 |
-| Server | 组织模型生成与只读资料查询，解析原文、校验契约、编译模板、隔离错误、复核修复候选并发布快照。模型代码在编译阶段保持为数据。见[服务端说明](../apps/server/README.md) |
+| Server | 组织模型生成与只读资料查询，解析原文、校验契约、生成渲染入口和组件授权、隔离错误、复核修复候选并发布快照。模型代码在编译阶段保持为数据。见[服务端说明](../apps/server/README.md) |
 | Client | 持有当前输入和最后可用版本，隔离执行，经验证后提交树、状态和事件绑定。组件库负责外观、焦点与手势。见[运行时说明](../packages/runtime/README.md) |
+
+### 从回答到界面
+
+[OpenAI 的工程介绍](https://openai.com/index/how-we-built-intelligent-ui/)给出了服务端随流构建 JavaScript 程序、临时补齐标签、客户端隔离执行和协调、平台渲染的分工。下图中的传输格式、工具和权限检查是本项目的实现选择。
+
+```mermaid
+flowchart LR
+  source["A / B / C"] --> compiler["Parser + Compiler"]
+  compiler -->|"SSE · JS 程序和授权表"| controller["RuntimeController"]
+  controller -->|"当前状态 + 程序"| guest["Worker · QuickJS"]
+  guest -->|"有界纯数据"| check["校验、协调、原子提交"]
+  check --> renderer["React 组件"]
+  renderer -->|"受控事件"| controller
+```
+
+程序快照是传输和回放单位。服务端为每个可用版本生成 [render 入口](../packages/compiler/src/render-program.ts)，由它调用计算段、提交静态节点编号、执行可见的动态视图。常量、字段来源和事件写入范围留在授权表里，图表等大字段只传一次。动态 JSX 通过组件工厂返回带业务键的数据。模型可以在脚本块定义返回 JSX 的局部函数，在容器内用 `{items.map(renderRow)}` 生成行。
+
+[客户端](../packages/runtime/src/render-program.ts)在隔离环境内一次执行整帧，按声明复核静态节点的顺序、可见性、动态模板和字段，拒绝越权更新。[协调器](../packages/runtime/src/reuse-tree.ts)在同一父节点下按类型和稳定 ID 匹配，复用未变的子树、属性和子节点数组。列表条目的身份包含祖先和业务键。程序版本变化不重置整棵树。
 
 ### JavaScript 语义交给引擎
 
@@ -52,8 +70,6 @@ Babel 提供语法、词法作用域和代码生成，QuickJS 执行标准 JavaS
 
 回答级 Worker 接收请求，每次求值创建新上下文。客户端持有可序列化状态，动态事件用稳定业务键重建该行的回调。这样流式替换、失败回滚和回放都可基于显式的数据快照。代价是每次事件要重建相关计算与回调。见[交互性能与等价性](../packages/runtime/README.md#交互性能与等价性)。
 
-服务端编译、客户端执行与平台渲染的分工参考 [OpenAI 的工程介绍](https://openai.com/index/how-we-built-intelligent-ui/)。快照格式、三组源文协议和 QuickJS 引擎是本项目的实现选择。
-
 ## 3. 组件与默认样式
 
 Shared 从同一份声明生成静态树的 `fields` 和模型 JSX 的 `jsxFields`。例如静态 `Value` 可以用 `source` 引用控件，模型 JSX 用 `value` 表达式。模型声明允许的语义字段，默认范围等组件行为由契约定义，Client 实现默认外观。表达式求值后仍要检查跨字段关系，例如图表序列和标签长度。[组件元数据](../packages/protocol/src/component-metadata.ts) · [组件属性参考](component-reference.md)
@@ -65,9 +81,9 @@ Shared 从同一份声明生成静态树的 `fields` 和模型 JSX 的 `jsxField
 ## 4. 从源文本到用户操作
 
 1. [回答协调器](../apps/server/src/model/answer.ts)收到 `POST /api/answer`。模拟模式与真实模式共用 Responses SDK 和编译链路，查阅或过程消息在正文前单独处理。A 使用混排文本，B 使用 Structured Outputs，C 使用 CFG 工具输入。三组的边界和例子见[解析器](../packages/parser/README.md)。
-2. 解析器保留原文位置，待脚本块完整才提交。容器可用临时闭合取得语法树，让完整且依赖就绪的子树先发布。完整快照同时保留状态初值、静态模板、动态视图和读写绑定。见[流式恢复](../packages/compiler/README.md#流式恢复)。
+2. 解析器保留原文位置，待脚本块完整才提交。容器可用临时闭合取得语法树，让完整且依赖就绪的子树先发布。完整快照同时保留渲染入口、状态初值、静态模板、动态视图和读写绑定。见[流式恢复](../packages/compiler/README.md#流式恢复)。
 3. [接收端](../apps/client/src/stream/use-answer-stream.ts)核对回答标识、消息时序与递增版本。B、C 的临时 Markdown 预览独立于程序版本，由正式快照接替。预览和正式快照共用 [React Markdown 与 remark-gfm](../packages/components/src/markdown.tsx)，表格和只读任务列表等扩展不改变宿主权限。取消或断流时清除预览，保留最后通过验证的界面。见 [SSE 消息](../apps/server/README.md#sse-消息)。
-4. [控制器](../packages/runtime/src/controller.ts)用当前状态试算快照，同名且顶层类型兼容的状态继续沿用。React 按节点身份协调，版本号只表示发布顺序。把版本号当作组件键会重挂载输入，丢失焦点与选区。
+4. [控制器](../packages/runtime/src/controller.ts)用当前状态试算快照，同名且顶层类型兼容的状态继续沿用。运行时协调后交给 React 绘制，版本号只表示发布顺序。把版本号当作组件键会重挂载输入，丢失焦点与选区。
 5. [事件入口](../packages/runtime/src/control-events.ts)核对版本、节点、载荷和授权。写入状态后重新求值，状态、视图与绑定作为一个事务提交。编辑控件可以先回显，验证计算成功要等独立读数和操作记录。见[事件与回调](../packages/runtime/README.md#事件与回调)。
 
 [温度固定回放](../fixtures/source.ts)可验证完整流程。在 V2 暂停时将滑块设为 30°C，再继续接收换算逻辑。重复的 V2 和旧的 V1 被忽略，V4 的华氏读数首次显示 86°F。真实模式的版本数由各块和依赖何时就绪决定。

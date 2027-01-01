@@ -4,6 +4,7 @@ import { makeModelRecord, SourceCompiler } from '../../compiler/src/index';
 import { RuntimeController } from './controller';
 import type { ExecutionEngine } from './engine';
 import { materialize } from './materialize';
+import { prepareRender } from './render-program';
 import { preservesVisible } from './preserve-visible';
 import { createQuickJSEngine } from './quickjs';
 
@@ -76,9 +77,11 @@ it('用试算期间的新输入重算候选，保留已有控件、派生读数�
   const started = deferred();
   const release = deferred();
   const trials: number[] = [];
+  // 引擎收到链接后的完整候选，单独的计算段不会再触发暂停。
+  const candidateSource = prepareRender(after).linked!.source;
   const gated: ExecutionEngine = {
     async evaluate(source, state, outputs, collections) {
-      if (source === after.source && typeof state.rate === 'number') {
+      if (source === candidateSource && typeof state.rate === 'number') {
         trials.push(state.rate);
         if (state.rate === 20) {
           started.resolve();

@@ -3,13 +3,15 @@ import type { Binding, NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import {
   isReservedStateName, isStateValue, maxStateBytes, maxStateDepth, maxStateEntries, reservedStateNames,
-  type DynamicView, type StateValue,
+  type DynamicView, type StateValue, type ViewTemplate,
 } from '@iui/protocol';
-import { controlReader, resolveControlEvent, type ControlKind } from './control-binding';
+import { controlReader, resolveControlEvent, type ControlKind, type ReadControl } from './control-binding';
 import { CompileLimitError, DeclarationConflictError } from './diagnostic';
-import { compileDynamicView } from './dynamic-view';
+import { compileDynamicView, viewSetup } from './dynamic-view';
 import { checkExpressionBudget, fail, stateLiteral } from './expression-rules';
-import { auditNative, inspectExpressionPath, type NativeEvent } from './native-policy';
+import { maxTemplateNodes } from './identity';
+import { auditNative, inspectExpressionPath, isViewData, type NativeEvent } from './native-policy';
+import { scriptViews } from './script-views';
 
 type ScriptOptions = { auditMissing?: ReadonlySet<t.Identifier>; reservedChecks?: number };
 type EventBinding = { state: string; action?: { source: string; writes: string[] } };
@@ -95,6 +97,10 @@ export class ScriptScope {
   readonly #definitions = new Map<string, Binding>();
   readonly #readControl = controlReader(this.#definitions, this.states);
   readonly #blocks: string[] = [];
+  readonly #viewNames = new Set<string>();
+  readonly #viewTemplates: ViewTemplate[] = [];
+  readonly #viewPaths: NodePath<t.JSXElement>[] = [];
+  readonly #viewWrites = new Set<string>();
   #visited: number;
 
   constructor(private readonly options: ScriptOptions = {}) {
@@ -112,9 +118,15 @@ export class ScriptScope {
     setters?: ReadonlyMap<string, string>;
     view?: (node: t.JSXElement, path: NodePath<t.JSXElement>) => void;
     events?: ReadonlyMap<t.Expression, NativeEvent>;
+    reference?: (path: NodePath<t.Identifier>) => void;
   } = {}) {
+    const reference = options.reference ?? (path => {
+      if (!path.scope.getBinding(path.node.name) && this.#viewNames.has(path.node.name)) {
+        fail(path.node, '视图函数只能在容器子表达式中使用');
+      }
+    });
     return auditNative(body, {
-      names: this.#names, setters: this.#setters, ...options,
+      names: this.#names, setters: this.#setters, ...options, reference,
       auditMissing: this.options.auditMissing,
       check: (node, depth) => checkExpressionBudget(node, depth, ++this.#visited),
     });
@@ -142,7 +154,27 @@ export class ScriptScope {
       });
       return { ...statement, declarations };
     });
-    const declarations = this.#audit(body, { hooks, declared: bindings, setters });
+    const views = scriptViews(body, this.#viewNames);
+    let declarations: Readonly<Record<string, Binding>> | undefined;
+    let readScriptControl: ReadControl | undefined;
+    const compiled = compileDynamicView(t.program(program), (onElement, events) => {
+      declarations = this.#audit(body, {
+        hooks, declared: bindings, setters, events, reference: views.reference,
+        view: (node, path) => {
+          views.element(path);
+          onElement(node, path);
+        },
+      });
+    }, (path, kind) => {
+      if (!readScriptControl) {
+        const definitions = new Map([...this.#definitions, ...Object.entries(path.scope.getProgramParent().bindings)]);
+        const initialState = new Map(this.states);
+        for (const { name, initial } of states) initialState.set(name, initial);
+        readScriptControl = controlReader(definitions, initialState);
+      }
+      return readScriptControl(path, kind);
+    }, this.#viewTemplates.length);
+    const viewNames = views.names(declarations);
     for (const name of bindings) {
       if (!this.declares(name)) continue;
       const statement = declarations?.[name]?.path.getStatementParent()?.node;
@@ -157,7 +189,11 @@ export class ScriptScope {
     }
     for (const name of bindings) if (!this.#setters.has(name)) this.#names.add(name);
     for (const [name, binding] of Object.entries(declarations ?? {})) this.#definitions.set(name, binding);
-    this.#blocks.push(emit(t.program(program)));
+    for (const name of viewNames) this.#viewNames.add(name);
+    this.#viewTemplates.push(...compiled.templates);
+    this.#viewPaths.push(...compiled.paths);
+    for (const state of compiled.writes) this.#viewWrites.add(state);
+    this.#blocks.push(emit(compiled.node));
   }
 
   auditExpression(node: t.Expression) {
@@ -180,16 +216,32 @@ export class ScriptScope {
   }
 
   view(node: t.Expression, id: string, parentId: string, index: number, paths?: NodePath<t.JSXElement>[]): DynamicView {
+    let usesScriptViews = false;
     const view = compileDynamicView(node, (onElement, events) => {
-      this.#audit([t.expressionStatement(node)], { view: onElement, events });
+      this.#audit([t.expressionStatement(node)], {
+        view: onElement, events,
+        reference: path => {
+          const { name } = path.node;
+          if (path.scope.getBinding(name) || !this.#viewNames.has(name)) return;
+          if (isViewData(path)) fail(path.node, '属性、事件和文本子内容中不能使用视图函数');
+          usesScriptViews = true;
+        },
+      });
     }, this.#readControl);
+    if (usesScriptViews && view.templates.length + this.#viewTemplates.length > maxTemplateNodes) {
+      fail(node, `动态模板最多 ${maxTemplateNodes} 个节点`, CompileLimitError);
+    }
     paths?.push(...view.paths);
-    const bridge = [...this.#setters].filter(([, state]) => view.writes.has(state)).map(([setter, state]) =>
+    if (usesScriptViews) paths?.push(...this.#viewPaths);
+    const templates = usesScriptViews ? [...view.templates, ...this.#viewTemplates] : view.templates;
+    const writes = usesScriptViews ? new Set([...view.writes, ...this.#viewWrites]) : view.writes;
+    const bridge = [...this.#setters].filter(([, state]) => writes.has(state)).map(([setter, state]) =>
       `const ${setter} = change => $iuiWrite(${JSON.stringify(state)}, change);`);
-    const source = [bridge.length ? this.#setterBridge(view.writes) : '', ...view.setup,
+    const source = [bridge.length ? this.#setterBridge(writes) : '', ...viewSetup(templates),
+      ...(usesScriptViews ? [`const $iuiViewOffset = ${view.templates.length};`] : []),
       'return (($iuiState) => {', ...this.#blocks, ...bridge,
       `return $iuiResolve(${emit(view.node)});`, '})(state);'].join('\n');
-    return { id, parentId, index, source, templates: view.templates };
+    return { id, parentId, index, source, templates };
   }
 
   action(node: t.Expression, controlState?: string, projection?: Projection): EventBinding {

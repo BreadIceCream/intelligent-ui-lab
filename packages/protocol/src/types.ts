@@ -211,6 +211,8 @@ export type ProgramSnapshot = {
   schemaVersion: 1;
   answerId: string;
   version: number;
+  /** 编译器生成的隔离渲染入口。旧回放可能仅提供计算和静态模板。 */
+  render?: string;
   states: Record<string, StateValue>;
   source: string;
   outputs: string[];

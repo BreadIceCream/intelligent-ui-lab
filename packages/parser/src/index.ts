@@ -64,7 +64,7 @@ function parseScript(source: string, start: number, end: number, line: number, r
   const content = source.slice(start, end);
   function parseStrict(text: string): Statement[] {
     const { program } = parse(text, {
-      sourceType: 'module', attachComment: false, startLine: line, startIndex: start, startColumn: 0,
+      ...jsxOptions, sourceType: 'module', startLine: line, startIndex: start, startColumn: 0,
     });
     const preamble = program.interpreter ?? program.directives[0];
     if (preamble) {

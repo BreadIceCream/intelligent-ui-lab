@@ -26,8 +26,11 @@ test('真实客户端脱网回放、纯文字与组件业务证据', { timeout: 
     const result = compiler.append(raw);
     assert.ok(result.snapshot);
     const envelope = { schemaVersion: 1, answerId };
-    const messages = [{ type: 'answer.start' }, ...(id === 'T01' ? [{ type: 'model.lookup.start' },
-      { type: 'model.lookup', components: ['NumberInput', 'Value'], elapsedMs: 1 }] : []),
+    const batches = id === 'T01' ? [['NumberInput', 'Value'], ['Value', 'BarChart']]
+      : id === 'T03' ? [['Combobox']] : [];
+    const messages = [{ type: 'answer.start' }, ...batches.flatMap(components => [
+      { type: 'model.lookup.start' }, { type: 'model.lookup', components, elapsedMs: 1 },
+    ]),
       { type: 'model.delta', delta: raw }, { type: 'program.snapshot', program: result.snapshot }, { type: 'answer.complete' }];
     const record = { meta: { id, protocol: 'cfg', question: cases.find(item => item.id === id).question, end: 'answer.complete' },
       events: messages.map(message => ({ ms: 0, message: { ...envelope, ...message } })) };
@@ -43,6 +46,7 @@ test('真实客户端脱网回放、纯文字与组件业务证据', { timeout: 
   assert.equal(report.T01.suite.pass, true);
   assert.equal(report.T01.suite.steps[0].observation.iconPath, true);
   assert.deepEqual(report.T01.suite.steps[0].observation.charts, [{ labels: ['甲', '乙'], values: [2, 4] }]);
+  assert.equal(report.T03.lookupMatches, true);
   assert.equal(report.T03.suite.pass, true);
   assert.equal(report.T14.hasUI, false);
   assert.equal(report.T14.lookupMatches, true);

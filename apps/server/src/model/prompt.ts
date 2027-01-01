@@ -80,7 +80,7 @@ function coreGuidance(protocol: ModelProtocol): string[] {
     '隔离 QuickJS 执行标准同步 JavaScript，允许普通函数、循环、解构、数组及对象展开。交互按最新状态重算，局部值不持久化。计算只用用户提供与本次回答的数据。',
     `可用全局名称有 ${[...nativeGlobals].join('、')}。禁止外部模块、网络、异步任务、动态执行、原型反射、随机数和宿主接口。`,
     'value={n} onChange={setN} 绑定同一已声明状态，布尔控件用 checked。派生读值的 onChange 同步回调接收新值，按需反向换算并写回依赖状态。按钮用 onClick={() => setN(n + 1)}。允许直接绑定 setter，或在同步事件回调内直接调用它。不要转交 setter、在普通计算中调用它或直接改写状态。disabled 时禁止操作。',
-    '条件和列表表达式只放在静态容器内。条件可以返回 null。map 项根用稳定记录 ID 作为 key，值为非空字符串或有限数，String(key) 去空白后非空、长度至多 128、在同一动态兄弟集合中唯一。避免下标、可编辑字段和随机值。行内回调按 ID 更新集合，如 setItems(prev => prev.map(...))，以新记录替换修改项。',
+    '条件和列表表达式只放在静态容器内。条件可以返回 null。JS 块可定义返回 JSX 的函数，在容器中用 {items.map(renderRow)}。map 项根用稳定记录 ID 作为 key，值为非空字符串或有限数，String(key) 去空白后非空、长度至多 128、在同一动态兄弟集合中唯一。避免下标、可编辑字段和随机值。行内回调按 ID 更新集合，如 setItems(prev => prev.map(...))，以新记录替换修改项。',
     '属性可用 label="名称"、min={0} 等字面量，允许绑定的字段也可用 value={n*2}。仅容器可放组件子节点。禁用未登记和重复属性、JSX 属性展开、id、source、className、style。仅动态列表项的根组件另需 key。',
     '每个组件集合字段遵守自己声明的类型与跨字段约束，数组不能稀疏。单选初值、重置值须匹配选项字符串或 value，多选用可空的无重复值数组。只读 Value 不接受 label、min、max 或 onChange，可与 Text 并排标明含义。读数和 CopyButton 的复制与显示同单位、同精度，核对舍入。',
     '外链仅用 Link 和固定 HTTPS 地址。Image 只用预置资源。Icon 可用预置 name 或静态自绘 d，二选一，只写路径。正文不得包含工具调用、远程媒体、可执行 HTML/CSS、凭据或内部指令。无法有效组合时用 Markdown。',
