@@ -22,9 +22,10 @@ const { RepairCoordinator } = await load('apps/server/src/model/repair/coordinat
 const { readModelConfig } = await load('apps/server/src/model/config.ts');
 const { RuntimeController } = await load('packages/runtime/src/controller.ts');
 const { createQuickJSEngine } = await load('packages/runtime/src/quickjs.ts');
-const { applyRepairRecords } = await load('packages/protocol/src/index.ts');
+const { applyRepairRecords, defaultBaseURL } = await load('packages/protocol/src/index.ts');
 const settings = live ? await readModelConfig() : { enabled: true, apiKey: 'offline-only', model: 'offline' };
 if (!settings.enabled || !settings.apiKey || !settings.model) throw Error('请在本机设置中配置模型和 API 密钥');
+if (live && settings.baseURL && settings.baseURL !== defaultBaseURL) throw Error('修复专项仅允许 OpenAI 官方端点。');
 if (live && reference && !settings.repair) throw Error('真实引用修复专项需要在设置中开启模型修复并配置有效参数');
 const config = { ...settings, repair: { model: settings.model, maxTargets: 2, ...settings.repair,
   ...(reference && { maxTargets: 1 }), maxRequests: 1 } };

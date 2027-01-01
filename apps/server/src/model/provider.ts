@@ -5,11 +5,11 @@ import { buildGenerationInstructions, generationFormat, lookupContent, parseLook
 import { renderToolName, requestFormat } from './formats';
 import { LookupToolStream } from './lookup-stream';
 import { createMockFetch } from './mock';
+import { createProviderClient } from './openai-client';
 import { isToolIdentity, ModelOutputError, ModelOutputItems, type IndexedOutput, type ModelOutputBoundary } from './output-items';
 import { buildInstructions } from './prompt';
 import { rejectedReasoningEffort } from './reasoning';
 
-const baseURL = 'https://api.openai.com/v1';
 const mockApiKey = 'iui-offline-placeholder';
 const mockModel = 'iui-offline';
 const messages = {
@@ -289,18 +289,9 @@ export async function* streamModel(
     if (!apiKey || !model || request.mode === 'live' && request.model !== undefined && request.model !== model) {
       throw new ModelError('configuration');
     }
-    const client = new OpenAI({
-      apiKey,
-      adminAPIKey: null,
-      organization: null,
-      project: null,
-      webhookSecret: null,
-      baseURL,
-      defaultHeaders: { Authorization: `Bearer ${apiKey}` },
-      maxRetries: 0,
-      ...(config?.timeoutMs !== undefined ? { timeout: config.timeoutMs } : {}),
-      logLevel: 'off',
-      fetchOptions: { redirect: 'error' },
+    const client = createProviderClient(apiKey, {
+      baseURL: config?.baseURL,
+      timeoutMs: config?.timeoutMs,
       fetch: request.mode === 'mock' ? createMockFetch(request.scenario, protocol) : undefined,
     });
     const lookups = new ComponentLookups();

@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
-import { defaultReasoningEffort, isApiKey, isModelId, maxRepairTargets, type ReasoningEffort, type SettingsUpdate } from '@iui/protocol';
+import { defaultBaseURL, defaultReasoningEffort, isApiKey, isModelId, maxRepairTargets, type ReasoningEffort, type SettingsUpdate } from '@iui/protocol';
 import { createSettingsStore, type SettingsStoreOptions } from './settings-store';
 
 export { maxRepairTargets } from '@iui/protocol';
 
 export type RepairConfig = {
   model: string;
+  baseURL?: string;
   reasoningEffort?: ReasoningEffort;
   timeoutMs?: number;
   maxOutputTokens?: number;
@@ -21,7 +22,7 @@ export type RepairConfig = {
 
 export type ModelConfig =
   | { enabled: false; reason?: 'invalidLimit' | 'invalidTimeout' }
-  | { enabled: true; model: string; apiKey: string; maxOutputTokens?: number; timeoutMs?: number; repair?: RepairConfig };
+  | { enabled: true; model: string; apiKey: string; baseURL?: string; maxOutputTokens?: number; timeoutMs?: number; repair?: RepairConfig };
 
 function legacyInteger(raw: string | undefined) {
   const value = raw?.trim();
@@ -43,6 +44,7 @@ function importLegacy(source: string): SettingsUpdate {
   if (model && repairModel && repairModel !== model) models.push(repairModel);
   return {
     models,
+    baseURL: values.OPENAI_BASE_URL?.trim() || undefined,
     apiKey,
     maxOutputTokens: legacyInteger(values.OPENAI_MAX_OUTPUT_TOKENS),
     timeoutMs: legacyInteger(values.OPENAI_TIMEOUT_MS),
@@ -61,9 +63,11 @@ export function createModelConfigStore(options: SettingsStoreOptions) {
     readSettings: store.readSettings,
     saveSettings: store.saveSettings,
     importSettings: () => store.importSettings(importLegacy),
-    async readStoredApiKey() {
+    async readStoredApiKey(baseURL = defaultBaseURL) {
       try {
-        const key = await store.readSecret(await store.read());
+        const saved = await store.read();
+        if ((saved?.settings.baseURL ?? defaultBaseURL) !== baseURL) return undefined;
+        const key = await store.readSecret(saved);
         return isApiKey(key) ? key : undefined;
       } catch {
         return undefined;
@@ -83,11 +87,13 @@ export function createModelConfigStore(options: SettingsStoreOptions) {
           enabled: true,
           apiKey,
           model: selected,
+          baseURL: settings.baseURL,
           maxOutputTokens: settings.maxOutputTokens,
           timeoutMs: settings.timeoutMs,
           ...(settings.repairEnabled && {
             repair: {
               model: settings.repairModel ?? selected,
+              baseURL: settings.baseURL,
               reasoningEffort: settings.repairReasoningEffort ?? defaultReasoningEffort,
               timeoutMs: settings.repairTimeoutMs,
               maxOutputTokens: settings.repairMaxOutputTokens,

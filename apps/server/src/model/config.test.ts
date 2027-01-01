@@ -79,6 +79,17 @@ it('stays offline until the legacy settings are explicitly imported', async () =
   expect(await readFile(file, 'utf8')).not.toMatch(/IUI_ENABLE_LIVE|fake-storage-only/u);
 });
 
+it('显式导入时迁移有效的根地址，避免将旧密钥用于官方地址', async () => {
+  const { store } = setup();
+  const baseURL = 'https://legacy-provider.example/compat/v1';
+  await writeFile(legacyFile, `OPENAI_API_KEY=${key}\nOPENAI_MODEL=vendor/model\nOPENAI_BASE_URL="${baseURL}/"\n`);
+  expect(await store.readModelConfig()).toEqual({ enabled: false });
+  expect(await store.importSettings()).toMatchObject({ baseURL, models: ['vendor/model'], hasApiKey: true });
+  expect(await store.readStoredApiKey()).toBeUndefined();
+  expect(await store.readStoredApiKey(baseURL)).toBe(key);
+  expect(await store.readModelConfig()).toMatchObject({ baseURL, model: 'vendor/model' });
+});
+
 it('selects only configured models, defaults to the first and uses independent repair limits', async () => {
   const { store, protect } = setup();
   await store.saveSettings({ ...baseline, repairEnabled: true, apiKey: key, maxOutputTokens: 2048, timeoutMs: 7000 });
@@ -309,10 +320,59 @@ it('keeps the prior settings if protection or validation fails', async () => {
   expect(await store.readModelConfig()).toMatchObject({ enabled: true, model: 'model-a' });
 });
 
+it('保留同一目的地址的密钥，只允许带新密钥或清除密钥后切换', async () => {
+  const { store, protect } = setup();
+  const baseURL = 'https://provider.example/tenant/v1';
+  const newBaseURL = 'https://provider.example/other-tenant/v1';
+  const models = ['vendor/generate', 'vendor/repair'];
+  const settings = { models, repairEnabled: true, repairModel: models[1] };
+  await store.saveSettings({ ...settings, baseURL: '  HTTPS://Provider.Example:443/tenant/v1/ ', apiKey: key });
+  const saved = await store.saveSettings({ ...settings, baseURL });
+  expect(saved).toMatchObject({ baseURL, hasApiKey: true });
+  expect(JSON.stringify(saved)).not.toContain(key);
+  expect(await setup().store.readSettings()).toEqual(saved);
+  expect(await store.readModelConfig()).toMatchObject({
+    enabled: true, apiKey: key, model: models[0], baseURL, repair: { model: models[1], baseURL },
+  });
+
+  protect.unseal.mockClear();
+  const raw = await readFile(file, 'utf8');
+  for (const candidate of [newBaseURL, '', 'https://api.openai.com/v1']) {
+    expect(await store.readStoredApiKey(candidate || undefined)).toBeUndefined();
+    await expect(store.saveSettings({ ...settings, baseURL: candidate })).rejects.toThrow('切换 API 根地址');
+  }
+  await expect(store.saveSettings({ ...settings, baseURL: 'https://user:secret@provider.example' })).rejects.toThrow();
+  expect(protect.unseal).not.toHaveBeenCalled();
+  expect(await readFile(file, 'utf8')).toBe(raw);
+  expect(await store.readStoredApiKey(baseURL)).toBe(key);
+
+  const replacement = 'fake-new-endpoint-key';
+  expect(await store.saveSettings({ ...settings, baseURL: newBaseURL, apiKey: replacement }))
+    .toMatchObject({ baseURL: newBaseURL, hasApiKey: true });
+  expect(await store.readStoredApiKey(baseURL)).toBeUndefined();
+  expect(await store.readStoredApiKey(newBaseURL)).toBe(replacement);
+  const cleared = await store.saveSettings({ ...settings, apiKey: null });
+  expect(cleared.hasApiKey).toBe(false);
+  expect(cleared).not.toHaveProperty('baseURL');
+  expect(await store.readModelConfig()).toEqual({ enabled: false });
+});
+
+it('把明确填写的官方地址与留空视为同一密钥目的地', async () => {
+  const { store } = setup();
+  await store.saveSettings({ ...baseline, apiKey: key });
+  await store.saveSettings({ ...baseline, baseURL: 'https://api.openai.com/v1/' });
+  expect(await store.readStoredApiKey()).toBe(key);
+  expect(await store.saveSettings(baseline)).not.toHaveProperty('baseURL');
+  expect(await store.readStoredApiKey()).toBe(key);
+});
+
 it('refuses to replace damaged storage or accept an invalid migration', async () => {
   const { store } = setup();
   await writeFile(legacyFile, `OPENAI_MODEL=model-a\nOPENAI_API_KEY=${key}\nIUI_REPAIR_MAX_REQUESTS=2.5`);
   await expect(store.importSettings()).rejects.toThrow();
+  await writeFile(legacyFile, `OPENAI_MODEL=model-a\nOPENAI_API_KEY=${key}\nOPENAI_BASE_URL=http://legacy-provider.example/v1`);
+  await expect(store.importSettings()).rejects.toThrow();
+  await expect(access(file)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await store.readSettings()).toMatchObject({ canImport: true, hasApiKey: false });
   await mkdir(directory, { mode: 0o700 });
   await writeFile(file, '{', { mode: 0o600 });

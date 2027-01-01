@@ -52,11 +52,15 @@ afterEach(() => {
 });
 
 it('uses the repair model and its own explicit reasoning effort', async () => {
-  const repair = { ...config, model: 'gpt-6-luna', reasoningEffort: 'low' } as const;
+  const repair = { ...config, model: 'vendor/gpt-6-luna', baseURL: 'https://provider.example/tenant/v1', reasoningEffort: 'low' } as const;
   fetchMock.mockResolvedValueOnce(successfulText(JSON.stringify({ repairs: [repaired] })));
   await expect(requestRepair(repair, apiKey, question, [expression], new AbortController().signal)).resolves.toMatchObject({ repairs: [repaired] });
   expect(fetchMock).toHaveBeenCalledOnce();
-  const body = await new Request(...fetchMock.mock.calls[0]).json();
+  const request = new Request(...fetchMock.mock.calls[0]);
+  expect(request.url).toBe(`${repair.baseURL}/responses`);
+  expect(request.redirect).toBe('error');
+  expect(request.headers.get('authorization')).toBe(`Bearer ${apiKey}`);
+  const body = await request.json();
   expect(body).toMatchObject({ model: repair.model, reasoning: { effort: 'low' }, store: false, stream: false });
   expect(JSON.parse(body.input)).not.toHaveProperty('reasoningEffort');
 });

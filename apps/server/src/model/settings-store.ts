@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
-import { defaultModelSettings, isApiKey, isModelId, parseSettingsUpdate, type ModelSettings, type PublicSettings, type SettingsUpdate } from '@iui/protocol';
+import { defaultBaseURL, defaultModelSettings, includesApiKey, isApiKey, isModelId, parseSettingsUpdate, type ModelSettings, type PublicSettings, type SettingsUpdate } from '@iui/protocol';
 import { localProtection, type SecretProtection } from './dpapi';
 
 type StoredSettings = { version: 1; settings: ModelSettings; secret?: string };
@@ -18,6 +18,12 @@ export type SettingsStoreOptions = {
 const fileName = 'model-settings.json';
 const maxSettingsBytes = 64 * 1024;
 const posix = process.platform !== 'win32';
+
+export class EndpointKeyRequiredError extends Error {
+  constructor() {
+    super('切换 API 根地址后，请重新填写或移除 API 密钥。');
+  }
+}
 
 async function statIfPresent(path: string) {
   try {
@@ -130,8 +136,11 @@ export function createSettingsStore({ directory, legacyFile, protect = localProt
     if (!validated) throw new Error('模型设置格式无效。');
     const { apiKey, ...settings } = validated;
     if (apiKey === undefined && prior?.secret) {
+      if ((settings.baseURL ?? defaultBaseURL) !== (prior.settings.baseURL ?? defaultBaseURL)) {
+        throw new EndpointKeyRequiredError();
+      }
       const key = await readSecret(prior);
-      if (!isApiKey(key) || settings.models.includes(key) || settings.repairModel === key) {
+      if (!isApiKey(key) || includesApiKey(key, settings.models, settings.baseURL)) {
         throw new Error('无法保留当前凭据，请检查模型名称或提供新的 API 密钥。');
       }
     }

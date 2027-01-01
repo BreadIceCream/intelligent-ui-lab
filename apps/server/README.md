@@ -22,7 +22,7 @@
 
 ### Responses 请求与指令
 
-[模型适配器](src/model/provider.ts)使用官方 `openai` SDK，请求固定发往 `https://api.openai.com/v1/responses`。首轮以当前问题为 `input`，`instructions` 由 [生成指令](src/model/prompt.ts)从 Shared 构建，提供能力索引、协议、权限规则和最小示例。请求设置 `stream: true`、`store: false`，关闭 SDK 自动重试、日志和 HTTP 重定向。模型需支持流式 Responses 与所选输出协议。若上游拒绝，当前流报告错误。服务留存见 [OpenAI 数据控制](https://developers.openai.com/api/docs/guides/your-data)。
+[模型适配器](src/model/provider.ts)使用官方 `openai` SDK，请求发往所选根地址下的 `/responses`，默认使用 `https://api.openai.com/v1`。首轮以当前问题为 `input`，`instructions` 由 [生成指令](src/model/prompt.ts)从 Shared 构建，提供能力索引、协议、权限规则和最小示例。请求设置 `stream: true`、`store: false`，关闭 SDK 自动重试、日志和 HTTP 重定向。模型需支持流式 Responses 与所选输出协议。若上游拒绝，当前流报告错误。使用官方服务时参见 [OpenAI 数据控制](https://developers.openai.com/api/docs/guides/your-data)。其他服务的留存与计费规则由各厂商决定。
 
 模型每轮可直接提交正文，或调用只读的 [`get_component_docs`](src/model/discovery.ts)。参数为严格校验的 `targets` 数组，可混合[共享目录](../../packages/protocol/src/component-groups.ts)内的组件名与功能组。例如 `{"targets":["Slider","数值输入","Value"]}` 按顺序展开为 Slider、RangeSlider、Stepper、NumberInput、Value，并去除重复项。
 
@@ -40,20 +40,23 @@
 
 | 设置 | 规则 |
 | --- | --- |
-| API 密钥 | 所有模型共用一把密钥。固定圆点表示已保存。密码框留空时保留，输入新值时替换，「移除密钥」后保存时删除本机副本 |
-| 模型 ID | 最多 64 个不重复的 ID，每个 1–128 个字符。第一个模型是默认值，未登记的 ID 在请求上游前拒绝 |
+| API 根地址 | 对应 `OPENAI_BASE_URL`，在设置中填写，不读取进程同名变量。使用 HTTPS，本机回环可用 HTTP。地址包含厂商要求的版本前缀，不含 `/responses`、用户名、密码、查询串或片段。留空恢复官方接口 |
+| API 密钥 | 当前根地址下的模型共用一把密钥。固定圆点表示已保存。密码框留空时保留，输入新值时替换，「移除密钥」后保存时删除本机副本 |
+| 模型 ID | 最多 64 个不重复的 ID，每个 1–128 个字符，支持 `vendor/model` 等带命名空间的 ID。第一个模型是默认值，未登记的 ID 在请求上游前拒绝 |
 | 最大输出 Token | 正安全整数，分别适用于每次查阅和最终生成。留空省略 `max_output_tokens` |
 | 请求超时 | 1–2147483647 毫秒，覆盖本轮查阅、生成和等待修复。留空表示项目省略总倒计时和主生成的 SDK `timeout` 参数，SDK 和网络仍有自己的限制 |
 
-「测试连通」使用已保存或临时输入的密钥读取 `GET /v1/models/{model}`，12 秒超时，本机最多同时查询三次。它验证模型元数据读取权限，实际生成还取决于可用协议和账户配额。每行显示独立结果，编辑对应模型或密钥、保存或关闭设置时取消受影响的测试。见[设置接口实现](src/model/settings-api.ts)。
+更换根地址后，须重新输入对应密钥，或移除旧密钥后保存。连通测试、主生成、组件查阅续轮和模型修复均使用选定服务。请仅配置可信服务，密钥会作为认证头发给它。仅支持 Chat Completions 的服务无法直接使用。
+
+「测试连通」使用对应地址的已保存或临时输入的密钥读取 `GET {baseURL}/models/{model}`，12 秒超时，本机最多同时查询三次。它验证模型元数据读取权限，实际生成还取决于可用协议和账户配额。每行显示独立结果，编辑根地址、对应模型或密钥、保存或关闭设置时取消受影响的测试。见[设置接口实现](src/model/settings-api.ts)。
 
 真实模式可在输入区的模型浮层调节主生成强度。修复强度在设置中独立选择。两处共用[五档取值](../../packages/protocol/src/reasoning.ts) `low`、`medium`、`high`、`xhigh`、`max`，对应低、中、高、超高、最高。页面两处均从 `high` 开始，已保存的修复档位继续生效，旧设置未指定时按 `high` 读取。查阅和后续回答沿用提交时的 `reasoning.effort`。实际支持范围由上游决定，拒绝时不会自动降档。离线请求不传档位，独立采集仍可对照省略值。明确拒绝修复强度时停止本轮剩余模型修复。
 
 ### 存储与迁移
 
 - 本机配置在仓库之外，路径为 `intelligent-ui-lab/<工作副本标识>/model-settings.json`。标识由本机规范化的仓库路径计算，移动或重新克隆后需单独配置。Windows 在 `%LOCALAPPDATA%` 下用 [DPAPI](src/model/dpapi.ts)按用户保护密钥。macOS 位于 `~/Library/Application Support`，其他平台位于 `~/.config`。非 Windows 平台在用户私有目录与文件中以明文保存密钥，写入权限分别为 `0700` 和 `0600`。
-- 只有尚无本机配置时，用户才可用「导入旧设置」显式读取并保存根目录的旧 `.env`。旧文件需自行妥善保管。旧设置中独立的修复 ID 在已有主模型且清单有空位时可临时加入列表，其余情形暂停旧修复设置直至重新选择。读设置不改写文件。
-- `POST /api/settings` 只接受本机回环同源页面的 JSON，最多 16 KiB。支持 `read`、`save`（`value` 为完整配置）、`import` 和 `test`（`model` 和可选新 `apiKey`）。保存时省略 `apiKey` 表示保留，传 `null` 表示删除。响应禁止缓存，只返回公开字段。见[配置类型](../../packages/protocol/src/settings.ts)和[存储实现](src/model/settings-store.ts)。
+- 只有尚无本机配置时，用户才可用「导入旧设置」显式读取并保存根目录的旧 `.env`。导入会一并校验 `OPENAI_BASE_URL`，若地址无效则不保存。旧文件需自行妥善保管。旧设置中独立的修复 ID 在已有主模型且清单有空位时可临时加入列表，其余情形暂停旧修复设置直至重新选择。读设置不改写文件。
+- `POST /api/settings` 只接受本机回环同源页面的 JSON，最多 16 KiB。支持 `read`、`save`（`value` 为完整配置）、`import` 和 `test`（`model`、可选 `baseURL` 和新 `apiKey`）。保存到同一地址时省略 `apiKey` 表示保留，传 `null` 表示删除。响应禁止缓存，只返回公开字段。见[配置类型](../../packages/protocol/src/settings.ts)和[存储实现](src/model/settings-store.ts)。
 
 ## 局部修复
 

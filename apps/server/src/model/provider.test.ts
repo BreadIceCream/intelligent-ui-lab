@@ -92,7 +92,7 @@ it('uses the official SDK once with independent input and instructions in offlin
 });
 
 it('does not use configured live credentials, even if mock was selected while live is enabled', async () => {
-  await enableLive();
+  await store.saveSettings({ models: ['vendor/model'], baseURL: 'https://provider.example/v1', repairEnabled: false, apiKey: keyCanary });
   vi.stubEnv('OPENAI_CUSTOM_HEADERS', `Authorization: Bearer ${keyCanary}`);
   const respond = actualMock.createMockFetch('prose', 'legacy', 1);
   const spy = vi.fn(respond);
@@ -100,7 +100,9 @@ it('does not use configured live credentials, even if mock was selected while li
   expect((await collect({ ...base, mode: 'mock', scenario: 'prose' })).join('')).toBe(proseSource);
   expect(spy).toHaveBeenCalledTimes(1);
   const [input, init] = spy.mock.calls[0];
-  expect(new Request(input, init).headers.get('Authorization')).toBe('Bearer iui-offline-placeholder');
+  const request = new Request(input, init);
+  expect(request.url).toBe('https://api.openai.com/v1/responses');
+  expect(request.headers.get('Authorization')).toBe('Bearer iui-offline-placeholder');
   expect(network).not.toHaveBeenCalled();
 });
 
@@ -462,8 +464,10 @@ it.each([
 });
 
 it.each(['legacy', 'json', 'cfg'] as const)('%s 查阅可超过两个有进展的轮次，最终正文、用量与续传隔离', async protocol => {
-  const model = 'gpt-6-luna';
-  await enableLive(model);
+  const model = 'vendor/gpt-6-luna';
+  const baseURL = 'https://provider.example/tenant/v1';
+  await store.saveSettings({ models: [model], baseURL, repairEnabled: false, apiKey: keyCanary });
+  vi.stubEnv('OPENAI_CUSTOM_HEADERS', 'Authorization: Bearer unused-env\nX-Private: unused-env');
   const first = lookupFrames('{"targets":["Text","Badge"]}', 1, 2);
   const second = lookupFrames('{"targets":["Text","Slider"]}', 2);
   const third = lookupFrames('{"targets":["Table"]}', 3);
@@ -506,6 +510,12 @@ it.each(['legacy', 'json', 'cfg'] as const)('%s 查阅可超过两个有进展�
   }
 
   const requests = network.mock.calls.map(args => new Request(...args));
+  for (const request of requests) {
+    expect(request.url).toBe(`${baseURL}/responses`);
+    expect(request.redirect).toBe('error');
+    expect(request.headers.get('authorization')).toBe(`Bearer ${keyCanary}`);
+    expect(request.headers.get('x-private')).toBeNull();
+  }
   const bodies = await Promise.all(requests.map(request => request.json()));
   for (const body of bodies) {
     expect(body).toMatchObject({

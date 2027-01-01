@@ -104,6 +104,23 @@ it('清空已保存的请求限制仍保留明确选择的强度', async () => {
   });
 });
 
+it('无悬停设备上布局变化产生的指针进入不会打开说明或拦截弹窗 Escape', () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(any-hover: none)' }));
+  try {
+    mount({ settings: settings({ models: ['demo'] }) });
+    const trigger = button('说明：最大输出 Token');
+    fireEvent.pointerOver(trigger, { pointerType: 'mouse' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(true);
+    fireEvent.click(trigger);
+    expect(screen.getByRole('tooltip')).toBeDefined();
+    expect(fireEvent.keyDown(trigger, { key: 'Escape' })).toBe(false);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('每项请求限制提供独立说明，点按或聚焦可打开且 Escape 仅关闭说明', () => {
   const { onClose, onSave } = mount({ settings: settings({ models: ['demo'], repairEnabled: true }) });
   const dialog = screen.getByRole('dialog', { name: '模型设置' });
@@ -225,11 +242,13 @@ it('保留已保存密钥的占位而不回显，并仅在提交时发送替换�
 
   change('模型 ID 1', 'example-draft');
   fireEvent.click(button('测试连通'));
-  await waitFor(() => expect(onTest).toHaveBeenLastCalledWith('example-draft', undefined, expect.any(AbortSignal)));
+  await waitFor(() => expect(onTest).toHaveBeenLastCalledWith({ model: 'example-draft' }, expect.any(AbortSignal)));
   expect(await screen.findByRole('status')).toHaveProperty('textContent', '连接成功，可读取模型信息。');
   change('API 密钥', 'sk-unit-placeholder');
   fireEvent.click(button('测试连通'));
-  await waitFor(() => expect(onTest).toHaveBeenLastCalledWith('example-draft', 'sk-unit-placeholder', expect.any(AbortSignal)));
+  await waitFor(() => expect(onTest).toHaveBeenLastCalledWith(
+    { model: 'example-draft', apiKey: 'sk-unit-placeholder' }, expect.any(AbortSignal),
+  ));
   await screen.findByText('连接成功，可读取模型信息。');
   expect(onSave).not.toHaveBeenCalled();
 
@@ -237,6 +256,77 @@ it('保留已保存密钥的占位而不回显，并仅在提交时发送替换�
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(), models: ['example-draft'], apiKey: 'sk-unit-placeholder' });
   expect(key.value).toBe('');
+});
+
+it('自定义根地址需要相应密钥，可测试和保存带命名空间的模型', async () => {
+  const { onSave, onTest } = mount({ settings: settings({ models: ['example-main'], hasApiKey: true }) });
+  expect(input('API 根地址').value).toBe('');
+  change('API 密钥', 'sk-old-draft');
+  change('API 根地址', 'https://provider.example/v1/');
+  change('模型 ID 1', 'provider/chat-model');
+  expect(input('API 密钥').value).toBe('');
+  expect(input('API 密钥').placeholder).toBe('输入 API 密钥');
+
+  fireEvent.click(button('测试连通'));
+  expect(onTest).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toMatch(/新地址的 API 密钥/);
+  fireEvent.click(button('保存设置'));
+  expect(onSave).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toMatch(/移除原密钥/);
+
+  change('API 密钥', 'sk-new-draft');
+  fireEvent.click(button('测试连通'));
+  const connection = { model: 'provider/chat-model', baseURL: 'https://provider.example/v1', apiKey: 'sk-new-draft' };
+  await waitFor(() => expect(onTest).toHaveBeenCalledWith(connection, expect.any(AbortSignal)));
+  await screen.findByText('连接成功，可读取模型信息。');
+  fireEvent.click(button('保存设置'));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(),
+    models: [connection.model], baseURL: connection.baseURL, apiKey: connection.apiKey,
+  }));
+});
+
+it('拒绝无效根地址，取消在途测试，移除旧密钥后可恢复官方地址', async () => {
+  const baseURL = 'https://provider.example/v1';
+  const onTest = vi.fn<Props['onTest']>(() => new Promise(() => {}));
+  const { onSave } = mount({ settings: settings({ baseURL, models: ['provider/chat-model'], hasApiKey: true }), onTest });
+  expect(input('API 根地址').value).toBe(baseURL);
+  fireEvent.click(button('测试连通'));
+  expect(onTest).toHaveBeenCalledWith({ model: 'provider/chat-model', baseURL }, expect.any(AbortSignal));
+  const signal = onTest.mock.calls[0][1];
+
+  change('API 根地址', 'http://provider.example/v1?key=invalid');
+  expect(signal.aborted).toBe(true);
+  expect(button('测试连通').dataset.state).toBeUndefined();
+  fireEvent.click(button('测试连通'));
+  expect(onTest).toHaveBeenCalledOnce();
+  fireEvent.click(button('保存设置'));
+  expect(onSave).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(input('API 根地址'));
+  expect(screen.getByRole('alert').textContent).toMatch(/HTTPS 或本机回环 HTTP/);
+
+  change('API 根地址', '');
+  fireEvent.click(button('保存设置'));
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.click(button('移除密钥'));
+  fireEvent.click(button('保存设置'));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(),
+    models: ['provider/chat-model'], apiKey: null,
+  }));
+});
+
+it('显式填写官方根地址时仍可使用官方密钥', async () => {
+  const { onTest, onSave } = mount({ settings: settings({ models: ['example-main'], hasApiKey: true }) });
+  change('API 根地址', 'https://api.openai.com/v1/');
+  expect(input('API 密钥').placeholder).toBe('••••••••');
+  fireEvent.click(button('测试连通'));
+  await waitFor(() => expect(onTest).toHaveBeenCalledWith(
+    { model: 'example-main', baseURL: 'https://api.openai.com/v1' }, expect.any(AbortSignal),
+  ));
+  await screen.findByText('连接成功，可读取模型信息。');
+  fireEvent.click(button('保存设置'));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(),
+    models: ['example-main'], baseURL: 'https://api.openai.com/v1',
+  }));
 });
 
 it('保存时区分省略和移除密钥，并拒绝使用正在移除的密钥测试', async () => {
@@ -419,7 +509,7 @@ it('缺少密钥时不检测，异步失败后保留表单并隐藏意外回传�
 });
 
 it('显式导入后按公开设置刷新表单和导入入口', async () => {
-  const imported = settings({ models: ['example-imported'], hasApiKey: true, timeoutMs: 14000 });
+  const imported = settings({ baseURL: 'https://provider.example/v1', models: ['example-imported'], hasApiKey: true, timeoutMs: 14000 });
   const onClose = vi.fn();
   const onSave = vi.fn(async () => {});
   const onImport = vi.fn();
@@ -438,6 +528,7 @@ it('显式导入后按公开设置刷新表单和导入入口', async () => {
   expect(onClose).not.toHaveBeenCalled();
   expect(input('API 密钥').value).toBe('');
   expect(input('API 密钥').placeholder).toBe('••••••••');
+  expect(input('API 根地址').value).toBe(imported.baseURL);
   expect(input('模型 ID 1').value).toBe('example-imported');
   expect(input('请求超时').value).toBe('14000');
   expect(screen.queryByRole('button', { name: '导入旧设置' })).toBeNull();
@@ -464,7 +555,7 @@ function delayedChecks() {
   const pending: { signal: AbortSignal; done: () => void; fail: () => void }[] = [];
   const hooks = mount({
     settings: settings({ models: ['first', 'second'], hasApiKey: true }),
-    onTest: (_id, _key, signal) => new Promise<void>((resolve, reject) => {
+    onTest: (_connection, signal) => new Promise<void>((resolve, reject) => {
       pending.push({ signal, done: resolve, fail: () => reject(new Error('旧结果')) });
     }),
   });

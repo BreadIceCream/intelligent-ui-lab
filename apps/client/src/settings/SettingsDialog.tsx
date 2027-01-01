@@ -1,6 +1,7 @@
 import { Select } from '@iui/components';
 import {
-  defaultReasoningEffort, isApiKey, isModelId, isReasoningEffort, parseSettingsUpdate, reasoningEfforts,
+  defaultBaseURL, defaultReasoningEffort, isApiKey, isModelId, isReasoningEffort, normalizeBaseURL,
+  parseSettingsUpdate, reasoningEfforts,
   type ModelSettings, type PublicSettings, type ReasoningEffort, type SettingsUpdate,
 } from '@iui/protocol';
 import { ArrowDownToLine, Asterisk, CircleAlert, CircleCheck, LoaderCircle, Plus, X } from 'lucide-react';
@@ -13,7 +14,7 @@ type Props = {
   settings: PublicSettings;
   onClose: () => void;
   onSave: (value: SettingsUpdate) => Promise<void>;
-  onTest: (model: string, apiKey: string | undefined, signal: AbortSignal) => Promise<void>;
+  onTest: (connection: { model: string; apiKey?: string; baseURL?: string }, signal: AbortSignal) => Promise<void>;
   onImport: () => Promise<void>;
 };
 
@@ -38,12 +39,14 @@ const repairFields = [
 const numberFields = [...requestFields, ...repairFields];
 const modelLimit = 64;
 const storedKeyPlaceholder = '••••••••';
+const invalidBaseURLMessage = '请填写 HTTPS 或本机回环 HTTP 根地址，地址中不能包含账号、密码、查询参数或片段。';
 const repairEffortOptions = reasoningEfforts.map(value => ({ value, label: effortHint(value) }));
 
 type NumberField = (typeof numberFields)[number];
 type NumberName = NumberField['name'];
 type ModelRow = { id: number; value: string };
 type Draft = {
+  baseURL: string;
   models: ModelRow[];
   limits: Record<NumberName, string>;
   repairEnabled: boolean;
@@ -70,6 +73,7 @@ function withRepairSelection(draft: Draft): Draft {
 
 function createDraft(settings: ModelSettings): Draft {
   return withRepairSelection({
+    baseURL: settings.baseURL ?? '',
     models: (settings.models.length ? settings.models : ['']).map((value, id) => ({ id, value })),
     limits: Object.fromEntries(numberFields.map(({ name }) => [name, String(settings[name] ?? '')])) as Draft['limits'],
     repairEnabled: settings.repairEnabled,
@@ -80,6 +84,7 @@ function createDraft(settings: ModelSettings): Draft {
 
 function sameSettings(left: PublicSettings, right: PublicSettings) {
   return left === right || left.hasApiKey === right.hasApiKey && left.repairEnabled === right.repairEnabled &&
+    left.baseURL === right.baseURL &&
     left.repairModel === right.repairModel && left.repairReasoningEffort === right.repairReasoningEffort &&
     left.models.length === right.models.length &&
     left.models.every((model, index) => model === right.models[index]) &&
@@ -164,6 +169,9 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
   }
   const changingSettings = action !== null;
   const repairModels = validModels(draft.models);
+  const baseURL = normalizeBaseURL(draft.baseURL);
+  const invalidBaseURL = Boolean(draft.baseURL.trim()) && !baseURL;
+  const storedKeyMatches = !invalidBaseURL && (baseURL ?? defaultBaseURL) === (settings.baseURL ?? defaultBaseURL);
 
   useLayoutEffect(() => {
     const checks = inFlight.current;
@@ -255,13 +263,24 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
     }));
   }
 
+  function changeBaseURL(value: string) {
+    if (keyInput.current) keyInput.current.value = '';
+    clearFields('baseURL', 'apiKey');
+    cancelTests();
+    setDraft(previous => ({ ...previous, baseURL: value }));
+  }
+
   async function testModel({ id, value }: ModelRow) {
     if (activeAction.current || inFlight.current.has(id)) return;
+    if (invalidBaseURL) return invalid(invalidBaseURLMessage, 'baseURL');
     const model = value.trim();
     if (!isModelId(model)) return invalid('请检查模型 ID。', `model-${id}`);
     const apiKey = keyInput.current?.value.trim() || undefined;
     if (apiKey && !isApiKey(apiKey)) return invalid('请输入有效的 API 密钥。', 'apiKey');
     if (removeKey) return invalid('请撤销移除密钥，再测试连接。');
+    if (!apiKey && !storedKeyMatches && settings.hasApiKey) {
+      return invalid('请先输入新地址的 API 密钥，再测试连接。', 'apiKey');
+    }
     if (!apiKey && !settings.hasApiKey) return invalid('请先输入 API 密钥，再测试连接。', 'apiKey');
     if (apiKey === model) return invalid('请将 API 密钥填入密钥输入框。', `model-${id}`);
     const check = new AbortController();
@@ -269,7 +288,7 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
     setNotice(null);
     setTest(id, { state: 'pending' });
     try {
-      await onTest(model, apiKey, check.signal);
+      await onTest({ model, apiKey, baseURL }, check.signal);
       if (inFlight.current.get(id) === check) setTest(id, { state: 'settled', kind: 'success', text: '连接成功，可读取模型信息。' });
     } catch (error) {
       if (inFlight.current.get(id) === check) setTest(id, { state: 'settled', kind: 'error',
@@ -282,16 +301,20 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (activeAction.current) return;
+    if (invalidBaseURL) return invalid(invalidBaseURLMessage, 'baseURL');
     const models = new Set<string>();
     for (const row of draft.models) {
       const model = row.value.trim();
       if (!model) continue;
-      if (!isModelId(model)) return invalid('模型 ID 可包含英文字母、数字、点、下划线、冒号和连字符。', `model-${row.id}`);
+      if (!isModelId(model)) return invalid('模型 ID 可包含英文字母、数字、点、下划线、斜杠、冒号和连字符。', `model-${row.id}`);
       if (models.has(model)) return invalid('模型 ID 已在列表中。', `model-${row.id}`);
       models.add(model);
     }
     const apiKey = removeKey ? null : keyInput.current?.value.trim() || undefined;
     if (apiKey && !isApiKey(apiKey)) return invalid('请输入有效的 API 密钥。', 'apiKey');
+    if (!storedKeyMatches && settings.hasApiKey && apiKey === undefined) {
+      return invalid('请重新输入新地址的 API 密钥，或移除原密钥。', 'apiKey');
+    }
     const { repairModel, repairReasoningEffort } = draft;
     if (draft.repairEnabled && !repairModel) return invalid('启用自动修复需要至少一个有效的模型 ID。', 'add-model');
     if (repairModel && !models.has(repairModel)) return invalid('请选择列表中的修复模型。', 'repairModel');
@@ -318,7 +341,7 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
     }
     const update = parseSettingsUpdate({ models: [...models], repairEnabled: draft.repairEnabled, ...limits,
       ...(repairModel && { repairModel }), ...(repairReasoningEffort && { repairReasoningEffort }),
-      ...(apiKey !== undefined && { apiKey }) });
+      ...(baseURL && { baseURL }), ...(apiKey !== undefined && { apiKey }) });
     if (!update) return invalid('请检查模型设置及密钥后重试。');
     if (!begin('save')) return;
     try {
@@ -401,12 +424,23 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
               </div>
               <div className="settings-section-content">
                 <div className="settings-field">
+                  <label htmlFor={`${scope}-base-url`}>API 根地址</label>
+                  <input id={`${scope}-base-url`} name="baseURL" type="url" autoComplete="off"
+                    autoCapitalize="none" spellCheck={false} placeholder="https://api.example.com/v1"
+                    value={draft.baseURL} aria-describedby={`${scope}-base-url-help`}
+                    aria-invalid={notice?.field === 'baseURL' || undefined}
+                    onChange={event => changeBaseURL(event.currentTarget.value)} />
+                  <p className="settings-help" id={`${scope}-base-url-help`}>
+                    留空使用 OpenAI 官方接口。第三方服务需兼容 Responses API。
+                  </p>
+                </div>
+                <div className="settings-field">
                   <label className="settings-required-label" htmlFor={`${scope}-key`}>API 密钥<RequiredMark /></label>
                   <div className="settings-key-row">
-                    <input id={`${scope}-key`} ref={keyInput} name="apiKey" type="password" autoComplete="off"
+                    <input id={`${scope}-key`} ref={keyInput} name="apiKey" type="password" autoComplete="new-password"
                       autoCapitalize="none" spellCheck={false} maxLength={2048} readOnly={removeKey}
                       aria-describedby={`${scope}-real-required ${scope}-key-help`} aria-invalid={notice?.field === 'apiKey' || undefined}
-                      placeholder={settings.hasApiKey ? storedKeyPlaceholder : '输入 API 密钥'}
+                      placeholder={settings.hasApiKey && storedKeyMatches ? storedKeyPlaceholder : '输入 API 密钥'}
                       onChange={() => { clearFields('apiKey'); cancelTests(); }} />
                     {settings.hasApiKey && (
                       <button className="settings-button settings-key-remove" data-kind={removeKey ? 'quiet' : 'danger'} type="button"
@@ -421,8 +455,8 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
                     )}
                   </div>
                   <p className="settings-help" id={`${scope}-key-help`}>
-                    {removeKey ? '保存后移除本机密钥。' : settings.hasApiKey
-                      ? '仅保存在本机，留空保留原密钥。' : '密钥仅存本机，可稍后填写。'}
+                    {removeKey ? '保存后移除本机密钥。' : !settings.hasApiKey ? '密钥仅存本机，可稍后填写。'
+                      : storedKeyMatches ? '仅保存在本机，留空保留原密钥。' : '请填写新地址的密钥，或移除原密钥。'}
                   </p>
                 </div>
                 <div className="settings-model-list">

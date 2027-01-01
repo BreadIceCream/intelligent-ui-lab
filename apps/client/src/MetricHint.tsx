@@ -96,7 +96,11 @@ export function MetricHint({ label, iconOnly = false, children }: { label: strin
     <>
       <button ref={trigger} type="button" className={iconOnly ? 'metric-hint-trigger' : 'metric-hint-trigger experiment-metric-trigger'}
         data-icon-only={iconOnly || undefined} aria-label={`说明：${label}`} aria-describedby={open ? id : undefined}
-        onPointerEnter={event => { if (event.pointerType !== 'touch') setOpen(true); }}
+        onPointerEnter={event => {
+          // 触屏弹窗可以在上次点按处合成鼠标进入事件。只在支持悬停时自动展开。
+          const view = event.currentTarget.ownerDocument.defaultView;
+          if (event.pointerType !== 'touch' && !view?.matchMedia?.('(any-hover: none)').matches) setOpen(true);
+        }}
         onPointerLeave={event => { if (event.pointerType !== 'touch') setOpen(false); }}
         onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onClick={() => setOpen(true)}>
         {!iconOnly && label}<Info aria-hidden="true" />

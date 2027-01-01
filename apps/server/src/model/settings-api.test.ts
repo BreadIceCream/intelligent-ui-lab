@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
-import { defaultModelSettings, parseModelRequest, parseSettingsUpdate } from '@iui/protocol';
+import { defaultBaseURL, defaultModelSettings, parseModelRequest, parseSettingsUpdate } from '@iui/protocol';
 import { createReplayMiddleware } from '../middleware';
 import { readSettings, readStoredApiKey, saveSettings } from './config';
+import { EndpointKeyRequiredError } from './settings-store';
 
 vi.mock('./config', () => ({
   readSettings: vi.fn(), saveSettings: vi.fn(), readStoredApiKey: vi.fn(), importSettings: vi.fn(),
@@ -30,6 +31,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   const stopped = once(server, 'close');
   server.close();
   server.closeAllConnections();
@@ -38,7 +40,7 @@ afterEach(async () => {
 
 it('只允许本机同源写入和测试，保存后绝不回传密钥', async () => {
   const settings = {
-    ...defaultModelSettings(), models: ['demo', 'gpt-6-luna'], repairEnabled: true,
+    ...defaultModelSettings(), models: ['demo', 'gpt-6-luna'], baseURL: 'https://provider.example/v1', repairEnabled: true,
     repairModel: 'gpt-6-luna', repairReasoningEffort: 'max' as const,
   };
   const value = { ...settings, apiKey: key };
@@ -92,8 +94,46 @@ it('查询模型元数据只使用一次 GET，无生成、重定向、重试或
     expect(request.headers.get('authorization')).toBe('Bearer ' + (override ?? key));
   }
   expect(readStoredApiKey).toHaveBeenCalledOnce();
+  expect(readStoredApiKey).toHaveBeenCalledWith(defaultBaseURL);
   expect(remote).toHaveBeenCalledTimes(2);
   expect(saveSettings).not.toHaveBeenCalled();
+});
+it('异地试连需要显式密钥，并只发送规范化目的地址和编码后的模型 ID', async () => {
+  const baseURL = 'http://127.0.0.1:8416/compatible/v1';
+  const model = 'vendor/demo:latest';
+  const test = { action: 'test', model, baseURL: `  ${baseURL}/ ` };
+  vi.mocked(readStoredApiKey).mockImplementation(async endpoint => endpoint === baseURL ? key : undefined);
+  vi.stubEnv('OPENAI_BASE_URL', 'https://unexpected.invalid/v1');
+  vi.stubEnv('OPENAI_CUSTOM_HEADERS', 'Authorization: Bearer unused-env\nX-Private: unused-env');
+  for (const address of ['https://other.example/v1', '', 'http://127.0.0.1.example/v1']) {
+    expect((await write({ ...test, baseURL: address })).status).toBe(400);
+  }
+  expect(remote).not.toHaveBeenCalled();
+  remote.mockImplementation(async () => Response.json({ object: 'model', id: model }));
+  for (const apiKey of [undefined, 'fake-replacement-key']) {
+    const response = await write({ ...test, apiKey });
+    expect(await response.json()).toEqual({ ok: true });
+    const request = new Request(...remote.mock.calls.at(-1)!);
+    expect(request.url).toBe(`${baseURL}/models/vendor%2Fdemo:latest`);
+    expect(request.method).toBe('GET');
+    expect(request.redirect).toBe('error');
+    expect(request.headers.get('authorization')).toBe(`Bearer ${apiKey ?? key}`);
+    expect(request.headers.get('x-private')).toBeNull();
+  }
+  expect(readStoredApiKey).toHaveBeenLastCalledWith(baseURL);
+  expect(remote).toHaveBeenCalledTimes(2);
+  expect(saveSettings).not.toHaveBeenCalled();
+});
+
+it('切换地址保存时返回可修正的密钥提示且不触发网络请求', async () => {
+  vi.mocked(saveSettings).mockRejectedValueOnce(new EndpointKeyRequiredError());
+  const reply = await write({ action: 'save', value: { ...defaultModelSettings(), models: ['vendor/model'],
+    baseURL: ' HTTPS://Provider.Example:443/v1/ ', } });
+  expect(reply.status).toBe(400);
+  expect(await reply.text()).toContain('重新填写或移除 API 密钥');
+  expect(saveSettings).toHaveBeenCalledWith({ ...defaultModelSettings(), models: ['vendor/model'],
+    baseURL: 'https://provider.example/v1', });
+  expect(remote).not.toHaveBeenCalled();
 });
 it.each([401, 403, 404, 429, 500])('拒绝时不返回上游内容或重试 %i', async status => {
   remote.mockImplementation(async () => Response.json({ error: { message: key } }, { status }));

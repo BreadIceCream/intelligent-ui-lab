@@ -11,7 +11,7 @@ const Context = createContext({
 export const useSettings = () => useContext(Context);
 
 type Action = { action: 'read' | 'import' } | { action: 'save'; value: SettingsUpdate } |
-  { action: 'test'; model: string; apiKey?: string };
+  { action: 'test'; model: string; apiKey?: string; baseURL?: string };
 
 async function request(action: Action, signal?: AbortSignal) {
   if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) throw Error('请使用本机地址打开设置。');
@@ -59,8 +59,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       onClose={() => { setOpen(false); trigger.current?.focus({ preventScroll: true }); }}
       onSave={async value => { await update({ action: 'save', value }); }}
       onImport={async () => { await update({ action: 'import' }); }}
-      onTest={async (model, apiKey, signal) => {
-        if ((await request({ action: 'test', model, apiKey }, signal)).ok !== true) throw Error('未能确认模型访问权限。');
+      onTest={async (connection, signal) => {
+        if ((await request({ action: 'test', ...connection }, signal)).ok !== true) throw Error('未能确认模型访问权限。');
       }} /></Suspense>}
   </Context.Provider>;
 }

@@ -3,6 +3,7 @@ import { componentMetadata, isOptionRepairInput, isReservedStateName, maxRepairT
 import OpenAI from 'openai';
 import { scopedCatalog } from '../catalog';
 import type { RepairConfig } from '../config';
+import { createProviderClient } from '../openai-client';
 import { completedOutput, ModelOutputError } from '../output-items';
 import type { ModelUsage } from '../provider';
 import { rejectedReasoningEffort } from '../reasoning';
@@ -30,7 +31,6 @@ export class RepairProviderError extends Error {
   }
 }
 
-const baseURL = 'https://api.openai.com/v1';
 const maxSourceLength = 1000;
 const maxCodeReplacementLength = 1000;
 const maxReplacementLength = { expression: maxCodeReplacementLength, label: 80, properties: maxCodeReplacementLength } as const;
@@ -381,15 +381,7 @@ export async function requestRepair(
     const [first] = context.targets;
     const unitID = first.kind === 'unit' ? first.id : undefined;
     if (unitID !== undefined) first.id = unitWireID;
-    const client = new OpenAI({
-      apiKey, baseURL, maxRetries: 0,
-      ...(config.timeoutMs !== undefined ? { timeout: config.timeoutMs } : {}),
-      adminAPIKey: null, organization: null, project: null, webhookSecret: null, logLevel: 'off',
-      // 独立请求仅转发自身鉴权与 JSON 头，避免继承环境中的私有头部。
-      fetch: (url, init) => fetch(url, {
-        ...init, redirect: 'error', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      }),
-    });
+    const client = createProviderClient(apiKey, config);
     const repairInstructions = first.scope ? unitInstructions(first.scope) : [
       instructions,
       context.targets.some(target => target.kind === 'reference') && referenceInstruction,
