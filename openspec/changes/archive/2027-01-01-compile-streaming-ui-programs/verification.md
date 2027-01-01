@@ -6,9 +6,9 @@
 
 ## 可重复的行为
 
-- [三协议和运行时](../../../packages/runtime/src/render-program.test.ts)在外层 Box 未闭合时先派发滑块事件，20°C 调至 30°C。后到的 Value 首次显示 86°F，滑块对象与被编辑的版本相同。原文没有临时闭合符。
-- [脚本视图](../../../packages/compiler/src/script-views.test.ts)覆盖直接调用、包装函数、词法遮蔽、键、声明更新、闭包、状态和权限反例。运行时另对照内联与提取函数后的删除操作，删除后再次发送旧事件应拒绝。
-- [浏览器](../../../tests/e2e/compile-streaming-function-rows.spec.ts)使用本地拦截的 SSE 和实际 Worker。给甲行输入备注，反向排序，确认乙排在首位。继续发送后，原输入 DOM 实例保持不变，后到文本从第二行读出“甲：用户输入”。
+- [三协议和运行时](../../../../packages/runtime/src/render-program.test.ts)在外层 Box 未闭合时先派发滑块事件，20°C 调至 30°C。后到的 Value 首次显示 86°F，滑块对象与被编辑的版本相同。原文没有临时闭合符。
+- [脚本视图](../../../../packages/compiler/src/script-views.test.ts)覆盖直接调用、包装函数、词法遮蔽、键、声明更新、闭包、状态和权限反例。运行时另对照内联与提取函数后的删除操作，删除后再次发送旧事件应拒绝。
+- [浏览器](../../../../tests/e2e/compile-streaming-function-rows.spec.ts)使用本地拦截的 SSE 和实际 Worker。给甲行输入备注，反向排序，确认乙排在首位。继续发送后，原输入 DOM 实例保持不变，后到文本从第二行读出“甲：用户输入”。
 - 对照存量快照。按独立源文重新生成实验评估和咖啡节预览，比较全部字段，差异仅有新增的 render。
 
 ## 排查记录
