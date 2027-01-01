@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 export function useReadingPosition(answer: object | null) {
   const thread = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const lastAnswer = useRef<object | null>(null);
   const resetMeasurement = useRef<(() => void) | null>(null);
   const [showJump, setShowJump] = useState(false);
   const jump = useCallback(() => {
@@ -18,7 +19,8 @@ export function useReadingPosition(answer: object | null) {
     const el = thread.current;
     const content = el?.firstElementChild;
     if (!el || !content || !answer) return;
-    jump();
+    if (answer !== lastAnswer.current || following.current) jump();
+    lastAnswer.current = answer;
     let frame = 0;
     let lastTop = el.scrollTop;
     let touching = false;

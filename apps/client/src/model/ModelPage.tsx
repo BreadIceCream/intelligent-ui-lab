@@ -1,6 +1,6 @@
 import type { ModelRequest } from '@iui/protocol';
-import { Activity, ArrowDown, Braces, PanelRight } from 'lucide-react';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Activity, ArrowDown, Braces, CircleAlert, PanelRight, RotateCcw } from 'lucide-react';
+import { Activity as ViewActivity, memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ExperimentInspector } from '../experiment/ExperimentInspector';
 import { ExperimentJournal } from '../experiment/journal';
@@ -56,10 +56,8 @@ const LiveInspector = memo(function LiveInspector({ journal, visible, rawText, r
   return <ExperimentInspector record={record} rawText={rawText} runError={runError} onLocateDecision={onLocate} />;
 });
 
-export function ModelPage() {
-  const [answerSettings, setAnswerSettings] = useState<Submission | null>(null);
-  const [sourceView, setSourceView] = useState<ModelSourceView>('raw');
-  const [selected, setSelected] = useState<SourceLocation | null>(null);
+// 导航只暂停视图的副作用。传输和沙箱由页面会话持有，直到下一题或应用卸载。
+export function ModelPage({ visible = true, toolbar = null }: { visible?: boolean; toolbar?: HTMLElement | null }) {
   const answer = useAnswerStream<ModelRequest>({
     url: '/api/answer',
     createJournal: ({ mode, protocol }, answerId) => new ExperimentJournal({ answerId, mode, protocol }),
@@ -67,8 +65,25 @@ export function ModelPage() {
     unavailableMessage: '服务器暂时无法开始生成。请重试。',
     interruptedMessage: '连接在生成完成前中断。',
   });
-  const { phase, controller, modelRepairs, entries, error } = answer;
   const replay = useLocalReplay();
+  return (
+    <ViewActivity mode={visible ? 'visible' : 'hidden'}>
+      <ModelView answer={answer} replay={replay} toolbar={visible ? toolbar : null} />
+    </ViewActivity>
+  );
+}
+
+function ModelView({ answer, replay, toolbar }: {
+  answer: ReturnType<typeof useAnswerStream<ModelRequest>>;
+  replay: ReturnType<typeof useLocalReplay>;
+  toolbar: HTMLElement | null;
+}) {
+  const [answerSettings, setAnswerSettings] = useState<Submission | null>(null);
+  const [restoreBlocked, setRestoreBlocked] = useState(false);
+  const restoreQuestion = useRef<((question: string) => boolean) | null>(null);
+  const [sourceView, setSourceView] = useState<ModelSourceView>('raw');
+  const [selected, setSelected] = useState<SourceLocation | null>(null);
+  const { phase, controller, modelRepairs, entries, error } = answer;
   const { active } = replay;
   const { rawText, recovery, version } = active ?? answer;
   const running = phase === 'running';
@@ -165,6 +180,7 @@ export function ModelPage() {
     if (running || !answer.start(modelRequest(submission))) return false;
     replay.close();
     setAnswerSettings(submission);
+    setRestoreBlocked(false);
     resetLocation();
     return true;
   }
@@ -174,7 +190,6 @@ export function ModelPage() {
     setSelected(null);
   }
 
-  const toolbar = hasRecord && document.getElementById('runtime-toolbar-actions');
   const toggle = hasRecord && (
     <button type="button" className="toolbar-button inspector-toggle model-inspect" ref={opener}
       aria-label={inspecting && !narrow ? (compare ? '关闭模型响应' : '关闭运行记录') : (compare ? '打开模型响应' : '打开运行记录')}
@@ -258,7 +273,20 @@ export function ModelPage() {
                     afterLookup={answer.lookup.batches.length > 0} receiving={answer.rawText.length > 0} />}
                 </div>
                 {controller && <ModelRuntimeFeedback controller={controller} />}
-                {displayError && <p className="stream-error" data-testid="model-error" role="alert">{displayError}</p>}
+                {displayError && (
+                  <div className="model-answer-error">
+                    <CircleAlert size={18} aria-hidden="true" />
+                    <p data-testid="model-error" role="alert">{displayError}</p>
+                    {answerSettings?.source === '真实模式' && !running && (
+                      <div className="model-error-actions">
+                        <button type="button" onClick={() => setRestoreBlocked(!restoreQuestion.current?.(answerSettings.question))}>
+                          <RotateCcw size={15} aria-hidden="true" />恢复本轮问题
+                        </button>
+                        {restoreBlocked && <span role="status">输入框已有草稿，请清空后再恢复本轮问题。</span>}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -280,7 +308,7 @@ export function ModelPage() {
             </button>
           </div>
         )}
-        <ModelComposer idle={idle} answerId={controller?.answerId} running={running} onSend={send}
+        <ModelComposer idle={idle} answerId={controller?.answerId} running={running} restoreQuestion={restoreQuestion} onSend={send}
           onCancel={answer.cancel} onImport={file => void replay.load(file, resetLocation)} />
       </div>
 

@@ -316,8 +316,8 @@
   .model-settings { --protocol-label: 'CFG'; }
   .model-settings[data-protocol='legacy'] { --protocol-label: 'MD'; }
   .model-settings[data-protocol='json'] { --protocol-label: 'JSON'; }
-  .model-settings .iui-field:last-child .iui-select-trigger span { display: none; }
-  .model-settings .iui-field:last-child .iui-select-trigger::before { content: var(--protocol-label); }
+  .model-settings[data-protocol] .iui-field:last-child .iui-select-trigger span { display: none; }
+  .model-settings[data-protocol] .iui-field:last-child .iui-select-trigger::before { content: var(--protocol-label); }
   .model-hints { padding-inline: 0.375rem; }
   .model-tools { gap: 0.25rem; }
 }

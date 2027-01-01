@@ -1,7 +1,7 @@
 import { Select } from '@iui/components';
 import { defaultReasoningEffort, isReasoningEffort, type ModelProtocol, type ModelRequest, type ReasoningEffort } from '@iui/protocol';
 import { ArrowUp, FileUp, Info, ListChecks, RotateCcw, Settings2, Square } from 'lucide-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react';
 import labCases from '../../../../fixtures/model-lab-cases.json';
 import { useSettings } from '../settings/context';
 import { ModelPicker } from './ModelPicker';
@@ -101,7 +101,8 @@ const ComposerSettings = memo(function ComposerSettings({
   onProtocol: (protocol: Protocol) => void;
 }) {
   return (
-    <div className="model-settings" data-mode={sources[source]} data-protocol={protocols[protocol]}>
+    <div className="model-settings" data-mode={sources[source]} data-protocol={protocols[protocol]}
+      role="group" aria-label="回答设置">
       <Select motion="anchored" label="回答来源" value={source} options={sourceOptions} size="sm" disabled={running}
         onChange={value => onSource(value as QuestionMode)} />
       {source === '离线模拟' ? (
@@ -120,12 +121,13 @@ type ComposerProps = {
   idle: boolean;
   answerId?: string;
   running: boolean;
+  restoreQuestion: Ref<(question: string) => boolean>;
   onSend: (value: Submission) => boolean;
   onCancel: () => void;
   onImport: (file: File) => void;
 };
 
-export function ModelComposer({ idle, answerId, running, onSend, onCancel, onImport }: ComposerProps) {
+export function ModelComposer({ idle, answerId, running, restoreQuestion, onSend, onCancel, onImport }: ComposerProps) {
   const { settings, openSettings, refreshSettings } = useSettings();
   const [source, setSource] = useState<QuestionMode>('离线模拟');
   const [protocol, setProtocol] = useState<Protocol>('C · Custom Tools + CFG');
@@ -172,6 +174,16 @@ export function ModelComposer({ idle, answerId, running, onSend, onCancel, onImp
     setFormError(null);
     if (questionField.current) questionField.current.scrollTop = 0;
   }, []);
+
+  useImperativeHandle(restoreQuestion, () => (previousQuestion: string) => {
+    if (running) return false;
+    questionField.current?.focus();
+    if (question === previousQuestion) return true;
+    if (question) return false;
+    setDrafts(previous => ({ ...previous, [draftKey]: previousQuestion }));
+    resetField();
+    return true;
+  }, [draftKey, question, resetField, running]);
 
   const switchSource = useCallback((next: QuestionMode) => {
     if (source !== next) setSent(false);

@@ -270,6 +270,8 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   const themeToggle = useThemeToggle();
   const { openSettings } = useSettings();
   const [route, setRoute] = useState(() => readRoute());
+  const [modelVisited, setModelVisited] = useState(route === '#model');
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [narrow, setNarrow] = useState(() => window.matchMedia?.(drawerQuery).matches ?? false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [desktopCatalog, setDesktopCatalog] = useState(false);
@@ -277,7 +279,9 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
   const catalogOpen = narrow ? drawerOpen : desktopCatalog;
   useEffect(() => {
     function navigate() {
-      setRoute(readRoute());
+      const next = readRoute();
+      if (next === '#model') setModelVisited(true);
+      setRoute(next);
       setDrawerOpen(false);
       window.scrollTo({ top: 0 });
     }
@@ -424,7 +428,7 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
       {directory}
       {scrim}
       <header className={LabPage ? 'runtime-bar' : 'lab-bar'} inert={drawer}>
-        {LabPage ? <div className="toolbar__actions"><div id="runtime-toolbar-actions" /></div> : (
+        {LabPage ? <div className="toolbar__actions"><div id="runtime-toolbar-actions" ref={setToolbar} /></div> : (
           <div className="toolbar">
             <div className="breadcrumb">
               <span>{sample.category}</span>
@@ -449,7 +453,14 @@ export function Playground({ initialSource = defaultSource }: { initialSource?: 
           </div>
         )}
       </header>
-      {LabPage ? (
+      {modelVisited && (
+        <div className={route === '#model' ? 'runtime-content' : undefined} hidden={route !== '#model'} inert={drawer || route !== '#model'}>
+          <Suspense fallback={<p role="status" className="runtime-loading">正在加载…</p>}>
+            <ModelPage visible={route === '#model'} toolbar={toolbar} />
+          </Suspense>
+        </div>
+      )}
+      {route === '#model' ? null : LabPage ? (
         <div className="runtime-content" inert={drawer}>
           <Suspense fallback={<p role="status" className="runtime-loading">正在加载…</p>}>
             <LabPage />

@@ -1,6 +1,7 @@
 import { respondToSettingsRead } from './settings-read-mock';
 import { expect, test, type Page } from '@playwright/test';
 import { compileSource } from '../../packages/compiler/src';
+import { closeRecord, openRunRecord } from './model-inspector-helpers';
 
 const question = '第一行\n第二行';
 const first = `${Array.from({ length: 35 }, (_, i) => `第 ${i + 1} 段回答内容。`).join('\n\n')}\n\n\`\`\`js live\nconst [temperature, setTemperature] = useState(20);\n\`\`\`\n<Slider label="摄氏温度" value={temperature} onChange={setTemperature} />\n`;
@@ -50,6 +51,89 @@ async function installStream(page: Page) {
     await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: `${prefix}<!--CHAT-GATE-->${suffix}` });
   });
   return { requests, blocked };
+}
+
+for (const width of [1280, 375]) {
+  test(`切换页面保留生成、交互与检查器直到新请求 ${width}px`, async ({ page }, info) => {
+    const network = await installStream(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/#model');
+    await page.getByRole('combobox', { name: '回答来源' }).click();
+    await page.getByRole('option', { name: '真实模式', exact: true }).click();
+    await page.getByRole('combobox', { name: '输出协议' }).click();
+    await page.getByRole('option', { name: 'A · 现有 Markdown', exact: true }).click();
+    const field = page.getByRole('textbox', { name: '问题' });
+    await field.fill('第一轮问题');
+    await field.press('Enter');
+    await expect.poll(() => network.requests.length).toBe(1);
+    const slider = preview(page).getByRole('slider', { name: '摄氏温度' });
+    await expect(slider).toHaveValue('20');
+    await slider.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(slider).toHaveValue('21');
+    await expect(field).toHaveAttribute('readonly', '');
+    const record = await openRunRecord(page);
+    const operations = record.locator('dl.experiment-facts > div').filter({ hasText: '本地操作' });
+    await expect(operations).toContainText('已提交 1');
+    await closeRecord(page);
+
+    async function navigate(name: '食谱配方' | '流式回放' | '模型实验') {
+      const open = page.getByRole('button', { name: '打开组件目录', exact: true });
+      if (await open.isVisible()) await open.click();
+      const directory = page.getByRole('navigation', { name: '组件目录' });
+      if (name === '食谱配方') await directory.getByRole('button', { name, exact: true }).click();
+      else await directory.getByRole('link', { name, exact: true }).click();
+      await expect(page).toHaveURL(name === '食谱配方' ? /#components$/ : name === '流式回放' ? /#stream$/ : /#model$/);
+    }
+
+    await navigate('食谱配方');
+    await expect(page.getByRole('button', { name: /^(打开|关闭)(模型响应|运行记录)$/ })).toHaveCount(0);
+    await expect(record).toBeHidden();
+    expect(network.requests).toHaveLength(1);
+    await navigate('模型实验');
+    await expect(page.getByTestId('model-status')).toHaveText('正在生成');
+    await expect(slider).toHaveValue('21');
+    await expect(page.getByTestId('model-user-message')).toHaveText('第一轮问题');
+    await openRunRecord(page);
+    await expect(operations).toContainText('已提交 1');
+    await closeRecord(page);
+
+    await navigate('流式回放');
+    await expect(page.getByRole('button', { name: /^(打开|关闭)(模型响应|运行记录)$/ })).toHaveCount(0);
+    await expect(record).toBeHidden();
+    await page.evaluate(() => (window as any).__releaseChat());
+    await navigate('模型实验');
+    await expect(page.getByTestId('model-status')).toHaveText('已完成');
+    await expect(slider).toHaveValue('21');
+    await expect(preview(page).locator('.iui-value')).toHaveText('69.8 °F');
+    await openRunRecord(page);
+    await expect(operations).toContainText('已提交 1');
+    await page.screenshot({ path: info.outputPath(`retained-${width}.png`), animations: 'disabled' });
+    expect(network.requests).toHaveLength(1);
+
+    await closeRecord(page);
+    await field.fill('尚未发送的草稿');
+    await navigate('食谱配方');
+    await navigate('模型实验');
+    await expect(field).toHaveValue('尚未发送的草稿');
+    await expect(slider).toHaveValue('21');
+    await field.clear();
+    await field.press('Enter');
+    expect(network.requests).toHaveLength(1);
+    await expect(page.getByTestId('model-user-message')).toHaveText('第一轮问题');
+    await expect(slider).toHaveValue('21');
+    await field.fill('第二轮问题');
+    await field.press('Enter');
+    await expect.poll(() => network.requests.length).toBe(2);
+    expect(network.requests.map(request => request.question)).toEqual(['第一轮问题', '第二轮问题']);
+    await expect(page.getByTestId('model-user-message')).toHaveText('第二轮问题');
+    await expect(slider).toHaveValue('20');
+    const nextRecord = await openRunRecord(page);
+    await expect(nextRecord.locator('dl.experiment-facts > div').filter({ hasText: '本地操作' })).toContainText('已提交 0');
+    await page.evaluate(() => (window as any).__releaseChat());
+    await expect(page.getByTestId('model-status')).toHaveText('已完成');
+    expect(network.blocked).toEqual([]);
+  });
 }
 
 for (const width of [1280, 375]) {

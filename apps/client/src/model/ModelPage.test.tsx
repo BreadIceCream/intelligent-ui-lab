@@ -10,7 +10,7 @@ import { ExperimentJournal } from '../experiment/journal';
 import { ModelPage } from './ModelPage';
 
 const settingsFixture = vi.hoisted(() => ({
-  settings: { models: [] as string[], hasApiKey: false },
+  settings: { models: [], hasApiKey: false } as { models: string[]; hasApiKey: boolean; baseURL?: string },
   openSettings: vi.fn(),
   refreshSettings: vi.fn(async () => {}),
 }));
@@ -914,6 +914,45 @@ it('在正文外实时显示查阅进度，保留已确认组件与交互，不�
   expect(screen.getByTestId('model-raw').textContent).toBe(raw);
 });
 
+it('preserves the selected protocol regardless of the provider address', async () => {
+  settingsFixture.settings = { models: ['provider/model'], hasApiKey: true, baseURL: 'https://api.deepseek.com/v1' };
+  const { connections } = mockAnswerTransport();
+  const { rerender } = render(<ModelPage />);
+  const protocol = screen.getByRole('combobox', { name: '输出协议' });
+  const protocolA = 'A · 现有 Markdown';
+  const protocolB = 'B · Structured Outputs';
+  const protocolC = 'C · Custom Tools + CFG';
+  expect(protocol.textContent).toBe(protocolC);
+
+  select('回答来源', '真实模式');
+  expect(protocol.textContent).toBe(protocolC);
+  fireEvent.click(protocol);
+  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([protocolA, protocolB, protocolC]);
+  fireEvent.keyDown(protocol, { key: 'Escape' });
+  enterQuestion('兼容接口问题');
+  click('提交问题');
+  expect(connections[0].request).toMatchObject({ mode: 'live', protocol: 'cfg' });
+  connections[0].send({ type: 'answer.start' }, { type: 'answer.complete' });
+  await status('已完成');
+
+  select('输出协议', protocolB);
+  select('回答来源', '离线模拟');
+  expect(protocol.textContent).toBe(protocolB);
+  expect(screen.queryByTestId('model-protocol-note')).toBeNull();
+  fireEvent.click(protocol);
+  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([protocolA, protocolB, protocolC]);
+  fireEvent.keyDown(protocol, { key: 'Escape' });
+  select('回答来源', '真实模式');
+  expect(protocol.textContent).toBe(protocolB);
+
+  settingsFixture.settings = { ...settingsFixture.settings, baseURL: 'https://api.deepseek.com.example/v1' };
+  rerender(<ModelPage />);
+  expect(screen.queryByTestId('model-protocol-note')).toBeNull();
+  select('输出协议', protocolC);
+  expect(protocol.textContent).toBe(protocolC);
+  expect(connections).toHaveLength(1);
+});
+
 it.each([
   { source: '离线模拟', mode: 'mock' },
   { source: '真实模式', mode: 'live' },
@@ -1639,6 +1678,33 @@ it('普通连接错误保留必要的对话提示', async () => {
   expect(screen.getByTestId('model-error').textContent).toBe('连接在生成完成前中断。');
   expect(fetch).toHaveBeenCalledTimes(1);
   expectConversationHasNoGenerationDetails();
+});
+
+it('真实生成失败后可以恢复本轮问题，保留已有草稿且只在显式提交时联网', async () => {
+  const { connections } = mockAnswerTransport();
+  render(<ModelPage />);
+  select('回答来源', '真实模式');
+  enterQuestion('原问题');
+  click('提交问题');
+  const message = 'HTTP 400 · Unsupported custom tool: render_ui';
+  connections[0].send({ type: 'answer.start' }, { type: 'answer.error', message: '模型服务拒绝了请求。', providerMessage: message });
+  await status('生成失败');
+  expect(screen.getByTestId('model-error').textContent).toBe(message);
+
+  const question = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '问题' });
+  enterQuestion('新草稿');
+  click('恢复本轮问题');
+  expect(question.value).toBe('新草稿');
+  expect(screen.getByText('输入框已有草稿，请清空后再恢复本轮问题。')).toBeTruthy();
+  expect(connections).toHaveLength(1);
+
+  enterQuestion('');
+  click('恢复本轮问题');
+  expect(question.value).toBe('原问题');
+  expect(document.activeElement).toBe(question);
+  expect(connections).toHaveLength(1);
+  click('提交问题');
+  expect(connections[1].request).toMatchObject({ mode: 'live', question: '原问题' });
 });
 
 it('cancels the connection, retains the mounted slider, and drops late errors', async () => {
