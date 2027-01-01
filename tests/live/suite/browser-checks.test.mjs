@@ -31,8 +31,18 @@ test('脱网可见业务结果、控件回显、图表和自绘图标', async ()
     ] }, async () => {});
     assert.equal(checked.pass, true);
     assert.equal(checked.steps[1].acted, true);
-    const wrong = await evaluateSuite(page, { steps: [{ expect: { metrics: [{ label: '总价', value: 12, unit: '千克' }] } }] }, async () => {});
+    const unconfirmed = await evaluateSuite(page, { steps: [
+      { expect: { has: ['总金额'] } },
+      { expect: { metrics: [{ label: '总价', value: 12, unit: '元' }] } },
+    ] }, async () => {});
+    assert.equal(unconfirmed.pass, null);
+    assert.deepEqual(unconfirmed.steps.map(step => step.pass), [null, true]);
+    const wrong = await evaluateSuite(page, { steps: [
+      { expect: { has: ['总金额'] } },
+      { expect: { metrics: [{ label: '总价', value: 11, unit: '元' }] } },
+    ] }, async () => {});
     assert.equal(wrong.pass, false);
+    assert.deepEqual(wrong.steps.map(step => step.pass), [null, false]);
     const missing = await evaluateSuite(page, { steps: [{ action: { kind: 'number', label: '不存在', value: 1 }, expect: {} }] }, async () => {});
     assert.equal(missing.pass, null);
     await page.setContent(`<main data-testid="model-preview">

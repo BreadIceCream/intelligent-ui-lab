@@ -1,3 +1,4 @@
+import { observedWrites } from './observe-test-action';
 import { applyRepairRecords, modelProtocols, type ModelProtocol } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
 import { compileSource, SourceCompiler } from './index';
@@ -43,10 +44,10 @@ describe.each(modelProtocols)('%s 绑定授权与诊断顺序独立', protocol =
   it.each([
     ['直接读取不兼容状态', 'stored', undefined],
     ['保留已有的数组投影', projection, [{ type: 'RangeSlider', props: ['value'] }]],
-  ] as const)('%s 时数组载荷可转换回原状态', (_, read, fixedProps) => {
+  ] as const)('%s 时数组载荷可转换回原状态', async (_, read, fixedProps) => {
     const valid = range(projection, setter);
     const expected = compileSource(encode(protocol, rangeScript, valid), 'binding-order', protocol);
-    expect(expected.bindings[0].action?.writes).toEqual(['stored']);
+    expect(await observedWrites(expected, [15, 35])).toEqual({ stored: '15:35' });
 
     const permutations = ([undefined, 'first', 'last'] as const).map(order => {
       const original = range(read, 'setStored', order);
@@ -72,13 +73,13 @@ describe.each(modelProtocols)('%s 绑定授权与诊断顺序独立', protocol =
 
     if (fixedProps) {
       const shifted = range(projection.replace('Number(stored.split(":")[1])', 'Number(stored.split(":")[1]) + 1'), setter);
-      expect(compileSource(encode(protocol, rangeScript, shifted), 'binding-order', protocol).bindings[0].action?.writes)
-        .toEqual(['stored']);
+      expect(await observedWrites(compileSource(encode(protocol, rangeScript, shifted), 'binding-order', protocol), [18, 44]))
+        .toEqual({ stored: '18:44' });
       for (const { target } of permutations) expect(makeUnitRepair(target, shifted, null, protocol)).toBeUndefined();
     }
   });
 
-  it('动态日期控件保留外层别名、业务键和原有直接 setter', () => {
+  it('动态日期控件保留外层别名、业务键和原有直接 setter', async () => {
     const js = 'const [day,setDay]=useState("2030-05-06"); const [other,setOther]=useState("2030-05-08");';
     const wrap = (child: string) => `<Box>{[1].map(rowId => {
       const display = day.trim();
@@ -113,8 +114,8 @@ describe.each(modelProtocols)('%s 绑定授权与诊断顺序独立', protocol =
         valid.replace('onChange={setDay}', 'onChange={date => setDay(date.trim())}'),
         valid.replace('key={rowId}', 'key={rowId + 1}'),
       ]) {
-        expect(compileSource(encode(protocol, js, wrap(changed)), 'binding-order', protocol).regions[0].sites[0].writes)
-          .toEqual(['day']);
+        expect(await observedWrites(compileSource(encode(protocol, js, wrap(changed)), 'binding-order', protocol), '2030-01-02'))
+          .toEqual({ day: '2030-01-02' });
         expect(makeUnitRepair(target, changed, null, protocol), changed).toBeUndefined();
       }
       expect(makeUnitRepair(target, valid.replace('onChange={setDay}', 'onChange={setOther}'), null, protocol)).toBeUndefined();

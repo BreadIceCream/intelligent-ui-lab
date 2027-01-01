@@ -92,12 +92,24 @@ it.each([
   'const value = [1,, globalThis];',
   'const value = [globalThis,, 1];',
   'const value = [1].map(window);',
-  'const [n, setN] = useState(1); const value = [setN];',
-  'const [n, setN] = useState(1); const value = setN(0);',
 ])('audits every referenced capability, including within native collection syntax: %s', statement => {
   expect(() => compileItems(parse(live(statement), true), 'invalid')).toThrow(expect.objectContaining({
     stage: 'compile', line: 2, column: expect.any(Number),
   }));
+});
+
+it('keeps setter aliases in native collections callable only during an event', async () => {
+  const declarations = 'const [n, setN] = useState(1); const callbacks = [setN];';
+  const accepted = await runProgram([
+    live(declarations), '<Button onClick={() => callbacks[0](4)}>写入</Button>', '<Value value={n} />',
+  ].join('\n'), [{ type: 'click', binding: 0 }]);
+  expect(accepted.outcomes).toEqual([{ status: 'committed' }, { status: 'committed' }]);
+  expect(accepted.snapshots[1]).toMatchObject({ eventCount: 1, state: { n: 4 } });
+  for (const call of ['setN(0)', 'callbacks[0](0)']) {
+    const rejected = await runProgram(live(declarations, 'const value = ' + call + ';'));
+    expect(rejected.outcomes[0]).toMatchObject({ status: 'rejected', diagnostic: { phase: 'evaluation' } });
+    expect(rejected.snapshots[0]).toMatchObject({ version: 0, eventCount: 0, tree: null, state: {} });
+  }
 });
 
 it('evaluates ordinary inherited fields, computed access and sparse arrays natively', async () => {

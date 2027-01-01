@@ -93,13 +93,6 @@ export class RepairSession {
       const unit = first.kind === 'unit';
       const correction = unit && this.#corrections.get(keys[0]);
       if (!correction && keys.some(key => this.#attempted.has(key))) continue;
-      // 已知该声明会写入保留数据时无需付费。下游在途变化另由候选复核处理。
-      const externalWrite = this.#compiler.issues.some(issue => issue.writesExistingData &&
-        group.some(target => target.start >= issue.start && target.end <= issue.end));
-      if (externalWrite) {
-        this.report(first, 'no-safe-edit', 'effects');
-        continue;
-      }
       let request = group;
       if (correction) {
         // key 来自不可变原文。其他修复可以平移有效区间及其临时 id，不能改变目标内容或授权。

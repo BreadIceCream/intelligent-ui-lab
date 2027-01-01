@@ -1,20 +1,20 @@
 import traverse from '@babel/traverse';
 import * as t from '@babel/types';
 import { isReservedStateName, maxStateDepth, type ComponentField, type StateValue } from '@iui/protocol';
-import { CompileError, CompileLimitError } from './diagnostic';
+import { CompileError, CompileLimitError, type CompileDiagnosticReason } from './diagnostic';
 
 // Babel 7 的 CommonJS 入口在原生 ESM 与 Vite 中展开方式不同。
 const visit = typeof traverse === 'function' ? traverse : (traverse as { default: typeof traverse }).default;
 export const arithmeticOperators: ReadonlySet<string> = new Set(['+', '-', '*', '/', '%', '**']);
 
-export function fail(node: t.Node, message: string, ErrorType = CompileError): never {
+export function fail(node: t.Node, message: string, ErrorType = CompileError, reason?: CompileDiagnosticReason): never {
   const location = node.loc?.start;
-  throw new ErrorType('compile', location?.line ?? 1, message, location && location.column + 1);
+  throw new ErrorType('compile', location?.line ?? 1, message, location && location.column + 1, reason);
 }
 
 export function checkExpressionBudget(node: t.Node, depth: number, visited: number) {
-  if (depth > 64) fail(node, '计算语法最多允许 64 层嵌套', CompileLimitError);
-  if (visited > 8192) fail(node, '计算语法最多允许 8192 个节点', CompileLimitError);
+  if (depth > 64) fail(node, '计算语法最多允许 64 层嵌套', CompileLimitError, { code: 'compile.complexity-limit' });
+  if (visited > 8192) fail(node, '计算语法最多允许 8192 个节点', CompileLimitError, { code: 'compile.complexity-limit' });
 }
 
 // 静态 JSX 属性与动态模板目录使用相同的字面量规则。
@@ -23,9 +23,9 @@ export function literal(node: t.Expression, depth = 0): unknown {
   if (t.isNullLiteral(node)) return null;
   if (t.isUnaryExpression(node, { operator: '-' }) && t.isNumericLiteral(node.argument)) return -node.argument.value;
   if (t.isArrayExpression(node)) {
-    if (depth > 64) fail(node, '计算语法最多允许 64 层嵌套', CompileLimitError);
+    if (depth > 64) fail(node, '计算语法最多允许 64 层嵌套', CompileLimitError, { code: 'compile.complexity-limit' });
     const values = node.elements.map(item => {
-      if (!item) fail(node, '数组不能含空项');
+      if (!item) fail(node, '数组不能含空项', undefined, { code: 'compile.array-hole' });
       return t.isSpreadElement(item) ? undefined : literal(item, depth + 1);
     });
     if (!values.includes(undefined)) return values;
@@ -89,7 +89,7 @@ export function literalAttribute(node: t.Expression, field: ComponentField, audi
     return numericConstant(node, auditConstant);
   }
   const options = node.elements.map(item => {
-    if (!item) fail(node, '数组不能含空项');
+    if (!item) fail(node, '数组不能含空项', undefined, { code: 'compile.array-hole' });
     if (t.isSpreadElement(item)) return undefined;
     if (!t.isObjectExpression(item)) return literal(item);
     const option: Record<string, unknown> = Object.create(null);
@@ -129,13 +129,4 @@ export function stateLiteral(node: t.Node | null | undefined, owner: t.Node, dep
     return value;
   }
   return fail(node ?? owner, '状态初值只允许字符串、布尔值、有限数值、数组和记录字面量');
-}
-
-export function checkEventCallback(node: t.Expression, change: boolean): void {
-  if ((!t.isArrowFunctionExpression(node) && !t.isFunctionExpression(node)) || node.async || node.generator) {
-    fail(node, '事件需要直接 setter 或同步函数回调');
-  }
-  if (node.params.length > (change ? 1 : 0)) {
-    fail(node, '控件回调最多接收一个值参数，按钮回调不接收参数');
-  }
 }

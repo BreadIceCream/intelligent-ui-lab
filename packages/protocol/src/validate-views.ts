@@ -1,6 +1,6 @@
 import { componentMetadata, type ComponentField } from './component-metadata';
 import { choiceOptions, readChoiceOptions } from './choice-options';
-import { readStateWrites } from './state-data';
+import { readStateWrites, readTransaction } from './state-data';
 import type { ChoiceOptions, DynamicView, StateValue, UINode, ViewTemplate } from './types';
 import { checkComponentSource, readHttpsLink, validateTree } from './validate-tree';
 import { atField, atIndex, checkFields, fail, readArray, readNonEmptyString, readObject, type Site } from './validation-data';
@@ -16,7 +16,7 @@ function matchesKind(value: unknown, kind: ComponentField['kind']): boolean {
 
 function readTemplate(input: unknown, site: Site, states: Record<string, StateValue>): ViewTemplate {
   const data = readObject(input, site);
-  checkFields(data, ['type', 'props', 'dynamic', 'writes'], site);
+  checkFields(data, ['type', 'props', 'dynamic', 'writes', 'transaction'], site);
   const typeSite = atField(site, 'type');
   const name = readNonEmptyString(data.type, typeSite);
   if (name === 'Markdown' || !Object.hasOwn(componentMetadata, name)) fail(typeSite, '此组件不能用于动态视图');
@@ -63,16 +63,16 @@ function readTemplate(input: unknown, site: Site, states: Record<string, StateVa
       ...(container && { children }),
     };
     const result = validateTree(node);
-    if (!result.ok) fail({ ...site, path: site.path + result.error.path.slice(1) }, result.error.message);
+    if (!result.ok) fail({ ...site, path: site.path + result.error.path.slice(1) }, result.error.message, result.error.reason);
   }
 
   const writesSite = atField(site, 'writes');
   const template = { type, props: { ...props }, dynamic: [...dynamic] };
   if (control) {
     if (!Object.hasOwn(data, 'writes')) fail(writesSite, '控件模板必须声明写入状态');
-    return { ...template, writes: readStateWrites(data.writes, states, writesSite) };
+    return { ...template, ...readTransaction(data, site), writes: readStateWrites(data.writes, states, writesSite) };
   }
-  if (Object.hasOwn(data, 'writes')) fail(writesSite, '只有可绑定事件的控件模板可以声明写入状态');
+  if (Object.hasOwn(data, 'transaction') || Object.hasOwn(data, 'writes')) fail(writesSite, '只有可绑定事件的控件模板可以声明写入状态');
   return template;
 }
 

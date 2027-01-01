@@ -1,5 +1,5 @@
 import {
-  Avatar, Badge, BarChart, Box, BusinessCopyScope, Button, Card, Checkbox, CodeBlock, Disclosure, Divider, Grid, Heading, Icon,
+  Avatar, Badge, BarChart, Box, Button, Card, Checkbox, CodeBlock, Disclosure, Divider, Grid, Heading, Icon,
   Image, Input, LineChart, List, Markdown, Progress, RadioGroup, Row, SegmentedControl, Select, Slider,
   Stepper, Switch, Table, Text, Textarea, Value,
   Carousel, CopyButton, DatePicker, Diagram, DonutChart, Formula, GeoMap, Link, Show,
@@ -225,10 +225,8 @@ export function TreeRenderer({ tree, onEvent }: { tree: UINode; onEvent: EventHa
   }, [tree]);
 
   return (
-    <BusinessCopyScope>
-      <NumericValues.Provider value={numericValues}>
-        <RenderNode key={tree.id} node={tree} onEvent={onEvent} />
-      </NumericValues.Provider>
-    </BusinessCopyScope>
+    <NumericValues.Provider value={numericValues}>
+      <RenderNode key={tree.id} node={tree} onEvent={onEvent} />
+    </NumericValues.Provider>
   );
 }

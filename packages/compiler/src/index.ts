@@ -3,26 +3,28 @@ import type { JSXElement, JSXExpressionContainer } from '@babel/types';
 import { BlockSourceParser, SourceError, SourceProtocolError, validateBlockProtocol, type JsxPreview, type MarkdownCursor, type SourceItem } from '@iui/parser';
 import { applyRepairRecords, modelProtocols, type ModelProtocol, type ProgramSnapshot, type RepairRecord } from '@iui/protocol';
 import { repairAttributes } from './attributes-recovery';
-import type { EventEffects } from './event-effects';
 import { repairScope } from './repair-scope';
 import { collectViewFaults, maxSkippedElements, omitElements } from './view-recovery';
 import { JsxPreviews, type CompletedInput } from './jsx-previews';
-import { isolateDependencies, type DependencyIssue } from './dependencies';
+import { isolateDependencies, type DependencyIssue, type DependencyUnit } from './dependencies';
 export type { DependencyIssue } from './dependencies';
 import { createIdentityPlan, type RepairIdentity } from './identity';
 export type { RepairIdentity } from './identity';
 import { CompileError, CompileLimitError, DeclarationConflictError, UnresolvedReferenceError, type CompileDiagnostic } from './diagnostic';
-import { checkSourceSize, compileDraft, compileItems, inspectPlan, parse, versionProgram } from './program';
+import { checkSourceSize, compileItems, inspectPlan, parse, versionProgram } from './program';
 import { findRepairTargets, findUnitTargets, type RepairSkip, type RepairTarget, type UnitFault } from './repair-targets';
 
 export { CompileError, type CompileDiagnostic } from './diagnostic';
+export { safeDiagnosticMessage } from './diagnostic-message';
 export { nativeGlobals } from './native-policy';
 export { inspectPlan } from './program';
 export { makeModelRecord, reviewUnitRepair, type RepairTarget, type RepairTargetInput } from './repair-targets';
+export { isReferenceLiteral } from './reference-edits';
 
 function translateSourceError(error: unknown): never {
   if (error instanceof SourceError) {
-    throw new CompileError(error instanceof SourceProtocolError ? 'protocol' : 'parse', error.line, error.message, error.column);
+    throw new CompileError(error instanceof SourceProtocolError ? 'protocol' : 'parse', error.line, error.message, error.column,
+      error.code && { code: error.code });
   }
   throw error;
 }
@@ -37,7 +39,7 @@ function readBlocks(parser: BlockSourceParser, source: string, final: boolean): 
 
 function requireProtocol(protocol: unknown): void {
   if (!modelProtocols.some(candidate => candidate === protocol)) {
-    throw new CompileError('protocol', 1, '需要明确指定 cfg、legacy 或 json 协议');
+    throw new CompileError('protocol', 1, '需要明确指定 cfg、legacy 或 json 协议', undefined, { code: 'protocol.missing' });
   }
 }
 
@@ -70,9 +72,12 @@ export type CompileResult = {
   diagnostics?: CompileDiagnostic[];
 };
 
-function describe(error: CompileError): CompileDiagnostic {
-  const { stage, line, column, message } = error;
-  return { stage, line, message, ...(column === undefined ? {} : { column }) };
+function describe(error: CompileDiagnostic): CompileDiagnostic {
+  const { stage, line, column, message, reason } = error;
+  const diagnostic = { stage, line, message, ...(column === undefined ? {} : { column }) };
+  // 分类用于生成安全提示，诊断的序列化字段继续只包含位置和文案。
+  if (reason) Object.defineProperty(diagnostic, 'reason', { value: reason });
+  return diagnostic;
 }
 
 // 旧协议仍需分析未闭合的尾部。对只追加的原文，同一范围内的已消费内容保持不变。
@@ -116,7 +121,7 @@ export class SourceCompiler {
   readonly #viewSites = new Map<number, ViewFailure>();
   #lastFenceHint?: number;
   #issues: DependencyIssue[] = [];
-  #effects?: EventEffects;
+  #dependencyUnits: DependencyUnit[] = [];
   #suspendedStates?: ProgramSnapshot['states'];
   #repairItems: SourceItem[] = [];
   #plan?: RepairPlan;
@@ -129,6 +134,10 @@ export class SourceCompiler {
 
   get issues(): readonly DependencyIssue[] {
     return this.#issues;
+  }
+
+  get dependencyUnits(): readonly DependencyUnit[] {
+    return this.#dependencyUnits;
   }
 
   get hasUnresolvedErrors(): boolean {
@@ -167,7 +176,7 @@ export class SourceCompiler {
     if (!this.options.recover || !this.hasUnresolvedErrors || !this.#repairItems.length) {
       return this.#plan = { final, targets: [], skipped };
     }
-    const scope = repairScope(this.#originalItems, this.#issues, this.#effects);
+    const scope = repairScope(this.#originalItems, this.#issues);
     const faults: UnitFault[] = [];
     for (const [start, site] of this.#viewSites) {
       if (site.kind === 'located' && !scope.awaitsDeclaration(site.fault)) faults.push(site.fault);
@@ -229,6 +238,7 @@ export class SourceCompiler {
         this.#skipped.clear();
         this.#viewSites.clear();
         this.#issues = [];
+        this.#dependencyUnits = [];
         this.#plan = undefined;
         this.#suspendedStates = undefined;
         this.#repairItems = [];
@@ -285,7 +295,6 @@ export class SourceCompiler {
           try { applyRepairRecords(fullText, repaired.repairs); }
           catch { throw new CompileLimitError('compile', 1, '修复记录或有效源码超过限制'); }
         }
-        this.#effects = undefined;
         const isolated = isolateDependencies(repaired.items, fullText, protocol);
         items = isolated.items;
         this.#originalItems = repaired.items.filter(completedLegacy);
@@ -294,15 +303,19 @@ export class SourceCompiler {
         reservedChecks = isolated.discardedChecks;
         const seen = new Set(this.#issues.map(issue => issue.key));
         this.#issues = isolated.issues;
-        if (this.#issues.length > 64) throw new CompileLimitError('compile', 1, '局部脚本错误超过恢复上限');
+        this.#dependencyUnits = isolated.units;
+        if (this.#issues.length > 64) {
+          throw new CompileLimitError('compile', 1, '局部脚本错误超过恢复上限', undefined, { code: 'compile.script-recovery-limit' });
+        }
         for (const issue of this.#issues) {
           if (seen.has(issue.key) || issue.kind === 'blocked') continue;
           const syntax = issue.kind === 'syntax';
-          (result.diagnostics ??= []).push({
+          (result.diagnostics ??= []).push(describe({
             stage: syntax ? 'parse' : 'compile', line: issue.line, column: issue.column,
             message: syntax ? '完整代码块语法无效，已隔离'
               : isolated.conflict ? '计算引用了未声明的值，已暂停发布相关内容' : '计算引用了未声明的值，已隔离',
-          });
+            reason: { code: syntax ? 'parse.isolated' : isolated.conflict ? 'compile.suspended-reference' : 'compile.isolated-reference' },
+          }));
         }
         if (isolated.conflict) {
           const diagnostic = describe(isolated.conflict.error);
@@ -330,10 +343,8 @@ export class SourceCompiler {
         try {
           // 重新构造完整草案，失败节点已经登记的输出、动作、ID 不得进入下一次尝试。
           waiting?.clear();
-          const draft = compileDraft(items, this.answerId, identities, reservedChecks, waiting, skipped,
+          program = compileItems(items, this.answerId, identities, reservedChecks, waiting, skipped,
             this.options.recover ? undefined : legacyRoots);
-          program = draft.program;
-          this.#effects = draft.effects;
           break;
         } catch (error) {
           if (!this.options.recover || !(error instanceof CompileError) ||
@@ -343,7 +354,8 @@ export class SourceCompiler {
           const temporary = legacyPreviewStart !== undefined && offset >= legacyPreviewStart;
           const attempted = Math.max(this.#viewSites.size, skipped.size);
           if (attempted >= maxSkippedElements) {
-            throw new CompileLimitError('compile', error.line, '局部组件错误超过恢复上限', error.column);
+            throw new CompileLimitError('compile', error.line, '局部组件错误超过恢复上限', error.column,
+              { code: 'compile.view-recovery-limit' });
           }
           skipped.add(offset);
           if (!temporary) this.#skipped.add(offset);
@@ -356,9 +368,10 @@ export class SourceCompiler {
             }
             if (fence && fence !== this.#lastFenceHint) {
               this.#lastFenceHint = fence;
-              (result.diagnostics ??= []).push({
+              (result.diagnostics ??= []).push(describe({
                 stage: 'compile', line: fence, message: '普通代码围栏内的 js live 不会执行，请检查围栏配对',
-              });
+                reason: { code: 'compile.masked-fence' },
+              }));
             }
           }
           const { errors, context } = collectViewFaults(items, error, maxSkippedElements - attempted);

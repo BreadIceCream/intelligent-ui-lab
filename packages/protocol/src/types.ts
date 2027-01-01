@@ -183,7 +183,14 @@ export type UIEvent =
   | { type: 'multiSelect'; nodeId: string; eventId: string; value: string[] }
   | { type: 'click'; nodeId: string; eventId: string };
 
-export type Diagnostic = { path: string; message: string; nodeId?: string };
+export type ValidationDiagnosticReason =
+  | { code: 'validate.enum'; choices: readonly (string | number)[] }
+  | { code: 'validate.string' | 'validate.nonempty-string' | 'validate.boolean' | 'validate.finite-number' |
+      'validate.safe-integer' | 'validate.array' | 'validate.nonnegative-number' | 'validate.nonempty-array' |
+      'validate.series-length' | 'validate.table-row-length' | 'validate.tab-panel-count' | 'validate.bound-order' |
+      'validate.percent-range' | 'validate.value-range' | 'validate.choice-value' | 'validate.positive-step' |
+      'validate.date' | 'validate.date-range' | 'validate.program-limit' };
+export type Diagnostic = { path: string; message: string; nodeId?: string; reason?: ValidationDiagnosticReason };
 
 export type ValidationResult = { ok: true; tree: UINode } | { ok: false; error: Diagnostic };
 
@@ -197,6 +204,7 @@ export type ViewTemplate = {
   props: Record<string, unknown>;
   dynamic: string[];
   writes?: string[];
+  transaction?: true;
 };
 
 export type DynamicView = {
@@ -223,14 +231,14 @@ export type ProgramPlan = {
   >;
   bindings: Array<{ nodeId: string; eventId: string; state: string } & (
     | { value?: Scalar; action?: never }
-    | { value?: never; action: { source: string; writes: string[] } }
+    | { value?: never; action: { source: string; writes: string[]; transaction?: true } }
   )>;
 };
 
 /** 权限清单没有属性值、父子关系和插入点。界面只能由程序执行产生。 */
 export type ComponentGrant = { type: UINode['type']; fields: string[] };
 export type StaticGrant = ComponentGrant & { id: string; read?: string };
-export type RegionGrant = { id: string; sites: (ComponentGrant & { writes?: string[] })[] };
+export type RegionGrant = { id: string; sites: (ComponentGrant & { writes?: string[]; transaction?: true })[] };
 export type ProgramSnapshot = {
   schemaVersion: 2;
   answerId: string;

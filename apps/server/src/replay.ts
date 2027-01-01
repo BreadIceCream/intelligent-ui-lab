@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { SourceCompiler, type CompileResult } from '@iui/compiler';
+import { safeDiagnosticMessage, SourceCompiler, type CompileResult } from '@iui/compiler';
 import type { ProgramSnapshot, ReplayRequest, StreamMessage } from '@iui/protocol';
 import { splitSource, temperatureParts } from '../../../fixtures/source';
 import type { openSse } from './sse';
@@ -42,7 +42,11 @@ export async function runReplay(
   }
 
   async function publish({ snapshot, diagnostic }: CompileResult): Promise<ProgramSnapshot | undefined> {
-    if (diagnostic) await send({ type: 'diagnostic', ...diagnostic });
+    if (diagnostic) {
+      const { stage, line, column } = diagnostic;
+      await send({ type: 'diagnostic', stage, line, ...(column === undefined ? {} : { column }),
+        message: safeDiagnosticMessage(diagnostic) });
+    }
     if (!snapshot) return;
     // 同一源文阶段的发布版本与内部切分次数无关。
     const program = { ...snapshot, version: ++version };

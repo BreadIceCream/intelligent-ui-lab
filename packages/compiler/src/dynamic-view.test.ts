@@ -1,5 +1,5 @@
-import type { UINode } from '@iui/protocol';
 import { expect, it } from 'vitest';
+import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
 import { compileSource } from './index';
 
@@ -24,16 +24,15 @@ it('renders keyed nested JSX and reconstructs just the selected callback', async
   })`);
   expect(program.regions[0].sites).toEqual([
     { type: 'Row', fields: [] },
-    { type: 'Input', fields: ['value'], writes: ['rows'] },
-    { type: 'Button', fields: [], writes: ['rows'] },
+    { type: 'Input', fields: ['value'], writes: ['rows', 'enabled'], transaction: true },
+    { type: 'Button', fields: [], writes: ['rows', 'enabled'], transaction: true },
     { type: 'Text', fields: ['content'] },
   ]);
-  const engine = await createQuickJSEngine();
+  const runtime = new RuntimeController(program.answerId, await createQuickJSEngine());
   try {
-    const initial = program.states;
-    const result = await engine.evaluate(program.source, initial, ['$ui'], { $ui: 'ui' });
-    const root = result.$ui as UINode;
-    const rows = root.children![0].children!;
+    expect(await runtime.apply(program)).toEqual({ status: 'committed' });
+    const getRows = () => runtime.getSnapshot().tree!.children![0].children!;
+    const rows = getRows();
     expect(rows).toMatchObject([
       { type: 'Row', props: {}, children: [
         { type: 'Input', props: { label: '名称', value: '甲' } },
@@ -45,38 +44,46 @@ it('renders keyed nested JSX and reconstructs just the selected callback', async
         { type: 'Button', props: { label: '删除' } },
       ] },
     ]);
-    const reorderState = { ...initial, rows: [{ id: 'b', name: '乙' }, { id: 'a', name: '甲' }] };
-    const reordered = await engine.evaluate(program.source, reorderState, ['$ui'], { $ui: 'ui' });
-    expect((reordered.$ui as UINode).children![0].children!.map(node => node.id)).toEqual([rows[1].id, rows[0].id]);
-    const target = rows[0].children![0].id;
-    await expect(engine.evaluate(program.source, { ...reorderState, $target: target, $event: '更名' }, ['rows'], { rows: 'data' }))
-      .resolves.toEqual({ rows: [{ id: 'b', name: '乙' }, { id: 'a', name: '更名' }] });
-    const removal = rows[1].children![1].id;
-    const after = await engine.evaluate(program.source, { ...reorderState, $target: removal }, ['rows'], { rows: 'data' });
-    expect(after).toEqual({ rows: [{ id: 'a', name: '甲' }] });
-    await expect(engine.evaluate(program.source, { ...reorderState, ...after, $target: removal }, ['rows'], { rows: 'data' }))
-      .rejects.toThrow();
-    await expect(engine.evaluate(program.source, { ...initial, enabled: false }, ['$ui'], { $ui: 'ui' }))
-      .resolves.toMatchObject({ $ui: { type: 'Box', children: [{ type: 'Box', children: [] }] } });
+    expect(await runtime.setState('rows', [{ id: 'b', name: '乙' }, { id: 'a', name: '甲' }])).toEqual({ status: 'committed' });
+    expect(getRows().map(node => node.id)).toEqual([rows[1].id, rows[0].id]);
+    const input = rows[0].children![0];
+    const button = rows[1].children![1];
+    if (input.type !== 'Input' || button.type !== 'Button') throw new Error('Missing row controls');
+    expect(await runtime.dispatch({ type: 'input', nodeId: input.id, eventId: input.props.onChange, value: '更名' }, 1))
+      .toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot().state).toEqual({ enabled: true, rows: [{ id: 'b', name: '乙' }, { id: 'a', name: '更名' }] });
+    const remove = { type: 'click', nodeId: button.id, eventId: button.props.onClick } as const;
+    expect(await runtime.dispatch(remove, 1)).toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot().state).toEqual({ enabled: true, rows: [{ id: 'a', name: '更名' }] });
+    const before = runtime.getSnapshot();
+    expect(await runtime.dispatch(remove, 1)).toMatchObject({ status: 'rejected', diagnostic: { phase: 'event' } });
+    expect(runtime.getSnapshot().tree).toBe(before.tree);
+    expect(runtime.getSnapshot().state).toBe(before.state);
+    expect(await runtime.setState('enabled', false)).toEqual({ status: 'committed' });
+    expect(getRows()).toEqual([]);
   } finally {
-    engine.dispose();
+    runtime.dispose();
   }
 });
 
 it('flattens nested arrays, normalizes numeric keys and supports direct setters on keyed controls', async () => {
   const program = compile('[[<Checkbox key={13} label="开关" checked={enabled} onChange={setEnabled} />], null]');
-  const engine = await createQuickJSEngine();
+  const runtime = new RuntimeController(program.answerId, await createQuickJSEngine());
   try {
-    const initial = program.states;
-    const result = await engine.evaluate(program.source, initial, ['$ui'], { $ui: 'ui' });
+    expect(await runtime.apply(program)).toEqual({ status: 'committed' });
     const id = JSON.stringify([program.regions[0].id, [[0, '13']]]);
-    expect((result.$ui as UINode).children![0].children).toMatchObject([
+    const controls = runtime.getSnapshot().tree!.children![0].children!;
+    expect(controls).toMatchObject([
       { id, type: 'Checkbox', props: { label: '开关', checked: true } },
     ]);
-    await expect(engine.evaluate(program.source, { ...initial, $target: id, $event: false }, ['enabled']))
-      .resolves.toEqual({ enabled: false });
+    const control = controls[0];
+    if (control.type !== 'Checkbox') throw new Error('Missing keyed checkbox');
+    expect(await runtime.dispatch({ type: 'check', nodeId: id, eventId: control.props.onChange, value: false }, 1))
+      .toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot().state).toEqual({ ...program.states, enabled: false });
+    expect(runtime.getSnapshot().tree!.children![0].children![0]).toMatchObject({ id, props: { checked: false } });
   } finally {
-    engine.dispose();
+    runtime.dispose();
   }
 });
 
@@ -99,9 +106,24 @@ it.each([
   '<Unknown />',
   '<Image asset={rows[0].name} alt="图片" />',
   '<Text content="甲" onClick={() => setRows([])} />',
-  '<Text content={setRows([])} />',
   '<Button label="删除" onClick={() => fetch("https://invalid.example")} />',
-  'rows.map(enabled => <Checkbox key={enabled.id} label="开关" checked={enabled} onChange={setEnabled} />)',
 ])('rejects unregistered components, props, resources and event permissions %#', expression => {
   expect(() => compile(expression)).toThrow();
+});
+
+it.each([
+  { expression: '<Text content={setRows([])} />', phase: 'evaluation' },
+  { expression: 'rows.map(enabled => <Checkbox key={enabled.id} label="开关" checked={enabled} onChange={setEnabled} />)', phase: 'tree' },
+])('rejects invalid dynamic rendering during $phase', async ({ expression, phase }) => {
+  const valid = compile('<Text content="初始" />');
+  const invalid = { ...compile(expression), version: 2 };
+  const runtime = new RuntimeController(valid.answerId, await createQuickJSEngine());
+  try {
+    expect(await runtime.apply(valid)).toEqual({ status: 'committed' });
+    const before = runtime.getSnapshot();
+    expect(await runtime.apply(invalid)).toMatchObject({ status: 'rejected', diagnostic: { phase } });
+    expect(runtime.getSnapshot().tree).toBe(before.tree);
+    expect(runtime.getSnapshot().state).toBe(before.state);
+    expect(runtime.getSnapshot().version).toBe(1);
+  } finally { runtime.dispose(); }
 });

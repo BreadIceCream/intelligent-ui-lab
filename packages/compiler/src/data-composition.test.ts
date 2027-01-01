@@ -40,8 +40,8 @@ describe.each(modelProtocols)('%s 原生数据能力组合', protocol => {
     } finally { runtime.dispose(); }
   });
 
-  it.each(['list.map(fetch)', 'list.map(setN)', 'list.map(Math.random)', 'list.constructor(1)',
-    'list.unknown(() => window.location)', 'list.unknown(() => setN(0))', '(n = 2)'])(
+  it.each(['list.map(fetch)', 'list.map(Math.random)', 'list.constructor(1)',
+    'list.unknown(() => window.location)', '(n = 2)'])(
     '隔离模式不能掩盖越权调用或直接写入状态 %s', expression => {
       const source = blocks(protocol, 'const [n,setN] = useState(1); const list = [1,2]; const bad = ' + expression + ';',
         '<Text content="仍须校验整个声明" />');
@@ -50,6 +50,30 @@ describe.each(modelProtocols)('%s 原生数据能力组合', protocol => {
       expect(result.snapshot).toBeUndefined();
     },
   );
+
+  it.each(['list.map(setN)', 'list.unknown(() => setN(0))'])('原生回调 %s 的实际执行失败会保留已发布状态', async expression => {
+    const setup = 'const [n,setN] = useState(1); const list = [1,2];';
+    const control = '<Slider label="门槛" value={n} onChange={setN} />';
+    const first = compileSource(blocks(protocol, setup, control), 'guard', protocol);
+    const candidate = new SourceCompiler('guard', { protocol, recover: true }).replace(
+      blocks(protocol, setup + ' const bad = ' + expression + ';', control), true,
+    );
+    expect(candidate.diagnostic).toBeUndefined();
+    expect(candidate.snapshot).toBeDefined();
+    const runtime = new RuntimeController('guard', await createQuickJSEngine());
+    try {
+      expect(await runtime.apply(first)).toEqual({ status: 'committed' });
+      const { nodeId, eventId } = first.bindings[0];
+      expect(await runtime.dispatch({ type: 'change', nodeId, eventId, value: 3 }, 1)).toEqual({ status: 'committed' });
+      const before = runtime.getSnapshot();
+      expect(await runtime.apply({ ...candidate.snapshot!, version: 2 })).toMatchObject({
+        status: 'rejected', diagnostic: { phase: 'evaluation' },
+      });
+      expect(runtime.getSnapshot().tree).toBe(before.tree);
+      expect(runtime.getSnapshot().state).toBe(before.state);
+      expect(runtime.getSnapshot()).toMatchObject({ version: 1, eventCount: 1, state: { n: 3 } });
+    } finally { runtime.dispose(); }
+  });
 
   it('由 QuickJS 处理未知实例方法调用，并保留上次可交互结果', async () => {
     const source = blocks(protocol, [

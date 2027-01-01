@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
-import { modelProtocols, validateProgram, type ModelProtocol, type ProgramSnapshot, type UINode } from '@iui/protocol';
+import { modelProtocols, validateProgram, type ModelProtocol, type ProgramSnapshot } from '@iui/protocol';
+import { RuntimeController } from '../../runtime/src/controller';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
-import { compileSource, inspectPlan, SourceCompiler } from './index';
+import { compileSource, SourceCompiler } from './index';
 
 function source(protocol: ModelProtocol, js: string, jsx: string) {
   switch (protocol) {
@@ -22,17 +23,21 @@ function renderToggle() {
   return <Checkbox label="展开" checked={enabled} onChange={setEnabled} />;
 }
 const renderList = () => enabled && rows.map(renderRow);
+const entries = renderList();
 `;
 
 it.each(['legacy', 'cfg', 'json'] as const)('编译 %s 的 JSX 辅助函数并维持键、闭包和事件授权', async protocol => {
-  const original = source(protocol, helpers, '<Box>{renderToggle()}{renderList()}</Box>');
+  const original = source(protocol, helpers, '<Box>{renderToggle()}{entries}</Box>');
   const program = compileSource(original, 'script-view', protocol);
-  const engine = await createQuickJSEngine();
+  const runtime = new RuntimeController(program.answerId, await createQuickJSEngine());
   try {
     const rows = [{ id: 'b', name: '乙' }, { id: 'a', name: '甲' }];
-    const state = { ...program.states, rows };
-    const result = await engine.evaluate(program.source, state, ['$ui'], { $ui: 'ui' });
-    const [toggle, ...list] = (result.$ui as UINode).children![0].children!;
+    expect(await runtime.apply(program)).toEqual({ status: 'committed' });
+    const children = () => runtime.getSnapshot().tree!.children![0].children!;
+    const priorIds = children().slice(1).map(row => row.id);
+    expect(await runtime.setState('rows', rows)).toEqual({ status: 'committed' });
+    const [toggle, ...list] = children();
+    expect(list.map(row => row.id)).toEqual([...priorIds].reverse());
     expect(toggle).toMatchObject({ type: 'Checkbox', props: { label: '展开', checked: true } });
     expect(list).toMatchObject([
       { type: 'Row', children: [
@@ -44,17 +49,18 @@ it.each(['legacy', 'cfg', 'json'] as const)('编译 %s 的 JSX 辅助函数并�
         { type: 'Button', props: { label: '删除' } },
       ] },
     ]);
-    const remove = list[1].children![1].id;
-    await expect(engine.evaluate(program.source, { ...state, $target: remove }, ['rows'], { rows: 'data' }))
-      .resolves.toEqual({ rows: [{ id: 'b', name: '乙' }] });
-    await expect(engine.evaluate(program.source, { ...state, $target: toggle.id, $event: false }, ['enabled']))
-      .resolves.toEqual({ enabled: false });
-    await expect(engine.evaluate(program.source, { ...state, enabled: false }, ['$ui'], { $ui: 'ui' }))
-      .resolves.toMatchObject({ $ui: { type: 'Box', children: [{ type: 'Box', children: [
-        { id: toggle.id, type: 'Checkbox', props: { checked: false } },
-      ] }] } });
+    const remove = list[1].children![1];
+    if (remove.type !== 'Button' || toggle.type !== 'Checkbox') throw new Error('缺少动态控件');
+    expect(await runtime.dispatch({ type: 'click', nodeId: remove.id, eventId: remove.props.onClick }, 1))
+      .toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot().state).toEqual({ rows: [{ id: 'b', name: '乙' }], enabled: true });
+    expect(children().slice(1).map(row => row.id)).toEqual([list[0].id]);
+    expect(await runtime.dispatch({ type: 'check', nodeId: toggle.id, eventId: toggle.props.onChange, value: false }, 1))
+      .toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot()).toMatchObject({ eventCount: 2, state: { rows: [{ id: 'b', name: '乙' }], enabled: false } });
+    expect(children()).toMatchObject([{ id: toggle.id, type: 'Checkbox', props: { checked: false } }]);
   } finally {
-    engine.dispose();
+    runtime.dispose();
   }
 });
 
@@ -102,36 +108,69 @@ it.each(modelProtocols)('%s 独立快照返回完整组件树，静态输出和�
   }
 });
 
-it('保留已有动态槽的内联站点和词法遮蔽', () => {
+it('继续流式追加时保留动态节点的实际身份与词法遮蔽', async () => {
   const existing = 'const renderRow = () => <Text key="outer" content="外层" />;';
   const jsx = '<Box>{[<Text key="inline" content="内联" />, renderRow()]}{[1].map(renderRow => <Text key={renderRow} content={String(renderRow)} />)}</Box>';
   const compiler = new SourceCompiler('script-view-stream', { protocol: 'cfg' });
   const initial = compiler.append(source('cfg', existing, jsx));
   expect(initial.diagnostic).toBeUndefined();
-  const first = initial.snapshot;
-  expect(inspectPlan(first!).views?.map(view => view.templates)).toEqual([
-    [
-      { type: 'Text', props: { content: '内联' }, dynamic: [] },
-      { type: 'Text', props: { content: '外层' }, dynamic: [] },
-    ],
-    [{ type: 'Text', props: {}, dynamic: ['content'] }],
-  ]);
-  const appended = compiler.append('@@js\nconst renderLater = () => <Divider />;\n@@end\n').snapshot;
-  expect(inspectPlan(appended!).views?.[0].templates.slice(0, 2)).toEqual(inspectPlan(first!).views?.[0].templates);
+  const runtime = new RuntimeController('script-view-stream', await createQuickJSEngine());
+  try {
+    expect(await runtime.apply(initial.snapshot!)).toEqual({ status: 'committed' });
+    const visible = runtime.getSnapshot().tree!.children![0].children!;
+    expect(visible).toMatchObject([
+      { type: 'Text', props: { content: '内联' } },
+      { type: 'Text', props: { content: '外层' } },
+      { type: 'Text', props: { content: '1' } },
+    ]);
+    const appended = compiler.append('@@js\nconst renderLater = () => <Divider />;\n@@end\n@@jsx\n<Box>{renderLater()}</Box>\n@@end\n');
+    expect(appended.diagnostic).toBeUndefined();
+    expect(await runtime.apply(appended.snapshot!)).toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot().tree!.children![0].children).toBe(visible);
+    expect(runtime.getSnapshot().tree!.children![1].children).toMatchObject([{ type: 'Divider' }]);
+  } finally { runtime.dispose(); }
 });
 
 it.each([
-  ['const view = <Text />;', '<Box />', /视图函数体/u],
   ['const render = () => <Unknown />;', '<Box>{render()}</Box>', /未知组件/u],
   ['const render = () => <Image asset={filename} />;', '<Box>{render()}</Box>', /不允许动态绑定/u],
   ['const render = () => <Text content={fetch("example.invalid")} />;', '<Box>{render()}</Box>', /已声明/u],
-  ['const [count, setCount] = useState(0); const render = () => { setCount(1); return <Text />; };',
-    '<Box>{render()}</Box>', /setter/u],
-  ['const render = () => <Button label="按钮" onClick={() => {}} />;', '<Box>{render()}</Box>', /必须调用/u],
-  ['const render = () => <Text />; const copy = render();', '<Box />', /只能在容器/u],
-  ['const render = () => <Text />;', '<Text content={render()} />', /只能在容器/u],
-  ['const render = () => <Text />; function useView() { return <Text>{render()}</Text>; }',
-    '<Box>{useView()}</Box>', /只能在容器/u],
+  ['const render = () => <Button label="按钮" onClick={() => {}} />;', '<Box>{render()}</Box>', /必须声明至少一个写入状态/u],
 ])('拒绝脚本视图绕过权限或数据边界 %#', (script, jsx, message) => {
   expect(() => compileSource(source('cfg', script, jsx), 'unsafe-script-view', 'cfg')).toThrow(message);
+});
+
+it('可先保存 JSX 节点和函数返回的节点，再在容器中渲染', async () => {
+  const program = compileSource(source('cfg',
+    'const view = <Text content="直接保存" />; const render = () => <Text content="保存调用结果" />; const copy = render();',
+    '<Box>{view}{copy}</Box>'), 'stored-view', 'cfg');
+  const runtime = new RuntimeController(program.answerId, await createQuickJSEngine());
+  try {
+    expect(await runtime.apply(program)).toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot().tree!.children![0].children).toMatchObject([
+      { type: 'Text', props: { content: '直接保存' } }, { type: 'Text', props: { content: '保存调用结果' } },
+    ]);
+  } finally { runtime.dispose(); }
+});
+
+it.each([
+  {
+    script: 'const [count, setCount] = useState(0); const render = () => { setCount(1); return <Text content="文本" />; };',
+    jsx: '<Box>{render()}</Box>', phase: 'evaluation',
+  },
+  {
+    script: 'const render = () => <Text content="文本" />;',
+    jsx: '<Text content={render()} />', phase: 'output',
+  },
+  {
+    script: 'const render = () => <Text content="文本" />; function useView() { return <Text>{render()}</Text>; }',
+    jsx: '<Box>{useView()}</Box>', phase: 'evaluation',
+  },
+])('按执行结果拒绝渲染中的写入或错误的 JSX 数据 $phase', async ({ script, jsx, phase }) => {
+  const program = compileSource(source('cfg', script, jsx), 'unsafe-script-view', 'cfg');
+  const runtime = new RuntimeController(program.answerId, await createQuickJSEngine());
+  try {
+    expect(await runtime.apply(program)).toMatchObject({ status: 'rejected', diagnostic: { phase } });
+    expect(runtime.getSnapshot()).toMatchObject({ tree: null, state: {}, eventCount: 0, version: 0 });
+  } finally { runtime.dispose(); }
 });

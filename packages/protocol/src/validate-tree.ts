@@ -22,12 +22,12 @@ type TreeContext = {
 };
 
 function readBoolean(value: unknown, site: Site): boolean {
-  if (typeof value !== 'boolean') fail(site, '必须是布尔值');
+  if (typeof value !== 'boolean') fail(site, '必须是布尔值', { code: 'validate.boolean' });
   return value;
 }
 
 function readFiniteNumber(value: unknown, site: Site): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) fail(site, '必须是有限数值');
+  if (typeof value !== 'number' || !Number.isFinite(value)) fail(site, '必须是有限数值', { code: 'validate.finite-number' });
   return value;
 }
 
@@ -39,14 +39,14 @@ function readInteger(value: unknown, site: Site, message = '必须是整数'): n
 
 function readSafeInteger(value: unknown, site: Site): number {
   const number = readFiniteNumber(value, site);
-  if (!Number.isSafeInteger(number)) fail(site, '必须是安全整数');
+  if (!Number.isSafeInteger(number)) fail(site, '必须是安全整数', { code: 'validate.safe-integer' });
   return number;
 }
 
 function enumReader(choices: readonly (string | number)[]) {
   return (value: unknown, site: Site) => {
     const choice = choices.find(allowed => allowed === value);
-    if (choice === undefined) fail(site, `必须是 ${choices.join(' 或 ')} 中的一项`);
+    if (choice === undefined) fail(site, `必须是 ${choices.join(' 或 ')} 中的一项`, { code: 'validate.enum', choices });
     return choice;
   };
 }
@@ -69,12 +69,14 @@ function readMatrix(value: unknown, site: Site): string[][] {
 
 function readLabels(value: unknown, site: Site): string[] {
   const labels = readArray(value, site);
-  if (labels.length === 0) fail(site, '数组至少要有一项');
+  if (labels.length === 0) fail(site, '数组至少要有一项', { code: 'validate.nonempty-array' });
   return labels.map((label, index) => readNonEmptyString(label, atIndex(site, index)));
 }
 
 function readDate(value: unknown, site: Site): string {
-  if (!isCalendarDate(value)) fail(site, '必须是 0001–9999 年内格式为 YYYY-MM-DD 的有效公历日期');
+  if (!isCalendarDate(value)) {
+    fail(site, '必须是 0001–9999 年内格式为 YYYY-MM-DD 的有效公历日期', { code: 'validate.date' });
+  }
   return value;
 }
 
@@ -191,15 +193,17 @@ function readProps(type: UINode['type'], input: DataObject, site: Site): DataObj
 }
 
 function checkNumericBounds(min: number, max: number, hasExplicitMax: boolean, site: Site): void {
-  if (min >= max) fail(atField(site, hasExplicitMax ? 'max' : 'min'), '最小值必须小于最大值');
+  if (min >= max) fail(atField(site, hasExplicitMax ? 'max' : 'min'), '最小值必须小于最大值', { code: 'validate.bound-order' });
 }
 
 function checkInRange(value: number, min: number, max: number, site: Site): void {
-  if (value < min || value > max) fail(site, `当前值必须在 ${min} 到 ${max} 之间`);
+  if (value < min || value > max) {
+    fail(site, `当前值必须在 ${min} 到 ${max} 之间`, { code: min === 0 && max === 100 ? 'validate.percent-range' : 'validate.value-range' });
+  }
 }
 
 function checkPositiveStep(step: number | undefined, site: Site): void {
-  if (step !== undefined && step <= 0) fail(atField(site, 'step'), '步长必须大于 0');
+  if (step !== undefined && step <= 0) fail(atField(site, 'step'), '步长必须大于 0', { code: 'validate.positive-step' });
 }
 
 function checkStepAlignment(min: number, max: number, value: number, step: number, site: Site, valueSite: Site, projected: boolean): void {
@@ -232,7 +236,7 @@ function readChildren(value: unknown, site: Site, context: TreeContext, depth: n
 }
 
 function checkSeriesLength(values: readonly number[], length: number, site: Site): void {
-  if (values.length !== length) fail(site, '数值的数量必须与数据标签一致');
+  if (values.length !== length) fail(site, '数值的数量必须与数据标签一致', { code: 'validate.series-length' });
 }
 
 function checkSeries(values: readonly number[], length: number, site: Site, bounds?: [number, number]): void {
@@ -240,7 +244,8 @@ function checkSeries(values: readonly number[], length: number, site: Site, boun
   const [min, max] = bounds ?? [0, Infinity];
   for (const [index, value] of values.entries()) {
     if (value < min || value > max) {
-      fail(atIndex(site, index), bounds ? `必须是 ${min} 到 ${max} 之间的数值` : '必须是非负数值');
+      fail(atIndex(site, index), bounds ? `必须是 ${min} 到 ${max} 之间的数值` : '必须是非负数值',
+        bounds ? undefined : { code: 'validate.nonnegative-number' });
     }
   }
 }
@@ -268,7 +273,7 @@ function checkDiagram({ levels, edges }: Extract<UINode, { type: 'Diagram' }>['p
 function checkTable({ columns, rows, columnAligns, emphasisColumn }: Extract<UINode, { type: 'Table' }>['props'], site: Site): void {
   for (const [index, row] of rows.entries()) {
     if (row.length !== columns.length) {
-      fail(atIndex(atField(site, 'rows'), index), '每行的单元格数量必须与列标题数量一致');
+      fail(atIndex(atField(site, 'rows'), index), '每行的单元格数量必须与列标题数量一致', { code: 'validate.table-row-length' });
     }
   }
   if (columnAligns !== undefined && columnAligns.length !== columns.length) {
@@ -339,7 +344,7 @@ function checkComponentProps(node: UINode, site: Site, context: TreeContext, has
     case 'Tabs': {
       const { options, value } = node.props;
       if (!projected && !choiceOptions(options).some(option => option.value === value)) {
-        fail(atField(site, 'value'), '当前值必须与一个选项匹配');
+        fail(atField(site, 'value'), '当前值必须与一个选项匹配', { code: 'validate.choice-value' });
       }
       break;
     }
@@ -350,7 +355,7 @@ function checkComponentProps(node: UINode, site: Site, context: TreeContext, has
       const selected = new Set<string>();
       const valueSite = atField(site, 'value');
       for (const [index, entry] of value.entries()) {
-        if (!allowed.has(entry)) fail(atIndex(valueSite, index), '当前值必须与一个选项匹配');
+        if (!allowed.has(entry)) fail(atIndex(valueSite, index), '当前值必须与一个选项匹配', { code: 'validate.choice-value' });
         if (selected.has(entry)) fail(atIndex(valueSite, index), '已选值不能重复');
         selected.add(entry);
       }
@@ -361,8 +366,12 @@ function checkComponentProps(node: UINode, site: Site, context: TreeContext, has
       if (min !== undefined && max !== undefined && min > max) {
         fail(atField(site, 'max'), '最大日期不能早于最小日期');
       }
-      if (!projected && min !== undefined && value < min) fail(atField(site, 'value'), `当前日期不能早于最小日期 ${min}`);
-      if (!projected && max !== undefined && value > max) fail(atField(site, 'value'), `当前日期不能晚于最大日期 ${max}`);
+      if (!projected && min !== undefined && value < min) {
+        fail(atField(site, 'value'), `当前日期不能早于最小日期 ${min}`, { code: 'validate.date-range' });
+      }
+      if (!projected && max !== undefined && value > max) {
+        fail(atField(site, 'value'), `当前日期不能晚于最大日期 ${max}`, { code: 'validate.date-range' });
+      }
       break;
     }
     case 'Table':
@@ -440,7 +449,7 @@ function readNode(input: unknown, path: string, context: TreeContext, depth: num
   if (container) {
     const children = readChildren(data.children, site, context, depth);
     if (node.type === 'Tabs' && children.length !== node.props.options.length) {
-      fail(atField(site, 'children'), '面板数必须与选项数一致');
+      fail(atField(site, 'children'), '面板数必须与选项数一致', { code: 'validate.tab-panel-count' });
     }
     node.children = children;
   }

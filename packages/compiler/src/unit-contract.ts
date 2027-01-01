@@ -2,10 +2,8 @@ import traverse, { type NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import { componentMetadata, type RepairBlocker, type UINode } from '@iui/protocol';
 import { controlBindings } from './binding-evidence';
-import type { ControlKind, ControlRead } from './control-binding';
 import { CompileError, CompileLimitError } from './diagnostic';
 import { hasProtectedChoiceConflict } from './option-edits';
-import type { EventEffects } from './event-effects';
 import { attributeValue, checkExpressionBudget, literal } from './expression-rules';
 import { auditNative, deniedNativeReferences, nativeGlobals } from './native-policy';
 import { allowedName, type UnitState } from './unit-syntax';
@@ -14,11 +12,9 @@ const visit = typeof traverse === 'function' ? traverse : (traverse as { default
 
 export type UnitEnvironment = {
   names: ReadonlySet<string>;
-  effects?: EventEffects;
   states: ReadonlyMap<string, UnitState>;
   scalars: ReadonlySet<string>;
   missing?: ReadonlySet<string>;
-  readControl?: (expression: t.Expression, kind: ControlKind) => ControlRead | undefined;
   originalControls?: readonly UnitControl[];
 };
 
@@ -112,65 +108,25 @@ function invocation(path: NodePath<t.Node | null | undefined>): path is NodePath
   return path.isCallExpression() || path.isOptionalCallExpression() || path.isNewExpression();
 }
 
-function nativeCallee(path: NodePath): boolean {
-  return nativeBinding(path) || (member(path) && nativeBinding(path.get('object')));
-}
-
-// 未审计的外部对象和代码不能经过调用、别名或写入成为可修改的值。
-// 原生调用不依赖方法名。它可以处理本地构造的值、标量和在该片段内复核的回调。
+// 单元授权只检查新增操作的词法边界，不沿函数、别名和参数预测运行结果。
+// 可触及未知外部对象的操作必须保持原文，或由更小的编辑单元处理。
 function effectBoundary(env: UnitEnvironment, setters: ReadonlyMap<string, string>) {
-  function external(path: NodePath<t.Node | null | undefined>, aliases = new Set<t.Node>()): boolean {
-    if (aliases.size >= 64) return true;
-    if (path.isIdentifier()) {
-      const { name } = path.node;
-      const binding = path.scope.getBinding(name);
-      if (!binding) {
-        if (nativeBinding(path)) {
-          const value = Object.getOwnPropertyDescriptor(globalThis, name)?.value;
-          return typeof value === 'object' || typeof value === 'function';
-        }
-        return setters.has(name) || (!env.scalars.has(name) && !env.missing?.has(name));
-      }
-      if (!binding.constant || aliases.has(binding.path.node)) return true;
-      if (binding.kind === 'param') return false;
-      const nested = new Set(aliases).add(binding.path.node);
-      return external(binding.path.isVariableDeclarator() ? binding.path.get('init') : binding.path, nested);
-    }
-    if (!path.node || path.isLiteral() || path.isUnaryExpression() || path.isBinaryExpression() ||
-        path.isTemplateLiteral()) return false;
-    if ((path.isMemberExpression() || path.isOptionalMemberExpression()) && dynamicMember(path.node)) return true;
-    if (invocation(path)) {
-      return (!nativeCallee(path.get('callee')) && external(path.get('callee'), aliases)) ||
-        path.get('arguments').some(argument => external(argument, aliases));
-    }
-    let found = false;
+  function scoped(path: NodePath) {
+    let allowed = true;
     path.traverse({
-      ReferencedIdentifier(reference) {
-        if (!reference.isIdentifier()) return;
-        // 已知安全的内建调用会在其自身节点上检查参数。
-        const parent = reference.parentPath;
-        if ((invocation(parent) && reference.key === 'callee' && nativeBinding(reference)) ||
-            (member(parent) && reference.key === 'object' && nativeBinding(reference) &&
-              invocation(parent.parentPath) && parent.key === 'callee')) return;
-        if (external(reference, aliases)) {
-          found = true;
-          reference.stop();
-        }
+      ReferencedIdentifier(ref) {
+        if (!ref.isIdentifier()) return;
+        const name = ref.node.name;
+        const binding = ref.scope.getBinding(name);
+        if (binding) {
+          // 参数由当前回调接收。其他局部绑定的声明必须在同一封闭操作里。
+          if (binding.kind === 'param' || binding.path.findParent(parent => parent === path)) return;
+        } else if (env.scalars.has(name) || env.missing?.has(name) || nativeBinding(ref)) return;
+        allowed = false;
+        ref.stop();
       },
     });
-    return found;
-  }
-
-  function targetOutside(path: NodePath): boolean {
-    if (member(path)) return external(path.get('object'));
-    if (path.isIdentifier()) return !path.scope.getBinding(path.node.name);
-    let found = false;
-    path.traverse({
-      'MemberExpression|OptionalMemberExpression'(access) {
-        if (member(access) && external(access.get('object'))) found = true;
-      },
-    });
-    return found;
+    return allowed;
   }
 
   return (path: NodePath): boolean => {
@@ -179,18 +135,18 @@ function effectBoundary(env: UnitEnvironment, setters: ReadonlyMap<string, strin
     if (invocation(path)) {
       const callee = path.get('callee');
       if (callee.isIdentifier() && !callee.scope.getBinding(callee.node.name) && setters.has(callee.node.name)) return true;
-      if (!nativeCallee(callee) && external(member(callee) ? callee.get('object') : callee)) return false;
-      return !path.get('arguments').some(argument => external(argument));
+      return scoped(path);
     }
-    if (path.isTaggedTemplateExpression()) return !external(path.get('tag')) && !external(path.get('quasi'));
-    if (path.isAssignmentExpression()) {
-      return !targetOutside(path.get('left')) && (!member(path.get('left')) || !external(path.get('right')));
+    if (path.isTaggedTemplateExpression()) return scoped(path);
+    if (path.isAssignmentExpression() || path.isForInStatement() || path.isForOfStatement()) {
+      const { left } = path.node;
+      return t.isIdentifier(left) && !!path.scope.getBinding(left.name);
     }
-    if (path.isUpdateExpression()) return !targetOutside(path.get('argument'));
-    if (path.isUnaryExpression() && path.node.operator === 'delete') return !targetOutside(path.get('argument'));
-    if (path.isForInStatement()) return !targetOutside(path.get('left'));
-    if (path.isForOfStatement()) return !targetOutside(path.get('left'));
-    return true;
+    if (path.isUpdateExpression()) {
+      const target = path.get('argument');
+      return target.isIdentifier() && !!target.scope.getBinding(target.node.name);
+    }
+    return !path.isUnaryExpression({ operator: 'delete' });
   };
 }
 
@@ -221,12 +177,6 @@ export function inspectUnit(
   const permitsEffects = effectBoundary(env, setters);
   const fixedReads = new Set<t.Expression>();
   const fixedEvents = new Set<UnitControl>();
-  function retainedHelper(path: NodePath<t.Identifier>) {
-    if (path.scope.getBinding(path.node.name)) return;
-    const effect = env.effects?.get(path.node.name);
-    const control = effect && enabledEvent(path, hosts);
-    return control && fixedEvents.has(control) ? effect : undefined;
-  }
   const body = [t.expressionStatement(node)];
   let allowed = true;
   let checked = 0;
@@ -245,8 +195,8 @@ export function inspectUnit(
         // 仍逐节点检查自由引用、写入、权限和预算，新增或改写调用必须通过独立的副作用检查。
         const lockedCall = invocation(path) && (fixedReads.has(path.node) ||
           path.findParent(parent => parent.isExpression() && fixedReads.has(parent.node)));
-        const callee = path.isCallExpression() && path.get('callee');
-        if (!lockedCall && !(callee && callee.isIdentifier() && retainedHelper(callee)) && !permitsEffects(path)) {
+        const event = invocation(path) && enabledEvent(path, hosts);
+        if (!lockedCall && !(event && fixedEvents.has(event)) && !permitsEffects(path)) {
           allowed = false;
           deny?.('effects');
         }
@@ -330,16 +280,6 @@ export function inspectUnit(
         if (path.scope.getBinding(name)) return;
         const setter = setters.get(name);
         const control = enabledEvent(path, hosts);
-        if (env.effects?.has(name)) {
-          const helper = retainedHelper(path);
-          if (!helper || !control || !env.names.has(name)) {
-            allowed = false;
-            deny?.('effects');
-            path.stop();
-            return;
-          }
-          for (const state of helper.writes) control.writes.add(state);
-        }
         if (setter !== undefined) {
           const parent = path.parentPath;
           const direct = parent.isJSXExpressionContainer();
@@ -391,7 +331,7 @@ export function inspectUnit(
   if (original) {
     for (const control of result.controls) {
       // 只读引用不能自动授予相应 setter。没有已授权的事件写入时只能引入隔离的局部状态。
-      if (control.event === 'onChange' && !control.writes.size) control.setup = true;
+      if (control.event === 'onChange' && !control.writes.size && !control.bindings.has(control.event)) control.setup = true;
       if (control.setup) {
         control.bindings.delete(control.event);
         const field = componentMetadata[control.type].control;

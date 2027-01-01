@@ -1,6 +1,4 @@
-import type { UINode } from '@iui/protocol';
-import { formatNumber } from './format-number';
-import { useCopyNumberRef } from './copy-scope';
+import { formatNumber, type UINode } from '@iui/protocol';
 import { useId, type ReactNode } from 'react';
 import './text-colors.css';
 
@@ -58,11 +56,10 @@ type ValueProps = Pick<Props<'Value'>, 'size' | 'weight' | 'unit' | 'prefix' | '
 };
 
 export function Value({ value, unit, precision, size, weight, prefix, tone, emphasis, align }: ValueProps) {
-  const copyRef = useCopyNumberRef<HTMLSpanElement>(value, precision, unit, prefix);
   const numberText = formatNumber(value, precision);
 
   return (
-    <span ref={copyRef} className="iui-value" data-size={size} data-weight={weight} data-tone={tone} data-emphasis={emphasis} data-align={align}>
+    <span className="iui-value" data-size={size} data-weight={weight} data-tone={tone} data-emphasis={emphasis} data-align={align}>
         {prefix}{numberText}{unit === '%' && emphasis ? unit : unit && <span className="iui-value-unit"> {unit}</span>}
     </span>
   );
@@ -70,14 +67,13 @@ export function Value({ value, unit, precision, size, weight, prefix, tone, emph
 
 export function Progress({ label, value, size, tone, showLabel = true }: Props<'Progress'>) {
   const id = useId();
-  const copyRef = useCopyNumberRef<HTMLSpanElement>(value, undefined, '%');
 
   return (
     <div className="iui-progress" data-size={size} data-tone={tone}>
       {showLabel && (
         <div className="iui-progress-header">
           <label htmlFor={id}>{label}</label>
-          <span ref={copyRef} aria-hidden="true">{formatNumber(value)}%</span>
+          <span aria-hidden="true">{formatNumber(value)}%</span>
         </div>
       )}
       <progress id={id} aria-label={showLabel ? undefined : label} max={100} value={value} />

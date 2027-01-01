@@ -46,8 +46,7 @@ describe('Markdown + JavaScript + JSX', () => {
 
   it.each([
     '<Canvas />', '<Text content="text" unknown />', '<Box {...attrs} />', '<Text content="text" weight="heavy" />',
-    '<Button label="重置" onClick="literal" />', '<Button onClick={() => 1}>按钮</Button>',
-    '<Slider label="数量" value={n} onChange={n} />', '<Slider label="数量" value={n} onChange={other} />',
+    '<Slider label="数量" value={n} onChange={other} />',
     '<Slider label="越界" max={1} value={n} onChange={setN} />', '<Slider label="数量" value={2} onChange={setN} />',
     '<Value value={misspelled} />', '<Value value={n} fallback={2} />', '<Value source="n1" />',
     '<Value value={1} value={2} />', '<Heading content="标题">重复内容</Heading>',
@@ -62,6 +61,36 @@ describe('Markdown + JavaScript + JSX', () => {
       expect(error).toBeInstanceOf(CompileError);
       expect(error).toMatchObject({ line: 4 });
     }
+  });
+
+  it.each([
+    { jsx: '<Button label="重置" onClick="literal" />', event: { type: 'click' } as const },
+    { jsx: '<Slider label="数量" value={n} onChange={n} />', event: { type: 'change', value: 5 } as const },
+  ])('rejects non-callable event handlers when the event runs', async ({ jsx, event }) => {
+    const program = compileSource(setup + '\n' + jsx, 'demo', 'legacy');
+    const runtime = new RuntimeController(program.answerId, await createQuickJSEngine());
+    try {
+      expect(await runtime.apply(program)).toEqual({ status: 'committed' });
+      const before = runtime.getSnapshot();
+      const { nodeId, eventId } = program.bindings[0];
+      expect(await runtime.dispatch({ ...event, nodeId, eventId }, program.version)).toMatchObject({
+        status: 'rejected', diagnostic: { phase: 'evaluation' },
+      });
+      expect(runtime.getSnapshot().tree).toBe(before.tree);
+      expect(runtime.getSnapshot().state).toBe(before.state);
+      expect(runtime.getSnapshot().eventCount).toBe(0);
+    } finally { runtime.dispose(); }
+  });
+
+  it('commits a no-op callback without changing state', async () => {
+    const program = compileSource(setup + '\n<Button onClick={() => 1}>按钮</Button>', 'demo', 'legacy');
+    const runtime = new RuntimeController(program.answerId, await createQuickJSEngine());
+    try {
+      expect(await runtime.apply(program)).toEqual({ status: 'committed' });
+      const { nodeId, eventId } = program.bindings[0];
+      expect(await runtime.dispatch({ type: 'click', nodeId, eventId }, program.version)).toEqual({ status: 'committed' });
+      expect(runtime.getSnapshot()).toMatchObject({ eventCount: 1, state: { n: 2 } });
+    } finally { runtime.dispose(); }
   });
 
   it.each([

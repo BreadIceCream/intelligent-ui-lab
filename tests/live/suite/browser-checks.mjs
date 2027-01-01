@@ -160,5 +160,6 @@ export async function evaluateSuite(page, item, snapshot, failureScreenshot = as
       return { pass: null, steps, reason: `step-${index}-unobserved` };
     }
   }
-  return { pass: steps.every(step => step.pass), steps };
+  const pass = steps.some(step => step.pass === false) ? false : steps.every(step => step.pass === true) ? true : null;
+  return { pass, steps };
 }

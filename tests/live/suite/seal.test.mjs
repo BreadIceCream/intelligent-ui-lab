@@ -147,3 +147,33 @@ test('采集器只有空的浏览器错误占位时不能冻结', t => {
   assert.equal(report().complete, false);
   assert.throws(() => report('holdout'));
 });
+
+test('回放证据齐备但业务未确认时允许封存，仍占原分母', t => {
+  const { dir, report, pages, browser } = fixture(t);
+  const item = casesFor('test')[0];
+  const { id } = item;
+  const file = join(dir, id + '.json');
+  const record = JSON.parse(readFileSync(file));
+  Object.assign(record.meta, { end: 'answer.complete', runtimeEnd: 'answer.complete', versions: 1, committedVersion: 1 });
+  record.events.at(-1).message.type = 'answer.complete';
+  save(file, record);
+  const entries = [...record.events.map(e => ({ kind: 'event', data: e.message })),
+    { kind: 'audit', data: { meta: record.meta } }];
+  writeFileSync(join(dir, id + '.ndjson'), entries.map(e => JSON.stringify(e)).join('\n') + '\n');
+  Object.assign(pages[id], {
+    recordHash: hash(readFileSync(file)), terminal: '已完成', rawEqualsDeltas: true,
+    lookupMatches: true, hasUI: true, errors: [], blocked: [],
+    suite: { pass: null, steps: item.steps.map(({ action }, index) => ({
+      index, acted: !!action, pass: null, observation: { text: '有两处对应的时间读数。' },
+    })) },
+  });
+  pages[id].suite.reason = 'step-' + (item.steps.length - 1) + '-unobserved';
+  save(join(dir, browser, 'report.json'), pages);
+  assert.equal(report().complete, false);
+  delete pages[id].suite.reason;
+  save(join(dir, browser, 'report.json'), pages);
+  const scored = report('holdout');
+  assert.equal(scored.complete, true);
+  assert.deepEqual(scored.metrics.functional, { pass: 0, total: 15, unknown: 1 });
+  assert.equal(scored.rows[0].functional, null);
+});

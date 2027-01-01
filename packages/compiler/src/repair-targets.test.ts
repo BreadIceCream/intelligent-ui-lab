@@ -76,17 +76,18 @@ describe.each(modelProtocols)('%s 可验证的修复目标', protocol => {
   });
 });
 
-it.each(modelProtocols)('%s 使用原有语法树中的运算范围，保留括号和转义边界', protocol => {
+it.each(modelProtocols)('%s 只替换未绑定的读取，保留运算、括号和转义边界', protocol => {
   const original = encode(protocol, [setup, { js: 'const 结果 = (celsius +\n  offset);' }, { jsx: '<Value value={结果} />' }])
     .replace('offset', protocol === 'json' ? '\\u006fffset' : 'offset');
   const compiler = new SourceCompiler('temperature', { protocol, recover: true });
   compiler.replace(original, true);
   const [target] = compiler.repairTargets(true);
-  expect(target.kind).toBe('expression');
-  expect(target.input.source).toBe('celsius +\n  offset');
-  const record = makeModelRecord(target, 'celsius + 32', protocol)!;
+  expect(target.kind).toBe('reference');
+  expect(target.input.source).toBe('offset');
+  expect(original.slice(target.start, target.end)).toBe(protocol === 'json' ? '\\u006fffset' : 'offset');
+  const record = makeModelRecord(target, '32', protocol)!;
   const effective = applyRepairRecords(original, [record]);
-  expect(effective).toContain('const 结果 = (celsius + 32);');
+  expect(effective).toContain(protocol === 'json' ? 'const 结果 = (celsius +\\n  32);' : 'const 结果 = (celsius +\n  32);');
   expect(inspectPlan(compileSource(effective, 'temperature', protocol)).root.children?.[0].type).toBe('Value');
 });
 
@@ -97,13 +98,13 @@ it('仅主流结束时允许替换单个找不到的计算项', () => {
   compiler.append(original);
   expect(compiler.repairTargets(false)).toEqual([]);
   const [target] = compiler.repairTargets(true);
-  expect(target.input).toMatchObject({ source: 'celsius * 1.8 + offset', available: ['celsius'], required: ['celsius'] });
-  expect(makeModelRecord(target, 'celsius * 1.8 + 32', protocol)).toBeDefined();
+  expect(target.input).toMatchObject({ source: 'offset', available: ['celsius', 'unrelated'], required: [], allowLiteral: true });
+  expect(makeModelRecord(target, '32', protocol)).toBeDefined();
   expect(makeModelRecord(target, 'celsius * 1.8 + unrelated', protocol)).toBeUndefined();
 });
 
 it.each([
-  '86', 'celsius * 0 + 86', 'celsius * 1.8 + celsius', 'celsius * 1.8 + Math.random()',
+  '86', 'celsius * 0 + 86', 'celsius * 1.8 + unregistered', 'celsius * 1.8 + Math.random()',
   'celsius * 1.8 + fetch("example.invalid")', 'celsius * 1.8 + (celsius = 32)',
   'celsius * 1.8 + (0 / 0)', 'celsius * 1.8 + (1 / 0)', 'celsius * 1.8 + 1e3080',
   'celsius * 1.8 + 32; const added = 1', 'celsius * 1.8 + 32 // comment', '0 '.repeat(510),
@@ -115,7 +116,7 @@ it.each([
   expect(makeModelRecord(target, candidate, protocol)).toBeUndefined();
 });
 
-it('避免补零形成除零或消除动态读数，并允许有限带符号的字面量', () => {
+it('区分零除数和零系数，允许可见操作数但不能改动原运算', () => {
   const protocol = 'cfg';
   const compiler = new SourceCompiler('temperature', { protocol, recover: true });
   compiler.append(encode(protocol, [setup, { js: 'const scale = celsius / ;' }]));
@@ -124,7 +125,13 @@ it('避免补零形成除零或消除动态读数，并允许有限带符号的�
   expect(makeModelRecord(target, 'celsius / -2', protocol)).toBeDefined();
   compiler.replace(encode(protocol, [setup, { js: 'const scale = celsius * ;' }]));
   const [product] = compiler.repairTargets(false);
-  expect(makeModelRecord(product, 'celsius * 0', protocol)).toBeUndefined();
+  expect(makeModelRecord(product, 'celsius * 0', protocol)).toBeDefined();
+  expect(makeModelRecord(product, 'celsius * celsius', protocol)).toBeDefined();
+  expect(makeModelRecord(product, 'celsius * setCelsius', protocol)).toBeUndefined();
+  expect(makeModelRecord(product, 'celsius + 0', protocol)).toBeUndefined();
+  compiler.replace(encode(protocol, [setup, { js: 'const [price,setPrice]=useState(2);' }, { js: 'const total = celsius * ;' }]));
+  const [withPrice] = compiler.repairTargets(false);
+  expect(makeModelRecord(withPrice, 'celsius * price', protocol)).toBeDefined();
 });
 
 it('不暴露未闭合块、无法单独定位的声明及无效事件的标签', () => {

@@ -24,7 +24,7 @@
 
 ### Responses 请求与指令
 
-[模型适配器](src/model/provider.ts)使用官方 `openai` SDK，请求发往所选根地址下的 `/responses`，默认使用 `https://api.openai.com/v1`。首轮以当前问题为 `input`，`instructions` 由 [生成指令](src/model/prompt.ts)从 Shared 构建，提供能力索引、协议、权限规则和最小示例。示例只说明可行写法，模型自行选择命名、遍历方式与同步事件组织形式。动态列表的 key 属于节点身份，不占用组件属性。无法确认必填字段时可以选择其他组件或 Markdown。请求设置 `stream: true`、`store: false`，关闭 SDK 自动重试、日志和 HTTP 重定向。模型需支持流式 Responses 与所选输出协议。服务端按用户选定的协议提交，不按地址或模型名限制选项，也不自动换协议重发。使用官方服务时参见 [OpenAI 数据控制](https://developers.openai.com/api/docs/guides/your-data)。其他服务的留存与计费规则由各厂商决定。
+[模型适配器](src/model/provider.ts)使用官方 `openai` SDK，请求发往所选根地址下的 `/responses`，默认使用 `https://api.openai.com/v1`。首轮以当前问题为 `input`，`instructions` 由 [生成指令](src/model/prompt.ts)从 Shared 构建，提供能力索引、协议、权限规则和最小示例。示例只说明可行写法，模型自行选择命名、遍历方式与同步事件组织形式，支持对象方法、闭包与回调工厂。v20 指令说明事件执行阶段、预先计算的 JSX 列表和业务复制格式。动态列表的 key 属于节点身份，不占用组件属性。无法确认必填字段时可以选择其他组件或 Markdown。请求设置 `stream: true`、`store: false`，关闭 SDK 自动重试、日志和 HTTP 重定向。模型需支持流式 Responses 与所选输出协议。服务端按用户选定的协议提交，不按地址或模型名限制选项，也不自动换协议重发。使用官方服务时参见 [OpenAI 数据控制](https://developers.openai.com/api/docs/guides/your-data)。其他服务的留存与计费规则由各厂商决定。
 
 模型每轮可直接提交正文，或调用只读的 [`get_component_docs`](src/model/discovery.ts)。参数为严格校验的 `targets` 数组，可混合[共享目录](../../packages/protocol/src/component-groups.ts)内的组件名与功能组。例如 `{"targets":["Slider","数值输入","Value"]}` 按顺序展开为 Slider、RangeSlider、Stepper、NumberInput、Value，并去除重复项。
 
@@ -77,7 +77,7 @@
 | 修复超时 | 单批 1–2147483647 毫秒。留空沿用总时限和取消信号 |
 | 修复最大输出 Token | 正安全整数，留空时省略 `max_output_tokens` |
 
-[请求构造](src/model/repair/provider.ts)只发送本轮问题、目标源码、诊断、必要的可见名字和获准的组件契约。当前用户输入状态、操作历史和完整语法树留在本地。整单元独立成批，源码最多 6000 个 UTF-16 代码单元，可携带获准新增状态的 `setup`，上限 1200 个代码单元。修复模型以严格 JSON 返回候选或放弃。补充声明和组件修改一起复核和应用。
+[请求构造](src/model/repair/provider.ts)只发送本轮问题、目标源码、诊断、必要的可见名字和获准的组件契约。当前用户输入状态、操作历史和完整语法树留在本地。整单元独立成批，源码最多 6000 个 UTF-16 代码单元，可携带获准新增状态的 `setup`，上限 1200 个代码单元。修复模型以严格 JSON 返回候选或放弃。补充声明和组件修改一起复核和应用。新事件按修复范围授予写入权限，不把局部新增状态开放给旧动作。读取名称拼错时允许在授权范围内选择声明或标量值，保留上下文中的其他源码。
 
 [协调器](src/model/repair/coordinator.ts)在预检通过后计入调用额度，每条回答最多一批在途。单元首次遇到可纠正的静态校验错误时，可在同一预算内带诊断重试一次，优先处理未尝试的目标。[合并复核](src/model/repair/review.ts)在最新原文前缀上重编，按原始位置比较根因。过期、越权和新增故障的候选均被拒绝。发生跨块重复声明时停止发布新程序和正文预览，继续接收有界原文与用量，取消剩余修复。断开连接会取消主生成及修复。
 
@@ -108,7 +108,7 @@
 | `model.lookup.start`、`model.lookup` | 正文前反馈已确认的查阅动作和结果。结果含组件名、耗时和可用的用量信息。临时开始信号不写入回放 |
 | `model.delta` | 仅真实模式，保留主回答源文及协议标记。累计最多 64 KiB UTF-8 |
 | `markdown.delta` | B、C 的已确认 Markdown 增量。按块内 UTF-16 `offset` 接续，由正式快照接替，回放仅保留正式内容 |
-| `diagnostic` | 编译阶段、固定原因和从 1 开始的原文行列，`recoverable: true` 时可继续 |
+| `diagnostic` | 编译阶段、根据来源类别生成的安全提示和从 1 开始的原文行列，`recoverable: true` 时可继续 |
 | `answer.complete`、`answer.error` | 完成或失败。有可用内容且局部问题未解时可带 `partial: true`。真实模式末帧的可选 `usage` 只计最后一轮生成。失败时 `message` 是本机提示，可选的 `providerMessage` 只在本机模型页优先显示，不进入实验记录 |
 
 [输出项校验](src/model/output-items.ts)排除 `commentary` 和推理内容。已确认的最终文本或 C 组工具输入直接交付。已有身份而阶段待定的文本在原文额度内暂存。结束时比对增量与完成全文，身份或内容冲突终止回答。修复响应也经阶段过滤，只接受合法的最终 JSON。

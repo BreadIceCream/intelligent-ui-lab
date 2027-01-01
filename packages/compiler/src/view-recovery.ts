@@ -120,7 +120,7 @@ function isolateSlot(slot: ViewData['slot'], edits: ReadonlyMap<t.JSXElement, t.
 }
 
 function limitError(error: CompileError): never {
-  throw new CompileLimitError('compile', error.line, '局部组件错误超过恢复上限', error.column);
+  throw new CompileLimitError('compile', error.line, '局部组件错误超过恢复上限', error.column, { code: 'compile.view-recovery-limit' });
 }
 
 /** 只复核已失败的动态槽，以编译器确认的不相交原文范围记录可独立编辑的故障。 */

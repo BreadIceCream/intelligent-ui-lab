@@ -119,26 +119,61 @@ it('合法载荷求出越界读值时回滚原写入', async () => {
     });
 });
 
-it('保留直接读取快路，拒绝无关或未登记的写入', () => {
-  const js = 'const [a,setA]=useState("A"); const [b,setB]=useState("B"); const value=a.trim();';
-  const good = compileSource(source('cfg', js, '<Input label="输入" value={a} onChange={setA}/>'), 'projection', 'cfg');
+const independentState = 'const [a,setA]=useState("A"); const [b,setB]=useState("B"); const value=a.trim();';
+
+it('保留直接读取快路，拒绝未登记的 setter', () => {
+  const good = compileSource(source('cfg', independentState, '<Input label="输入" value={a} onChange={setA}/>'), 'projection', 'cfg');
   expect(good.bindings).toEqual([{ nodeId: expect.any(String), eventId: expect.any(String), state: 'a' }]);
   expect(good.sites).toContainEqual(expect.objectContaining({ fields: ['value'], read: 'a' }));
-  for (const [value, handler] of [
-    ['a', 'setB'], ['value', 'setB'], ['value', 'setMissing'], ['String(42)', 'setA'],
-    ['value', 'x => { setA(x); setB(x); }'],
-  ]) expect(() => compileSource(source('cfg', js,
-    `<Input label="输入" value={${value}} onChange={${handler}}/>`), 'projection', 'cfg'), handler).toThrow();
-  expect(() => compileSource(source('cfg', js,
-    '<Switch label="开关" checked={a === "A"} onChange={setA}/>'), 'projection', 'cfg')).toThrow();
-  expect(() => compileSource(source('cfg', js,
-    '<Box>{[0].map(key => <Input key={key} label="输入" value={value} onChange={x=>setB(x)}/>)}</Box>'),
-  'projection', 'cfg')).toThrow();
+  expect(() => compileSource(source('cfg', independentState,
+    '<Input label="输入" value={value} onChange={setMissing}/>'), 'projection', 'cfg')).toThrow();
+});
+
+it.each([
+  ['<Input label="输入" value={a} onChange={setB}/>', { a: 'A', b: '修改' }, 'A'],
+  ['<Input label="输入" value={value} onChange={setB}/>', { a: 'A', b: '修改' }, 'A'],
+  ['<Input label="输入" value={String(42)} onChange={setA}/>', { a: '修改', b: 'B' }, '42'],
+  ['<Input label="输入" value={value} onChange={x => { setA(x); setB(x); }}/>', { a: '修改', b: '修改' }, '修改'],
+  ['<Box>{[0].map(key => <Input key={key} label="输入" value={value} onChange={x=>setB(x)}/>)}</Box>',
+    { a: 'A', b: '修改' }, 'A'],
+  ['<Box>{[0].map(key => <Input key={key} label="输入" value={a} onChange={setB}/>)}</Box>',
+    { a: 'A', b: '修改' }, 'A'],
+] as const)('读值与真实获授权写入独立 %s', async (jsx, state, value) => {
+  await run('cfg', independentState, jsx, async runtime => {
+    expect(await event(runtime, 'Input', { type: 'input', value: '修改' })).toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot().state).toEqual(state);
+    expect(read(runtime, 'Input').props).toMatchObject({ value });
+  });
+});
+
+it('由工厂构造的回调捕获 setter，并在事件期间转换载荷', async () => {
+  const js = independentState + ' const handler = setter => text => setter(text.trim());';
+  await run('cfg', js, '<Input label="输入" value={a} onChange={handler(setB)}/>', async runtime => {
+    expect(await event(runtime, 'Input', { type: 'input', value: ' 修改 ' })).toEqual({ status: 'committed' });
+    expect(runtime.getSnapshot()).toMatchObject({ eventCount: 1, state: { a: 'A', b: '修改' } });
+    expect(read(runtime, 'Input').props).toMatchObject({ value: 'A' });
+  });
+});
+
+it('直接和间接 setter 均拒绝不兼容的载荷', async () => {
+  const toggle = (handler: string) => `<Switch label="开关" checked={a === "A"} onChange={${handler}}/>`;
+  expect(() => compileSource(source('cfg', independentState, toggle('setA')), 'projection', 'cfg')).toThrow(
+    expect.objectContaining({ stage: 'compile', attribute: 'onChange' }),
+  );
+  await run('cfg', independentState + ' const write = setA;', toggle('write'), async runtime => {
+    const before = runtime.getSnapshot();
+    expect(await event(runtime, 'Switch', { type: 'check', value: false })).toMatchObject({
+      status: 'rejected', diagnostic: { phase: 'evaluation' },
+    });
+    expect(runtime.getSnapshot().tree).toBe(before.tree);
+    expect(runtime.getSnapshot().state).toBe(before.state);
+    expect(runtime.getSnapshot().eventCount).toBe(0);
+  });
 });
 
 it.each([
   ['compile', 'unknown', '<Input key={row} label={local} value={name} onChange={setName} unknown={true}/>'],
-  ['compile', 'onChange', '<Input key={row} label={local} value={name} onChange={(v, ignored) => setName(v)}/>'],
+  ['compile', 'onChange', '<Input key={row} label={local} value={name} onChange={(v, ignored) => setMissing(v)}/>'],
   ['validate', 'label', '<Input key={row} label={true} value={name} onChange={setName}/>'],
 ] as const)('动态 %s 故障带所属 JSX 与词法局部名', (stage, attribute, element) => {
   const raw = source('cfg', 'const [name,setName]=useState("原名");', `<Box>{[1].map(row => {

@@ -133,7 +133,8 @@ export function repairAttributes(items: SourceItem[], source: string, protocol: 
   // 遇到 JSX 时交回同一套属性策略，不进入组件属性和事件代码。
   function visitExpression(node: Node, depth: number): Node {
     if (depth > 64) {
-      throw new CompileLimitError('compile', node.loc?.start.line ?? 1, '计算语法最多允许 64 层嵌套');
+      throw new CompileLimitError('compile', node.loc?.start.line ?? 1, '计算语法最多允许 64 层嵌套', undefined,
+        { code: 'compile.complexity-limit' });
     }
     if (node.type === 'JSXElement') return visit(node, depth);
     let changed: Record<string, unknown> | undefined;

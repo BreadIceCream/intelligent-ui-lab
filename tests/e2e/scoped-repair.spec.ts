@@ -14,13 +14,13 @@ const prefix = block('md', '🧪 PRIVATE_SOURCE 交互实验') +
 const broken = '<Input label="负责人" value="原始固定值" />';
 const raw = prefix + block('jsx', broken);
 const replacement = '<Input label="负责人" value={owner} onChange={setOwner} />';
-const noop = '<Input label="负责人" value={owner} onChange={() => setOwner(owner)} />';
+const invalidHandler = '<Input label="负责人" value={owner} onChange={() => setOwner(42)} />';
 const setup = 'const [owner, setOwner] = useState("私有初值");';
 const marker = '<!--SCOPED-GATE-->';
 
 test.use({ acceptDownloads: true });
 
-async function stream(page: Page, rejectNoop = false) {
+async function stream(page: Page, invalidWrite = false) {
   const requests: string[] = [];
   const forbidden: string[] = [];
   await page.addInitScript(() => {
@@ -71,13 +71,13 @@ async function stream(page: Page, rejectNoop = false) {
     expect(record).toMatchObject({ start: raw.indexOf(broken), end: raw.indexOf(broken) + broken.length, replacement });
     expect(record.setup?.text).toContain(setup);
     expect(record.setup?.at).toBe(raw.lastIndexOf('@@jsx'));
-    const chosen = rejectNoop ? { ...record, replacement: noop } : record;
+    const chosen = invalidWrite ? { ...record, replacement: invalidHandler } : record;
     const effective = applyRepairRecords(raw, [chosen]);
     let candidate = accepted!.result.snapshot!;
-    if (rejectNoop) {
-      const at = effective.indexOf(noop);
+    if (invalidWrite) {
+      const at = effective.indexOf(invalidHandler);
       const compiler = new SourceCompiler(request.answerId, { protocol: 'cfg', recover: true,
-        repairIdentities: [{ start: at, end: at + noop.length, originalStart: record.start, reserved: { nodes: 1, events: 1 } }] });
+        repairIdentities: [{ start: at, end: at + invalidHandler.length, originalStart: record.start, reserved: { nodes: 1, events: 1 } }] });
       candidate = compiler.replace(effective, true).snapshot!;
     }
     expect(candidate).toBeDefined();
@@ -177,7 +177,7 @@ for (const width of [1280, 375]) for (const colorScheme of ['light', 'dark'] as 
   });
 }
 
-test('修复输入试算无变化时拒绝候选且保留旧状态', async ({ page }, info) => {
+test('修复输入试算实际写入错误类型时拒绝候选且保留旧状态', async ({ page }, info) => {
   const network = await stream(page, true);
   await submit(page);
   const preview = page.getByTestId('model-preview');

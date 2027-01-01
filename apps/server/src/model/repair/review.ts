@@ -64,7 +64,7 @@ export function reviewGroup(
           if (at === undefined || at > range.start) return 'stale';
           record.setup = { at, text: setupBlock(protocol, record.setup.text) };
         }
-        return { edits: [{ ...record, ...range }], unit: { reserved: target.reserved, states } };
+        return { edits: [{ ...record, ...range }], unit: { reserved: { ...target.reserved, eventGrants: result.repair.eventGrants, localStates: states }, states } };
       }
       if (setup !== undefined) return 'invalid-edit';
       const edit = makeModelRecord(target, replacement, protocol, used);
@@ -79,16 +79,27 @@ export function reviewGroup(
   return { edits };
 }
 
-// 复编后的根因逐一映回同一份原文。原先隔离的外部写入也必须保持隔离，
-// 包括请求在途期间新增的下游声明。只对本次实际恢复的范围作决定。
+// 恢复的计算可使用自己的绑定和外部作用域的不可变数据。保留作用域的对象或闭包
+// 可经返回值或视图转交给任意代码，因此不能跨越修复边界。
+function preservesExecutionBoundary(
+  before: SourceCompiler, after: SourceCompiler,
+  previous: ReturnType<typeof originalCoordinates>, next: ReturnType<typeof originalCoordinates>,
+) {
+  const retained = new Set(before.dependencyUnits.filter(unit => !unit.blocked).map(unit => previous.sourceKey(unit.start)));
+  const activated = after.dependencyUnits.filter(unit => !unit.blocked && !retained.has(next.sourceKey(unit.start)));
+  const local = new Set(activated.map(unit => unit.start));
+  return activated.every(unit => unit.reads.every(read => read.data || local.has(read.start)));
+}
+
+// 复编后的根因逐一映回同一份原文。执行边界也在最新前缀上核对。
 export function preservesIsolation(
   before: SourceCompiler, after: SourceCompiler, raw: string,
   previous: readonly RepairRecord[], next: readonly RepairRecord[],
 ): boolean {
   const existing = new Set<string>();
-  const isolatedWrites = new Set<string>();
-  function check(compiler: SourceCompiler, records: readonly RepairRecord[], collect: boolean) {
-    const { offsets } = originalCoordinates(raw, records);
+  const prior = originalCoordinates(raw, previous);
+  const candidate = originalCoordinates(raw, next);
+  function check(compiler: SourceCompiler, { offsets }: typeof prior, collect: boolean) {
     // 只比较不可变原文中的独立站点。移走错误或在修改区产生新错误都不是有效进展。
     function account(key: string) {
       if (collect) existing.add(key);
@@ -102,14 +113,6 @@ export function preservesIsolation(
       if (!account('jsx:' + span.start) && !before.suspendedStates) return false;
     }
     for (const issue of compiler.issues) {
-      if (issue.writesExistingData) {
-        const range = offsets(issue);
-        if (!range) return false;
-        // 同一声明可含多个声明符。只剩部分提供者也可能已经激活了其中一次写入。
-        const id = JSON.stringify([range.start, range.end, ...issue.provides]);
-        if (collect) isolatedWrites.add(id);
-        else isolatedWrites.delete(id);
-      }
       if (issue.kind === 'blocked') continue;
       for (const site of issue.sites ?? [issue]) {
         const span = offsets(site);
@@ -120,5 +123,6 @@ export function preservesIsolation(
     }
     return true;
   }
-  return check(before, previous, true) && check(after, next, false) && existing.size > 0 && isolatedWrites.size === 0;
+  return check(before, prior, true) && check(after, candidate, false) && existing.size > 0 &&
+    preservesExecutionBoundary(before, after, prior, candidate);
 }

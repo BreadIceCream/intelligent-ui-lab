@@ -7,7 +7,7 @@ import { repairTemplateDelimiter } from './script-recovery';
 import { SourceError } from './source-error';
 
 export { validateBlockProtocol, type MarkdownCursor } from './blocks';
-export { SourceError, SourceProtocolError } from './source-error';
+export { SourceError, SourceProtocolError, sourceProtocolMessages, type SourceDiagnosticCode } from './source-error';
 
 // 区间使用原文 UTF-16 偏移，左闭右开。正文已解码，行列从 1 开始。
 export type SourceFault = {
@@ -50,10 +50,12 @@ function possibleLiveOpener(text: string): boolean {
 
 function syntaxError(error: unknown, line: number): never {
   if (error instanceof SyntaxError) {
-    const { loc, message, pos } = error as ParseError;
-    throw new SourceSyntaxError(loc?.line ?? line, message.replace(/ \(\d+:\d+\)$/u, ''), loc && loc.column + 1, pos);
+    const { loc, message, pos, reasonCode } = error as ParseError;
+    const code = reasonCode === 'MissingClosingTagElement' || reasonCode === 'MissingClosingTagFragment'
+      ? 'parse.jsx-unclosed' : undefined;
+    throw new SourceSyntaxError(loc?.line ?? line, message.replace(/ \(\d+:\d+\)$/u, ''), loc && loc.column + 1, pos, code);
   }
-  if (error instanceof RangeError) throw new SourceError(line, '语法嵌套过深');
+  if (error instanceof RangeError) throw new SourceError(line, '语法嵌套过深', undefined, undefined, 'parse.syntax-limit');
   throw error;
 }
 
@@ -108,7 +110,9 @@ function mapLocations(roots: Node[], position: (offset: number) => Position): vo
   while (pending.length) {
     const { node, depth } = pending.pop()!;
     const nested = depth + Number(node.type === 'JSXElement' || node.type === 'JSXFragment');
-    if (nested > maxJsxDepth) throw new SourceError(1, 'JSX 最多允许 64 层嵌套', undefined, node.start ?? undefined);
+    if (nested > maxJsxDepth) {
+      throw new SourceError(1, 'JSX 最多允许 64 层嵌套', undefined, node.start ?? undefined, 'parse.syntax-limit');
+    }
     if (node.start != null && node.end != null) {
       const start = position(node.start);
       const end = position(node.end);
@@ -218,7 +222,7 @@ function parseBlock(block: SourceBlock, decoder: BlockDecoder, recover: boolean)
         },
       }];
     }
-    throw new SourceError(raw.line, error.message, raw.column + 1, raw.index);
+    throw new SourceError(raw.line, error.message, raw.column + 1, raw.index, error.code);
   }
 }
 
@@ -300,15 +304,16 @@ function scanJsx(source: string, start: number, line: number, column: number, fi
   }
   if (stop?.kind === 'budget' || stop?.kind === 'depth') {
     const errorLine = line + (source.slice(start, stop.at).match(/\r\n|[\r\n\u2028\u2029]/gu)?.length ?? 0);
-    throw new SourceError(errorLine, stop.kind === 'budget' ? 'JSX 语法扫描超过预算' : 'JSX 最多允许 64 层嵌套');
+    throw new SourceError(errorLine, stop.kind === 'budget' ? 'JSX 语法扫描超过预算' : 'JSX 最多允许 64 层嵌套',
+      undefined, undefined, 'parse.syntax-limit');
   }
-  if (stop?.kind === 'recursion') throw new SourceError(line, '语法嵌套过深');
+  if (stop?.kind === 'recursion') throw new SourceError(line, '语法嵌套过深', undefined, undefined, 'parse.syntax-limit');
   if (checkpoint && !checkpoint.open) {
     return { node: parseJsx(source.slice(start, checkpoint.end), start, line, column), end: checkpoint.end };
   }
   if (final) {
     parseJsx(source.slice(start), start, line, column);
-    throw new SourceError(line, 'JSX 组件未闭合');
+    throw new SourceError(line, 'JSX 组件未闭合', undefined, undefined, 'parse.jsx-unclosed');
   }
   if (!checkpoint) return;
 
@@ -406,7 +411,7 @@ export function parseSource(source: string, final: boolean, recover = false): So
       while (lines[index].end < jsx.end) index++;
       const last = lines[index];
       if (!whitespace.test(last.text.slice(jsx.end - last.start))) {
-        throw new SourceError(index + 1, 'JSX 组件结束后请另起一行');
+        throw new SourceError(index + 1, 'JSX 组件结束后请另起一行', undefined, undefined, 'parse.jsx-newline');
       }
       continue;
     } else if (!final && !terminated && (possibleLiveOpener(text) || possibleIndent.test(text))) {
@@ -414,6 +419,6 @@ export function parseSource(source: string, final: boolean, recover = false): So
     }
     appendMarkdown(items, source.slice(start, end), line);
   }
-  if (final && live) throw new SourceError(live.line, 'js live 围栏缺少结束行');
+  if (final && live) throw new SourceError(live.line, 'js live 围栏缺少结束行', undefined, undefined, 'parse.unclosed-fence');
   return items;
 }

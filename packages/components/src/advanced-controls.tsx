@@ -2,12 +2,10 @@ import { Combobox as BaseCombobox } from '@base-ui/react/combobox';
 import { NumberField } from '@base-ui/react/number-field';
 import { Slider as BaseSlider } from '@base-ui/react/slider';
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
-import { choiceOptions, effectiveSliderStep, sliderStepAlignment, type ChoiceOption, type UINode } from '@iui/protocol';
+import { choiceOptions, effectiveSliderStep, formatNumber, sliderStepAlignment, type ChoiceOption, type UINode } from '@iui/protocol';
 import { Check, ChevronDown, Minus, Plus, Search, X } from 'lucide-react';
 import { useMemo, type ReactElement } from 'react';
 import { useLayerContainer } from './layer-container';
-import { formatNumber } from './format-number';
-import { useCopyEntryRef } from './copy-scope';
 import { ControlDescription, useControlDescription } from './control-description';
 import './advanced-controls.css';
 
@@ -45,7 +43,6 @@ export function NumberInput(props: NumberInputProps) {
 function NumberInputField({ label, value, size, disabled, onChange, min, max, step, unit, prefix,
   description, describedBy, radius }: NumberInputProps & { describedBy?: string }) {
   const { id, descriptionId } = useControlDescription(description);
-  const copyRef = useCopyEntryRef<HTMLInputElement>(value);
   const largeStep = step === undefined || !Number.isFinite(step * 10) ? step : step * 10;
   return (
     <NumberField.Root id={id} className="iui-advanced-control iui-number-input" data-size={size}
@@ -61,7 +58,7 @@ function NumberInputField({ label, value, size, disabled, onChange, min, max, st
         </NumberField.Decrement>
         <div className="iui-number-entry">
           {prefix && <span aria-hidden="true">{prefix}</span>}
-          <NumberField.Input ref={copyRef} className="iui-number-entry-field" role="spinbutton" aria-roledescription="数值输入"
+          <NumberField.Input className="iui-number-entry-field" role="spinbutton" aria-roledescription="数值输入"
             aria-describedby={descriptionId ?? describedBy}
             aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
             aria-valuetext={unit || prefix ? numericLabel(value, prefix, unit) : undefined} />
@@ -85,8 +82,6 @@ export function RangeSlider({ label, value, size, disabled, onChange, min, max, 
   tone, description, showBounds = true }: RangeSliderProps) {
   const { id, descriptionId } = useControlDescription(description);
   const [low, high] = value;
-  const readings = useMemo(() => [{ value: low, unit, prefix }, { value: high, unit, prefix }], [low, high, unit, prefix]);
-  const copyRef = useCopyEntryRef<HTMLOutputElement>(readings);
   const bounds = [min, max, low, high];
   const precision = Math.max(0, ...bounds.map(decimalPlaces));
   const inputStep = effectiveSliderStep(min, max, value, step);
@@ -101,7 +96,7 @@ export function RangeSlider({ label, value, size, disabled, onChange, min, max, 
       data-size={size} data-tone={tone} data-disabled={disabled}>
       <div className="iui-range-heading">
         <span id={id} className="iui-advanced-label">{label}</span>
-        <output ref={copyRef} aria-live="off" className="iui-range-display">
+        <output aria-live="off" className="iui-range-display">
           <span>{prefix}{formatNumber(low)}–{prefix}{formatNumber(high)}</span>
           {unit && <span className="iui-range-unit">{` ${unit}`}</span>}
         </output>

@@ -10,6 +10,21 @@ export type ReferenceEdit = FieldEdit | { kind: 'reference'; shorthandKey?: stri
 const maxFields = 16;
 const identifier = /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u;
 
+export function isReferenceLiteral(text: string): boolean {
+  if (!text || text.length > 1000 || text.includes('\u0000')) return false;
+  try {
+    const value = parseExpression(text, { sourceType: 'module', attachComment: false, createParenthesizedExpressions: true });
+    if (value.start !== 0 || value.end !== text.length) return false;
+    const number = t.isUnaryExpression(value) && (value.operator === '-' || value.operator === '+') &&
+      value.argument.start != null && !text.slice(1, value.argument.start).trim() ? value.argument : value;
+    return t.isStringLiteral(value) || t.isBooleanLiteral(value) || t.isNullLiteral(value) ||
+      (t.isNumericLiteral(number) && Number.isFinite(number.value));
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof RangeError) return false;
+    throw error;
+  }
+}
+
 function propertyEdit(sites: readonly ReferenceSite[], raw: string, protocol: ModelProtocol) {
   const first = sites[0];
   const { fields, index } = first.field!;
@@ -72,21 +87,27 @@ function propertyEdits(sites: readonly ReferenceSite[], raw: string, protocol: M
 
 export function referenceEdits(sites: readonly ReferenceSite[], raw: string, protocol: ModelProtocol) {
   if (!sites.length || sites.length > maxFields || sites.some(site => site.role === 'restricted' ||
-      site.available.length === 0 || site.name.length > 64 || !identifier.test(site.name))) return;
+      (site.role === 'field' && site.available.length === 0) || site.name.length > 64 || !identifier.test(site.name))) return;
   const [first] = sites;
-  const { start, end, line, column, available, name, field } = first;
-  const key = field?.fields[field.index];
-  if (sites.length > 1 || (key?.shorthand && first.adjacentState)) {
-    return propertyEdits(sites, raw, protocol);
+  if (sites.some(site => site.adjacentState) || sites.length > 1) {
+    const properties = propertyEdits(sites, raw, protocol);
+    if (properties || sites.some(site => site.adjacentState)) return properties;
   }
-  const sourceKey = key?.quoted ? JSON.stringify(key.key) : key?.key;
-  const input: RepairTargetInput = {
-    id: `reference-${start}-${end}`, kind: 'reference',
-    source: key && !key.shorthand ? `${sourceKey}: ${name}` : name,
-    available, required: [], problem: '值引用了未声明的名称。只返回一个可读的前置状态名，或放弃。',
-  };
-  return [{ kind: 'reference' as const, start, end, line, column, input,
-    ...(key?.shorthand && { shorthandKey: key.key }) }];
+  return sites.map(({ start, end, line, column, available, name, role, field }) => {
+    const key = field?.fields[field.index];
+    const sourceKey = key?.quoted ? JSON.stringify(key.key) : key?.key;
+    const allowLiteral = role === 'read';
+    const input: RepairTargetInput = {
+      id: `reference-${start}-${end}`, kind: 'reference',
+      source: key && !key.shorthand ? `${sourceKey}: ${name}` : name,
+      available, required: [],
+      ...(allowLiteral && { allowLiteral }),
+      problem: allowLiteral ? '引用了未声明的名称。选择一个可读的绑定名或单个标量字面量，无法确定则放弃。'
+        : '字段引用了未声明的名称。选择一个可读的绑定名，无法确定则放弃。',
+    };
+    return { kind: 'reference' as const, start, end, line, column, input,
+      ...(sites.length > 1 && { group: first.start }), ...(key?.shorthand && { shorthandKey: key.key }) };
+  });
 }
 
 // 模型返回局部源码。仅从验证通过的 AST 重建键值，禁止把注释、额外语句或调用带回原文。

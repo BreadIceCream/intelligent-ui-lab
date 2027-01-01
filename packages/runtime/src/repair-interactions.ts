@@ -3,10 +3,16 @@ import { activeNodes, differentControlEvents, findActiveNode, readControlEvent, 
 import type { ExecutionEngine, Values } from './engine';
 import { evaluateActionWrite, prepareStateWrite, stateBudgetError, type WriteDiagnostic } from './event-writes';
 import { materialize, type MaterializedTree } from './materialize';
+import { readStateSnapshot } from './output-values';
 import type { VisibleProgram } from './preserve-visible';
-import { sameData } from './reuse-tree';
 
-type ProbeFailure = { phase: 'event' | 'state' | 'evaluation' | 'output' | 'tree'; diagnostic: WriteDiagnostic };
+export type RepairProbeObservation = Readonly<{
+  nodeId: string;
+  code: 'probe.state-unchanged' | 'probe.control-inactive' | 'probe.readout-unchanged';
+}>;
+type ProbeResult = { ok: true; observations: readonly RepairProbeObservation[] } | {
+  ok: false; phase: 'event' | 'state' | 'evaluation' | 'output' | 'tree'; diagnostic: WriteDiagnostic;
+};
 const maxProbedControls = 8;
 const maxProbeEvaluations = 32;
 const maxProbeDurationMs = 1_000;
@@ -59,49 +65,44 @@ function sameReadout(before: UINode, after: UINode, prop: 'checked' | 'value'): 
 export async function probeRepairInteractions(engine: ExecutionEngine, program: ProgramSnapshot, state: Readonly<Values>,
   trial: MaterializedTree, before: VisibleProgram | null, recoverAppearance: boolean, isActive: () => boolean,
   budget: ReturnType<typeof repairProbeBudget>,
-): Promise<ProbeFailure | undefined> {
-  const controls = newRepairControls(program, before, trial);
+): Promise<ProbeResult | undefined> {
+  const observations: RepairProbeObservation[] = [];
+  let baselineInput: string | undefined;
   let probes = 0;
   let eventSerial = 0;
-  for (const { node, dynamic } of controls) {
+  for (const { node, dynamic } of newRepairControls(program, before, trial)) {
     const id = node.id;
     const control = componentMetadata[node.type].control;
     if (control?.event !== 'onChange') continue;
-    const declaration = program.sites.find(site => site.id === id);
-    const derived = dynamic !== undefined || (declaration?.read === undefined && declaration?.fields.includes(control.prop));
     // 诊断只引用区域标识，动态实例键可能包含用户数据。
     const site = { path: '$.event', nodeId: dynamic?.regionId ?? id };
     const overBudget: WriteDiagnostic = { ...site, message: '修复控件试算超出预算' };
+    const exhausted = { ok: false, phase: 'evaluation', diagnostic: overBudget } as const;
     const beforeEvaluate = () => budget.takeEvaluation() ? undefined : overBudget;
-    let noChange: ProbeFailure | undefined;
+    let observation: RepairProbeObservation['code'] | undefined;
     for (const event of differentControlEvents(node)) {
       if (!isActive()) return;
-      if ((!noChange && ++probes > maxProbedControls) || !budget.hasTime()) return { phase: 'evaluation', diagnostic: overBudget };
+      if ((observation === undefined && ++probes > maxProbedControls) || !budget.hasTime()) return exhausted;
 
       const input = readControlEvent(event);
-      if (!input.ok) return { phase: 'event', diagnostic: { ...input.diagnostic, nodeId: site.nodeId } };
+      if (!input.ok) return { ...input, phase: 'event', diagnostic: { ...input.diagnostic, nodeId: site.nodeId } };
       const resolved = resolveControlEvent(program, trial.tree, input.event, dynamic);
-      if (!resolved.ok) return { phase: 'event', diagnostic: { ...resolved.diagnostic, nodeId: site.nodeId } };
+      if (!resolved.ok) return { ...resolved, phase: 'event', diagnostic: { ...resolved.diagnostic, nodeId: site.nodeId } };
       const { state: stateId, action } = resolved.binding;
-      if (action) {
-        const blocked = beforeEvaluate();
-        if (blocked) return { phase: 'evaluation', diagnostic: blocked };
-      }
+      if (action && !budget.takeEvaluation()) return exhausted;
       const write = action ? await evaluateActionWrite(engine, state, action, stateId, input.event, dynamic?.nodeId)
         : prepareStateWrite(state, stateId, event.value);
       if (!isActive()) return;
       if (!write.ok) return { ...write, diagnostic: { ...write.diagnostic, nodeId: site.nodeId } };
       const { nextState } = write;
       const stateError = stateBudgetError(nextState, stateId);
-      if (stateError) return { phase: 'state', diagnostic: { ...stateError, nodeId: site.nodeId } };
-
-      const changed = (name: string) => !sameData(state[name], nextState[name]);
-      const changedBinding = derived && action ? action.writes.some(changed) : changed(stateId);
-      const unchanged: ProbeFailure = { phase: 'event', diagnostic: { ...site, stateId, message: '修复控件的输入未改变绑定状态和可见值' } };
-      if (!changedBinding) {
-        // 合法回调可能忽略某个输入。只在完全没有写入效果时改用另一个输入。
-        if (!action || action.writes.some(changed)) return unchanged;
-        noChange = unchanged;
+      if (stateError) return { ok: false, phase: 'state', diagnostic: { ...stateError, nodeId: site.nodeId } };
+      // 使用引擎的输入格式比较，字段顺序和负零都可能影响渲染结果。
+      baselineInput ??= readStateSnapshot(state)?.json;
+      const sameInput = baselineInput !== undefined && baselineInput === readStateSnapshot(nextState)?.json;
+      if (!budget.hasTime()) return exhausted;
+      if (sameInput) {
+        observation = 'probe.state-unchanged';
         continue;
       }
 
@@ -109,12 +110,17 @@ export async function probeRepairInteractions(engine: ExecutionEngine, program: 
         recoverAppearance, { active: isActive, beforeEvaluate });
       if (!isActive()) return;
       if (!updated.ok) return { ...updated, diagnostic: { ...updated.diagnostic, nodeId: site.nodeId, stateId } };
-      if (!budget.hasTime()) return { phase: 'evaluation', diagnostic: overBudget };
+      if (!budget.hasTime()) return exhausted;
       const updatedNode = findActiveNode(updated.tree, id);
-      if (updatedNode?.type !== node.type || sameReadout(node, updatedNode, control.prop)) return unchanged;
-      noChange = undefined;
+      observation = undefined;
+      if (updatedNode?.type !== node.type || !('onChange' in updatedNode.props) || updatedNode.props.disabled) {
+        observation = 'probe.control-inactive';
+      } else if (sameReadout(node, updatedNode, control.prop)) {
+        observation = 'probe.readout-unchanged';
+      }
       break;
     }
-    if (noChange) return noChange;
+    if (observation !== undefined) observations.push({ code: observation, nodeId: site.nodeId });
   }
+  return { ok: true, observations };
 }

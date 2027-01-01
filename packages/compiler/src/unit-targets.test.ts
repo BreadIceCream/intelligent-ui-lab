@@ -1,6 +1,7 @@
+import { observedWrites } from './observe-test-action';
 import { applyRepairRecords, componentMetadata, componentTypes, modelProtocols, type ModelProtocol, type RepairRecord } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
-import { compileSource, SourceCompiler, inspectPlan } from './index';
+import { compileSource, makeModelRecord, SourceCompiler, inspectPlan } from './index';
 import { makeUnitRepair, reviewUnitRepair, type RepairTarget } from './repair-targets';
 import { inspectUnit } from './unit-contract';
 import { readUnitJsx } from './unit-syntax';
@@ -69,7 +70,7 @@ describe.each(modelProtocols)('%s 通用单元授权', protocol => {
     ]) expect(makeUnitRepair(target, bad, null, protocol), bad).toBeUndefined();
   });
 
-  it('仅允许独立状态与受控绑定同时生效', () => {
+  it('仅允许独立状态与受控绑定同时生效', async () => {
     const raw = source(protocol,
       { js: 'const [group, setGroup] = useState("隔离组"); const [other, setOther] = useState(7);' },
       { jsx: '<Box><Input label="现场负责人" value="待填写" onChange={() => setGroup(group)} /></Box>' },
@@ -86,7 +87,7 @@ describe.each(modelProtocols)('%s 通用单元授权', protocol => {
     expect(result.record.setup).toMatchObject({ at: target.setupAt, text: setup });
     const program = compileSource(apply(raw, result.record, protocol), 'unit-test', protocol);
     expect(program.states).toEqual({ group: '隔离组', other: 7, name: '待填写' });
-    expect(program.bindings).toMatchObject([{ state: 'name', action: { writes: ['name'] } }]);
+    expect(await observedWrites(program, '负责人')).toEqual({ name: '负责人' });
 
     expect(makeUnitRepair(target, replacement, null, protocol)).toBeUndefined();
     expect(makeUnitRepair(target, '<Text content="现场负责人" />', setup, protocol)).toBeUndefined();
@@ -99,27 +100,36 @@ describe.each(modelProtocols)('%s 通用单元授权', protocol => {
       .toBeUndefined();
   });
 
-  it('保留独立 const 的名称和依赖并支持嵌套原生计算', () => {
+  it('保留独立 const 的名称和依赖并支持嵌套原生语法修复', () => {
     const setup = { js: 'const scale = 2;' };
     const replacement = 'const subtotal = Object.is(Math.cbrt(scale ** 3), 2) ? scale * 4 : scale * 3;';
-    for (const broken of [
-      'const subtotal = scale > missing ? scale * 4 : scale * 3;',
-      'const subtotal = Math.cbrt(scale ** );',
-    ]) {
-      const raw = source(protocol, setup, { js: broken }, { jsx: '<Value value={subtotal} />' });
-      const target = find(protocol, raw, true);
-      expect(target.input.scope).toMatchObject({ language: 'js', canDeclare: false, components: [] });
-      expect(target.input.required).toEqual(['scale']);
-      const result = makeUnitRepair(target, replacement, null, protocol)!;
-      expect(result.record.code).toBe('model.js');
-      expect(() => compileSource(apply(raw, result.record, protocol), 'unit-test', protocol)).not.toThrow();
-      for (const bad of [
-        'const subtotal = 0;', 'const renamed = scale * 4;', replacement + ' const extra = true;',
-        'const subtotal = fetch(scale);', 'const subtotal = (globalThis.foo = scale);',
-      ]) expect(makeUnitRepair(target, bad, null, protocol), bad).toBeUndefined();
-      expect(reviewUnitRepair(target, 'const subtotal = (', null, protocol)).toHaveProperty('feedback');
-      expect(reviewUnitRepair(target, 'const subtotal = fetch(scale);', null, protocol)).toEqual({});
-    }
+    const raw = source(protocol, setup, { js: 'const subtotal = Math.cbrt(scale ** );' }, { jsx: '<Value value={subtotal} />' });
+    const target = find(protocol, raw, true);
+    expect(target.input.scope).toMatchObject({ language: 'js', canDeclare: false, components: [] });
+    expect(target.input.required).toEqual(['scale']);
+    const result = makeUnitRepair(target, replacement, null, protocol)!;
+    expect(result.record.code).toBe('model.js');
+    expect(() => compileSource(apply(raw, result.record, protocol), 'unit-test', protocol)).not.toThrow();
+    for (const bad of [
+      'const subtotal = 0;', 'const renamed = scale * 4;', replacement + ' const extra = true;',
+      'const subtotal = fetch(scale);', 'const subtotal = (globalThis.foo = scale);',
+    ]) expect(makeUnitRepair(target, bad, null, protocol), bad).toBeUndefined();
+    expect(reviewUnitRepair(target, 'const subtotal = (', null, protocol)).toHaveProperty('feedback');
+    expect(reviewUnitRepair(target, 'const subtotal = fetch(scale);', null, protocol)).toEqual({});
+  });
+
+  it('缺名可单独定位时保留原声明名和条件分支', () => {
+    const broken = 'const subtotal = scale > missing ? scale * 4 : scale * 3;';
+    const raw = source(protocol, { js: 'const scale = 2;' }, { js: broken }, { jsx: '<Value value={subtotal} />' });
+    const [target] = inspect(protocol, raw, true).repairTargets(true);
+    expect(target.input).toMatchObject({ kind: 'reference', source: 'missing', available: ['scale'], allowLiteral: true });
+    const result = makeModelRecord(target, '1', protocol)!;
+    expect(result.code).toBe('model.reference');
+    const effective = applyRepairRecords(raw, [result]);
+    expect(effective).toContain('const subtotal = scale > 1 ? scale * 4 : scale * 3;');
+    expect(() => compileSource(effective, 'unit-test', protocol)).not.toThrow();
+    expect(makeModelRecord(target, 'const subtotal = scale * 4;', protocol)).toBeUndefined();
+    expect(makeModelRecord(target, 'Object.is(Math.cbrt(scale ** 3), 2)', protocol)).toBeUndefined();
   });
 });
 
@@ -171,17 +181,17 @@ it('未登记元素可恢复，但不能用空容器消除错误', () => {
   expect(makeUnitRepair(empty, '<Box />', null, 'cfg')).toBeUndefined();
 });
 
-it('保留可确定的声明字段并补齐同行替换的语句边界', () => {
+it('保留已确定的声明字段和同行语句边界', () => {
   const raw = source('cfg',
     { js: 'const base = 2; const pricing = {total: base > missing ? base * 2 : base, unit: "元"}; const ending = 3;' },
     { jsx: '<Text content={pricing.unit + (pricing.total + ending)} />' });
-  const target = find('cfg', raw, true);
-  const repaired = 'const pricing = {total: base + 3, unit: "元"}';
-  const result = makeUnitRepair(target, repaired, null, 'cfg')!;
-  expect(result.record.replacement).toBe(repaired + ';');
-  expect(() => compileSource(apply(raw, result.record, 'cfg'), 'unit-test', 'cfg')).not.toThrow();
-  expect(makeUnitRepair(target, 'const pricing = {amount: base + 3, unit: "元"};', null, 'cfg')).toBeUndefined();
-  expect(makeUnitRepair(target, 'const pricing = base + 3;', null, 'cfg')).toBeUndefined();
+  const [target] = inspect('cfg', raw, true).repairTargets(true);
+  const result = makeModelRecord(target, '0', 'cfg')!;
+  const repaired = applyRepairRecords(raw, [result]);
+  expect(repaired).toContain('const pricing = {total: base > 0 ? base * 2 : base, unit: "元"}; const ending = 3;');
+  expect(() => compileSource(repaired, 'unit-test', 'cfg')).not.toThrow();
+  expect(makeModelRecord(target, 'const pricing = {amount: base + 3, unit: "元"};', 'cfg')).toBeUndefined();
+  expect(makeModelRecord(target, 'const pricing = base + 3;', 'cfg')).toBeUndefined();
 });
 
 it('拒绝同名块级绑定和可辨识的坏声明，并允许复用原有明确写入', () => {
@@ -217,7 +227,7 @@ it('只为可定位的坏 JSX 块分配范围，不猜测未闭合元素', () =>
   }
 });
 
-it('拒绝触碰外部对象、启用明确的下游写入或替换已有事件的逻辑', () => {
+it('拒绝替换已有事件的逻辑', () => {
   const protocol = 'cfg';
   const script = 'const data = {count: 1}; const [count, setCount] = useState(1);';
   const jsx = '<Stepper label="数量" value={count} onChange={setCount} max={true} />';
@@ -226,22 +236,29 @@ it('拒绝触碰外部对象、启用明确的下游写入或替换已有事件�
   expect(makeUnitRepair(target, jsx.replace('max={true}', 'max={10}'), null, protocol)).toBeDefined();
   expect(makeUnitRepair(target, jsx.replace('max={true}', 'max={10}').replace('{setCount}', '{() => setCount(count)}'), null, protocol))
     .toBeUndefined();
+});
 
+it('只授权原位读取，下游对象写入继续参加隔离复核', () => {
+  const protocol = 'cfg';
   const calculation = 'const subtotal = (data.count + count) * unknown;';
   const readOnly = 'const data = {count: 1}; const count = 1;';
   const calculationRaw = source(protocol, { js: readOnly }, { js: calculation }, { jsx: '<Value value={subtotal} />' });
-  const calculationTarget = find(protocol, calculationRaw, true);
+  const [calculationTarget] = inspect(protocol, calculationRaw, true).repairTargets(true);
+  expect(calculationTarget.input).toMatchObject({ kind: 'reference', source: 'unknown' });
+  expect(makeModelRecord(calculationTarget, 'count', protocol)).toMatchObject({ replacement: 'count' });
   for (const replacement of [
     'const subtotal = Object.assign(data, {count}).count;',
     'const subtotal = (() => { const alias = data; alias.count = count; return data.count; })();',
     'const subtotal = (() => { const alias = {data}; return Object.freeze(alias.data).count + count; })();',
     'const subtotal = Object.getOwnPropertyDescriptor(Object, "constructor").value(count) + data.count;',
     'const subtotal = Math["ran" + "dom"]() + data.count + count;',
-  ]) expect(makeUnitRepair(calculationTarget, replacement, null, protocol), replacement).toBeUndefined();
+  ]) expect(makeModelRecord(calculationTarget, replacement, protocol), replacement).toBeUndefined();
 
   const effect = 'const changed = (() => { data.count = subtotal; return data.count; })();';
-  const affected = inspect(protocol, source(protocol, { js: readOnly }, { js: calculation + effect }), true);
-  expect(affected.repairTargets(true)).toEqual([]);
+  const affected = inspect(protocol, source(protocol, { js: readOnly + calculation + effect }), true);
+  expect(affected.suspendedStates).toBeDefined();
+  expect(affected.issues).toMatchObject([{ kind: 'missing' }, { kind: 'blocked', provides: ['changed'] }]);
+  expect(affected.repairTargets(true).map(target => target.input.source)).toEqual(['unknown']);
 });
 
 it('不能用条件隐藏、禁用或增加能力的包装来绕过试算', () => {

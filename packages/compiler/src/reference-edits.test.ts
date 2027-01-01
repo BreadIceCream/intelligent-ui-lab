@@ -169,7 +169,7 @@ it.each([
   'JSON.stringify({记忆 /* never consume comments */, memory})',
   'JSON.stringify({group:{记忆},group:{valid:rank}})',
   'JSON.stringify({记忆: missing()})', 'JSON.stringify({记忆: (missing = memory)})',
-  'JSON.stringify({记忆: (missing, memory)})', 'JSON.stringify({记忆: missing, another:missing})',
+  'JSON.stringify({记忆: (missing, memory)})',
   '({data:missing}).data()', '({data:missing})["data"]()', '[missing][0]()',
   '({data:missing}).data = 1', '["A","B"][({data:missing}).data]', '{[String({记忆})]:1}',
   '[...missing]', '[...({data:missing}).data]', '({nested:{记忆}, ...rank})',

@@ -2,7 +2,7 @@ import { componentMetadata } from './component-metadata';
 import { maxTemplateNodes, readProgramInput } from './program-input';
 import { readBindings, readName, readOutputs, readStates, type BoundControl } from './program-fields';
 import { isCollectionKind, planCollectionKinds } from './program-targets';
-import { lookupState, readStateWrites } from './state-data';
+import { lookupState, readStateWrites, readTransaction } from './state-data';
 import type { Diagnostic, ProgramPlan, ProgramSnapshot, StaticGrant, UINode } from './types';
 import {
   ValidationError, atField, atIndex, checkFields, fail, readArray, readNonEmptyString, readObject, type Site,
@@ -26,7 +26,7 @@ export function publishProgram(plan: ProgramPlan, source: string): ProgramSnapsh
     }
   }
   const regions = (plan.views ?? []).map(({ id, templates }) => ({
-    id, sites: templates.map(({ type, dynamic, writes }) => ({ type, fields: dynamic, ...(writes && { writes }) })),
+    id, sites: templates.map(({ type, dynamic, writes, transaction }) => ({ type, fields: dynamic, ...(transaction && { transaction }), ...(writes && { writes }) })),
   }));
   return { schemaVersion: 2, answerId, version, states, source, outputs, bindings,
     collections: planCollectionKinds(plan), sites: [...grants.values()], regions };
@@ -117,12 +117,12 @@ export function validateProgram(input: unknown): { ok: true; program: ProgramSna
       const grants = readArray(entry.sites, list).map((value, i) => {
         const location = atIndex(list, i);
         const raw = readObject(value, location);
-        checkFields(raw, ['type', 'fields', 'writes'], location);
+        checkFields(raw, ['type', 'fields', 'writes', 'transaction'], location);
         const grant = readGrant(raw, location, true);
         if (componentMetadata[grant.type].control) {
-          return { ...grant, writes: readStateWrites(raw.writes, states, atField(location, 'writes')) };
+          return { ...grant, ...readTransaction(raw, location), writes: readStateWrites(raw.writes, states, atField(location, 'writes')) };
         }
-        if (Object.hasOwn(raw, 'writes')) fail(atField(location, 'writes'), '非控件不得声明写入权限');
+        if (Object.hasOwn(raw, 'transaction') || Object.hasOwn(raw, 'writes')) fail(atField(location, 'writes'), '非控件不得声明写入权限');
         return grant;
       });
       if (grants.length > maxTemplateNodes) fail(list, '动态节点声明超限');

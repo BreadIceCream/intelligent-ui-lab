@@ -1,3 +1,4 @@
+import { observedWrites } from './observe-test-action';
 import { BlockSourceParser } from '@iui/parser';
 import { applyRepairRecords, modelProtocols, type ModelProtocol } from '@iui/protocol';
 import { describe, expect, it } from 'vitest';
@@ -6,7 +7,7 @@ import { findUnitTargets, makeUnitRepair, type RepairTarget } from './repair-tar
 
 const script = 'const [tax, setTax]=useState(2); const [cost,setCost]=useState(13); const rows=["A","B"];';
 const projected = '<Stepper label="展示数量" min={1} max={50} value={tax + 1}';
-const bad = projected + ' onChange={(amount,unused)=>setTax(amount-1)} compactMode/>';
+const bad = projected + ' onChange={amount=>setTax(amount-1, 1)} compactMode/>';
 const fixed = projected + ' onChange={amount=>setTax(amount-1)}/>';
 function encode(protocol: ModelProtocol, jsx: string, js = script) {
   if (protocol === 'json') return JSON.stringify({ blocks: [{ js }, { jsx }] });
@@ -46,7 +47,7 @@ describe.each(modelProtocols)('%s 独立故障', protocol => {
     return { raw, ...compiler.repairPlan(true) };
   }
 
-  it('原事件尚不符合约定也能修，不能写入相邻控件状态或改动已授权读数', () => {
+  it('原事件尚不符合约定也能修，不能写入相邻控件状态或改动已授权读数', async () => {
     const { raw, targets, skipped } = inspect('<Box>' + bad + '<Value value={cost}/></Box>');
     expect(skipped).toEqual([]);
     const target = requestUnit(targets);
@@ -57,7 +58,7 @@ describe.each(modelProtocols)('%s 独立故障', protocol => {
     const edit = makeUnitRepair(target, fixed, null, protocol);
     expect(edit).toBeDefined();
     const program = compileSource(applyRepairRecords(raw, [edit!.record]), 'policy', protocol);
-    expect(program.bindings[0].action?.writes).toEqual(['tax']);
+    expect(await observedWrites(program, 8)).toEqual({ tax: 7 });
     for (const invalid of [
       fixed.replace('setTax(amount-1)', '{ setTax(amount-1); setCost(amount); }'),
       fixed.replace('tax + 1', 'cost'), fixed.replace('展示数量', '略'),
@@ -66,10 +67,10 @@ describe.each(modelProtocols)('%s 独立故障', protocol => {
     ]) expect(makeUnitRepair(target, invalid, null, protocol), invalid).toBeUndefined();
   });
 
-  it.each(['', 'unknownLayout="compact" '])('只锁定类型兼容的绑定，首个报错属性不影响回调可修性 %s', prefix => {
+  it.each(['', 'unknownLayout="compact" '])('只锁定类型兼容的绑定，首个报错属性不影响回调可修性 %s', async prefix => {
     const js = 'const [n,setN]=useState(22);const [other,setOther]=useState(5);';
     const fixed = '<Switch label="启用" checked={n > 20} onChange={v => setN(v ? 22 : 20)}/>';
-    expect(compileSource(encode(protocol, fixed, js), 'policy', protocol).bindings[0].action?.writes).toEqual(['n']);
+    expect(await observedWrites(compileSource(encode(protocol, fixed, js), 'policy', protocol), false)).toEqual({ n: 20 });
     for (const read of ['n', 'n > 20']) {
       const invalid = '<Switch ' + prefix + 'label="启用" checked={' + read + '} onChange={setN}/>';
       const target = requestUnit(inspect(invalid, js).targets);

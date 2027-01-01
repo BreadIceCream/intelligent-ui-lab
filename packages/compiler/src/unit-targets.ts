@@ -38,20 +38,6 @@ function overlaps(left: Range, right: Range): boolean {
   return left.start < right.end && right.start < left.end;
 }
 
-function hasAffectedWrite(issue: DependencyIssue, issues: readonly DependencyIssue[]) {
-  const affected = new Set(issue.provides);
-  let size: number;
-  do {
-    size = affected.size;
-    for (const dependent of issues) {
-      if (dependent !== issue && !dependent.reads.some(name => affected.has(name))) continue;
-      if (dependent.writesExistingData) return true;
-      for (const name of dependent.provides) affected.add(name);
-    }
-  } while (size !== affected.size);
-  return false;
-}
-
 function stateType({ initial }: UnitState): string {
   return Array.isArray(initial) ? 'array' : typeof initial;
 }
@@ -106,7 +92,7 @@ export function findUnitTargets(
     if (body.length > maxUnitSourceLength) return 'limit';
     if (!unitText(body) || (language === 'js' && t.isFunction(expression))) return 'boundary';
     const locals = options.fault?.locals;
-    const env = index.at(language === 'jsx' ? Infinity : range.start, locals, options.fault?.view);
+    const env = index.at(language === 'jsx' ? Infinity : range.start, locals);
     let blocker: RepairBlocker = 'authority';
     const original = inspectUnit(expression, { ...env, missing: new Set(options.missing) },
       true, reason => { blocker = reason; });
@@ -117,10 +103,12 @@ export function findUnitTargets(
     if (available.size > 32) return 'limit';
     const written = new Set(original.controls.flatMap(control => [...control.writes]));
     const states = new Map([...env.states].filter(([name]) => written.has(name)));
+    // 未修改的回调可以经局部函数执行。不向修复者暴露该函数背后的 setter。
+    const reads = new Map([...env.states].filter(([name]) => available.has(name) || written.has(name)));
     const needsSetup = original.controls.some(control => control.setup);
     // 原来的读取、事件语法和写入目标可以不匹配。不能凭空增加旧状态的写权限。
     if ((needsSetup && options.setupAt === undefined) ||
-        original.controls.some(control => control.event === 'onClick' && !control.writes.size)) return 'authority';
+        original.controls.some(control => control.event === 'onClick' && !control.writes.size && !control.bindings.has(control.event))) return 'authority';
     const scope = scopeFor(language, original, states, needsSetup);
     if (!scope || scope.components.length > 16) return 'limit';
     const { declaration, jsxOffset } = options;
@@ -129,7 +117,7 @@ export function findUnitTargets(
       ...(needsSetup && { setupAt: options.setupAt }),
       reserved: options.rawJsx || locals ? { nodes: 0, events: 0 } : original.reserved,
       contract: {
-        environment: { names: available, states, scalars: env.scalars, effects: env.effects }, occupied, original, scripts,
+        environment: { names: available, states: reads, scalars: env.scalars }, occupied, original, scripts,
         ...(options.fault?.view && { view: { context: options.fault.view, node: options.fault.node } }),
         declaration: declaration === undefined ? undefined : { name: declaration, initializer: expression },
       },
@@ -167,7 +155,6 @@ export function findUnitTargets(
   for (const issue of issues) {
     if (issue.kind === 'blocked') continue;
     decide(issue, issue.sites?.[0] ?? issue, () => {
-      if (hasAffectedWrite(issue, issues)) return 'effects';
       if (issue.source.length > maxUnitSourceLength) return 'limit';
       if (issue.kind === 'missing') {
         // 无法界定单一声明或静态字段所有权时，不授权扩大为整段脚本。
@@ -224,7 +211,7 @@ function sameDeclarationShape(original: t.Expression, candidate: t.Expression): 
   });
 }
 
-type UnitRepair = { record: RepairRecord; states: string[] };
+type UnitRepair = { record: RepairRecord; states: string[]; eventGrants: (string[] | null)[] };
 export type UnitRepairReview = { repair: UnitRepair } | { feedback?: string };
 
 export function reviewUnitRepair(
@@ -235,7 +222,7 @@ export function reviewUnitRepair(
   const value = replacement.trim();
   const environment = {
     names: new Set(contract.environment.names), states: new Map(contract.environment.states),
-    scalars: new Set(contract.environment.scalars), effects: contract.environment.effects, originalControls: contract.original.controls,
+    scalars: new Set(contract.environment.scalars), originalControls: contract.original.controls,
   };
   const added = new Set<string>();
   let insert: RepairRecord['setup'];
@@ -297,6 +284,9 @@ export function reviewUnitRepair(
         ...(insert && { setup: insert }),
       },
       states: [...added],
+      // 每个新写入入口只获得本次编辑明确开放的键。锁定的旧事件不从修复获得额外授权。
+      eventGrants: inspected.controls.map((control, index) =>
+        contract.original.controls[index].bindings.has(control.event) ? null : [...control.writes]),
     },
   };
 }

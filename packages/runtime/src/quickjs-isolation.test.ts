@@ -48,12 +48,12 @@ describe('QuickJS 客体权限', () => {
       '<Button label="推迟" onClick={() => setHours(hours.map(hour => hour + 1))} />',
     ].join('\n'), 'structured-setter', 'legacy');
     const action = program.bindings[0].action!;
-    await expect(engine.evaluate(action.source, program.states, action.writes, { hours: 'data' }))
-      .resolves.toEqual({ hours: [11, 19] });
+    await expect(engine.evaluate(action.source, program.states, ['$changes'], { $changes: 'data' }))
+      .resolves.toEqual({ $changes: { hours: [11, 19] } });
 
     const savedAction = coffeeFestival.bindings.find(binding => binding.state === 'mode' && binding.action)!.action!;
-    await expect(engine.evaluate(savedAction.source, { ...coffeeFestival.states, $event: '工作坊' }, savedAction.writes,
-      { hours: 'data' })).resolves.toEqual({ mode: '工作坊', hours: [11, 17] });
+    await expect(engine.evaluate(savedAction.source, { ...coffeeFestival.states, $event: '工作坊' }, ['$changes'],
+      { $changes: 'data' })).resolves.toEqual({ $changes: { mode: '工作坊', hours: [11, 17] } });
   });
 
   it('结果超限后隔离上下文保持可用且权限不扩大', async () => {

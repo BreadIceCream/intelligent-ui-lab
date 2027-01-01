@@ -25,19 +25,26 @@ export async function evaluateActionWrite(engine: ExecutionEngine, state: Readon
   const input = { ...state, ...(event.type === 'click' ? {} : { $event: event.value }), ...(target ? { $target: target } : {}) };
   const kinds: Record<string, 'data'> = Object.create(null);
   for (const id of action.writes) if (typeof state[id] === 'object') kinds[id] = 'data';
-  const result = await evaluateOutputs(engine, action.source, input, action.writes, kinds);
+  const result = action.transaction
+    ? await evaluateOutputs(engine, action.source, input, ['$changes'], { $changes: 'data' })
+    : await evaluateOutputs(engine, action.source, input, action.writes, kinds);
 
   const site = { path: '$.event.action', nodeId: event.nodeId, stateId };
   if (!result.ok) return { ok: false, phase: result.phase, diagnostic: { ...site, message: result.diagnostic.message } };
-  for (const [id, value] of Object.entries(result.outputs)) {
-    if (id === '$event' || !Object.hasOwn(state, id)) {
+  const changes = action.transaction ? result.outputs.$changes : result.outputs;
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
+    return { ok: false, phase: 'state', diagnostic: { ...site, message: '事件必须返回状态变更记录' } };
+  }
+  const grant = new Set(action.writes);
+  for (const [id, value] of Object.entries(changes)) {
+    if (!grant.has(id) || id === '$event' || !Object.hasOwn(state, id)) {
       return { ok: false, phase: 'state', diagnostic: { ...site, message: '动作只能写入已声明的状态' } };
     }
     if (!sameStateKind(value, state[id])) {
       return { ok: false, phase: 'state', diagnostic: { ...site, stateId: id, message: '写入值必须符合声明的状态类型' } };
     }
   }
-  return { ok: true, nextState: { ...state, ...result.outputs } };
+  return { ok: true, nextState: { ...state, ...changes } };
 }
 
 export function stateBudgetError(state: Values, stateId: string): WriteDiagnostic | undefined {

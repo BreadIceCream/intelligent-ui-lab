@@ -1,17 +1,19 @@
-import type { Diagnostic } from './types';
+import type { Diagnostic, ValidationDiagnosticReason } from './types';
 
-export type Site = Omit<Diagnostic, 'message'>;
+export type Site = Omit<Diagnostic, 'message' | 'reason'>;
 export type DataObject = Record<string, unknown>;
 type Descriptors = Record<PropertyKey, PropertyDescriptor | undefined>;
 
 export class ValidationError extends Error {
-  constructor(readonly diagnostic: Diagnostic) {
+  constructor(readonly diagnostic: Diagnostic, reason?: ValidationDiagnosticReason) {
     super(diagnostic.message);
+    // Keep the transport and inspection shape of the validation result unchanged.
+    if (reason) Object.defineProperty(diagnostic, 'reason', { value: reason });
   }
 }
 
-export function fail(site: Site, message: string): never {
-  throw new ValidationError({ ...site, message });
+export function fail(site: Site, message: string, reason?: ValidationDiagnosticReason): never {
+  throw new ValidationError({ ...site, message }, reason);
 }
 
 export function atField(site: Site, key: PropertyKey): Site {
@@ -29,8 +31,9 @@ export function atIndex(site: Site, index: number): Site {
 
 function describe(value: unknown, site: Site, kind: 'object' | 'array'): Descriptors {
   const message = kind === 'array' ? '必须是普通数组' : '必须是普通对象';
+  const reason = kind === 'array' ? { code: 'validate.array' as const } : undefined;
   if (typeof value !== 'object' || value === null) {
-    fail(site, message);
+    fail(site, message, reason);
   }
   let descriptors: Descriptors | undefined;
   try {
@@ -46,7 +49,7 @@ function describe(value: unknown, site: Site, kind: 'object' | 'array'): Descrip
     return fail(site, '无法读取数据属性');
   }
   if (descriptors === undefined) {
-    fail(site, message);
+    fail(site, message, reason);
   }
   return descriptors;
 }
@@ -112,14 +115,14 @@ export function checkFields(data: DataObject, allowed: readonly string[], site: 
 
 export function readString(value: unknown, site: Site): string {
   if (typeof value !== 'string') {
-    fail(site, '必须是字符串');
+    fail(site, '必须是字符串', { code: 'validate.string' });
   }
   return value;
 }
 
 export function readNonEmptyString(value: unknown, site: Site): string {
   if (typeof value !== 'string' || value.trim() === '') {
-    fail(site, '必须是非空字符串');
+    fail(site, '必须是非空字符串', { code: 'validate.nonempty-string' });
   }
   return value;
 }

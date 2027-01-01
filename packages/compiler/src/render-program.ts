@@ -11,6 +11,7 @@ function $iuiNode(id, type, props, children) {
 
 function elementFactory(dynamic: boolean): string {
   return `function $iuiCreateElement(site, type, key, props, children, event) {
+  if (event && typeof event[1] !== "function") throw new TypeError("事件处理器必须是函数");
   const items = children ? (type === "Show" && props.when === false ? [] : children()) : undefined;${dynamic ? `
   if (typeof site === "number") {
     const reference = Object.freeze(Object.create(null));
@@ -25,8 +26,7 @@ function elementFactory(dynamic: boolean): string {
 const dynamicRegions = `const $iuiRecords = new Map();
 const $iuiTarget = state.$target;
 let $iuiSelected;
-let $iuiAllowed;
-let $iuiDrafts;
+
 
 function $iuiRegion(region, inlineSites, value) {
   const ancestors = new Set();
@@ -72,20 +72,9 @@ function $iuiRegion(region, inlineSites, value) {
   return children([value], [], 1);
 }
 
-function $iuiWrite(name, change) {
-  if (!$iuiAllowed || !$iuiAllowed.includes(name)) throw new TypeError("事件写入未授权状态");
-  $iuiDrafts[name] = $iuiUpdate($iuiDrafts[name], change);
-}
-
 function $iuiRunEvent() {
   if (!$iuiSelected) throw new TypeError("动态事件目标不存在");
-  const [writes, change, callback] = $iuiSelected;
-  $iuiAllowed = writes;
-  $iuiDrafts = Object.create(null);
-  for (const name of writes) $iuiDrafts[name] = state[name];
-  if (change) callback(state.$event);
-  else callback();
-  return $iuiDrafts;
+  return $iuiDispatch(...$iuiSelected);
 }`;
 
 export function renderSetup(dynamic: boolean): string[] {

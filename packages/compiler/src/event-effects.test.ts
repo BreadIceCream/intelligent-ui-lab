@@ -1,3 +1,4 @@
+import { observedWrites } from './observe-test-action';
 import { expect, it } from 'vitest';
 import { modelProtocols, type ModelProtocol, type UINode } from '@iui/protocol';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
@@ -34,7 +35,7 @@ it.each(modelProtocols)('%s 脚本中的视图通过同步函数更新状态，�
   for (const c of source) expect(compiler.append(c).diagnostic).toBeUndefined();
   expect(compiler.finish().diagnostic).toBeUndefined();
   const program = compileSource(source, 'list', protocol);
-  expect(program.regions[0].sites.find(s => s.type === 'Checkbox')?.writes).toEqual(['done']);
+  expect(program.regions[0].sites.find(s => s.type === 'Checkbox')?.transaction).toBe(true);
   const runtime = new RuntimeController('list', await createQuickJSEngine());
   async function toggle(id: string, value: boolean) {
     const control = flatten(runtime.getSnapshot().tree!).find(n => n.type === 'Checkbox' && n.props.label === id);
@@ -83,7 +84,7 @@ it('跨块与前向引用按事件传播，具名回调执行自身计算', asyn
     'function reset(){ write(0); setOther(1); }', '@@end', '@@jsx',
     '<Box><Slider label="数量" value={n} onChange={twice}/><Button onClick={reset} label="清零"/></Box>', '@@end', ''].join('\n');
   const p = compileSource(text, 'x', 'cfg');
-  expect(p.bindings.map(b => b.action?.writes)).toEqual([['n'], ['n', 'other']]);
+  expect(p.bindings.map(b => b.action?.transaction)).toEqual([true, true]);
   const r = new RuntimeController('x', await createQuickJSEngine());
   try {
     expect((await r.apply(p)).status).toBe('committed');
@@ -97,22 +98,61 @@ it('跨块与前向引用按事件传播，具名回调执行自身计算', asyn
   }
 });
 
-it('递归传播收敛，局部同名函数不获得外部权限', () => {
-  const js = initial + 'function first(v){ if(v)second(v-1); }function second(v){write(v);first(v);}';
-  const p = compileSource(raw('cfg', js, '<Slider label="数量" value={n} onChange={first}/>'), 'x', 'cfg');
-  expect(p.bindings[0].action?.writes).toEqual(['n']);
-  expect(() => compileSource(raw('cfg', js, '<Slider label="数量" value={n} onChange={v=>{const first=x=>x;first(v)}}/>'), 'x', 'cfg')).toThrow(/setter/);
+it.each(modelProtocols)('%s 按实际执行验证等价回调、读值、闭包与预计算列表', async protocol => {
+  const js = initial + [
+    'function first(v){ if(v)second(v-1); }function second(v){write(v);first(v);}',
+    'const methods={save:v=>write(v)}; const alias=methods.save;',
+    'function wrap(f){return v=>f(v)}',
+    'function row(v){return <Value key={v} value={v}/>;} const rows=[1,2].map(row);',
+  ].join('\n');
+  for (const [handler, expected] of [
+    ['alias', 4], ['methods.save', 4], ['wrap(write)', 4], ['first', 0],
+    ['v=>{const first=x=>x;first(v)}', 2],
+  ]) {
+    const text = raw(protocol, js, '<Box>{rows}<Slider label="数量" value={n} onChange={' + handler + '}/></Box>');
+    const p = compileSource(text, 'x', protocol);
+    const r = new RuntimeController('x', await createQuickJSEngine());
+    try {
+      expect((await r.apply(p)).status).toBe('committed');
+      expect(flatten(r.getSnapshot().tree!).filter(node => node.type === 'Value')).toHaveLength(2);
+      const [{ nodeId, eventId }] = p.bindings;
+      expect((await r.dispatch({ type: 'change', value: 4, nodeId, eventId }, 1)).status).toBe('committed');
+      expect(r.getSnapshot().state).toEqual({ n: expected, other: 0 });
+    } finally { r.dispose(); }
+  }
+  for (const read of ['n', 'n+0', 'n+other*0']) {
+    const cb = 'v=>{ write(x=>x+1); write(x=>x+1); setOther(v) }';
+    const jsx = '<Slider label="数量" value={' + read + '} onChange={' + cb + '}/>';
+    expect(await observedWrites(compileSource(raw(protocol, initial, jsx), 'x', protocol), 8)).toEqual({ n: 4, other: 8 });
+  }
 });
 
 it.each([
   ['save(2);', '<Box/>'],
   ['function wrap(){save(2)} wrap();', '<Box/>'],
-  ['const alias=save;', '<Box/>'],
+  ['try { save(2) } catch {}', '<Box/>'],
   ['const bad=[1].map(save);', '<Box/>'],
   ['', '<Text content={String(save(1))}/>'],
-  ['', '<Button label="操作" onClick={save}/>'],
-  ['', '<Slider label="数量" value={other} onChange={v=>save(v)}/>'],
-  ['', '<Box>{[1].map(x=><Slider key={x} label="数量" value={other} onChange={save}/>)}</Box>'],
-])('拒绝普通计算、转交与错误控件授权 %#', (script, jsx) => {
-  expect(() => compileSource(raw('cfg', initial + 'function save(v){ write(v) }' + script, jsx), 'x', 'cfg')).toThrow();
+])('拒绝在普通计算和渲染阶段激活写入 %#', async (script, jsx) => {
+  const p = compileSource(raw('cfg', initial + 'function save(v){ write(v) }' + script, jsx), 'x', 'cfg');
+  const r = new RuntimeController('x', await createQuickJSEngine());
+  try {
+    expect((await r.apply(p)).status).toBe('rejected');
+    expect(r.getSnapshot().tree).toBeNull();
+  } finally { r.dispose(); }
+});
+
+it('同一事件连续更新遇到非法写入时原子回滚，捕获异常也不能提交部分变更', async () => {
+  const js = initial + 'function update(v){ write(n=>n+1);write(n=>n+1);try{setOther(v===4?"bad":v)}catch{} }';
+  const program = compileSource(raw('cfg', js, '<Slider label="数量" value={n} onChange={update}/>'), 'rollback', 'cfg');
+  const runtime = new RuntimeController('rollback', await createQuickJSEngine());
+  try {
+    expect((await runtime.apply(program)).status).toBe('committed');
+    const [{ nodeId, eventId }] = program.bindings;
+    const send = (value: number) => runtime.dispatch({ type: 'change', value, nodeId, eventId }, 1);
+    expect((await send(4)).status).toBe('rejected');
+    expect(runtime.getSnapshot().state).toEqual({ n: 2, other: 0 });
+    expect((await send(5)).status).toBe('committed');
+    expect(runtime.getSnapshot().state).toEqual({ n: 4, other: 5 });
+  } finally { runtime.dispose(); }
 });

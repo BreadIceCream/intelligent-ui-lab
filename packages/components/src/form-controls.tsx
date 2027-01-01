@@ -1,6 +1,4 @@
-import { choiceOptions, type ChoiceOption, type UINode } from '@iui/protocol';
-import { formatNumber } from './format-number';
-import { useCopyEntryRef, useCopyNumberRef } from './copy-scope';
+import { choiceOptions, formatNumber, type ChoiceOption, type UINode } from '@iui/protocol';
 import { ControlDescription, useControlDescription } from './control-description';
 import { Minus, Plus } from 'lucide-react';
 import './form-controls.css';
@@ -41,13 +39,11 @@ type TextareaProps = ControlProps<string> & Pick<Extract<UINode, { type: 'Textar
 
 export function Textarea({ label, value, size, rows, placeholder, disabled, description, inputMode, radius, onChange, monospace }: TextareaProps) {
   const { id, descriptionId } = useControlDescription(description);
-  const copyRef = useCopyEntryRef<HTMLTextAreaElement>(value);
 
   return (
     <div className="iui-field" data-size={size} data-disabled={disabled}>
       <label htmlFor={id}>{label}</label>
       <textarea
-        ref={copyRef}
         className="iui-textarea"
         id={id}
         inputMode={inputMode}
@@ -124,7 +120,6 @@ type StepperProps = ControlProps<number> & Pick<Extract<UINode, { type: 'Stepper
 
 export function Stepper({ label, value, min, max, size, disabled, description, radius, onChange }: StepperProps) {
   const { id, descriptionId } = useControlDescription(description);
-  const copyRef = useCopyNumberRef<HTMLOutputElement>(value);
   const atMinimum = value <= min;
   const atMaximum = value >= max;
 
@@ -135,7 +130,7 @@ export function Stepper({ label, value, min, max, size, disabled, description, r
         <button type="button" aria-label={`减少${label}`} disabled={disabled || atMinimum} onClick={() => onChange(value - 1)}>
           <Minus aria-hidden="true" focusable="false" />
         </button>
-        <output ref={copyRef} aria-labelledby={id}>{formatNumber(value)}</output>
+        <output aria-labelledby={id}>{formatNumber(value)}</output>
         <button type="button" aria-label={`增加${label}`} disabled={disabled || atMaximum} onClick={() => onChange(value + 1)}>
           <Plus aria-hidden="true" focusable="false" />
         </button>

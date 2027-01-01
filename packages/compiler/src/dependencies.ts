@@ -2,11 +2,12 @@ import traverse, { type NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import type { SourceItem } from '@iui/parser';
 import { normalizeProgramStates, type ModelProtocol, type ProgramSnapshot } from '@iui/protocol';
-import { analyzeDependencyEffects } from './dependency-effects';
+import { localEvaluation, primitiveLiteral } from './dependency-effects';
 import { referenceReader, type ReferenceSite } from './reference-sites';
 import { CompileError, CompileLimitError } from './diagnostic';
 import { ScriptScope } from './expression';
 import { deniedNativeReferences, nativeGlobals } from './native-policy';
+import { readUnitState } from './unit-syntax';
 
 // Babel 7 的 CommonJS 入口在原生 ESM 与 Vite 中展开方式不同。
 const visit = typeof traverse === 'function' ? traverse : (traverse as { default: typeof traverse }).default;
@@ -24,8 +25,6 @@ export type DependencyIssue = {
   sites?: ReferenceSite[];
   /** 复用已定位到协议原文的 Babel 节点，绝不向模型发送语法树。 */
   initializer?: t.Expression;
-  /** 重新启用该语句时，可到达对未被隔离的数据的显式写入。 */
-  writesExistingData?: true;
 };
 
 type Script = Extract<SourceItem, { kind: 'script' }>;
@@ -33,9 +32,59 @@ type Unit = {
   statement: t.Statement;
   path?: NodePath;
   unresolved?: NodePath<t.Identifier>[];
+  data?: string;
+  scalar?: string;
+  setter?: string;
   provides: string[];
   reads: Map<string, { provider?: Unit; site: t.Identifier }>;
 };
+
+export type DependencyUnit = {
+  start: number;
+  blocked: boolean;
+  /** 跨出恢复区时只允许读取已有的不可变数据。 */
+  reads: { start: number; data: boolean }[];
+};
+
+function isIntrinsic(unit: Unit, name: string): boolean {
+  return nativeGlobals.has(name) && !unit.path?.scope.getBinding(name) && !unit.reads.get(name)?.provider;
+}
+
+function localDeclaration(unit: Unit, missing: ReadonlySet<t.Identifier>) {
+  const node = unit.path!.node;
+  if (t.isVariableDeclaration(unit.statement) && (unit.statement.kind === 'using' || unit.statement.kind === 'await using')) {
+    return false;
+  }
+  // 已声明的原始值不会触发对象的隐式转换。引用按 Babel 定位，不能用同名局部变量替代。
+  const scalar = (site: t.Identifier) => {
+    const edge = unit.reads.get(site.name);
+    return edge?.site === site && edge.provider?.scalar === site.name;
+  };
+  return localEvaluation(node, missing, name => isIntrinsic(unit, name), scalar) !== 'unknown';
+}
+
+function immutableDeclaration(statement: t.Statement, node: t.Node) {
+  if (!t.isVariableDeclarator(node) || !t.isVariableDeclaration(statement, { kind: 'const' })) return {};
+  // 初始化成功后，这些运算的结果一定是标量。状态数据由运行时验证并深度冻结。
+  const { id, init } = node;
+  if (t.isIdentifier(id) && (primitiveLiteral(init) || t.isUnaryExpression(init) ||
+      t.isBinaryExpression(init) || t.isTemplateLiteral(init))) return { data: id.name, scalar: id.name };
+  const state = readUnitState(node);
+  return state ? { data: state.name, setter: state.setter, ...(typeof state.initial !== 'object' && { scalar: state.name }) } : {};
+}
+
+function describeUnits(ordered: readonly Unit[], blocked: ReadonlySet<Unit>): DependencyUnit[] {
+  return ordered.flatMap(unit => {
+    const start = unit.path?.node.start;
+    if (start == null) return [];
+    const reads: DependencyUnit['reads'] = [];
+    for (const [name, { provider }] of unit.reads) {
+      const providerStart = provider?.path?.node.start;
+      if (provider && providerStart != null) reads.push({ start: providerStart, data: provider.data === name });
+    }
+    return [{ start, blocked: blocked.has(unit), reads }];
+  });
+}
 
 function isCapabilityUse(path: NodePath<t.Identifier>): boolean {
   let receiver: NodePath = path;
@@ -57,7 +106,7 @@ function analyzeScript(
   const units = new Map<t.Node, Unit>();
   const providers = new Map<t.Identifier, Unit>();
   function add(statement: t.Statement, node: t.Statement | t.VariableDeclarator) {
-    const unit: Unit = { statement, provides: [], reads: new Map() };
+    const unit: Unit = { statement, ...immutableDeclaration(statement, node), provides: [], reads: new Map() };
     units.set(node, unit);
     ordered.push(unit);
   }
@@ -131,7 +180,9 @@ function analyzeScript(
       },
     });
   } catch (error) {
-    if (error instanceof RangeError) throw new CompileLimitError('compile', item.line, '计算语法最多允许 64 层嵌套');
+    if (error instanceof RangeError) {
+      throw new CompileLimitError('compile', item.line, '计算语法最多允许 64 层嵌套', undefined, { code: 'compile.complexity-limit' });
+    }
     throw error;
   }
 
@@ -192,7 +243,7 @@ function blockedUnits(ordered: readonly Unit[]): Set<Unit> {
 }
 
 export function isolateDependencies(items: SourceItem[], source: string, protocol: ModelProtocol): {
-  items: SourceItem[]; issues: DependencyIssue[]; discardedChecks: number;
+  items: SourceItem[]; issues: DependencyIssue[]; units: DependencyUnit[]; discardedChecks: number;
   conflict?: { error: CompileError; states: ProgramSnapshot['states'] };
 } {
   const issues: DependencyIssue[] = [];
@@ -213,20 +264,23 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
     }
   }
 
-  if (!auditMissing.size) return { items, issues, discardedChecks: 0 };
+  if (!auditMissing.size) return { items, issues, units: describeUnits(ordered, new Set()), discardedChecks: 0 };
 
   // 以同一权限编译器审计完整脚本，再丢弃审计生成的程序。
   const audit = new ScriptScope({ auditMissing });
   for (const item of scripts.keys()) audit.add(item.body);
 
-  const positions = new Map<string, number>();
-  for (const name of audit.states.keys()) {
-    const end = available.get(name)?.path?.node.end;
-    if (end != null) positions.set(name, end);
-  }
-  const readSite = referenceReader(positions);
   const blocked = blockedUnits(ordered);
-  const { activationWrites, conflict } = analyzeDependencyEffects(blocked, auditMissing);
+  const positions = new Map<string, number>();
+  for (const [name, unit] of available) {
+    const node = unit.path?.node;
+    if (!node || node.end == null || blocked.has(unit)) continue;
+    if (unit.setter === name) continue;
+    positions.set(name, node.end);
+  }
+  const readSite = referenceReader(positions, new Set(audit.states.keys()));
+  const units = describeUnits(ordered, blocked);
+  const hold = ordered.find(unit => blocked.has(unit) && !localDeclaration(unit, auditMissing));
   const byStatement = new Map<t.Statement, DependencyIssue>();
   for (const unit of ordered) {
     if (!blocked.has(unit)) continue;
@@ -257,17 +311,20 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
     for (const path of unit.unresolved ?? []) (issue.sites ??= []).push(readSite(path, unit.statement));
     issue.provides.push(...unit.provides);
     issue.reads = [...new Set([...issue.reads, ...unit.reads.keys()])];
-    if (activationWrites.has(unit.path!.node)) issue.writesExistingData = true;
     byStatement.set(unit.statement, issue);
   }
 
   issues.push(...byStatement.values());
   issues.sort((left, right) => left.start - right.start);
-  if (conflict) {
+  if (hold) {
     // 不把可能依赖副作用的语句交给编译器。定位与修复仍使用本次审计的原文。
+    const node = hold.path!.node;
+    const position = (t.isVariableDeclarator(node) ? node.init : node)?.loc?.start ?? node.loc?.start;
+    const conflict = new CompileError('compile', position?.line ?? 1,
+      '无法安全隔离可能改写其他计算的代码', position && position.column + 1, { code: 'compile.unsafe-isolation' });
     const states = normalizeProgramStates(Object.fromEntries(audit.states));
     if (!states) throw new CompileLimitError('compile', conflict.line, '状态初值超出数据上限', conflict.column);
-    return { items: [], issues, discardedChecks: audit.visitedNodes, conflict: { error: conflict, states } };
+    return { items: [], issues, units, discardedChecks: audit.visitedNodes, conflict: { error: conflict, states } };
   }
 
   const retained = new ScriptScope();
@@ -279,5 +336,5 @@ export function isolateDependencies(items: SourceItem[], source: string, protoco
     retained.add(script.body);
     return script;
   });
-  return { items: clean, issues, discardedChecks: audit.visitedNodes - retained.visitedNodes };
+  return { items: clean, issues, units, discardedChecks: audit.visitedNodes - retained.visitedNodes };
 }

@@ -1,5 +1,5 @@
 import type { ModelProtocol } from '@iui/protocol';
-import { SourceProtocolError } from './source-error';
+import { SourceProtocolError, type SourceProtocolCode } from './source-error';
 
 export type BlockProtocol = Exclude<ModelProtocol, 'legacy'>;
 type BlockKind = 'md' | 'js' | 'jsx';
@@ -9,18 +9,18 @@ export type MarkdownCursor = { block: number; length: number };
 type JsxCursor = { blockStart: number; length: number };
 type JsxPrefix = Omit<BlockBody, 'content'> & { blockStart: number; delta: string };
 
-type Wait = { type: 'wait'; message?: string };
+type Wait = { type: 'wait'; code?: SourceProtocolCode };
 type Reader<T> = Generator<Wait, T, void>;
 type BlockReader = Generator<Wait | { type: 'block'; block: SourceBlock }, never, void>;
 
 const cfgTags = ['md\n', 'js\n', 'jsx\n'] as const;
 const jsonEscapes = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
-const cfgOpening = 'CFG 内容块必须以 @@md、@@js 或 @@jsx 开始，标记后需要换行';
-const cfgClosing = 'CFG 内容块需要以换行、@@end 和换行结束';
-const jsonRoot = 'JSON 输出必须是只含 blocks 数组的对象';
-const jsonBlock = 'JSON 内容块必须只含一个 md、js 或 jsx 字符串字段';
-const jsonString = 'JSON 字符串没有正确闭合或含无效转义';
-const emptyBody = '内容块正文不能为空';
+const cfgOpening = 'protocol.cfg-opening';
+const cfgClosing = 'protocol.cfg-closing';
+const jsonRoot = 'protocol.json-root';
+const jsonBlock = 'protocol.json-block';
+const jsonString = 'protocol.json-string';
+const emptyBody = 'protocol.empty-body';
 const loneSurrogate = /[\uD800-\uDFFF]/u;
 
 // 调用方传入逐步增长的原文前缀，读到末尾时暂停，新片段到达后从同一字符继续。
@@ -88,36 +88,36 @@ export class BlockDecoder {
       const step = this.#reader.next().value;
       if (step.type === 'block') emit(step.block);
       else {
-        if (final && step.message) {
+        if (final && step.code) {
           this.#markdown = undefined;
           this.#jsx = undefined;
-          throw this.#formatError(step.message, this.#offset);
+          throw this.#formatError(step.code, this.#offset);
         }
         return;
       }
     }
   }
 
-  #formatError(message: string, offset: number) {
+  #formatError(code: SourceProtocolCode, offset: number) {
     const { line, column } = this.position(offset);
-    return new SourceProtocolError(line, message, column + 1, offset);
+    return new SourceProtocolError(line, code, column + 1, offset);
   }
 
-  #fail(message: string, offset = this.#offset): never {
+  #fail(code: SourceProtocolCode, offset = this.#offset): never {
     this.#markdown = undefined;
     this.#jsx = undefined;
-    this.#error = this.#formatError(message, offset);
+    this.#error = this.#formatError(code, offset);
     throw this.#error;
   }
 
-  *#peek(message: string): Reader<string> {
-    while (this.#offset === this.#source.length) yield { type: 'wait', message };
+  *#peek(code: SourceProtocolCode): Reader<string> {
+    while (this.#offset === this.#source.length) yield { type: 'wait', code };
     return this.#source[this.#offset];
   }
 
-  *#expect(text: string, message: string): Reader<void> {
+  *#expect(text: string, code: SourceProtocolCode): Reader<void> {
     for (const expected of text) {
-      if ((yield* this.#peek(message)) !== expected) this.#fail(message);
+      if ((yield* this.#peek(code)) !== expected) this.#fail(code);
       this.#offset++;
     }
   }
@@ -126,7 +126,7 @@ export class BlockDecoder {
     let seenBlock = false;
     for (;;) {
       while (this.#offset === this.#source.length) {
-        yield { type: 'wait', message: seenBlock ? undefined : 'CFG 输出至少需要一个内容块' };
+        yield { type: 'wait', code: seenBlock ? undefined : 'protocol.cfg-empty' };
       }
       const blockStart = this.#offset;
       yield* this.#expect('@@', cfgOpening);
@@ -172,21 +172,21 @@ export class BlockDecoder {
     while (this.#offset < this.#source.length && ' \t\r\n'.includes(this.#source[this.#offset])) this.#offset++;
   }
 
-  *#jsonToken(message: string): Reader<string> {
+  *#jsonToken(code: SourceProtocolCode): Reader<string> {
     for (;;) {
       this.#skipJsonWhitespace();
       if (this.#offset < this.#source.length) return this.#source[this.#offset];
-      yield { type: 'wait', message };
+      yield { type: 'wait', code };
     }
   }
 
-  *#expectJson(token: string, message: string): Reader<void> {
-    if ((yield* this.#jsonToken(message)) !== token) this.#fail(message);
+  *#expectJson(token: string, code: SourceProtocolCode): Reader<void> {
+    if ((yield* this.#jsonToken(code)) !== token) this.#fail(code);
     this.#offset++;
   }
 
-  *#readJsonString(message: string, block?: { kind: BlockKind; blockStart: number }): Reader<BlockBody> {
-    yield* this.#expectJson('"', message);
+  *#readJsonString(code: SourceProtocolCode, block?: { kind: BlockKind; blockStart: number }): Reader<BlockBody> {
+    yield* this.#expectJson('"', code);
     const start = this.#offset;
     const parts: string[] = [];
     const offsets: number[] = [];
@@ -240,7 +240,7 @@ export class BlockDecoder {
     yield* this.#expectJson(':', jsonRoot);
     yield* this.#expectJson('[', jsonRoot);
     for (;;) {
-      yield* this.#expectJson('{', 'JSON blocks 数组需要非空的内容块，块之间用逗号分隔');
+      yield* this.#expectJson('{', 'protocol.json-block-list');
       const blockStart = this.#offset - 1;
       const key = yield* this.#readJsonString(jsonBlock);
       const kind = key.content;
@@ -261,7 +261,7 @@ export class BlockDecoder {
     yield* this.#expectJson('}', jsonRoot);
     for (;;) {
       this.#skipJsonWhitespace();
-      if (this.#offset !== this.#source.length) this.#fail('JSON 对象后不允许附加内容');
+      if (this.#offset !== this.#source.length) this.#fail('protocol.json-trailing-content');
       yield { type: 'wait' };
     }
   }

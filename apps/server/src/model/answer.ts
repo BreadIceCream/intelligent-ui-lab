@@ -1,6 +1,6 @@
-import { inspectPlan, type CompileDiagnostic, type CompileResult } from '@iui/compiler';
+import { inspectPlan, safeDiagnosticMessage, type CompileDiagnostic, type CompileResult } from '@iui/compiler';
 import { RepairCoordinator } from './repair/coordinator';
-import { componentMetadata, includesApiKey, maxModelSourceBytes, Utf8ByteCounter, type AnswerUsage, type ModelLookup, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
+import { includesApiKey, maxModelSourceBytes, Utf8ByteCounter, type AnswerUsage, type ModelLookup, type ModelRequest, type ProgramSnapshot, type UINode } from '@iui/protocol';
 import type { openSse } from '../sse';
 import { readModelConfig } from './config';
 import { ModelError, streamModel, type ModelOutputBoundary, type ModelUsage } from './provider';
@@ -18,76 +18,10 @@ function providerDetail(raw: unknown, status: number | undefined, key: string, q
   return prefix + (text.length > 960 ? text.slice(0, 959) + '…' : text);
 }
 
-const componentFields = Object.values(componentMetadata).flatMap(component => Object.entries(component.fields));
-const propertyNames = new Set(componentFields.map(([name]) => name));
-const safeExpressionErrors = new Set([
-  '禁止使用 Math.random', '不能改写外部或只读绑定', '不能访问保留的内部变量',
-  '不允许模块、宿主或动态界面语法', '只允许同步计算', '禁止声明访问器',
-  '计算引用了未声明的值，已隔离', '局部脚本错误超过恢复上限',
-  '计算引用了未声明的值，已暂停发布相关内容', '无法安全隔离可能改写其他计算的代码',
-  '普通代码围栏内的 js live 不会执行，请检查围栏配对',
-  '禁止读取或声明保留字段', '同一作用域不能重复声明变量', '数组不能含空项',
-]);
-const enumErrors = componentFields.flatMap(([, field]) => field.values
-  ? [`必须是 ${field.values.join(' 或 ')} 中的一项`] : []);
-const safeValidationErrors = new Set([
-  ...enumErrors,
-  '必须是字符串', '必须是非空字符串', '必须是布尔值', '必须是有限数值', '必须是安全整数', '必须是普通数组',
-  '必须是非负数值', '数组至少要有一项', '数值的数量必须与数据标签一致', '每行的单元格数量必须与列标题数量一致',
-  '面板数必须与选项数一致', '最小值必须小于最大值', '当前值必须在 0 到 100 之间', '当前值必须与一个选项匹配', '步长必须大于 0',
-  '必须是 0001–9999 年内格式为 YYYY-MM-DD 的有效公历日期',
-]);
-
 function isRenderable(node: UINode): boolean {
   if (node.type === 'Card' && node.props.title?.trim()) return true;
   if (node.children) return node.type === 'Disclosure' || node.children.some(isRenderable);
   return !('content' in node.props) || node.props.content.trim() !== '';
-}
-
-// Keep the diagnostic's cause and location without relaying source fragments or Babel errors.
-function safeDiagnosticMessage({ stage, message }: CompileDiagnostic): string {
-  switch (stage) {
-    case 'protocol':
-      // 外层解码器只提供固定提示，不含原文或上游错误。
-      return `${message}。`;
-    case 'input':
-      return '原文超过 64 KiB 的 UTF-8 大小上限。';
-    case 'parse':
-      if (message === '完整代码块语法无效，已隔离') return '完整代码块语法无效，已隔离。';
-      if (message === 'js live 围栏缺少结束行') return '执行块缺少结束围栏。';
-      if (message === 'JSX 组件结束后请另起一行') return 'JSX 组件结束后需要换行。';
-      if (message === 'JSX 组件未闭合' || message.startsWith('Expected corresponding JSX closing tag')) {
-        return 'JSX 标签未正确闭合。';
-      }
-      if (/嵌套过深|层嵌套|扫描超过预算/u.test(message)) return '语法超出嵌套或扫描上限。';
-      return 'JavaScript 或 JSX 语法无效。';
-    case 'compile':
-      if (safeExpressionErrors.has(message)) return `${message}。`;
-      if (message === '局部组件错误超过恢复上限') return '局部组件错误超过恢复上限。';
-      if (message.startsWith('未知组件 ') || message === '只能使用注册的组件名') return '组件名称未注册。';
-      if (message.startsWith('重复属性 ')) return '同一组件的属性不能重复。';
-      if (message.startsWith('不支持的属性 ')) {
-        const name = message.slice('不支持的属性 '.length);
-        return propertyNames.has(name) ? `当前组件不支持 ${name} 属性。` : '组件使用了不受支持的属性。';
-      }
-      if (message === '不支持展开或命名空间属性') return '组件使用了不受支持的属性。';
-      if (message.endsWith(' 不允许动态绑定')) {
-        const property = message.split(' ', 1)[0];
-        return propertyNames.has(property) ? `${property} 属性不支持动态绑定。` : '此属性不支持动态绑定。';
-      }
-      if (message === '属性表达式不能为空') return '属性表达式不能为空。';
-      if (message === '该属性需要显式赋值') return '该属性需要显式赋值。';
-      if (/^缺少 on(?:Change|Click)$|setter|事件回调/u.test(message)) return '控件的事件绑定不符合要求。';
-      if (message.endsWith('必须绑定已声明状态')) return '控件属性必须绑定已声明的状态。';
-      if (message.startsWith('该引用必须是已声明的值')) return '表达式引用了未声明的值。';
-      if (/^(?:模板|计算语法)最多/u.test(message)) return '模板或计算超出编译上限。';
-      return '组件内容或计算表达式不符合编译规则。';
-    case 'validate':
-      if (safeValidationErrors.has(message)) return `${message}。`;
-      if (message.startsWith('当前值必须在 ')) return '当前值超出属性声明的范围。';
-      if (message.startsWith('当前日期不能')) return '当前日期超出属性声明的范围。';
-      return '组件属性值或程序绑定不符合约束。';
-  }
 }
 
 const mockTimeoutMs = 45_000;

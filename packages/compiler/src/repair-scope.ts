@@ -1,13 +1,8 @@
 import traverse, { type Binding } from '@babel/traverse';
 import * as t from '@babel/types';
 import type { SourceFault, SourceItem } from '@iui/parser';
-import type { StateValue } from '@iui/protocol';
-import { controlReader, type ControlKind } from './control-binding';
 import type { DependencyIssue } from './dependencies';
-import type { EventEffects } from './event-effects';
-import { inspectExpressionPath } from './native-policy';
 import { allowedName, readUnitDeclaration, readUnitState, type UnitState } from './unit-syntax';
-import { viewReadPath, type ViewContext } from './view-recovery';
 
 const visit = typeof traverse === 'function' ? traverse : (traverse as { default: typeof traverse }).default;
 
@@ -27,11 +22,9 @@ export function unitNames(body: t.Statement[]) {
 type IndexedBinding = { name: string; end: number; scalar?: boolean; state?: UnitState };
 
 // 全部程序级词法绑定都可成为读取依赖。只有用 useState 声明的写入口才赋予状态身份。
-export function repairScope(items: readonly SourceItem[], issues: readonly DependencyIssue[], verified?: EventEffects) {
+export function repairScope(items: readonly SourceItem[], issues: readonly DependencyIssue[]) {
   const occupied = new Set<string>();
   const unavailable = new Set(issues.flatMap(issue => issue.provides));
-  const definitions = new Map<string, Binding>();
-  const initial = new Map<string, StateValue>();
   const entries: IndexedBinding[] = [];
   for (const item of items) {
     if (item.kind !== 'script' || !item.body.length) continue;
@@ -41,14 +34,12 @@ export function repairScope(items: readonly SourceItem[], issues: readonly Depen
       const node = binding.path.node;
       const end = node.end;
       if (end == null || unavailable.has(name)) continue;
-      definitions.set(name, binding);
       if (!allowedName(name)) continue;
       const init = t.isVariableDeclarator(node) ? node.init : undefined;
       if (t.isVariableDeclarator(node) && t.isCallExpression(init) && t.isIdentifier(init.callee, { name: 'useState' })) {
         const state = readUnitState(node);
         if (!state || name !== state.name || unavailable.has(state.setter)) continue;
         entries.push({ name, end, state, scalar: typeof state.initial !== 'object' });
-        initial.set(name, state.initial);
         continue;
       }
       // 可被读取并不意味着可作为无副作用的标量传给外部调用。
@@ -90,8 +81,7 @@ export function repairScope(items: readonly SourceItem[], issues: readonly Depen
     return blocked;
   }
 
-  const read = controlReader(definitions, initial);
-  function at(start: number, locals?: ReadonlySet<string>, view?: ViewContext) {
+  function at(start: number, locals?: ReadonlySet<string>) {
     const names = new Set<string>();
     const states = new Map<string, UnitState>();
     const scalars = new Set<string>();
@@ -102,13 +92,7 @@ export function repairScope(items: readonly SourceItem[], issues: readonly Depen
       if (scalar) scalars.add(name);
     }
     if (locals) for (const name of locals) if (allowedName(name)) names.add(name);
-    function readControl(value: t.Expression, kind: ControlKind) {
-      if (!view) return inspectExpressionPath(value, path => read(path, kind));
-      const path = viewReadPath(view, value);
-      return path && read(path, kind);
-    }
-    const effects = verified && new Map([...verified].filter(([name]) => names.has(name) && !locals?.has(name)));
-    return { names, states, scalars, readControl, effects };
+    return { names, states, scalars };
   }
   return { occupied, at, awaitsDeclaration, scriptFaults, recoverableDeclarations, conflictingDeclarations };
 }

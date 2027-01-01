@@ -1,5 +1,5 @@
 import variant from '@jitl/quickjs-singlefile-browser-release-sync';
-import { maxStateDepth, maxStateEntries, nativeGlobalNames, reservedStateNames } from '@iui/protocol';
+import { formatNumberSource, maxStateDepth, maxStateEntries, nativeGlobalNames, reservedStateNames } from '@iui/protocol';
 import {
   DefaultIntrinsics, Scope, newQuickJSWASMModuleFromVariant,
   type QuickJSContext, type QuickJSHandle, type QuickJSWASMModule,
@@ -81,6 +81,7 @@ const guestTools = `
   for (const key of ownKeys(Reflect)) {
     if (key !== "ownKeys" && !deleteProperty(Reflect, key)) throw new TypeError("无法限制 Reflect");
   }
+  defineProperty(globals, "formatNumber", { value: (${formatNumberSource}) });
   const visibleGlobals = new Set(${JSON.stringify([...nativeGlobalNames, 'Reflect'])});
   for (const key of ownKeys(globals)) {
     if (!visibleGlobals.has(key) && !deleteProperty(globals, key)) throw new TypeError("无法限制全局对象");

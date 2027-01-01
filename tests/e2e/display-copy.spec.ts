@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { formatNumber } from '../../packages/protocol/src';
 
 type Node = { id: string; type: string; props: Record<string, unknown>; children?: Node[] };
 
@@ -31,10 +32,11 @@ for (const width of [1280, 375]) {
     await page.goto('/#components');
     const amount = 110 * (0.12 + 0.03 + 0.018);
     expect(amount).toBe(18.479999999999997);
-    const data = { tasks: 110, result: { amount }, note: '18.479999999999997', id: '00110' };
+    const data = { tasks: 110, note: '18.479999999999997', id: '00110', rawId: amount };
+    const report = (precision: number) => JSON.stringify({ ...data, result: { amount: Number(formatNumber(amount, precision)) } });
     const value = { id: 'amount', type: 'Value', props: { value: amount, precision: 2, prefix: '$' } };
     const tree: Node = { id: 'root', type: 'Box', props: {}, children: [value,
-      { id: 'copy', type: 'CopyButton', props: { text: JSON.stringify(data), label: '复制结果' } },
+      { id: 'copy', type: 'CopyButton', props: { text: report(value.props.precision), label: '复制结果' } },
     ] };
     await apply(page, tree);
     const preview = page.getByTestId('tree-preview');
@@ -49,6 +51,7 @@ for (const width of [1280, 375]) {
     await page.screenshot({ path: info.outputPath('rounded-copy.png') });
 
     value.props.precision = 1;
+    tree.children![1].props.text = report(value.props.precision);
     await apply(page, tree);
     await expect(preview.locator('.iui-value')).toHaveText('$18.5');
     await copy.click();
@@ -58,12 +61,12 @@ for (const width of [1280, 375]) {
     const next = 1.23456;
     value.props.value = next;
     value.props.precision = 3;
-    tree.children![1].props.text = JSON.stringify({ amount: next, id: '00110' });
+    tree.children![1].props.text = JSON.stringify({ amount: Number(formatNumber(next, value.props.precision)), id: '00110', rawId: next });
     await apply(page, tree);
     await expect(preview.locator('.iui-value')).toHaveText('$1.235');
     await copy.click();
     await expect.poll(async () => (await writes()).length).toBe(3);
-    expect(JSON.parse((await writes())[2])).toEqual({ amount: 1.235, id: '00110' });
+    expect(JSON.parse((await writes())[2])).toEqual({ amount: 1.235, id: '00110', rawId: 1.23456 });
 
     await page.evaluate(() => { (window as any).clipboardTest.reject = true; });
     await copy.click();

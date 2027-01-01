@@ -12,13 +12,13 @@ type Budget = { remaining: number; ancestors: Set<object> };
 function charge(bytes: number, budget: Budget, site: Site): void {
   budget.remaining -= bytes;
   if (budget.remaining < 0) {
-    fail(site, '程序快照超过 256 KiB 的 UTF-8 大小上限');
+    fail(site, '程序快照超过 256 KiB 的 UTF-8 大小上限', { code: 'validate.program-limit' });
   }
 }
 
 function chargeString(value: string, budget: Budget, site: Site): void {
   if (value.length + 2 > budget.remaining) {
-    fail(site, '程序快照超过 256 KiB 的 UTF-8 大小上限');
+    fail(site, '程序快照超过 256 KiB 的 UTF-8 大小上限', { code: 'validate.program-limit' });
   }
   charge(jsonStringBytes(value), budget, site);
 }
@@ -33,14 +33,14 @@ function isArray(value: object, site: Site): boolean {
 
 function copyData(value: unknown, budget: Budget, site: Site, depth: number): SnapshotData {
   if (depth > maxDataDepth) {
-    fail(site, `程序数据嵌套过深，模板最多 ${maxTemplateDepth} 层`);
+    fail(site, `程序数据嵌套过深，模板最多 ${maxTemplateDepth} 层`, { code: 'validate.program-limit' });
   }
   if (typeof value === 'string') {
     chargeString(value, budget, site);
     return value;
   }
   if (typeof value === 'number' && !Number.isFinite(value)) {
-    fail(site, '必须是有限数值');
+    fail(site, '必须是有限数值', { code: 'validate.finite-number' });
   }
   if (value === null || typeof value === 'number' || typeof value === 'boolean') {
     charge(JSON.stringify(value).length, budget, site);

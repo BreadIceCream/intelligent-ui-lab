@@ -1,16 +1,15 @@
 import type { NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
-import { componentMetadata, type UINode, type ViewTemplate } from '@iui/protocol';
+import { componentMetadata, type UINode, type ViewTemplate, type StateValue } from '@iui/protocol';
 import { CompileLimitError } from './diagnostic';
-import { checkEventCallback, fail, literalAttribute } from './expression-rules';
+import { fail, literalAttribute } from './expression-rules';
+import { checkHandler, checkSetterKind, directControlRead } from './control-binding';
 import { maxTemplateNodes } from './identity';
-import { acceptsSetter, checkControlWrites, type ControlRead, type ReadControl } from './control-binding';
-import { identifyViewFault, type NativeEvent } from './native-policy';
+import { identifyViewFault } from './native-policy';
 
-type ViewEvent = NativeEvent & {
+type ViewEvent = {
   expression: t.Expression;
   change: boolean;
-  read?: ControlRead;
 };
 type ViewSite = {
   site: number;
@@ -22,35 +21,39 @@ type ViewSite = {
   event?: ViewEvent;
 };
 
-function readElement(node: t.JSXElement, path: NodePath<t.JSXElement>, site: number, readControl: ReadControl): ViewSite {
+function readElement(node: t.JSXElement, path: NodePath<t.JSXElement>, site: number): ViewSite {
   const opening = node.openingElement;
-  if (!t.isJSXIdentifier(opening.name)) fail(opening.name, '只能使用注册的组件名');
+  if (!t.isJSXIdentifier(opening.name)) fail(opening.name, '只能使用注册的组件名', undefined, { code: 'compile.unknown-component' });
   const type = opening.name.name as UINode['type'];
-  if (!Object.hasOwn(componentMetadata, type)) fail(opening.name, `未知组件 ${type}`);
+  if (!Object.hasOwn(componentMetadata, type)) fail(opening.name, `未知组件 ${type}`, undefined, { code: 'compile.unknown-component' });
   const { jsxFields: fields, container, control } = componentMetadata[type];
   const props: Record<string, unknown> = Object.create(null);
   const dynamic = new Map<string, t.Expression>();
   const attributes = new Map<string, t.Expression>();
   const children: t.Expression[] = [];
   const change = control?.event === 'onChange';
-  let readAttribute: number | undefined;
 
-  for (const [index, attribute] of opening.attributes.entries()) {
-    if (!t.isJSXAttribute(attribute) || !t.isJSXIdentifier(attribute.name)) fail(attribute, '不支持展开或命名空间属性');
+  for (const attribute of opening.attributes) {
+    if (!t.isJSXAttribute(attribute) || !t.isJSXIdentifier(attribute.name)) {
+      fail(attribute, '不支持展开或命名空间属性', undefined, { code: 'compile.unsupported-property' });
+    }
     const name = attribute.name.name;
-    if (attributes.has(name)) fail(attribute, `重复属性 ${name}`);
-    if (name !== 'key' && !Object.hasOwn(fields, name)) fail(attribute, `不支持的属性 ${name}`);
+    if (attributes.has(name)) fail(attribute, `重复属性 ${name}`, undefined, { code: 'compile.duplicate-property' });
+    if (name !== 'key' && !Object.hasOwn(fields, name)) {
+      fail(attribute, `不支持的属性 ${name}`, undefined, { code: 'compile.unsupported-property', property: name });
+    }
     const value = attribute.value;
-    if (value == null && (name === 'key' || fields[name].kind !== 'boolean')) fail(attribute, '该属性需要显式赋值');
+    if (value == null && (name === 'key' || fields[name].kind !== 'boolean')) {
+      fail(attribute, '该属性需要显式赋值', undefined, { code: 'compile.missing-property-value' });
+    }
     const expression = t.isJSXExpressionContainer(value) ? value.expression : value ?? t.booleanLiteral(true);
-    if (t.isJSXEmptyExpression(expression)) fail(attribute, '属性表达式不能为空');
+    if (t.isJSXEmptyExpression(expression)) fail(attribute, '属性表达式不能为空', undefined, { code: 'compile.empty-property' });
     attributes.set(name, expression);
-    if (control?.event === 'onChange' && name === control.prop) readAttribute = index;
     if (name === 'key' || name === control?.event) continue;
     const constant = literalAttribute(expression, fields[name]);
     if (constant !== undefined) props[name] = constant;
     else {
-      if (!fields[name].target) fail(attribute, `${name} 不允许动态绑定`);
+      if (!fields[name].target) fail(attribute, `${name} 不允许动态绑定`, undefined, { code: 'compile.dynamic-property', property: name });
       dynamic.set(name, expression);
     }
   }
@@ -86,27 +89,12 @@ function readElement(node: t.JSXElement, path: NodePath<t.JSXElement>, site: num
   if (control) {
     const expression = attributes.get(control.event);
     try {
-      if (!expression) fail(opening, `缺少 ${control.event}`);
-      if (!t.isIdentifier(expression)) checkEventCallback(expression, change);
+      if (!expression) fail(opening, `缺少 ${control.event}`, undefined, { code: 'compile.event-binding' });
     } catch (error) {
       identifyViewFault(error, path, control.event);
       throw error;
     }
-    event = { expression, writes: new Set(), change };
-    if (control.event === 'onChange' && readAttribute !== undefined && dynamic.has(control.prop)) {
-      const attr = path.get('openingElement').get('attributes')[readAttribute];
-      if (attr.isJSXAttribute()) {
-        const value = attr.get('value');
-        if (value.isJSXExpressionContainer()) {
-          const read = value.get('expression');
-          if (read.isExpression()) {
-            const binding = readControl(read, control.kind);
-            event.read = binding;
-            event.acceptsSetter = state => acceptsSetter(binding, state);
-          }
-        }
-      }
-    }
+    event = { expression, change };
   }
   return {
     site, path, template: { type, props, dynamic: [...dynamic.keys()] }, key: attributes.get('key'),
@@ -116,35 +104,44 @@ function readElement(node: t.JSXElement, path: NodePath<t.JSXElement>, site: num
   };
 }
 
-type AuditView = (
-  element: (node: t.JSXElement, path: NodePath<t.JSXElement>) => void,
-  events: ReadonlyMap<t.Expression, ViewEvent>,
-) => void;
+type AuditView = (element: (node: t.JSXElement, path: NodePath<t.JSXElement>) => void) => void;
 
-export function compileDynamicView(node: t.Program | t.Expression, audit: AuditView, readControl: ReadControl, scriptOffset?: number) {
+export function compileDynamicView(node: t.Program | t.Expression, audit: AuditView, states: ReadonlyMap<string, StateValue>, setters: ReadonlyMap<string, string>, scriptOffset?: number) {
   const sites = new Map<t.JSXElement, ViewSite>();
-  const events = new Map<t.Expression, ViewEvent>();
   audit((jsx, path) => {
     if (sites.size + (scriptOffset ?? 0) >= maxTemplateNodes) {
       fail(jsx, `动态模板最多 ${maxTemplateNodes} 个节点`, CompileLimitError);
     }
-    const site = readElement(jsx, path, sites.size, readControl);
+    const site = readElement(jsx, path, sites.size);
     sites.set(jsx, site);
-    if (site.event) events.set(site.event.expression, site.event);
-  }, events);
+  });
 
-  const writes = new Set<string>();
   const orderedSites = [...sites.values()];
   const templates = orderedSites.map(({ template, event, path }) => {
     if (!event) return template;
+    const control = componentMetadata[template.type].control!;
+    const change = control.event === 'onChange';
+    const isGlobal = (name: string) => {
+      const binding = path.scope.getBinding(name);
+      return !binding || binding.scope.path.isProgram();
+    };
+    const handler = event.expression;
+    const setter = t.isIdentifier(handler) && isGlobal(handler.name) ? setters.get(handler.name) : undefined;
     try {
-      checkControlWrites(event.expression, event.read, event.writes);
+      if (change) {
+        const prop = path.node.openingElement.attributes.find(attr => t.isJSXAttribute(attr) && t.isJSXIdentifier(attr.name, { name: control.prop }));
+        const read = t.isJSXAttribute(prop) && t.isJSXExpressionContainer(prop.value) && prop.value.expression;
+        if (read && t.isIdentifier(read) && isGlobal(read.name) && states.has(read.name)) {
+          directControlRead(read, states.get(read.name)!, control.kind);
+        }
+      }
+      if (t.isCallExpression(handler) && t.isIdentifier(handler.callee) && isGlobal(handler.callee.name)) checkHandler(handler, setters);
+      if (setter) checkSetterKind(handler, states.get(setter)!, change ? control.kind : undefined);
     } catch (error) {
-      identifyViewFault(error, path, event.change ? 'onChange' : 'onClick');
+      identifyViewFault(error, path);
       throw error;
     }
-    for (const state of event.writes) writes.add(state);
-    return { ...template, writes: [...event.writes] };
+    return { ...template, transaction: true as const, writes: setter ? [setter] : [...states.keys()] };
   });
 
   function lower(current: t.Node): t.Node {
@@ -152,16 +149,7 @@ export function compileDynamicView(node: t.Program | t.Expression, audit: AuditV
       const { site, template, key, props, children, event } = sites.get(current)!;
       let handler: t.Expression | undefined;
       if (event) {
-        let callback = event.expression;
-        if (t.isIdentifier(callback)) {
-          const value = t.identifier('$iuiValue');
-          const args = event.change ? [value] : [];
-          callback = t.arrowFunctionExpression(args, t.callExpression(callback, args));
-        }
-        handler = t.arrayExpression([
-          t.arrayExpression([...event.writes].map(state => t.stringLiteral(state))),
-          t.booleanLiteral(event.change), callback,
-        ]);
+        handler = t.arrayExpression([t.booleanLiteral(event.change), event.expression]);
       }
       const position = scriptOffset === undefined ? t.numericLiteral(site) :
         t.unaryExpression('-', t.numericLiteral(site + scriptOffset + 1));
@@ -186,5 +174,5 @@ export function compileDynamicView(node: t.Program | t.Expression, audit: AuditV
     return copy;
   }
 
-  return { node: sites.size ? lower(node) : node, templates, writes, paths: orderedSites.map(({ path }) => path) };
+  return { node: sites.size ? lower(node) : node, templates, paths: orderedSites.map(({ path }) => path) };
 }

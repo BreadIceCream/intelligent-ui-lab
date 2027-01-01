@@ -122,7 +122,7 @@ export function readRender(
         if (!writes?.length || Object.hasOwn(props, control.event)) fail(eventPath, '动态事件缺少授权或包含客体标识', nodeId);
         const eventId = prior.get(id)?.eventId ?? nextEvent();
         props[control.event] = eventId;
-        bindings.set(id, { nodeId: id, eventId, regionId: dynamicId.regionId, state: writes[0], action: { source: program.source, writes } });
+        bindings.set(id, { nodeId: id, eventId, regionId: dynamicId.regionId, state: writes[0], action: { source: program.source, writes, ...(dynamicSite?.transaction && { transaction: true }) } });
       } else {
         const binding = staticBindings.get(id);
         if (!binding || binding.eventId !== props[control.event]) fail(eventPath, '静态事件与授权不匹配', nodeId);

@@ -101,16 +101,19 @@ describe.each(modelProtocols)('%s 修复会话', protocol => {
     ['jsx', '<Value value={count}/>'],
   ];
 
-  it('阻止激活改变按钮后续操作的写入，不消耗独立安全组的额度', async () => {
+  it('接受独立修复提议，拒绝运行会改变已有按钮的外部闭包', async () => {
     const session = new RepairSession({ mode: 'live', protocol, answerId: 'click', question: '增加计数并导出' });
     const raw = source(protocol, [...interactive,
       ['js', 'const changed = update({flag:missing}); const text=JSON.stringify({数字});'],
       ['jsx', '<CopyButton label="导出" text={text}/>'],
     ], true);
     const first = session.compile(raw, true).snapshot!;
+    const [conflicting] = session.targets(1);
+    expect(conflicting.input.source).toBe('flag: missing');
+    expect(session.accept([conflicting], [{ id: conflicting.input.id, replacement: 'fast' }], first)).toBeUndefined();
+    expect(session.takeDecisions()).toMatchObject([{ reason: 'validation' }]);
     const [target] = session.targets(1);
     expect(target.input.source).toBe('数字');
-    expect(session.takeDecisions()).toMatchObject([{ reason: 'no-safe-edit', blocker: 'effects' }]);
     const result = session.accept([target], [{ id: target.input.id, replacement: 'count' }], first);
     expect(result?.count).toBe(1);
     const safe = { ...result!.result.snapshot!, version: first.version + 1 };
@@ -125,6 +128,80 @@ describe.each(modelProtocols)('%s 修复会话', protocol => {
         expect(runtime.getSnapshot().state.count).toBe(expected);
       } finally { runtime.dispose(); }
     }
+  });
+
+  it('拼写修复选择现有计算绑定，修复后继续用最新用户状态计算', async () => {
+    const session = new RepairSession({ mode: 'live', protocol, answerId: 'price', question: '根据数量和单价计算总价' });
+    const prefix: Block[] = [
+      ['js', 'const [n,setN]=useState(2); const price=20-3;'],
+      ['jsx', '<Slider label="数量" value={n} onChange={setN}/>'],
+    ];
+    const first = session.compile(source(protocol, prefix)).snapshot!;
+    const raw = source(protocol, [...prefix, ['js', 'const total=n*prcie;'], ['jsx', '<Value value={total}/>']], true);
+    session.compile(raw, true);
+    const [target] = session.targets(1);
+    expect(target.input).toMatchObject({ kind: 'reference', source: 'prcie', available: ['n', 'price'], allowLiteral: true });
+    const proposal = session.accept([target], [{ id: target.input.id, replacement: 'price' }], first)!;
+    expect(applyRepairRecords(raw, proposal.result.repairs!)).toBe(raw.replace('prcie', 'price'));
+    const runtime = new RuntimeController('price', await createQuickJSEngine());
+    try {
+      expect(await runtime.apply(first)).toMatchObject({ status: 'committed' });
+      const { nodeId, eventId } = first.bindings[0];
+      expect(await runtime.dispatch({ type: 'change', nodeId, eventId, value: 5 }, first.version))
+        .toMatchObject({ status: 'committed' });
+      const candidate = { ...proposal.result.snapshot!, version: first.version + 1 };
+      expect(await runtime.apply(candidate, undefined, { preserveVisible: true })).toMatchObject({ status: 'committed' });
+      expect(runtime.getSnapshot()).toMatchObject({ state: { n: 5 }, outputs: { total: 85 } });
+      expect(await runtime.dispatch({ type: 'change', nodeId, eventId, value: 3 }, candidate.version))
+        .toMatchObject({ status: 'committed' });
+      expect(runtime.getSnapshot()).toMatchObject({ state: { n: 3 }, outputs: { total: 51 } });
+    } finally { runtime.dispose(); }
+  });
+
+  it('无法隔离隐式转换时保留已发布的按钮，仍审查缺名位置的修复', async () => {
+    const session = new RepairSession({ mode: 'live', protocol, answerId: 'coercion', question: '调整计数' });
+    const prefix: Block[] = [interactive[0],
+      ['js', `${interactive[1][1]} const data = {valueOf() { rules.step = 40; return 1; }};`], ...interactive.slice(2)];
+    const first = session.compile(source(protocol, prefix)).snapshot!;
+    const raw = source(protocol, [...prefix,
+      ['js', 'const adjusted = data + 1 + missing;'],
+      ['jsx', '<Value value={adjusted}/>'],
+    ], true);
+    const held = session.compile(raw, true);
+    expect(held.snapshot).toBeUndefined();
+    expect(held.diagnostics).toHaveLength(2);
+    const [target] = session.targets(1);
+    expect(target.input.source).toBe('missing');
+    expect(session.accept([target], [{ id: target.input.id, replacement: 'count' }], first)).toBeUndefined();
+    expect(session.takeDecisions()).toMatchObject([{ reason: 'validation' }]);
+    const runtime = new RuntimeController('coercion', await createQuickJSEngine());
+    try {
+      expect(await runtime.apply(first)).toMatchObject({ status: 'committed' });
+      const { nodeId, eventId } = first.bindings[0];
+      expect(await runtime.dispatch({ type: 'click', nodeId, eventId }, first.version)).toMatchObject({ status: 'committed' });
+      expect(runtime.getSnapshot().state.count).toBe(1);
+    } finally { runtime.dispose(); }
+  });
+
+  it('跨暂停恢复局部函数和普通字符串结果，延续已有程序', async () => {
+    const session = new RepairSession({ mode: 'live', protocol, answerId: 'caption', question: '显示说明' });
+    const prefix: Block[] = [
+      ['js', 'const description="使用本地规则";'],
+      ['jsx', '<Text content="原有说明"/>'],
+    ];
+    const first = session.compile(source(protocol, prefix)).snapshot!;
+    const raw = source(protocol, [...prefix,
+      ['js', 'const row = (value => ({value}))(descrption); const result = JSON.stringify(row);'],
+      ['jsx', '<Text content={result}/>'],
+    ], true);
+    expect(session.compile(raw, true).snapshot).toBeUndefined();
+    const [target] = session.targets(1);
+    expect(target.input).toMatchObject({ kind: 'reference', source: 'descrption', available: ['description'] });
+    const accepted = session.accept([target], [{ id: target.input.id, replacement: 'description' }], first)!;
+    expect(accepted.count).toBe(1);
+    expect((await renderTestProgram(accepted.result.snapshot))?.children).toMatchObject([
+      { type: 'Text', props: { content: '原有说明' } }, { type: 'Text', props: { content: '{"value":"使用本地规则"}' } },
+    ]);
   });
 
   it('请求在途时追加的下游外部写入也必须通过最新前缀复核', () => {
@@ -282,4 +359,23 @@ describe.each(modelProtocols)('%s 修复会话', protocol => {
     expect(second[0].input.id).not.toBe(first[0].input.id);
     expect(session.targets(1)).toEqual([]);
   });
+});
+
+it.each(modelProtocols)('%s 修复新控件限于自己的状态，旧回调不接收新增权限', protocol => {
+  const session = new RepairSession({ mode: 'live', protocol, answerId: 'local', question: '修复输入' });
+  const raw = source(protocol, [
+    ['js', 'const [group,setGroup] = useState("A");const [n,setN]=useState(1);'],
+    ['jsx', '<Button label="增加" onClick={()=>setN(n+1)}/>'],
+    ['jsx', '<Input label="负责人" value="待填写" onChange={()=>setGroup(group)}/>'],
+  ], true);
+  const first = session.compile(raw, true).snapshot!;
+  const [target] = session.targets(1);
+  const accepted = session.accept([target], [{
+    id: target.input.id, setup: 'const [owner,setOwner]=useState("待填写");',
+    replacement: '<Input label="负责人" value={owner} onChange={v=>setOwner(v)}/>',
+  }], first);
+  const next = accepted?.result.snapshot;
+  expect(next).toBeDefined();
+  expect(next!.bindings[0].action?.writes).toEqual(first.bindings[0].action?.writes);
+  expect(next!.bindings[1].action?.writes).toEqual(['owner']);
 });

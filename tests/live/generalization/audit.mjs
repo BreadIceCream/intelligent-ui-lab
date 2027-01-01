@@ -16,11 +16,11 @@ const terminals = new Set(['answer.complete', 'answer.error']);
 
 async function loadRuntime() {
   const { runnerImport } = createRequire(resolve(root, 'apps/client/package.json'))('vite');
-  const [runtime, quickjs, protocol, formatting] = await Promise.all([
+  const [runtime, quickjs, protocol] = await Promise.all([
     'packages/runtime/src/controller.ts', 'packages/runtime/src/quickjs.ts',
-    'packages/protocol/src/index.ts', 'packages/components/src/format-number.ts',
+    'packages/protocol/src/index.ts',
   ].map(async path => (await runnerImport(resolve(root, path))).module));
-  return { ...runtime, ...quickjs, ...protocol, ...formatting };
+  return { ...runtime, ...quickjs, ...protocol };
 }
 
 function frame(snapshot, view) {

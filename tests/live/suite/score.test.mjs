@@ -46,6 +46,24 @@ test('从操作和可见结果复算，不信任自报通过，缺失动作不�
   }
 });
 
+test('未确认的读数保留分母，其他步骤的确定反例仍然计为失败', () => {
+  const unconfirmed = structuredClone(browser);
+  unconfirmed.suite.steps[0].observation.text = '裁剪前的长度是 17 厘米';
+  const row = scoreCase(item, meta, unconfirmed);
+  assert.equal(row.functional, null);
+  assert.equal(row.firstPass, null);
+  const report = score([item], { Z01: meta }, { Z01: unconfirmed }, 'test');
+  assert.deepEqual(report.metrics.functional, { pass: 0, total: 1, unknown: 1 });
+  assert.deepEqual(report.metrics.firstPass, { pass: 0, total: 1, unknown: 1 });
+
+  unconfirmed.suite.steps[1].observation.text = '净长 17 厘米';
+  const wrong = scoreCase(item, meta, unconfirmed);
+  assert.equal(wrong.functional, false);
+  assert.equal(wrong.firstPass, false);
+  const failed = score([item], { Z01: meta }, { Z01: unconfirmed }, 'test');
+  assert.deepEqual(failed.metrics.functional, { pass: 0, total: 1, unknown: 0 });
+});
+
 test('首次、修复后及流中生效分开记录，缺失回执单列', () => {
   for (const patch of [{ committedRepairs: [{ method: 'local' }] }, { visualRecoveryCount: 1 }, { exact: false }]) {
     const changed = scoreCase(item, { ...meta, ...patch }, browser);

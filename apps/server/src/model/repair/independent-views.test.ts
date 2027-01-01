@@ -97,10 +97,10 @@ describe.each(modelProtocols)('%s 动态槽内的独立故障', protocol => {
       const session = create(protocol);
       const initial = session.compile(source(protocol, calculations, view), true).snapshot!;
       const [root] = session.targets(1);
-      expect(root.input.source).toBe('const detail = 2 * missing;');
+      expect(root.input).toMatchObject({ kind: 'reference', source: 'missing', allowLiteral: true });
       expect(session.targets(1).map(target => target.input.source)).toEqual([]);
 
-      const restored = session.accept([root], [{ id: root.input.id, replacement: 'const detail = 2 * 3;' }], initial);
+      const restored = session.accept([root], [{ id: root.input.id, replacement: '3' }], initial);
       expect(restored?.count).toBe(1);
       const [target] = session.targets(1);
       expect(target?.input).toMatchObject({ source: `<Text ${attributes}/>`, required: ['label', 'detail'] });

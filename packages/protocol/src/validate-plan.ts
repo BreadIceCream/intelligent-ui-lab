@@ -126,7 +126,7 @@ export function validatePlan(input: unknown): { ok: true; program: ProgramPlan }
     const rootSite = atField(site, 'root');
     const tree = validateTemplateTree(data.root, projectedControls(data.targets, outputs));
     if (!tree.ok) {
-      throw new ValidationError({ ...tree.error, path: rootSite.path + tree.error.path.slice(1) });
+      throw new ValidationError({ ...tree.error, path: rootSite.path + tree.error.path.slice(1) }, tree.error.reason);
     }
     const nodes = new Map<string, IndexedNode>();
     indexTree(tree.tree, rootSite, 1, nodes);

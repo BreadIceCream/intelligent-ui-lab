@@ -12,6 +12,7 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 const registryHash = sha(JSON.stringify(suiteCases));
 const bindingName = 'frozen-test.json';
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
+const verdict = pass => pass === null || typeof pass === 'boolean';
 
 function ensure(condition, message) {
   if (!condition) throw new EvaluationFailure(message);
@@ -66,9 +67,9 @@ function browserEvidence(item, meta, page) {
   const { steps, reason, pass } = page.suite;
   if (!Array.isArray(steps) || !steps.length || steps.length > item.steps.length) return false;
   if (steps.some((step, index) => step.index !== index || !step.observation ||
-      typeof step.acted !== 'boolean' || typeof step.pass !== 'boolean')) return false;
+      typeof step.acted !== 'boolean' || !verdict(step.pass))) return false;
   // 能复核的定位失败计作未验证，不得以空的错误占位替代实际首屏。
-  return steps.length === item.steps.length ? typeof pass === 'boolean'
+  return steps.length === item.steps.length ? verdict(pass) && reason === undefined
     : pass === null && reason === 'step-' + steps.length + '-unobserved';
 }
 

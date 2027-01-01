@@ -68,7 +68,11 @@ export function originalCoordinates(raw: string, model: readonly RepairRecord[])
     const original = originalOffsets({ start: at, end: at }, spans)?.start;
     return original !== undefined && original >= 0 && original <= raw.length ? original : undefined;
   }
-  return { offsets, locate, point };
+  function sourceKey(at: number) {
+    const piece = spans.find(span => span.start <= at && at < span.end);
+    return piece ? `${piece.originalStart}:${piece.insertion ? 'insert' : 'edit'}:${at - piece.start}` : point(at);
+  }
+  return { offsets, locate, point, sourceKey };
 }
 
 export function mergeRecords(raw: string, model: readonly RepairRecord[], local: readonly RepairRecord[]): RepairRecord[] {
@@ -106,7 +110,9 @@ export function originalDiagnostic(raw: string, model: readonly RepairRecord[], 
     original = offset - span.shift;
   }
   const { line, column } = position(lineStarts(raw), original);
-  return { ...diagnostic, line, ...(diagnostic.column === undefined ? {} : { column }) };
+  const rebased = { ...diagnostic, line, ...(diagnostic.column === undefined ? {} : { column }) };
+  if (diagnostic.reason) Object.defineProperty(rebased, 'reason', { value: diagnostic.reason });
+  return rebased;
 }
 
 type Target = ProgramPlan['targets'][number];

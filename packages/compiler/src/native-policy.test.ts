@@ -34,7 +34,7 @@ it('保留一般局部 JavaScript，按真实作用域识别遮蔽和同块赋�
   for (const capability of ['globalThis', 'Function', 'Promise', 'Date', 'Proxy']) expect(nativeGlobals.has(capability)).toBe(false);
 });
 
-it('只允许匹配的状态钩子和事件内的直接 setter 调用', () => {
+it('只允许匹配的状态钩子，setter 引用由 Babel 词法作用域识别', () => {
   const block = read('const [count, setCount] = useState(2); const value = count + 1;');
   const first = block[0];
   if (!t.isVariableDeclaration(first) || !t.isCallExpression(first.declarations[0].init)) throw new Error('缺少状态声明');
@@ -42,26 +42,22 @@ it('只允许匹配的状态钩子和事件内的直接 setter 调用', () => {
   expect(() => auditNative(block, context)).not.toThrow();
   expect(() => auditNative(block, base)).toThrow(/useState/u);
   expect(() => auditNative([...block, ...read('count += 1;')], context)).toThrow(/不能改写/u);
-  expect(() => auditNative([...block, ...read('setCount(2);')], context)).toThrow(/setter/u);
-  const writes = new Set<string>();
-  const names = new Set(['count']);
-  auditNative(read('(value) => { const double = value * 2; setCount(double + count); };'), { ...base, names, writes });
-  expect([...writes]).toEqual(['count']);
-  writes.clear();
-  auditNative(read('(setCount) => setCount(3);'), { ...base, writes });
-  expect(writes.size).toBe(0);
-  expect(() => auditNative(read('() => { setCount(3); unknown(); };'), { ...base, writes })).toThrow();
-  expect(writes.size).toBe(0);
+  expect(() => auditNative(read('(setCount) => setCount(3);'), { ...base, setters: new Map() })).not.toThrow();
+  expect(() => auditNative(read('() => setCount(3);'), { ...base, setters: new Map() })).toThrow(/已声明/u);
+  expect(() => auditNative(read('() => { setCount(3); unknown(); };'), base)).toThrow(/已声明/u);
 });
 
 it.each([
   'const value = setCount;', 'const value = () => setCount(2);',
-  'const value = () => setCount(...[2]);', 'const value = () => setCount(1, 2);',
+  'const value = () => setCount(...[2]);',
   'const value = () => setCount?.(2);', 'const value = () => new setCount(2);',
   'const value = () => (0, setCount)(2);',
-])('拒绝越权 setter 用法 %s', source => {
-  const writes = source.includes('=> setCount(2)') ? undefined : new Set<string>();
-  expect(() => auditNative(read(source), { ...base, writes })).toThrow(/setter/u);
+])('按引用审计 setter，执行阶段验证调用与参数 %s', source => {
+  expect(() => auditNative(read(source), base)).not.toThrow();
+});
+
+it.each(['setCount()', 'setCount(1, 2)'])('直接 setter 参数个数不符时在编译阶段拒绝 %s', source => {
+  expect(() => auditNative(read(source), base)).toThrow(/setter/u);
 });
 
 it.each([

@@ -10,5 +10,4 @@ export { NumberInput, RangeSlider, MultiSelect, Combobox, Tabs, Tooltip, Popover
 export { Stack, Spacer, ScrollArea, AspectRatio, Spinner, Skeleton, Alert } from './foundations';
 export { DatePicker } from './DatePicker';
 export { Carousel, CopyButton, Formula, Link, Show } from './primitives';
-export { BusinessCopyScope } from './copy-scope';
 export { Switch, Textarea, RadioGroup, SegmentedControl, Stepper } from './form-controls';

@@ -68,7 +68,7 @@ it.each(modelProtocols)('returns complete %s new contracts and only names for ea
   const selected = ['Slider', 'MultiSelect', 'ScatterChart', 'Icon'];
   const document = JSON.parse(lookupContent(selected, protocol, new Set(['Slider', 'Table'])));
   const rows = expandedCatalog();
-  expect(document.version).toBe('v19');
+  expect(document.version).toBe('v20');
   expect(document.guide).toContain('示例仅供参考');
   expect(document.alreadyProvided).toEqual(['Slider']);
   expect(document.contracts).toEqual(selected.slice(1).map(component => ({

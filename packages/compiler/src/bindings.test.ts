@@ -1,8 +1,9 @@
 import { parse, parseExpression } from '@babel/parser';
 import { expect, it } from 'vitest';
+import { evaluateActionWrite } from '../../runtime/src/event-writes';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
 import { ScriptScope } from './expression';
-import { SourceCompiler } from './index';
+import { makeModelRecord, SourceCompiler } from './index';
 
 const add = (scope: ScriptScope, source: string) => scope.add(parse(source, { sourceType: 'module' }).program.body);
 
@@ -24,8 +25,11 @@ const summary = summarize([name, stock, unit], { delta: 3 });`);
   const engine = await createQuickJSEngine();
   try {
     await expect(engine.evaluate(source, { scale: 2 }, ['summary'])).resolves.toEqual({ summary: '梨: 8 箱' });
-    await expect(engine.evaluate(action.action!.source, { scale: 2 }, ['scale'])).resolves.toEqual({ scale: 4 });
-    await expect(engine.evaluate(source, { scale: 4 }, ['summary'])).resolves.toEqual({ summary: '梨: 12 箱' });
+    const written = await evaluateActionWrite(engine, { scale: 2 }, action.action!, action.state,
+      { type: 'click', nodeId: 'node', eventId: 'event' });
+    expect(written).toEqual({ ok: true, nextState: { scale: 4 } });
+    if (!written.ok) throw new Error(written.diagnostic.message);
+    await expect(engine.evaluate(source, written.nextState, ['summary'])).resolves.toEqual({ summary: '梨: 12 箱' });
   } finally {
     engine.dispose();
   }
@@ -92,15 +96,22 @@ it('限制大型数组的计算语法节点总数', () => {
     .toThrow(expect.objectContaining({ stage: 'compile', message: '计算语法最多允许 8192 个节点' }));
 });
 
-it('模型修复目标辨识数据绑定，并且只提供相关的值名', () => {
+it('区分原表达式必保留的依赖与可补入的只读标量名，不提供 setter 和初始值', () => {
   const compiler = new SourceCompiler('repair-binding', { protocol: 'cfg', recover: true });
   compiler.append([
-    '@@js', 'const [scale, setScale] = useState(2);',
+    '@@js', 'const [scale, setScale] = useState(271828);',
     'const [other, volume] = [1, 2], { rate } = { rate: 3 };', '@@end',
     '@@js', 'const charge = volume * rate + ;', '@@end',
     '@@js', 'const forbidden = scale * setScale + ;', '@@end', '',
   ].join('\n'));
-  expect(compiler.repairTargets(false).map(target => target.input)).toEqual([
-    expect.objectContaining({ source: 'volume * rate +', available: ['volume', 'rate'], required: ['volume', 'rate'] }),
-  ]);
+  const targets = compiler.repairTargets(false);
+  expect(targets).toHaveLength(1);
+  const [target] = targets;
+  expect(target.input).toMatchObject({
+    source: 'volume * rate +', required: ['volume', 'rate'], available: ['volume', 'rate', 'scale'],
+  });
+  expect(JSON.stringify(target.input)).not.toMatch(/setScale|useState|271828|other/);
+  expect(makeModelRecord(target, 'volume * rate + scale', 'cfg')).toBeDefined();
+  expect(makeModelRecord(target, 'volume * scale + rate', 'cfg')).toBeUndefined();
+  expect(makeModelRecord(target, 'volume * rate + setScale', 'cfg')).toBeUndefined();
 });

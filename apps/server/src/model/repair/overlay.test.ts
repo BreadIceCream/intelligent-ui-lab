@@ -52,7 +52,11 @@ it('将诊断定位到原始保留文字或模型替换的原始起点', () => {
   const raw = '🧪\r\nBAD\u2028<Footer />';
   const model = [record(raw, 'BAD', 'const x =\n  1;', 'model')];
   const diagnostic: CompileDiagnostic = { stage: 'compile', message: '错误', line: 3, column: 3 };
-  expect(originalDiagnostic(raw, model, diagnostic)).toEqual({ ...diagnostic, line: 2, column: 1 });
+  const reason = { code: 'compile.unknown-component' } as const;
+  Object.defineProperty(diagnostic, 'reason', { value: reason });
+  const rebased = originalDiagnostic(raw, model, diagnostic);
+  expect(rebased).toEqual({ ...diagnostic, line: 2, column: 1 });
+  expect(rebased.reason).toBe(reason);
   expect(originalDiagnostic(raw, model, { ...diagnostic, line: 4 })).toEqual(diagnostic);
   const wholeLine: CompileDiagnostic = { stage: 'compile', message: '错误', line: 4 };
   expect(originalDiagnostic(raw, model, wholeLine)).toEqual({ ...wholeLine, line: 3 });

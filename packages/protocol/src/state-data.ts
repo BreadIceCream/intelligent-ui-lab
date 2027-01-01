@@ -88,6 +88,13 @@ export function lookupState(name: string, states: Record<string, StateValue>, si
   return states[name];
 }
 
+// 旧动作逐键返回全部授权输出。显式事务只返回本次实际写入的键值。
+export function readTransaction(input: Record<string, unknown>, site: Site) {
+  if (!Object.hasOwn(input, 'transaction')) return {};
+  if (input.transaction !== true) fail(atField(site, 'transaction'), '无效的事件事务标记');
+  return { transaction: true as const };
+}
+
 export function readStateWrites(input: unknown, states: Record<string, StateValue>, site: Site): string[] {
   const writes = new Set<string>();
   for (const [index, item] of readArray(input, site).entries()) {

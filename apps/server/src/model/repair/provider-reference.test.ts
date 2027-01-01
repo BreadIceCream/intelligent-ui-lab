@@ -84,6 +84,24 @@ it('permits an explicit abstention and up to thirty-two distinct names', async (
   expect(text.format.schema.properties.repairs.items.properties.replacement.enum).toEqual([...target.available, null]);
 });
 
+it.each(['price', '42', '"可用"', 'false', null])('accepts a scoped binding or scalar for a missing read: %s', async replacement => {
+  const target: RepairInput = { ...reference, source: 'prcie', available: ['price'], allowLiteral: true };
+  const repairs = [{ id: target.id, replacement }];
+  fetchMock.mockResolvedValueOnce(response(repairs));
+  await expect(request([target])).resolves.toEqual({ repairs, usage });
+  const { input, text } = await new Request(...fetchMock.mock.calls[0]).json();
+  expect(JSON.parse(input).targets).toEqual([target]);
+  expect(text.format.schema.properties.repairs.items.properties.replacement).toEqual({
+    type: ['string', 'null'], minLength: 1, maxLength: 1000,
+  });
+});
+
+it.each(['setPrice', 'price + 1', 'price()', '0; price', 'Infinity', '1e309', '{value: 2}'])('拒绝扩张单个读取范围的候选 %s', async replacement => {
+  const target: RepairInput = { ...reference, source: 'prcie', available: ['price'], allowLiteral: true };
+  fetchMock.mockResolvedValueOnce(response([{ id: target.id, replacement }]));
+  await expect(request([target])).rejects.toMatchObject({ kind: 'invalidOutput', usage });
+});
+
 it.each(['cost', ' note', 'note ', 'Note', 'note + ""', 'globalThis.note'])('rejects the entire mixed result when a reference returns %s', async invalid => {
   fetchMock.mockResolvedValueOnce(response([
     { id: otherReference.id, replacement: 'cost' },

@@ -134,8 +134,8 @@ test('放弃、声明冲突、越界绑定和无效回调均保留旧输入', as
     [{ replacement: '<Input label="现场负责人" value={group} onChange={setGroup} />',
       setup: 'const [group, setGroup] = useState("不得覆盖客群");' }, ['validation']],
     [{ replacement: '<Input label="现场负责人" value={note} onChange={setNote} />', setup: null }, ['validation']],
-    [{ replacement: '<Input label="现场负责人" value={owner} onChange={() => setOwner(owner)} />',
-      setup: 'const [owner, setOwner] = useState("待填写");' }, ['validation', 'trial-rejected']],
+    [{ replacement: '<Input label="现场负责人" value={owner} onChange={() => setOwner(1)} />',
+      setup: 'const [owner, setOwner] = useState("待填写");' }, ['trial-rejected']],
   ];
   for (const [proposal, outcomes] of options) {
     const { cases: [result] } = await runUnitsBatch('--offline', batch(t), { letters: ['C'], cases: ['OWNER'], proposal });
@@ -147,6 +147,27 @@ test('放弃、声明冲突、越界绑定和无效回调均保留旧输入', as
     assert.ok(!rows.some(row => row.kind === 'trial' && row.data.proposed && row.data.result.status === 'committed'));
     assert.equal(rows.find(row => row.kind === 'output').data.suggestion.replacement, proposal.replacement);
   }
+});
+
+test('试算允许无变化，实际业务验证仍拒绝无法编辑的负责人', async t => {
+  denyNetwork(t);
+  const proposal = {
+    replacement: '<Input label="现场负责人" value={owner} onChange={() => setOwner(owner)} />',
+    setup: 'const [owner, setOwner] = useState("待填写");',
+  };
+  const { cases: [result] } = await runUnitsBatch('--offline', batch(t), { letters: ['C'], cases: ['OWNER'], proposal });
+  assert.equal(result.pass, false);
+  assert.equal(result.repairCalls, 1);
+  assert.equal(result.outcome, 'behavior', JSON.stringify(result));
+  assert.deepEqual(result.last.state, { group: '访客', note: pendingNote, owner: '待填写' });
+  const rows = trace(result);
+  const trial = rows.find(row => row.kind === 'trial' && row.data.proposed)?.data;
+  assert.equal(trial?.preserveVisible, true);
+  assert.equal(trial?.result.status, 'committed');
+  const interaction = rows.find(row => row.kind === 'interaction' && row.data.phase === 'repaired')?.data;
+  assert.equal(interaction?.result.status, 'committed');
+  assert.equal(interaction?.before, '待填写');
+  assert.equal(interaction?.after, '待填写');
 });
 
 test('拒绝丢失提示、图标、类型和依赖的建议，独立识别算式业务错误', async t => {

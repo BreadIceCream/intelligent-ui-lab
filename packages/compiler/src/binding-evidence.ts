@@ -1,18 +1,15 @@
 import * as t from '@babel/types';
 import { isDeepStrictEqual } from 'node:util';
 import { componentMetadata, isChoiceOptions, matchesControlledState, type UINode } from '@iui/protocol';
-import { resolveControlEvent, type ControlKind, type ControlRead } from './control-binding';
+import { checkHandler, checkSetterKind, directControlRead } from './control-binding';
 import { CompileError, CompileLimitError } from './diagnostic';
-import type { EventEffects } from './event-effects';
 import { attributeExpression, checkExpressionBudget, literal, literalAttribute } from './expression-rules';
 import { auditNative } from './native-policy';
 import type { UnitState } from './unit-syntax';
 
 type Context = {
   names: ReadonlySet<string>;
-  effects?: EventEffects;
   states: ReadonlyMap<string, UnitState>;
-  readControl?: (expression: t.Expression, kind: ControlKind) => ControlRead | undefined;
 };
 
 // 一条错误不能证明其他属性正确。分别用正常编译规则取证，未知或不完整的字段留给模型。
@@ -46,15 +43,15 @@ export function controlBindings(node: t.JSXElement, type: UINode['type'], env: C
   }
 
   let checked = 0;
-  function audit(expr: t.Expression, writes?: Set<string>) {
+  function audit(expr: t.Expression) {
     auditNative([t.expressionStatement(expr)], {
-      names: env.names, effects: env.effects, setters, writes, check: (current, depth) => checkExpressionBudget(current, depth, ++checked),
+      names: env.names, setters, check: (current, depth) => checkExpressionBudget(current, depth, ++checked),
     });
   }
 
   const read = change && value && initial === undefined ? prove(() => {
     audit(value);
-    return env.readControl?.(value, control.kind);
+    return direct && t.isIdentifier(value) ? directControlRead(value, direct.initial, control.kind) : { projection: value };
   }) : undefined;
   const projection = read && !('directState' in read) ? value : undefined;
   let state = read && 'directState' in read ? read.directState : undefined;
@@ -69,10 +66,14 @@ export function controlBindings(node: t.JSXElement, type: UINode['type'], env: C
     }
   }
   const setup = change && !state && (!value || initial !== undefined);
-  const eventRead = read ?? (state ? { directState: state } : undefined);
-  if (handler && (!change || eventRead) && prove(() => resolveControlEvent(handler, eventRead, setters, audit, env.effects))) {
-    bindings.set(control.event, handler);
-  }
+  // 锁定已有合法字段的源码范围，不根据表达式结构猜测回调在运行时写入什么。
+  if (handler && (!change || read || state) && prove(() => {
+    audit(handler);
+    checkHandler(handler, setters);
+    const setter = t.isIdentifier(handler) ? setters.get(handler.name) : undefined;
+    if (setter) checkSetterKind(handler, env.states.get(setter)!.initial, change ? control.kind : undefined);
+    return true;
+  })) bindings.set(control.event, handler);
 
   // 选项映射有独立的归属检查，不能借通用单元修复改写已有标识。
   if (options && prove(() => {

@@ -13,7 +13,7 @@ for (const type of componentTypes) {
   const script = 'const [input,setInput]=useState(' + JSON.stringify(value) + ');' +
     'const shown=input; const [other,setOther]=useState(1);';
   const correct = change ? 'setInput' : '()=>setInput(input+1)';
-  const invalid = change ? '(v, second)=>setInput(v)' : 'arg=>setInput(input+1)';
+  const invalid = change ? 'v=>setInput(v, 1)' : '()=>setInput(input+1, 1)';
   const end = requiresCompleteChildren ? '><Text content="示例"/></' + type + '>' : '/>';
   const props = ['label="示例"', ...(change ? [control.prop + '={shown}'] : []),
     ...(options ? ['options={' + JSON.stringify(options) + '}'] : [])];

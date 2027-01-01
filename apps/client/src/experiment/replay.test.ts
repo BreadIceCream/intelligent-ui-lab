@@ -423,7 +423,8 @@ it('validates repair locations and requires the cumulative model repair in appen
 
 it.each([
   { status: 'committed', callback: 'setLead' },
-  { status: 'rejected', callback: 'next => setLead(previous => previous)' },
+  { status: 'committed', callback: 'next => setLead(previous => next.startsWith("实际") ? next : previous)' },
+  { status: 'rejected', callback: 'next => setLead(42)' },
 ] as const)('复算关联修复的真实输入、提交结果和保护标记（$status）', async ({ status, callback }) => {
   const original = await controller();
   const replay = await controller();
@@ -459,7 +460,7 @@ it.each([
       result, snapshot: original.getSnapshot(), durationMs: 0, preserveVisible: true,
     });
     if (status === 'rejected') {
-      expect(result).toMatchObject({ diagnostic: { phase: 'event', nodeId } });
+      expect(result).toMatchObject({ diagnostic: { phase: 'evaluation', nodeId } });
       journal.stream({ ...envelope, type: 'answer.complete', usage: { inputTokens: 5, outputTokens: 4 } });
       journal.finish('failed');
       const record = parseExperiment(serializeReplay(journal.getSnapshot()));

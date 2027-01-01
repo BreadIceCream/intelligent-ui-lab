@@ -1,6 +1,4 @@
-import { effectiveSliderStep, type UINode } from '@iui/protocol';
-import { formatNumber } from './format-number';
-import { useCopyEntryRef, useCopyNumberRef } from './copy-scope';
+import { effectiveSliderStep, formatNumber, type UINode } from '@iui/protocol';
 import type { CSSProperties } from 'react';
 import { IconGlyph } from './content';
 import { ControlDescription, useControlDescription } from './control-description';
@@ -21,7 +19,6 @@ type SliderProps = SliderAppearance & {
 
 export function Slider({ label, min, max, value, size, tone, step, prefix, unit, showBounds = true, disabled, description, onChange }: SliderProps) {
   const { id, descriptionId } = useControlDescription(description);
-  const copyRef = useCopyNumberRef<HTMLOutputElement>(value, undefined, unit, prefix);
   const span = max - min;
   const progress = Number.isFinite(span)
     ? (value - min) / span
@@ -35,7 +32,7 @@ export function Slider({ label, min, max, value, size, tone, step, prefix, unit,
     <div className="iui-slider" data-size={size} data-tone={tone} data-disabled={disabled}>
       <div className="iui-slider-header">
         <label htmlFor={id}>{label}</label>
-        <output ref={copyRef} className="iui-slider-value" htmlFor={id} aria-live="off">{displayValue}</output>
+        <output className="iui-slider-value" htmlFor={id} aria-live="off">{displayValue}</output>
       </div>
       <input
         id={id}
@@ -101,13 +98,11 @@ type InputProps = Pick<Extract<UINode, { type: 'Input' }>['props'], 'description
 
 export function Input({ label, value, size, placeholder, disabled, description, inputMode, radius, onChange }: InputProps) {
   const { id, descriptionId } = useControlDescription(description);
-  const copyRef = useCopyEntryRef<HTMLInputElement>(value);
 
   return (
     <div className="iui-field" data-size={size} data-disabled={disabled}>
       <label htmlFor={id}>{label}</label>
       <input
-        ref={copyRef}
         className="iui-input"
         id={id}
         type="text"

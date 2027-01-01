@@ -1,3 +1,4 @@
+import { isReferenceLiteral } from '@iui/compiler';
 import { componentMetadata, isOptionRepairInput, isReservedStateName, maxRepairTargets, maxUnitSetupLength,
   maxUnitSourceLength, nativeGlobalNames, isReasoningEffort, type RepairTargetInput } from '@iui/protocol';
 import OpenAI from 'openai';
@@ -50,7 +51,7 @@ const instructions = [
   '不得增加声明、赋值、事件、异步代码或外部访问。label 只返回简短的单行纯文字，不提供 HTML、Markdown、引号或代码。',
   '只返回约定的 JSON。',
 ].join('\n');
-const referenceInstruction = 'reference 可以是普通读取或对象字段值，只从该目标的 available 中选择一个完全相同的状态名。不要重写键或其他代码。';
+const referenceInstruction = 'reference 可以是普通读取或对象字段值，只替换未声明的引用。从 available 逐字选择现有绑定名。仅当 allowLiteral 为 true 时也可返回一个 JavaScript 标量字面量。语义不明返回 null。';
 const optionInstruction = 'option 的 source 是原文中的单选标识。根据含义从该目标的 available 中逐字返回一个已有标签。只返回标签字符串或 null，不能返回索引、源码或解释。';
 const propertiesInstruction = [
   'properties 只返回 source 对应的对象属性片段，不加外层大括号。context.before 和 context.after 仅是相邻的静态键名。',
@@ -87,8 +88,8 @@ function hasCredential(text: string, apiKey: string): boolean {
   return text.includes(apiKey) || credential.test(text);
 }
 
-function isChoiceKind(kind: RepairInput['kind']): kind is 'reference' | 'option' {
-  return kind === 'reference' || kind === 'option';
+function usesChoiceSchema({ kind, allowLiteral }: RepairInput) {
+  return (kind === 'reference' && !allowLiteral) || kind === 'option';
 }
 
 function namesWithinLimit(names: string[], limit: number): boolean {
@@ -199,16 +200,18 @@ function requestInput(config: RepairConfig, apiKey: string, question: string, ta
   const seen = new Set<string>();
   const selected: RepairInput[] = [];
   for (const target of targets) {
-    const { id, kind, source, available, required, problem, context } = target;
+    const { id, kind, source, available, required, problem, context, allowLiteral } = target;
     const unit = kind === 'unit';
     const selectsNames = kind === 'reference' || kind === 'properties';
     if (typeof id !== 'string' || !targetID.test(id) || seen.has(id)
       || (!unit && !selectsNames && kind !== 'expression' && kind !== 'label' && kind !== 'option')
+      || (allowLiteral !== undefined && (kind !== 'reference' || allowLiteral !== true))
       || (unit && targets.length !== 1)
       || typeof source !== 'string' || source.length > (unit ? maxUnitSourceLength : maxSourceLength)
       || typeof problem !== 'string' || problem.length > 200
       || (kind === 'option' ? !isOptionRepairInput(target) : !namesWithinLimit(available, 32) || !namesWithinLimit(required, 16))
-      || (selectsNames && (!source.trim() || available.length === 0 || new Set(available).size !== available.length))
+      || (selectsNames && (!source.trim() || (!allowLiteral && available.length === 0)
+        || new Set(available).size !== available.length))
       || (kind === 'reference' && required.length !== 0)
       || (kind === 'properties' && (source.trimStart().startsWith('{') || source.includes('\u0000')
         || new Set(required).size !== required.length || required.some(name => !available.includes(name))))
@@ -219,7 +222,7 @@ function requestInput(config: RepairConfig, apiKey: string, question: string, ta
     const neighbors = kind === 'properties' ? propertyContext(context, apiKey) : undefined;
     const scope = unit ? projectUnitScope(target, apiKey) : undefined;
     selected.push({ id, kind, source, available: [...available], required: [...required], problem,
-      ...(neighbors && { context: neighbors }), ...(scope && { scope }) });
+      ...(allowLiteral && { allowLiteral }), ...(neighbors && { context: neighbors }), ...(scope && { scope }) });
   }
   return { question, targets: selected };
 }
@@ -251,7 +254,7 @@ function format(targets: readonly RepairInput[]): OpenAI.Responses.ResponseTextC
   } else {
     const unconstrainedIds: string[] = [];
     for (const target of targets) {
-      if (isChoiceKind(target.kind)) items.push(repairItem([target.id], { type: ['string', 'null'], enum: [...target.available, null] }));
+      if (usesChoiceSchema(target)) items.push(repairItem([target.id], { type: ['string', 'null'], enum: [...target.available, null] }));
       else unconstrainedIds.push(target.id);
     }
     if (unconstrainedIds.length) items.push(repairItem(unconstrainedIds, {
@@ -274,9 +277,10 @@ function format(targets: readonly RepairInput[]): OpenAI.Responses.ResponseTextC
   };
 }
 
-function validReplacement(value: string, { kind, available, scope }: RepairInput, apiKey: string): boolean {
+function validReplacement(value: string, { kind, available, scope, allowLiteral }: RepairInput, apiKey: string): boolean {
   if (hasCredential(value, apiKey)) return false;
-  if (isChoiceKind(kind)) return available.includes(value);
+  if (kind === 'reference') return available.includes(value) || (allowLiteral === true && isReferenceLiteral(value));
+  if (kind === 'option') return available.includes(value);
   const text = value.trimStart();
   if (kind === 'unit') {
     return value.length <= maxUnitSourceLength && !value.includes('\u0000')

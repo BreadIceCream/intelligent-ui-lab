@@ -346,8 +346,8 @@ it.each(['cfg', 'legacy', 'json'] as const)('describes enabled data operations i
 });
 
 it.each([
-  ['expanded', 'Intelligent UI 输出指令 v19-expanded'],
-  ['compact', 'Intelligent UI 输出指令 v19'],
+  ['expanded', 'Intelligent UI 输出指令 v20-expanded'],
+  ['compact', 'Intelligent UI 输出指令 v20'],
 ] as const)('builds versioned %s instructions without SDK settings, secrets or evaluation topics', (layout, heading) => {
   const instructions = () => layout === 'expanded' ? buildInstructions('legacy', 'expanded') : buildInstructions('legacy');
   const baseline = instructions();
@@ -376,7 +376,7 @@ it('covers the same component registry in the page groups and production topics'
 
 it.each(modelProtocols)('compiles the %s initial example and all generated component examples', async protocol => {
   const prompt = buildGenerationInstructions(protocol, false);
-  expect(prompt.startsWith('Intelligent UI 输出指令 v19\n')).toBe(true);
+  expect(prompt.startsWith('Intelligent UI 输出指令 v20\n')).toBe(true);
   expect(Buffer.byteLength(prompt)).toBeLessThan(Buffer.byteLength(buildInstructions(protocol)));
   expect(prompt).toContain('静态内容可用 Markdown');
   expect(prompt).toContain('空数组和空字符串是否适用于某字段，以该字段契约为准');
@@ -423,6 +423,9 @@ it.each(modelProtocols)('%s 实际各轮指令说明可选能力，示例不指�
     const guidance = prompt.split('组件索引')[0];
     expect(guidance).toContain('示例仅供参考');
     expect(guidance).toContain('具名回调');
+    expect(guidance).toContain('回调工厂');
+    expect(guidance).toContain('formatNumber(value, precision)');
+    expect(guidance).not.toContain('不可转交');
     expect(guidance).toContain('key 是单独的身份标识');
     if (!lookup) expect(guidance).toContain('无法确认必填项或约束时，改用已知合法的组件或 Markdown');
     if (protocol === 'legacy') expect(guidance).toContain('JSX 表达式可求值，事件回调在触发时执行');

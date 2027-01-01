@@ -1,6 +1,7 @@
 import type { NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import { isReservedStateName } from '@iui/protocol';
+import { allowedName } from './unit-syntax';
 
 type Field = {
   key: string;
@@ -46,22 +47,17 @@ function describeFields(object: t.ObjectExpression): Field[] | null {
   return fields;
 }
 
-// 仅为根因构造，正常编译不建立第二份索引。positions 来自已审计的顶层状态声明。
-export function referenceReader(positions: ReadonlyMap<string, number>) {
+// 仅为根因投影名称，不发送声明源码或值。
+export function referenceReader(positions: ReadonlyMap<string, number>, states: ReadonlySet<string>) {
   const objects = new WeakMap<t.ObjectExpression, Field[] | null>();
   return (path: NodePath<t.Identifier>, owner: t.Statement): ReferenceSite => {
     const { name, start, end, loc } = path.node;
     if (start == null || end == null || !loc) throw new Error('缺少引用原文位置');
-    function visible(state: string) {
-      const declared = positions.get(state);
-      if (declared == null || declared > start! || state.length > 64 || isReservedStateName(state)) return false;
-      const binding = path.scope.getBinding(state);
-      return !binding || binding.scope.path.isProgram();
-    }
-    const available: string[] = [];
-    for (const state of positions.keys()) {
-      if (visible(state)) available.push(state);
-      if (available.length >= 32) break;
+    function visible(name: string) {
+      if (!allowedName(name)) return false;
+      const binding = path.scope.getBinding(name);
+      const declared = !binding || binding.scope.path.isProgram() ? positions.get(name) : binding.path.node.end;
+      return declared != null && declared <= start!;
     }
     let deferred = false;
     let field: ReferenceSite['field'];
@@ -98,7 +94,15 @@ export function referenceReader(positions: ReadonlyMap<string, number>) {
     }
     // 右邻是否绑定由作用域决定，不能用投影给模型的名称上限决定。
     const next = field?.fields[field.index + 1];
-    const adjacentState = next?.shorthand && visible(next.key) ? next.key : undefined;
+    const visibleState = (name: string) => states.has(name) && visible(name) &&
+      path.scope.getBinding(name)?.scope.path.isProgram() !== false;
+    const adjacentState = next?.shorthand && visibleState(next.key) ? next.key : undefined;
+    const available: string[] = [];
+    const names = field ? states : new Set([...positions.keys(), ...Object.keys(path.scope.getAllBindings())]);
+    for (const name of names) {
+      if (field ? visibleState(name) : visible(name)) available.push(name);
+      if (available.length >= 32) break;
+    }
     return { name, start, end, line: loc.start.line, column: loc.start.column + 1, adjacentState,
       available, deferred, role: restricted ? 'restricted' : field ? 'field' : 'read', field };
   };

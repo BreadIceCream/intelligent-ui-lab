@@ -12,6 +12,7 @@ type ElementIdentity = { nodeId: string; eventId?: string };
 export type IdentityPlan = {
   elements: ReadonlyMap<number, ElementIdentity>;
   markdown: ReadonlyMap<Markdown, string>;
+  repairs: readonly RepairIdentity[];
 };
 
 /** 修复片段坐标来自本次有效源码。原文起点和原节点占用的编号独立于本次替换长度。 */
@@ -19,7 +20,7 @@ export type RepairIdentity = {
   start: number;
   end: number;
   originalStart: number;
-  reserved: { nodes: number; events: number };
+  reserved: { nodes: number; events: number; eventGrants?: (string[] | null)[]; localStates?: string[] };
 };
 
 export function createIdentityPlan(items: SourceItem[], repairs: readonly RepairIdentity[] = []): IdentityPlan {
@@ -33,7 +34,7 @@ export function createIdentityPlan(items: SourceItem[], repairs: readonly Repair
 
   function countNode(line: number, column?: number) {
     if (actualCount++ >= maxTemplateNodes) {
-      throw new CompileLimitError('compile', line, `模板最多 ${maxTemplateNodes} 个节点`, column);
+      throw new CompileLimitError('compile', line, `模板最多 ${maxTemplateNodes} 个节点`, column, { code: 'compile.complexity-limit' });
     }
   }
 
@@ -57,7 +58,7 @@ export function createIdentityPlan(items: SourceItem[], repairs: readonly Repair
     const line = loc?.start.line ?? 1;
     const column = loc ? loc.start.column + 1 : undefined;
     if (depth > maxTemplateDepth) {
-      throw new CompileLimitError('compile', line, `模板最多 ${maxTemplateDepth} 层`, column);
+      throw new CompileLimitError('compile', line, `模板最多 ${maxTemplateDepth} 层`, column, { code: 'compile.complexity-limit' });
     }
     countNode(line, column);
     const repaired = node.start == null || !repairs.length ? undefined : repairedId(node.start);
@@ -79,5 +80,5 @@ export function createIdentityPlan(items: SourceItem[], repairs: readonly Repair
       markdown.set(item, `n${nodeCount++}`);
     }
   }
-  return { elements, markdown };
+  return { elements, markdown, repairs };
 }

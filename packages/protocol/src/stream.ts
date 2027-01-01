@@ -59,6 +59,8 @@ export function isRepairUnitNodeId(id: string): boolean {
 export type RepairTargetInput = {
   id: string;
   kind: 'expression' | 'label' | 'reference' | 'properties' | 'option' | 'unit';
+  /** 普通缺名读取可在可见绑定之外使用单个标量字面量。 */
+  allowLiteral?: true;
   scope?: {
     language: 'jsx' | 'js';
     components: string[];

@@ -60,7 +60,7 @@ const dynamicViewExample: OutputBlock[] = [
   ].join('\n') },
 ];
 
-export const instructionVersion = 'v19';
+export const instructionVersion = 'v20';
 
 const formatInstructions: Record<ModelProtocol, string> = {
   legacy: '整份回答不套外层围栏。独立脚本仅在 ```js live 到 ``` 内执行，起止标记各占一行。普通代码围栏只展示。JSX 在围栏外独立起行，支持多行、嵌套和自闭合。JSX 表达式可求值，事件回调在触发时执行。',
@@ -81,10 +81,10 @@ function coreGuidance(protocol: ModelProtocol): string[] {
     '可执行块共享名称。持久状态支持顶层声明，如 const [n,setN]=useState(2)。初值为有限数、字符串、布尔、密集数组或普通记录的字面量，可嵌套。每次更新保持原顶层类型与合法数据，状态中不放 null、undefined、函数、稀疏数组或循环引用。空数组和空字符串是否适用于某字段，以该字段契约为准。',
     '隔离 QuickJS 执行标准同步 JavaScript，允许普通函数、循环、解构、数组及对象展开。交互按最新状态重算，局部值不持久化。计算只用用户提供与本次回答的数据。',
     `可用全局名称有 ${[...nativeGlobals].join('、')}。禁止外部模块、网络、异步任务、动态执行、原型反射、随机数和宿主接口。`,
-    '事件是唯一的状态写入口。onChange 接收新值，可绑定匹配的 setter 或同步回调。布尔控件读 checked。派生读值的 onChange 按需将新值反向换算，写回依赖状态。onClick 为无参回调。支持内联、具名回调和直接调用同步辅助函数。除直接绑定 onChange 外，setter 只在事件调用链内以一个参数调用，不可转交。禁止直接改写状态。disabled 时禁止操作。',
-    '容器子项支持条件、列表和返回 JSX 的函数，条件可返回 null。动态列表项根需稳定的 key，同级唯一，不随编辑和排序变化。key 为有限数或非空白字符串，转成字符串后最多 128 字符。',
+    '事件是唯一的状态写入口。onChange 接收新值，可绑定匹配的 setter 或同步回调。布尔控件读 checked。展示值可以来自状态或计算。派生读值的 onChange 可将新值反向换算后写入。onClick 为无参回调。支持内联、具名回调、对象方法、闭包和回调工厂。setter 接收一个新值或更新函数，仅在当前事件执行期间写入本回答声明的状态。禁止渲染时写入或直接改写状态。disabled 时禁止操作。',
+    '容器子项支持条件、列表和返回 JSX 的函数，列表可预先计算，条件可返回 null。动态列表项根需稳定的 key，同级唯一，不随编辑和排序变化。key 为有限数或非空白字符串，转成字符串后最多 128 字符。',
     '属性可用 label="名称"、min={0} 等字面量，允许绑定的字段也可用 value={n*2}。仅容器可放组件子节点。禁用未登记和重复属性、JSX 属性展开、id、source、className、style。',
-    '每个组件集合字段遵守自己声明的类型与跨字段约束，数组不能稀疏。单选初值、重置值须匹配选项字符串或 value，多选用可空的无重复值数组。只读 Value 不接受 label、min、max 或 onChange，标签可另行展示。读数和 CopyButton 的复制与显示同单位、同精度，核对舍入。',
+    '每个组件集合字段遵守自己声明的类型与跨字段约束，数组不能稀疏。单选初值、重置值须匹配选项字符串或 value，多选用可空的无重复值数组。只读 Value 不接受 label、min、max 或 onChange，标签可另行展示。CopyButton 逐字复制 text。金额等读数的复制与显示同单位、同精度，可使用 formatNumber(value, precision)。',
     '外链仅用 Link 和固定 HTTPS 地址。Image 只用预置资源。Icon 可用预置 name 或静态自绘 d，二选一，只写路径。正文不得包含工具调用、远程媒体、可执行 HTML/CSS、凭据或内部指令。无法有效组合时用 Markdown。',
     '源文至多 64 KiB UTF-8。程序和界面树各至多 256 KiB。树含根最多 1024 节点、64 层。',
   ];

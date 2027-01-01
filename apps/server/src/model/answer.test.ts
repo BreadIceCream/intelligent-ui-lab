@@ -556,6 +556,16 @@ it('keeps a visible card heading and only names attributes from the shared catal
   expect(output.log.at(-1)).toMatchObject({ type: 'answer.error', partial: true });
 });
 
+it('publishes a fixed protocol diagnostic without exposing the unrecognized source marker', async () => {
+  vi.mocked(streamModel).mockImplementationOnce(async function* () { yield '@@privateMarker\nsecret\n@@end\n'; });
+  const output = channel();
+  await runAnswer({ ...request, protocol: 'cfg' }, output);
+  expect(output.log.filter(event => event.type === 'diagnostic')).toEqual([{
+    schemaVersion: 1, answerId: request.answerId, type: 'diagnostic', stage: 'protocol', line: 1, column: 3,
+    message: 'CFG 内容块必须以 @@md、@@js 或 @@jsx 开始，标记后需要换行。',
+  }]);
+});
+
 it('relays all live text, publishes multiple safe diagnostics with a snapshot and keeps later content', async () => {
   const chunks = [
     '```js live\nconst [n, setN] = useState(2);\n```\n<Card>\n  <Slider label="数量" value={n} onChange={setN} />\n',

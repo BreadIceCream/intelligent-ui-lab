@@ -5,7 +5,7 @@ import { evaluateActionWrite, prepareStateWrite, stateBudgetError, type WriteDia
 import { materialize, type MaterializedTree, type VisualRecovery } from './materialize';
 import type { DynamicBinding } from './render-program';
 import { preservesVisible } from './preserve-visible';
-import { probeRepairInteractions, repairProbeBudget } from './repair-interactions';
+import { probeRepairInteractions, repairProbeBudget, type RepairProbeObservation } from './repair-interactions';
 import { reuseTree, sameData } from './reuse-tree';
 
 export type RuntimeDiagnostic = Readonly<Diagnostic & {
@@ -26,6 +26,7 @@ export type RuntimeSnapshot = Readonly<{
   program: ProgramSnapshot | null;
   tree: UINode | null;
   diagnostic: RuntimeDiagnostic | null;
+  repairObservations?: readonly RepairProbeObservation[];
   visualRecoveries: readonly VisualRecovery[];
   visualRecoveryCount: number;
 }>;
@@ -171,16 +172,19 @@ export class RuntimeController {
         }
       }
 
+      let repairObservations: readonly RepairProbeObservation[] | undefined;
       if (probeBudget) {
-        const failure = await this.runEvaluation(() => probeRepairInteractions(
+        const probe = await this.runEvaluation(() => probeRepairInteractions(
           this.engine, program, merged.state, trial, published, this.recoverAppearance, active, probeBudget,
         ), signal);
         if (this.disposed || signal?.aborted || program.version <= this.snapshot.version) return { status: 'ignored' };
         if (!active()) continue;
-        if (failure) return this.reject(failure.phase, program.version, failure.diagnostic);
+        if (!probe) return { status: 'ignored' };
+        if (!probe.ok) return this.reject(probe.phase, program.version, probe.diagnostic);
+        repairObservations = probe.observations;
       }
 
-      return this.commit(program, merged.state, baseline.stateRevision, trial);
+      return this.commit(program, merged.state, baseline.stateRevision, trial, undefined, repairObservations);
     }
   }
 
@@ -316,8 +320,10 @@ export class RuntimeController {
     stateRevision: number,
     { outputs, tree, bindings, visualRecoveries, visualRecoveryCount, eventSerial }: CandidateTree,
     event?: UIEvent,
+    repairObservations?: readonly RepairProbeObservation[],
   ): RuntimeResult {
-    const { eventCount, lastEvent } = this.snapshot;
+    const { eventCount, lastEvent, version } = this.snapshot;
+    const observations = repairObservations ?? (program.version === version ? this.snapshot.repairObservations : undefined);
     this.dynamicBindings = bindings;
     this.eventSerial = eventSerial;
     this.publish(freezeData({
@@ -325,6 +331,7 @@ export class RuntimeController {
       eventCount: event === undefined ? eventCount : eventCount + 1, lastEvent: event ?? lastEvent,
       state, outputs, program, tree: reuseTree(this.snapshot.tree, tree), diagnostic: null,
       visualRecoveries, visualRecoveryCount,
+      ...(observations?.length ? { repairObservations: observations } : {}),
     }));
     return { status: 'committed' };
   }

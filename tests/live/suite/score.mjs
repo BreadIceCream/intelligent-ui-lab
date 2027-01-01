@@ -6,15 +6,18 @@ function business(item, page) {
   if (!item.interactive && page.hasUI) return false;
   const { steps, pass } = page.suite;
   if (!Array.isArray(steps)) return null;
-  // 最终判定读取实际观察，而不是直接采用浏览器报告中的布尔值。
+  // 复算实际观察，继续检查其他已完成步骤，以保留可确认的反例。
+  let confirmed = true;
   for (const [index, { expect, action }] of item.steps.entries()) {
     const step = steps[index];
     if (step?.index !== index || !step.observation) return null;
     const blocked = action?.kind === 'click' && action.allowDisabled && step.blocked === true && step.acted === false;
     if (!blocked && step.acted !== Boolean(action)) return null;
-    if (!checkStep(expect, step.observation).pass) return false;
+    const checked = checkStep(expect, step.observation).pass;
+    if (checked === false) return false;
+    if (checked === null) confirmed = false;
   }
-  return steps.length === item.steps.length && pass === true ? true : null;
+  return confirmed && steps.length === item.steps.length && pass === true ? true : null;
 }
 
 function retainedBeforeEnd({ early, upstreamDoneMs }) {

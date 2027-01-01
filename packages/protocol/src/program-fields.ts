@@ -1,5 +1,5 @@
 import type { ProgramPlan, Scalar, StateValue } from './types';
-import { lookupState, readStateValue, readStateWrites } from './state-data';
+import { lookupState, readStateValue, readStateWrites, readTransaction } from './state-data';
 import { matchesControlledState, type TargetKind } from './program-targets';
 import {
   ValidationError, atField, atIndex, checkFields, fail, readArray, readEventId, readNonEmptyString, readObject, readString,
@@ -57,12 +57,12 @@ export function readOutputs(input: unknown, site: Site): Set<string> {
 
 function readAction(input: unknown, state: string, states: Record<string, StateValue>, site: Site) {
   const data = readObject(input, site);
-  checkFields(data, ['source', 'writes'], site);
+  checkFields(data, ['source', 'writes', 'transaction'], site);
   const source = readString(data.source, atField(site, 'source'));
   const writesSite = atField(site, 'writes');
   const writes = readStateWrites(data.writes, states, writesSite);
-  if (!writes.includes(state)) fail(writesSite, '写入状态必须包含当前控件绑定的状态');
-  return { source, writes };
+  if (!data.transaction && !writes.includes(state)) fail(writesSite, '写入状态必须包含当前控件绑定的状态');
+  return { source, writes, ...readTransaction(data, site) };
 }
 
 export type BoundControl = {

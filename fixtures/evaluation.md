@@ -9,7 +9,8 @@ const [budget, setBudget] = useState(true);
 const [note, setNote] = useState("");
 const done = [data, api, index, budget].filter(item => item).length;
 const cost = jobs * 168 / 1000;
-const summary = day + " · " + jobs + " 项任务 · $" + cost + " · " + done + "/4 完成";
+const costPrecision = 2;
+const summary = day + " · " + jobs + " 项任务 · $" + formatNumber(cost, costPrecision) + " · " + done + "/4 完成";
 ```
 <Card gap="lg">
   <Row align="center" wrap>
@@ -40,7 +41,7 @@ const summary = day + " · " + jobs + " 项任务 · $" + cost + " · " + done +
           <Icon name="wallet" label="预算" size="sm" color="secondary" />
           <Text color="secondary" size="sm">预计运行成本</Text>
         </Row>
-        <Value value={cost} prefix="$" emphasis />
+        <Value value={cost} precision={costPrecision} prefix="$" emphasis />
         <Badge dot tone={cost > 30 ? "warning" : "success"} content={cost > 30 ? "超出预算" : "预算充足"} />
       </Card>
     </Grid>

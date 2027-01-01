@@ -62,11 +62,11 @@
 
 ## 读数与业务复制
 
-`Value` 在应用倍率和偏移后格式化读数。省略 `precision` 时，整数保持整数，非整数四舍五入并显示两位小数。显式设置 0–6 时固定显示对应位数，整数也可补零。`unit="%"` 直接添加百分号，输入采用百分数刻度。例如 `value={77}` 显示 `77%`。`tone="accent"` 用主题色强调读数。[数值格式](../packages/components/src/format-number.ts) · [读数渲染](../packages/renderer-react/src/tree-renderer.tsx)
+`Value` 在应用倍率和偏移后格式化读数。省略 `precision` 时，整数保持整数，非整数四舍五入并显示两位小数。显式设置 0–6 时固定显示对应位数，整数也可补零。`unit="%"` 直接添加百分号，输入采用百分数刻度。例如 `value={77}` 显示 `77%`。`tone="accent"` 用主题色强调读数。[数值格式](../packages/protocol/src/display-number.ts) · [读数渲染](../packages/renderer-react/src/tree-renderer.tsx)
 
-业务复制使用同一回答树中当前可见的读数。合法 JSON 保留原有结构、键、缩进和字符串字段，数值仍为数字。普通文本识别带单位、前缀或明确标签的读数，也可处理单独数值。多个精度互相冲突时保留原值。缺少明确精度的 JSON 数字只在能确认二进制浮点尾差时收敛。[业务复制实现](../packages/components/src/copy-numbers.ts) · [复制作用域](../packages/components/src/copy-scope.tsx)
+`CopyButton` 逐字复制 `text`。生成业务报告时，JS 计算可用 `formatNumber(amount, precision)` 格式化指定读数，并把同一 `precision` 传给 `Value`。文本可拼接单位和前缀。若 JSON 金额需要保持数值类型，先将该字段转为 `Number(formatNumber(amount, precision).replaceAll(',', ''))`，再用 `JSON.stringify` 序列化整个对象。[复制实现](../packages/components/src/primitives.tsx)
 
-业务报告可用 JSON 字符串保存日期和编号。长整数和可识别的用户录入值保持原值。检查器逐字复制所选源码，脱敏摘要按统计字段导出，完整回放保留实际事件和数值精度。[记录与回放](model-evaluation.md#页面检查器与本地回放)
+业务报告可用 JSON 字符串保存日期、长编号和用户原文。检查器逐字复制所选源码，脱敏摘要按统计字段导出，完整回放保留实际事件和数值精度。[记录与回放](model-evaluation.md#页面检查器与本地回放)
 
 ## 默认视觉规范
 

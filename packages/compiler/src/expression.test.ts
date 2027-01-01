@@ -1,7 +1,11 @@
 import { parse, parseExpression } from '@babel/parser';
 import { expect, it } from 'vitest';
+import { evaluateActionWrite } from '../../runtime/src/event-writes';
 import { createQuickJSEngine } from '../../runtime/src/quickjs';
 import { ScriptScope } from './expression';
+
+const click = { type: 'click', nodeId: 'node', eventId: 'event' } as const;
+const change = (value: number) => ({ ...click, type: 'change' as const, value });
 
 function script(scope: ScriptScope, source: string, startLine = 1) {
   scope.add(parse(source, { startLine, sourceType: 'module' }).program.body);
@@ -127,20 +131,20 @@ it('compiles direct setters and calculates atomic writes from current values and
   const scope = new ScriptScope();
   script(scope, 'const [count, setCount] = useState(2); const [note, setNote] = useState(0);');
   expect(scope.action(parseExpression('setCount'), 'count')).toEqual({ state: 'count' });
-  expect(() => scope.action(parseExpression('setCount'), 'note')).toThrow(/对应控件/);
   const control = scope.action(parseExpression(`incoming => {
     setCount(incoming);
     setCount(prev => prev + 1);
     setNote(count + 1);
   }`), 'count');
-  expect(control).toMatchObject({ state: 'count', action: { writes: ['count', 'note'] } });
+  expect(control).toMatchObject({ state: 'count', action: { writes: ['count', 'note'], transaction: true } });
   const button = scope.action(parseExpression('() => { setCount(prev => prev + 1); setCount(prev => prev + 1); }'));
   const engine = await createQuickJSEngine();
   try {
-    await expect(engine.evaluate(control.action!.source, { count: 30, note: 0, $event: 35 }, control.action!.writes))
-      .resolves.toEqual({ count: 36, note: 31 });
-    await expect(engine.evaluate(button.action!.source, { count: 30, note: 0 }, button.action!.writes))
-      .resolves.toEqual({ count: 32 });
+    const state = { count: 30, note: 0 };
+    await expect(evaluateActionWrite(engine, state, control.action!, control.state, change(35)))
+      .resolves.toEqual({ ok: true, nextState: { count: 36, note: 31 } });
+    await expect(evaluateActionWrite(engine, state, button.action!, button.state, click))
+      .resolves.toEqual({ ok: true, nextState: { count: 32, note: 0 } });
   } finally {
     engine.dispose();
   }
@@ -149,10 +153,11 @@ it('compiles direct setters and calculates atomic writes from current values and
 it('rejects an invalid intermediate setter value even if a later call would replace it', async () => {
   const scope = new ScriptScope();
   script(scope, 'const [count, setCount] = useState(2);');
-  const { action } = scope.action(parseExpression('() => { setCount(1 / 0); setCount(3); }'));
+  const { action, state } = scope.action(parseExpression('() => { setCount(1 / 0); setCount(3); }'));
   const engine = await createQuickJSEngine();
   try {
-    await expect(engine.evaluate(action!.source, { count: 2 }, action!.writes)).rejects.toThrow();
+    await expect(evaluateActionWrite(engine, { count: 2 }, action!, state, click))
+      .resolves.toMatchObject({ ok: false, phase: 'evaluation' });
   } finally {
     engine.dispose();
   }
@@ -174,34 +179,60 @@ it.each([
   'const [value, setValue] = useState({ ["field"]: 1 });',
   'const [value, setValue] = useState({ constructor: 1 });',
   'const [$event, setEvent] = useState(1);',
-  'const [value, setValue] = useState(1); const invalid = setValue(2);',
   'const deep = ' + '!'.repeat(65) + 'false;',
 ])('rejects unsupported code with its source position %#', source => {
   expect(() => script(new ScriptScope(), source, 7)).toThrow(expect.objectContaining({ stage: 'compile', line: 7 }));
 });
 
-it.each([
-  'v => setNote(v)', '() => fetch("example.invalid")', '() => { count = 3; }',
-  '() => setCount()', '() => setCount(1, 2)', '() => { const write = setCount; write(3); }',
-])
-('rejects unbound and unsupported event updates %#', callback => {
-  const scope = new ScriptScope();
-  script(scope, 'const [count, setCount] = useState(2); const [note, setNote] = useState(0);');
-  expect(() => scope.action(parseExpression(callback), 'count')).toThrow();
-});
+it.each(['() => fetch("example.invalid")', '() => { count = 3; }'])(
+  'rejects undeclared capabilities and direct assignment to read-only state %#', callback => {
+    const scope = new ScriptScope();
+    script(scope, 'const [count, setCount] = useState(2); const [note, setNote] = useState(0);');
+    expect(() => scope.action(parseExpression(callback), 'count')).toThrow();
+  },
+);
 
-it('constrains the event arity and lets QuickJS handle updater parameter defaults', async () => {
+it.each(['() => { const write = setCount; write(); }', '() => { const write = setCount; write(1, 2); }'])(
+  'rejects invalid arguments passed through a setter alias during the transaction: %s', async callback => {
+    const scope = new ScriptScope();
+    script(scope, 'const [count, setCount] = useState(2);');
+    const { action, state } = scope.action(parseExpression(callback), 'count');
+    const engine = await createQuickJSEngine();
+    try {
+      await expect(evaluateActionWrite(engine, { count: 2 }, action!, state, change(7)))
+        .resolves.toMatchObject({ ok: false, phase: 'evaluation' });
+    } finally { engine.dispose(); }
+  },
+);
+
+it.each(['v => setNote(v)', 'v => { const write = setNote; write(v); }'])(
+  'writes a declared state through an independent display binding: %s', async callback => {
+    const scope = new ScriptScope();
+    script(scope, 'const [count, setCount] = useState(2); const [note, setNote] = useState(0);');
+    const { action, state } = scope.action(parseExpression(callback), 'count');
+    const engine = await createQuickJSEngine();
+    try {
+      await expect(evaluateActionWrite(engine, { count: 2, note: 0 }, action!, state, change(7)))
+        .resolves.toEqual({ ok: true, nextState: { count: 2, note: 7 } });
+    } finally { engine.dispose(); }
+  },
+);
+
+it('passes one change value and lets QuickJS handle missing callback arguments and updater defaults', async () => {
   const scope = new ScriptScope();
   script(scope, 'const [count, setCount] = useState(2);');
-  expect(() => scope.action(parseExpression('(value, extra) => setCount(value + extra)'), 'count')).toThrow();
-  const control = scope.action(parseExpression('(value = 0) => setCount(value)'), 'count');
+  const control = scope.action(parseExpression('(value = 0, extra = 2) => setCount(value + extra)'), 'count');
+  const invalid = scope.action(parseExpression('(value, extra) => setCount(value + extra)'), 'count');
   const button = scope.action(parseExpression('() => setCount((previous = 0) => previous + 1)'));
   const engine = await createQuickJSEngine();
   try {
-    await expect(engine.evaluate(control.action!.source, { count: 2, $event: 7 }, control.action!.writes))
-      .resolves.toEqual({ count: 7 });
-    await expect(engine.evaluate(button.action!.source, { count: 2 }, button.action!.writes))
-      .resolves.toEqual({ count: 3 });
+    const state = { count: 2 };
+    await expect(evaluateActionWrite(engine, state, control.action!, control.state, change(7)))
+      .resolves.toEqual({ ok: true, nextState: { count: 9 } });
+    await expect(evaluateActionWrite(engine, state, invalid.action!, invalid.state, change(7)))
+      .resolves.toMatchObject({ ok: false, phase: 'evaluation' });
+    await expect(evaluateActionWrite(engine, state, button.action!, button.state, click))
+      .resolves.toEqual({ ok: true, nextState: { count: 3 } });
   } finally {
     engine.dispose();
   }
@@ -216,11 +247,13 @@ it('updates structured state and rejects incompatible or invalid intermediate da
   const engine = await createQuickJSEngine();
   try {
     const initial = Object.fromEntries(scope.states);
-    await expect(engine.evaluate(edit.source, initial, edit.writes, { items: 'data' })).resolves.toEqual({
+    await expect(evaluateActionWrite(engine, initial, edit, 'items', click)).resolves.toEqual({ ok: true, nextState: {
       items: [{ id: 'a', name: '甲' }, { id: 'b', name: '乙' }],
-    });
-    await expect(engine.evaluate(drift.source, initial, drift.writes, { items: 'data' })).rejects.toThrow();
-    await expect(engine.evaluate(invalid.source, initial, invalid.writes, { items: 'data' })).rejects.toThrow();
+    } });
+    await expect(evaluateActionWrite(engine, initial, drift, 'items', click))
+      .resolves.toMatchObject({ ok: false, phase: 'evaluation' });
+    await expect(evaluateActionWrite(engine, initial, invalid, 'items', click))
+      .resolves.toMatchObject({ ok: false, phase: 'evaluation' });
   } finally {
     engine.dispose();
   }

@@ -7,9 +7,9 @@ import { CompileError } from './diagnostic';
 import { arithmeticOperators } from './expression-rules';
 import { associateOption, optionReader } from './option-edits';
 import { compileItems } from './program';
-import { referenceEdits, validateProperties, type ReferenceEdit } from './reference-edits';
+import { isReferenceLiteral, referenceEdits, validateProperties, type ReferenceEdit } from './reference-edits';
 import type { UnitContract } from './unit-targets';
-import { rangeAt } from './unit-syntax';
+import { rangeAt, readUnitState } from './unit-syntax';
 
 export type { RepairTargetInput } from '@iui/protocol';
 export { maxUnitSetupLength, maxUnitSourceLength } from '@iui/protocol';
@@ -64,8 +64,9 @@ function inspectNumbers(node: t.Expression, inspect: (node: t.Expression) => voi
   return false;
 }
 
-function earlierNames(items: SourceItem[], before: number): Set<string> {
+function earlierNames(items: SourceItem[], before: number) {
   const names = new Set<string>();
+  const operands = new Set<string>();
   for (const item of items) {
     if (item.kind !== 'script') continue;
     for (const statement of item.body) {
@@ -74,6 +75,9 @@ function earlierNames(items: SourceItem[], before: number): Set<string> {
         const { id, init, end } = declarator;
         if (!init || end == null || end > before) continue;
         if (t.isArrowFunctionExpression(init)) continue;
+        const state = readUnitState(declarator);
+        if (state && typeof state.initial !== 'object') operands.add(state.name);
+        if (t.isIdentifier(id) && t.isNumericLiteral(init)) operands.add(id.name);
         if (t.isArrayPattern(id) && t.isCallExpression(init) && t.isIdentifier(init.callee, { name: 'useState' })) {
           if (t.isIdentifier(id.elements[0])) names.add(id.elements[0].name);
         } else {
@@ -82,12 +86,12 @@ function earlierNames(items: SourceItem[], before: number): Set<string> {
       }
     }
   }
-  return names;
+  return { names, operands };
 }
 
 function expressionTarget(
   source: string, range: Range, template: t.Expression, findHole: (node: t.Expression) => boolean,
-  available: ReadonlySet<string>, problem: string,
+  scope: ReturnType<typeof earlierNames>, problem: string,
 ): RepairTarget | undefined {
   const holes: t.Expression[] = [];
   const required = new Set<string>();
@@ -96,10 +100,11 @@ function expressionTarget(
     else if (t.isIdentifier(node)) required.add(node.name);
   })) return;
   if (holes.length !== 1 || required.size < 1 || required.size > maxRequiredNames ||
-      [...required].some(name => !available.has(name))) return;
+      [...required].some(name => !scope.names.has(name))) return;
   const names = [...required];
+  const available = [...scope.operands].filter(name => identifier.test(name) && name.length <= 64).slice(0, maxRequiredNames);
   const input = { id: `expression-${range.start}-${range.end}`, kind: 'expression' as const,
-    source, available: names, required: [...names], problem };
+    source, available: [...new Set([...names, ...available])].slice(0, maxRequiredNames), required: names, problem };
   return { ...range, input, kind: 'expression', template, hole: holes[0] };
 }
 
@@ -116,19 +121,7 @@ function syntaxTarget(fault: SourceFault, items: SourceItem[], source: string, p
   if (end <= start) return;
   return expressionTarget(expression, rangeAt(source, start, end), template,
     node => t.isNumericLiteral(node) && node.start === expression.length + 1,
-    earlierNames(items, start), '已闭合的 const 计算缺少末尾操作数。只补一个有限数值字面量，保留原运算与依赖。');
-}
-
-function missingTarget(issue: DependencyIssue, items: SourceItem[], source: string, protocol: ModelProtocol) {
-  const init = issue.initializer;
-  if (!init || issue.provides.length !== 1 || issue.missing.length !== 1 || issue.source.length > maxExpressionLength ||
-      /\/\/|\/\*/u.test(issue.source) || init.start == null || init.end == null) return;
-  const { start, end } = init;
-  const fragment = source.slice(start, end);
-  const expression = protocol === 'json' ? JSON.parse(`"${fragment}"`) as string : fragment;
-  return expressionTarget(expression, rangeAt(source, start, end), init,
-    node => t.isIdentifier(node, { name: issue.missing[0] }),
-    earlierNames(items, start), 'const 计算有一个缺失项。以有限数值字面量替换该项，保留原运算与其他依赖。');
+    earlierNames(items, start), '已闭合的 const 计算缺少末尾操作数。仅补一个可用的只读标量名称或标量字面量，保留原运算与依赖，不确定则放弃。');
 }
 
 function labelTarget(node: t.JSXElement, items: SourceItem[], source: string): RepairTarget | undefined {
@@ -191,9 +184,7 @@ export function findRepairTargets(
       skipped?.({ start: location.start, end: location.end, reason: 'waiting' });
       continue;
     }
-    const numeric = final && sites.length === 1 && sites[0].role === 'read'
-      ? missingTarget(issue, items, source, protocol) : undefined;
-    const group = numeric ? [numeric] : issue.provides.length === 1 ? referenceEdits(sites, source, protocol) : undefined;
+    const group = referenceEdits(sites, source, protocol);
     if (group) targets.push(...group);
   }
   const readOption = optionReader(items, issues, source, protocol);
@@ -215,19 +206,19 @@ function numericOperand(node: t.Expression): number | undefined {
   }
 }
 
-function matchesExpression(template: t.Expression, candidate: t.Expression, hole: t.Expression): boolean {
-  if (template === hole) return numericOperand(candidate) !== undefined;
+function matchesExpression(template: t.Expression, candidate: t.Expression, hole: t.Expression, names: string[]): boolean {
+  if (template === hole) return numericOperand(candidate) !== undefined || t.isBooleanLiteral(candidate) ||
+    t.isStringLiteral(candidate) || (t.isIdentifier(candidate) && names.includes(candidate.name));
   if (t.isBinaryExpression(template) && t.isExpression(template.left) &&
       t.isBinaryExpression(candidate) && t.isExpression(candidate.left)) {
-    const left = template.left === hole ? numericOperand(candidate.left) : undefined;
-    const right = template.right === hole ? numericOperand(candidate.right) : undefined;
-    if (template.operator !== '+' && template.operator !== '-' && (left === 0 || right === 0)) return false;
-    if (template.operator === '**' && left === 1) return false;
-    return template.operator === candidate.operator && matchesExpression(template.left, candidate.left, hole) &&
-      matchesExpression(template.right, candidate.right, hole);
+    // 仅拒绝必然出现非有限结果的零除数。折扣为零等业务值由模型决定。
+    if ((template.operator === '/' || template.operator === '%') &&
+        template.right === hole && numericOperand(candidate.right) === 0) return false;
+    return template.operator === candidate.operator && matchesExpression(template.left, candidate.left, hole, names) &&
+      matchesExpression(template.right, candidate.right, hole, names);
   }
   if (t.isUnaryExpression(template) && t.isUnaryExpression(candidate)) {
-    return template.operator === candidate.operator && matchesExpression(template.argument, candidate.argument, hole);
+    return template.operator === candidate.operator && matchesExpression(template.argument, candidate.argument, hole, names);
   }
   return t.isNodesEquivalent(template, candidate);
 }
@@ -242,11 +233,14 @@ export function makeModelRecord(
   if (target.kind === 'expression') {
     if (replacement.length > maxExpressionLength) return;
     const expression = cleanExpression(value);
-    if (!expression || !matchesExpression(target.template, expression, target.hole)) return;
+    if (!expression || !matchesExpression(target.template, expression, target.hole, target.input.available)) return;
     text = value;
   } else if (target.kind === 'reference') {
-    if (!identifier.test(replacement) || !target.input.available.includes(replacement)) return;
-    text = target.shorthandKey === undefined ? replacement : `${target.shorthandKey}: ${replacement}`;
+    if (identifier.test(replacement) && target.input.available.includes(replacement)) {
+      text = target.shorthandKey === undefined ? replacement : `${target.shorthandKey}: ${replacement}`;
+    } else if (target.input.allowLiteral && isReferenceLiteral(replacement)) {
+      text = /^[+-]/u.test(replacement) ? `(${replacement})` : replacement;
+    } else return;
   } else if (target.kind === 'option') {
     const updated = associateOption(target.input, replacement);
     if (!updated) return;

@@ -73,7 +73,10 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
     expect(() => compileSource(text, 'charges', protocol)).toThrow(/已声明/);
 
     const compiler = new SourceCompiler('charges', { protocol, recover: true });
-    const partial = compiler.replace(text, true).snapshot!;
+    const partial = compiler.replace(source(protocol, blocks[0], { kind: 'jsx',
+      content: '<Box><Slider label="任务数" value={jobs} onChange={setJobs} /><Value value={duration} /></Box>',
+    }), true).snapshot!;
+    expect(compiler.replace(text, true)).toMatchObject({ suspended: true });
     const controller = new RuntimeController('charges', await createQuickJSEngine());
     try {
       await expect(controller.apply(partial)).resolves.toEqual({ status: 'committed' });
@@ -81,7 +84,7 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
       const { nodeId, eventId } = partial.bindings[0];
       await expect(controller.dispatch({ type: 'change', nodeId, eventId, value: 5 }, partial.version))
         .resolves.toEqual({ status: 'committed' });
-      expect(controller.getSnapshot().outputs).toEqual({ valid: 17 });
+      expect(controller.getSnapshot().outputs).toEqual({ duration: 15 });
 
       const fixed = source(protocol, ...blocks.map((block, index) => index === 0
         ? { ...block, content: `const 单价 = 4;\n${block.content}` }
@@ -138,23 +141,25 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
     expect(issue.line).toBe(text.slice(0, start).split('\n').length);
     expect(issue.column).toBe(start - text.lastIndexOf('\n', start));
 
-    const result = new SourceCompiler('native-data', { protocol, recover: true }).replace(text, true);
+    const compiler = new SourceCompiler('native-data', { protocol, recover: true });
+    expect(compiler.replace(text, true)).toMatchObject({ suspended: true });
+    const result = compiler.replace(text.replace(': missingPrice;', ': 11;'), true);
     expect(result.diagnostic).toBeUndefined();
     const snapshot = result.snapshot!;
     const controller = new RuntimeController('native-data', await createQuickJSEngine());
     try {
       await expect(controller.apply(snapshot)).resolves.toEqual({ status: 'committed' });
-      expect(controller.getSnapshot().tree?.children?.[0].children?.map(node => node.type)).toEqual(['Slider', 'Value']);
+      expect(controller.getSnapshot().tree?.children?.[0].children?.map(node => node.type)).toEqual(['Slider', 'Value', 'Value']);
       const { nodeId, eventId } = snapshot.bindings[0];
       await expect(controller.dispatch({ type: 'change', nodeId, eventId, value: 5 }, snapshot.version))
         .resolves.toEqual({ status: 'committed' });
-      expect(controller.getSnapshot().outputs).toEqual({ adjusted: 13 });
+      expect(controller.getSnapshot().outputs).toEqual({ invalid: 11, adjusted: 13 });
     } finally {
       controller.dispose();
     }
   });
 
-  it('定位跨块调用补全后才会执行的已有对象写入，不改变隔离或候选定位', () => {
+  it('缺名实参使调用尚未发生，补全仍保留跨块调用的边界', () => {
     const text = source(protocol,
       { kind: 'js', content: [
         'const [memory, setMemory] = useState(true);',
@@ -168,7 +173,10 @@ describe.each(modelProtocols)('%s 脚本依赖隔离', protocol => {
     );
     const compiler = new SourceCompiler('effect-fact', { protocol, recover: true });
     expect(inspectPlan(compiler.replace(text, true).snapshot!).root.children).toHaveLength(1);
-    expect(compiler.issues).toMatchObject([{ kind: 'missing', provides: ['restored'], writesExistingData: true }]);
+    expect(compiler.issues).toMatchObject([{ kind: 'missing', provides: ['restored'], reads: ['calculate', 'missing'] }]);
+    expect(compiler.dependencyUnits.find(unit => unit.start === text.indexOf('restored ='))).toMatchObject({
+      blocked: true, reads: [{ start: text.indexOf('calculate ='), data: false }],
+    });
 
     const [target] = compiler.repairTargets(true);
     const edit = makeModelRecord(target, 'memory', protocol);
@@ -231,6 +239,7 @@ it.each([
   'let count = 0; count += missing; const valid = count;',
   'const items = []; const bad = items.push(1) + missing; const valid = items.length;',
   'let count = 0; function init() { count++; return missing; } const bad = init(); const valid = count;',
+  'let count = 0; const counter = {valueOf() { count++; return count; }}; const bad = counter + 1 + missing; const valid = count;',
 ])('无法证明独立时不发布遗漏了副作用的结果', content => {
   const text = source('cfg', { kind: 'js', content }, { kind: 'jsx', content: '<Value value={valid} />' });
   const result = new SourceCompiler('effect', { protocol: 'cfg', recover: true }).replace(text, true);
@@ -270,7 +279,7 @@ it('不根据原生方法名推断静态依赖故障', () => {
   expect(compileSource(text, 'native-data', 'cfg').outputs).toEqual(['value']);
 });
 
-it('把已知下游调用的闭包写入标记在重新启用的声明，区分独立根因', () => {
+it('保持受阻的外部调用与独立根因的区间', () => {
   const text = source('cfg', { kind: 'js', content: [
     'let total = 1;',
     'const data = {value: missing};',
@@ -278,27 +287,29 @@ it('把已知下游调用的闭包写入标记在重新启用的声明，区分�
     'const restored = increment(data);',
     'const independent = JSON.stringify({value: unrelated});',
   ].join('\n') });
-  const [root, restored, independent] = isolate(text, 'cfg').issues;
+  const { issues: [root, restored, independent], conflict } = isolate(text, 'cfg');
+  expect(conflict).toBeDefined();
   expect(root).toMatchObject({ kind: 'missing', provides: ['data'] });
-  expect(root).not.toHaveProperty('writesExistingData');
-  expect(restored).toMatchObject({ kind: 'blocked', provides: ['restored'], writesExistingData: true });
-  expect(independent).not.toHaveProperty('writesExistingData');
+  expect(restored).toMatchObject({ kind: 'blocked', provides: ['restored'], reads: ['increment', 'data'] });
+  expect(independent).toMatchObject({ kind: 'missing', provides: ['independent'], missing: ['unrelated'] });
 });
 
-it('同一语句的部分声明恢复后，保留仍受阻的数据写入事实', () => {
+it('同一语句的部分声明恢复后，保留仍不能隔离的声明区间', () => {
   const content = [
     'let total = 1;',
     'const first = {value: missing}; const second = {value: another};',
     'function increment(record) { if (record.value) total++; return total; }',
     'const one = increment(first), two = increment(second);',
   ].join('\n');
-  const before = isolate(source('cfg', { kind: 'js', content }), 'cfg').issues.at(-1);
-  const after = isolate(source('cfg', { kind: 'js', content: content.replace('missing', 'true') }), 'cfg').issues.at(-1);
-  expect(before).toMatchObject({ kind: 'blocked', provides: ['one', 'two'], writesExistingData: true });
-  expect(after).toMatchObject({ kind: 'blocked', provides: ['two'], writesExistingData: true });
+  const before = isolate(source('cfg', { kind: 'js', content }), 'cfg');
+  const after = isolate(source('cfg', { kind: 'js', content: content.replace('missing', 'true') }), 'cfg');
+  expect(before.issues.at(-1)).toMatchObject({ kind: 'blocked', provides: ['one', 'two'] });
+  expect(after.issues.at(-1)).toMatchObject({ kind: 'blocked', provides: ['two'] });
+  expect(before.conflict).toBeDefined();
+  expect(after.conflict).toBeDefined();
 });
 
-it('不把新建局部对象、局部标量或普通原生调用判为已有数据写入', () => {
+it('不裁决局部对象及原生调用的函数体为何写入，保留两处精确根因', () => {
   const text = source('cfg', { kind: 'js', content: [
     'const existing = { step: 1 };',
     'function build(record) {',
@@ -310,8 +321,10 @@ it('不把新建局部对象、局部标量或普通原生调用判为已有数�
     'const other = new Map([["flag", {value: another}]]).get("flag");',
   ].join('\n') });
   const issues = isolate(text, 'cfg').issues;
-  expect(issues).toHaveLength(2);
-  expect(issues.every(issue => !Object.hasOwn(issue, 'writesExistingData'))).toBe(true);
+  expect(issues).toMatchObject([
+    { kind: 'missing', provides: ['output'], sites: [{ name: 'missing', role: 'field' }] },
+    { kind: 'missing', provides: ['other'], sites: [{ name: 'another', role: 'field' }] },
+  ]);
 });
 
 it('从 JSX 编译预算扣除被剔除声明已经使用的检查数', () => {
@@ -321,4 +334,12 @@ it('从 JSX 编译预算扣除被剔除声明已经使用的检查数', () => {
   const result = new SourceCompiler('cost', { protocol: 'cfg', recover: true }).replace(text, true);
   expect(result.snapshot).toBeUndefined();
   expect(result.diagnostic?.message).toContain('8192');
+});
+
+it('传递依赖被隔离后仍发布独立读数，未证明的对象转换继续挂起', () => {
+  const input = (extra: string) => ['@@js','const broken = ;','@@end','@@js','const derived = broken + 1;','@@end',
+    '@@js', extra, '@@end','@@jsx','<Value value={42}/>','@@end',''].join('\n');
+  const check = (script: string) => new SourceCompiler('edges',{protocol:'cfg',recover:true}).replace(input(script),true);
+  expect(check('const transitive = derived + 1;').snapshot).toBeDefined();
+  expect(check('const data = {valueOf(){return 1}}; const x = data + derived;').suspended).toBe(true);
 });

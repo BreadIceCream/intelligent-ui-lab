@@ -20,7 +20,7 @@ export { applyRepairRecords, repairPieces, isRepairUnitNodeId, maxUnitSourceLeng
 export { badgeTones, componentTypes, iconNames, imageAspectRatios, imageAssets, imageFits } from './types';
 export type {
   BadgeTone, ChoiceOption, ChoiceOptions, Diagnostic, DynamicView, IconName, ImageAspectRatio, ImageAsset, ImageFit, ProgramSnapshot, Scalar, Spacing,
-  StateValue, TextColor, UIEvent, UINode, ValidationResult, ViewTemplate,
+  StateValue, TextColor, UIEvent, UINode, ValidationDiagnosticReason, ValidationResult, ViewTemplate,
 } from './types';
 export { isReservedStateName, isStateValue, maxStateBytes, maxStateDepth, maxStateEntries, reservedStateNames, sameStateKind } from './state-data';
 export { validateTree } from './validate-tree';
@@ -36,3 +36,4 @@ export { planCollectionKinds, isCollectionKind } from './program-targets';
 export { fillCollectionSamples } from './collection-samples';
 export type { CollectionKind, CollectionValue } from './types';
 export { nativeGlobalNames } from './native-globals';
+export { formatNumber, formatNumberSource } from './display-number';

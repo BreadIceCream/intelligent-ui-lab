@@ -87,9 +87,23 @@ it('参考目标只接受精确允许的状态名', () => {
   }
 });
 
+it.each(['missing', 'another'])('按原文位置成组修复相同或不同的缺名 %s', second => {
+  const protocol = 'cfg';
+  const raw = encode(protocol, [setup, { js: `const snapshot = {备注: missing, 别名: ${second}};` },
+    { jsx: '<Text content={snapshot.备注}/>' }]);
+  const compiler = new SourceCompiler('reference', { protocol, recover: true });
+  compiler.replace(raw, true);
+  const targets = compiler.repairTargets(true);
+  expect(targets.map(target => target.input.source)).toEqual(['备注: missing', `别名: ${second}`]);
+  expect(targets[0].group).toBeDefined();
+  expect(targets[0].group).toBe(targets[1].group);
+  const records = targets.map(target => makeModelRecord(target, 'notes', protocol)!);
+  const result = applyRepairRecords(raw, records);
+  expect(result).toContain('{备注: notes, 别名: notes}');
+  expect(() => compileSource(result, 'reference', protocol)).not.toThrow();
+});
+
 it.each([
-  'const snapshot = {备注: missing, 别名: missing};',
-  'const snapshot = {备注: missing, 其他: another};',
   'const snapshot = {备注: missing, 备注: notes};',
   'const snapshot = {记录: {备注: missing}, 记录: {备注: notes}};',
   'const snapshot = {["备注"]: missing};',
