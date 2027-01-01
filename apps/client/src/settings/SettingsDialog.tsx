@@ -1,20 +1,21 @@
 import { Select } from '@iui/components';
 import {
-  defaultBaseURL, defaultReasoningEffort, isApiKey, isModelId, isReasoningEffort, normalizeBaseURL,
-  parseSettingsUpdate, reasoningEfforts,
-  type ModelSettings, type PublicSettings, type ReasoningEffort, type SettingsUpdate,
+  defaultBaseURL, defaultReasoningEffort, isModelId, isReasoningEffort, maxRepairTargets, normalizeBaseURL,
+  reasoningEfforts, validateSettingsTest, validateSettingsUpdate,
+  type KeyReuse, type ModelSettings, type PublicSettings, type ReasoningEffort, type SettingsIssue, type SettingsUpdate,
 } from '@iui/protocol';
 import { ArrowDownToLine, Asterisk, CircleAlert, CircleCheck, LoaderCircle, Plus, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { MetricHint } from '../MetricHint';
 import { effortHint } from '../reasoning';
+import { SettingsRequestError, settingsIssueFields } from './request-error';
 import './settings-dialog.css';
 
 type Props = {
   settings: PublicSettings;
   onClose: () => void;
-  onSave: (value: SettingsUpdate) => Promise<void>;
-  onTest: (connection: { model: string; apiKey?: string; baseURL?: string }, signal: AbortSignal) => Promise<void>;
+  onSave: (value: SettingsUpdate, reuseKey?: KeyReuse) => Promise<void>;
+  onTest: (connection: { model: string; apiKey?: string; baseURL?: string; reuseKey?: KeyReuse }, signal: AbortSignal) => Promise<void>;
   onImport: () => Promise<void>;
 };
 
@@ -28,7 +29,7 @@ const requestFields = [
 const repairFields = [
   { name: 'repairMaxRequests', label: '最多修复请求', hint: '默认 1 次',
     detail: '留空时最多额外发起 1 次修复请求，避免意外增加费用。' },
-  { name: 'repairMaxTargets', label: '每批修复目标', hint: '默认 3 个', max: 3,
+  { name: 'repairMaxTargets', label: '每批修复目标', hint: '默认 3 个', max: maxRepairTargets,
     detail: '每批最多修复 3 个目标。留空时使用这个上限。' },
   { name: 'repairMaxOutputTokens', label: '修复最大输出 Token', hint: '模型默认',
     detail: '留空使用修复模型默认值。填写后，每批修复分别应用这一输出上限。' },
@@ -39,7 +40,6 @@ const repairFields = [
 const numberFields = [...requestFields, ...repairFields];
 const modelLimit = 64;
 const storedKeyPlaceholder = '••••••••';
-const invalidBaseURLMessage = '请填写 HTTPS 或本机回环 HTTP 根地址，地址中不能包含账号、密码、查询参数或片段。';
 const repairEffortOptions = reasoningEfforts.map(value => ({ value, label: effortHint(value) }));
 
 type NumberField = (typeof numberFields)[number];
@@ -84,7 +84,7 @@ function createDraft(settings: ModelSettings): Draft {
 
 function sameSettings(left: PublicSettings, right: PublicSettings) {
   return left === right || left.hasApiKey === right.hasApiKey && left.repairEnabled === right.repairEnabled &&
-    left.baseURL === right.baseURL &&
+    left.baseURL === right.baseURL && left.keyRevision === right.keyRevision &&
     left.repairModel === right.repairModel && left.repairReasoningEffort === right.repairReasoningEffort &&
     left.models.length === right.models.length &&
     left.models.every((model, index) => model === right.models[index]) &&
@@ -121,6 +121,7 @@ function ConnectionButton({ result, onTest, disabled }: {
   const detail = result?.state === 'settled' ? result.text : '正在测试连接';
   const failureLabel = detail.includes('密钥验证') ? '查密钥'
     : detail.includes('权限') ? '无权限' : detail.includes('受限') ? '请稍候' : '未连通';
+  const detailRole = phase !== 'error' ? 'status' : result?.state === 'settled' && !result.field ? 'alert' : undefined;
   const Icon = phase === 'pending' ? LoaderCircle : phase === 'success' ? CircleCheck : CircleAlert;
   return (
     <button className="settings-button settings-test" type="button" aria-label="测试连通"
@@ -129,9 +130,46 @@ function ConnectionButton({ result, onTest, disabled }: {
       {phase ? <>
         <Icon size={15} strokeWidth={2} aria-hidden="true" />
         <span aria-hidden="true">{phase === 'pending' ? '检测中' : phase === 'success' ? '已连通' : failureLabel}</span>
-        <span className="settings-test-detail" role={phase === 'error' ? 'alert' : 'status'} id={description}>{detail}</span>
+        <span className="settings-test-detail" role={detailRole} id={description}>{detail}</span>
       </> : '测试连通'}
     </button>
+  );
+}
+
+type Confirmation = { from: string; to: string; row?: ModelRow };
+
+function ConfirmKeyReuse({ change, onDecide }: {
+  change: Confirmation;
+  onDecide: (choice: 'cancel' | 'replace' | 'reuse') => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog ref={ref} className="key-confirm" aria-labelledby={title} onCancel={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      onDecide('cancel');
+    }}>
+      <h3 id={title}>继续使用当前 API 密钥？</h3>
+      <p>{change.row ? '测试连通会立即将密钥发送至新地址。' : '保存后，后续请求会将密钥发送至新地址。'}请确认你信任该服务。</p>
+      <dl>
+        <dt>原地址</dt><dd dir="ltr">{change.from}</dd>
+        <dt>新地址</dt><dd dir="ltr">{change.to}</dd>
+      </dl>
+      <div className="key-confirm-actions">
+        <button type="button" className="settings-button" data-kind="quiet" onClick={() => onDecide('cancel')}>取消</button>
+        <button type="button" className="settings-button" onClick={() => {
+          ref.current?.close();
+          onDecide('replace');
+        }}>重新填写</button>
+        <button type="button" className="settings-button" data-kind="primary" onClick={() => onDecide('reuse')}>继续使用</button>
+      </div>
+    </dialog>
   );
 }
 
@@ -141,13 +179,15 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const keyInput = useRef<HTMLInputElement>(null);
+  const typedFor = useRef<string | undefined>(undefined);
+  const approvedTarget = useRef<string | undefined>(undefined);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const latestSettings = useRef(settings);
   const mounted = useRef(false);
   const activeAction = useRef<Action | null>(null);
   const nextModel = useRef(Math.max(settings.models.length, 1));
   const focusAfterEdit = useRef<string | null>(null);
   const [draft, setDraft] = useState(() => createDraft(settings));
-  const [removeKey, setRemoveKey] = useState(false);
   const [action, setAction] = useState<Action | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [tests, setTests] = useState<Record<number, TestNotice | undefined>>({});
@@ -171,7 +211,8 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
   const repairModels = validModels(draft.models);
   const baseURL = normalizeBaseURL(draft.baseURL);
   const invalidBaseURL = Boolean(draft.baseURL.trim()) && !baseURL;
-  const storedKeyMatches = !invalidBaseURL && (baseURL ?? defaultBaseURL) === (settings.baseURL ?? defaultBaseURL);
+  const destination = baseURL ?? defaultBaseURL;
+  const original = settings.baseURL ?? defaultBaseURL;
 
   useLayoutEffect(() => {
     const checks = inFlight.current;
@@ -195,9 +236,10 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
     const previous = latestSettings.current;
     latestSettings.current = settings;
     if (sameSettings(previous, settings)) return;
+    setConfirmation(null);
+    approvedTarget.current = typedFor.current = undefined;
     nextModel.current = Math.max(settings.models.length, 1);
     setDraft(createDraft(settings));
-    setRemoveKey(false);
     cancelTests();
     if (keyInput.current) keyInput.current.value = '';
   }, [settings]);
@@ -209,6 +251,21 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
     const control = form.current?.elements.namedItem(field);
     if (control instanceof HTMLElement) control.focus();
   }, [draft.models]);
+
+  useLayoutEffect(() => {
+    const field = notice?.field;
+    if (action || !field) return;
+    if (field === 'repairReasoningEffort') {
+      form.current?.querySelector<HTMLButtonElement>('.settings-repair-effort [role="combobox"]')?.focus();
+      return;
+    }
+    const control = form.current?.elements.namedItem(field);
+    if (control instanceof HTMLElement) control.focus();
+    else if (control instanceof RadioNodeList) {
+      const selected = Array.from(control).find(item => item instanceof HTMLInputElement && item.checked) ?? control.item(0);
+      if (selected instanceof HTMLInputElement) selected.focus();
+    }
+  }, [action, notice]);
 
   function dismiss() {
     if (!activeAction.current) onClose();
@@ -230,9 +287,23 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
 
   function invalid(text: string, field?: string) {
     setNotice({ kind: 'error', text, field });
-    if (!field) return;
-    const control = form.current?.elements.namedItem(field);
-    if (control instanceof HTMLElement) control.focus();
+  }
+
+  function issueField(field: string, index: number | undefined, rows: readonly ModelRow[]) {
+    if (field === 'model' || field === 'models') {
+      const row = field === 'model' ? rows[0] : index === undefined ? undefined : rows[index];
+      return row ? `model-${row.id}` : 'add-model';
+    }
+    if (field === 'repairModel' || field === 'repairReasoningEffort') {
+      if (!draft.repairEnabled) return 'repairEnabled';
+      if (repairModels.length === 0) return 'add-model';
+    }
+    if (!draft.repairEnabled && repairFields.some(item => item.name === field)) return 'repairEnabled';
+    if (settingsIssueFields.has(field)) return field;
+  }
+
+  function invalidIssue({ field, message, index }: SettingsIssue, rows: readonly ModelRow[]) {
+    invalid(message, issueField(field, index, rows));
   }
 
   function clearFields(...fields: string[]) {
@@ -264,35 +335,60 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
   }
 
   function changeBaseURL(value: string) {
-    if (keyInput.current) keyInput.current.value = '';
+    approvedTarget.current = undefined;
     clearFields('baseURL', 'apiKey');
     cancelTests();
     setDraft(previous => ({ ...previous, baseURL: value }));
   }
 
-  async function testModel({ id, value }: ModelRow) {
-    if (activeAction.current || inFlight.current.has(id)) return;
-    if (invalidBaseURL) return invalid(invalidBaseURLMessage, 'baseURL');
-    const model = value.trim();
-    if (!isModelId(model)) return invalid('请检查模型 ID。', `model-${id}`);
-    const apiKey = keyInput.current?.value.trim() || undefined;
-    if (apiKey && !isApiKey(apiKey)) return invalid('请输入有效的 API 密钥。', 'apiKey');
-    if (removeKey) return invalid('请撤销移除密钥，再测试连接。');
-    if (!apiKey && !storedKeyMatches && settings.hasApiKey) {
-      return invalid('请先输入新地址的 API 密钥，再测试连接。', 'apiKey');
+  // 两个操作都在点击时读取当前草稿。仅完全留空时才允许沿用已保存的密钥。
+  function readConnection() {
+    const raw = keyInput.current?.value ?? '';
+    return { baseURL: draft.baseURL, ...(raw && { apiKey: raw.trim() }) };
+  }
+
+  function authorize(apiKey: string | undefined, row?: ModelRow): KeyReuse | false | undefined {
+    if (!apiKey && !settings.hasApiKey) return;
+    const from = apiKey ? typedFor.current ?? original : original;
+    if (from === destination) return;
+    if (approvedTarget.current !== destination) {
+      setConfirmation({ from, to: destination, row });
+      return false;
     }
+    if (apiKey) return;
+    if (!settings.keyRevision) {
+      invalid('请重新打开设置以确认当前密钥。', 'apiKey');
+      return false;
+    }
+    return { from, to: destination, revision: settings.keyRevision };
+  }
+
+  async function testModel(row: ModelRow) {
+    const { id, value } = row;
+    if (activeAction.current || inFlight.current.has(id)) return;
+    const checked = validateSettingsTest({ action: 'test', model: value.trim(), ...readConnection() });
+    if (!checked.ok) return invalidIssue(checked.issue, [row]);
+    const { action: _action, ...connection } = checked.value;
+    const { apiKey } = connection;
     if (!apiKey && !settings.hasApiKey) return invalid('请先输入 API 密钥，再测试连接。', 'apiKey');
-    if (apiKey === model) return invalid('请将 API 密钥填入密钥输入框。', `model-${id}`);
+    const reuseKey = authorize(apiKey, row);
+    if (reuseKey === false) return;
     const check = new AbortController();
     inFlight.current.set(id, check);
     setNotice(null);
     setTest(id, { state: 'pending' });
     try {
-      await onTest({ model, apiKey, baseURL }, check.signal);
-      if (inFlight.current.get(id) === check) setTest(id, { state: 'settled', kind: 'success', text: '连接成功，可读取模型信息。' });
+      await onTest({ ...connection, ...(reuseKey && { reuseKey }) }, check.signal);
+      if (inFlight.current.get(id) === check) setTest(id, {
+        state: 'settled', kind: 'success', text: '连接成功，可读取模型信息。生成能力需以实际响应为准。',
+      });
     } catch (error) {
-      if (inFlight.current.get(id) === check) setTest(id, { state: 'settled', kind: 'error',
-        text: errorText(error, '连接失败，请检查模型 ID 和 API 密钥。', apiKey) });
+      if (inFlight.current.get(id) === check) {
+        const field = error instanceof SettingsRequestError && error.field ? issueField(error.field, error.index, [row]) : undefined;
+        const text = errorText(error, '连接失败，请检查模型 ID 和 API 密钥。', apiKey);
+        if (field) invalid(text, field);
+        setTest(id, { state: 'settled', kind: 'error', text, field });
+      }
     } finally {
       if (inFlight.current.get(id) === check) inFlight.current.delete(id);
     }
@@ -301,26 +397,8 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (activeAction.current) return;
-    if (invalidBaseURL) return invalid(invalidBaseURLMessage, 'baseURL');
-    const models = new Set<string>();
-    for (const row of draft.models) {
-      const model = row.value.trim();
-      if (!model) continue;
-      if (!isModelId(model)) return invalid('模型 ID 可包含英文字母、数字、点、下划线、斜杠、冒号和连字符。', `model-${row.id}`);
-      if (models.has(model)) return invalid('模型 ID 已在列表中。', `model-${row.id}`);
-      models.add(model);
-    }
-    const apiKey = removeKey ? null : keyInput.current?.value.trim() || undefined;
-    if (apiKey && !isApiKey(apiKey)) return invalid('请输入有效的 API 密钥。', 'apiKey');
-    if (!storedKeyMatches && settings.hasApiKey && apiKey === undefined) {
-      return invalid('请重新输入新地址的 API 密钥，或移除原密钥。', 'apiKey');
-    }
+    const rows = draft.models.filter(row => row.value.trim());
     const { repairModel, repairReasoningEffort } = draft;
-    if (draft.repairEnabled && !repairModel) return invalid('启用自动修复需要至少一个有效的模型 ID。', 'add-model');
-    if (repairModel && !models.has(repairModel)) return invalid('请选择列表中的修复模型。', 'repairModel');
-    if (repairReasoningEffort !== undefined && (!repairModel || !isReasoningEffort(repairReasoningEffort))) {
-      return invalid('请选择低、中、高、超高或最高推理强度。', 'repairReasoningEffort');
-    }
     const limits: Partial<Pick<ModelSettings, NumberName>> = {};
     for (const field of numberFields) {
       if (!draft.repairEnabled && field.name.startsWith('repair')) {
@@ -330,28 +408,30 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
       }
       const raw = draft.limits[field.name];
       const input = form.current?.elements.namedItem(field.name);
-      const numeric = Number(raw);
-      const max = 'max' in field ? field.max : field.name === 'timeoutMs' || field.name === 'repairTimeoutMs'
-        ? 2_147_483_647 : Number.MAX_SAFE_INTEGER;
-      if (input instanceof HTMLInputElement && input.validity.badInput ||
-          raw && (!/^\d+$/u.test(raw) || !Number.isSafeInteger(numeric) || numeric < 1 || numeric > max)) {
-        return invalid(`${field.label}须为 1 至 ${max.toLocaleString('zh-CN')} 之间的整数。`, field.name);
-      }
-      if (raw) limits[field.name] = numeric;
+      if (input instanceof HTMLInputElement && input.validity.badInput) limits[field.name] = Number.NaN;
+      else if (raw) limits[field.name] = /^\d+$/u.test(raw) ? Number(raw) : Number.NaN;
     }
-    const update = parseSettingsUpdate({ models: [...models], repairEnabled: draft.repairEnabled, ...limits,
+    const checked = validateSettingsUpdate({ models: rows.map(row => row.value.trim()), repairEnabled: draft.repairEnabled, ...limits,
       ...(repairModel && { repairModel }), ...(repairReasoningEffort && { repairReasoningEffort }),
-      ...(baseURL && { baseURL }), ...(apiKey !== undefined && { apiKey }) });
-    if (!update) return invalid('请检查模型设置及密钥后重试。');
+      ...readConnection() });
+    if (!checked.ok) return invalidIssue(checked.issue, rows);
+    if (draft.repairEnabled && !repairModel) return invalid('启用自动修复需要至少一个有效的模型 ID。', 'add-model');
+    const update = checked.value;
+    const reuseKey = authorize(update.apiKey ?? undefined);
+    if (reuseKey === false) return;
     if (!begin('save')) return;
     try {
-      await onSave(update);
+      if (reuseKey) await onSave(update, reuseKey);
+      else await onSave(update);
       if (mounted.current) {
         if (keyInput.current) keyInput.current.value = '';
         onClose();
       }
     } catch (error) {
-      if (mounted.current) setNotice({ kind: 'error', text: errorText(error, '保存失败，请重试。', apiKey ?? undefined) });
+      if (mounted.current) {
+        const field = error instanceof SettingsRequestError && error.field ? issueField(error.field, error.index, rows) : undefined;
+        invalid(errorText(error, '保存失败，请重试。', update.apiKey ?? undefined), field);
+      }
     } finally {
       finish();
     }
@@ -365,7 +445,6 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
         const current = latestSettings.current;
         nextModel.current = Math.max(current.models.length, 1);
         setDraft(createDraft(current));
-        setRemoveKey(false);
         cancelTests();
         if (keyInput.current) keyInput.current.value = '';
         setNotice({ kind: 'success', text: '已导入旧设置。' });
@@ -436,27 +515,19 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
                 </div>
                 <div className="settings-field">
                   <label className="settings-required-label" htmlFor={`${scope}-key`}>API 密钥<RequiredMark /></label>
-                  <div className="settings-key-row">
-                    <input id={`${scope}-key`} ref={keyInput} name="apiKey" type="password" autoComplete="new-password"
-                      autoCapitalize="none" spellCheck={false} maxLength={2048} readOnly={removeKey}
-                      aria-describedby={`${scope}-real-required ${scope}-key-help`} aria-invalid={notice?.field === 'apiKey' || undefined}
-                      placeholder={settings.hasApiKey && storedKeyMatches ? storedKeyPlaceholder : '输入 API 密钥'}
-                      onChange={() => { clearFields('apiKey'); cancelTests(); }} />
-                    {settings.hasApiKey && (
-                      <button className="settings-button settings-key-remove" data-kind={removeKey ? 'quiet' : 'danger'} type="button"
-                        onClick={() => {
-                          if (keyInput.current) keyInput.current.value = '';
-                          setRemoveKey(!removeKey);
-                          clearFields('apiKey');
-                          cancelTests();
-                        }}>
-                        {removeKey ? '撤销移除' : '移除密钥'}
-                      </button>
-                    )}
-                  </div>
+                  <input id={`${scope}-key`} ref={keyInput} name="apiKey" type="password" autoComplete="new-password"
+                    autoCapitalize="none" spellCheck={false} maxLength={2048}
+                    aria-describedby={`${scope}-real-required ${scope}-key-help`} aria-invalid={notice?.field === 'apiKey' || undefined}
+                    placeholder={settings.hasApiKey ? storedKeyPlaceholder : '输入 API 密钥'}
+                    onChange={() => {
+                      typedFor.current = invalidBaseURL ? '输入密钥时地址无效' : destination;
+                      approvedTarget.current = undefined;
+                      clearFields('apiKey');
+                      cancelTests();
+                    }} />
                   <p className="settings-help" id={`${scope}-key-help`}>
-                    {removeKey ? '保存后移除本机密钥。' : !settings.hasApiKey ? '密钥仅存本机，可稍后填写。'
-                      : storedKeyMatches ? '仅保存在本机，留空保留原密钥。' : '请填写新地址的密钥，或移除原密钥。'}
+                    {!settings.hasApiKey ? '密钥仅存本机，可稍后填写。'
+                      : original === destination ? '输入新密钥即可测试，保存后替换原密钥。' : '输入新密钥，或留空并确认沿用原密钥。'}
                   </p>
                 </div>
                 <div className="settings-model-list">
@@ -485,7 +556,7 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
                       </div>
                     </div>
                   ))}
-                  {draft.models.length > 0 && <p className="settings-help">测试只查模型信息，不生成回答。</p>}
+                  {draft.models.length > 0 && <p className="settings-help">连通测试只检查模型信息读取权限。</p>}
                 </div>
               </div>
             </section>
@@ -500,7 +571,8 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
               <div className="settings-section-content">
                 <label className="settings-switch">
                   <span>启用自动修复</span>
-                  <input type="checkbox" role="switch" checked={draft.repairEnabled}
+                  <input type="checkbox" role="switch" name="repairEnabled" checked={draft.repairEnabled}
+                    aria-invalid={notice?.field === 'repairEnabled' || undefined}
                     aria-describedby={`${scope}-repair-help`} onChange={event => {
                       const repairEnabled = event.currentTarget.checked;
                       setDraft(previous => withRepairSelection({ ...previous, repairEnabled }));
@@ -529,7 +601,7 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
                         {repairModels.length ? '从上方已添加的模型中选择。' : '请先在上方添加有效的模型 ID。'}
                       </p>
                     </fieldset>
-                    <div className="settings-repair-effort">
+                    <div className="settings-repair-effort" aria-invalid={notice?.field === 'repairReasoningEffort' || undefined}>
                       <Select label="修复推理强度" description="修复请求单独使用此档位。"
                         options={repairEffortOptions} value={draft.repairReasoningEffort ?? defaultReasoningEffort}
                         disabled={!draft.repairModel || changingSettings} onChange={value => {
@@ -563,6 +635,18 @@ export function SettingsDialog({ settings, onClose, onSave, onTest, onImport }: 
           </div>
         </footer>
       </form>
+      {confirmation && <ConfirmKeyReuse change={confirmation} onDecide={choice => {
+        setConfirmation(null);
+        if (choice === 'replace') {
+          approvedTarget.current = undefined;
+          keyInput.current?.focus();
+          keyInput.current?.select();
+        } else if (choice === 'reuse' && confirmation.to === destination) {
+          approvedTarget.current = destination;
+          if (confirmation.row) void testModel(confirmation.row);
+          else form.current?.requestSubmit();
+        }
+      }} />}
     </dialog>
   );
 }

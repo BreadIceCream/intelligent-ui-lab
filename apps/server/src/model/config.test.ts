@@ -192,12 +192,12 @@ it('保存拒绝列表外修复 ID 和缺少明确模型的强度，并保留原
   const { store } = setup();
   await store.saveSettings({ ...baseline, apiKey: key });
   const before = await readFile(file, 'utf8');
-  for (const update of [
-    { ...baseline, repairModel: 'unknown' },
-    { ...baseline, repairEnabled: true, repairReasoningEffort: 'low' as const },
-    { models: ['model-b'], repairEnabled: true, repairModel: 'model-a', repairReasoningEffort: 'low' as const },
-  ]) {
-    await expect(store.saveSettings(update)).rejects.toThrow('模型设置格式无效');
+  for (const [update, field] of [
+    [{ ...baseline, repairModel: 'unknown' }, 'repairModel'],
+    [{ ...baseline, repairEnabled: true, repairReasoningEffort: 'low' }, 'repairReasoningEffort'],
+    [{ models: ['model-b'], repairEnabled: true, repairModel: 'model-a', repairReasoningEffort: 'low' }, 'repairModel'],
+  ] as const) {
+    await expect(store.saveSettings({ ...update, models: [...update.models] })).rejects.toMatchObject({ issue: { field } });
   }
   expect(await readFile(file, 'utf8')).toBe(before);
   expect(await store.readModelConfig('unknown')).toEqual({ enabled: false });
@@ -320,7 +320,39 @@ it('keeps the prior settings if protection or validation fails', async () => {
   expect(await store.readModelConfig()).toMatchObject({ enabled: true, model: 'model-a' });
 });
 
-it('保留同一目的地址的密钥，只允许带新密钥或清除密钥后切换', async () => {
+it('确认仅对原地址、目标地址和原密钥有效，试连不写盘，保存后授权自动失效', async () => {
+  const { store, protect } = setup();
+  const from = 'https://provider.example/a';
+  const to = 'https://provider.example/b';
+  const value = { models: ['vendor/chat'], repairEnabled: false };
+  const original = await store.saveSettings({ ...value, baseURL: from, apiKey: key });
+  const grant = { from, to, revision: original.keyRevision! };
+  const raw = await readFile(file, 'utf8');
+  protect.unseal.mockClear();
+  for (const bad of [{ ...grant, to: from }, { ...grant, from: to }, { ...grant, revision: 'expired' }]) {
+    expect(await store.readStoredApiKey(to, bad)).toBeUndefined();
+    await expect(store.saveSettings({ ...value, baseURL: to }, bad)).rejects.toMatchObject({
+      issue: { field: 'apiKey', message: expect.stringContaining('确认已失效') },
+    });
+  }
+  expect(protect.unseal).not.toHaveBeenCalled();
+  expect(await store.readStoredApiKey(to, grant)).toBe(key);
+  expect(await readFile(file, 'utf8')).toBe(raw);
+  const changed = await store.saveSettings({ ...value, baseURL: from, apiKey: 'replacement-test-key' });
+  expect(await store.readStoredApiKey(to, grant)).toBeUndefined();
+  await expect(store.saveSettings({ ...value, baseURL: to }, grant)).rejects.toMatchObject({
+    issue: { field: 'apiKey', message: expect.stringContaining('确认已失效') },
+  });
+  const latest = { ...grant, revision: changed.keyRevision! };
+  const saved = await store.saveSettings({ ...value, baseURL: to }, latest);
+  expect(saved.baseURL).toBe(to);
+  expect(await store.readStoredApiKey(to)).toBe('replacement-test-key');
+  expect(await store.readStoredApiKey(from)).toBeUndefined();
+  expect(await store.readStoredApiKey(to, latest)).toBeUndefined();
+  expect(await readFile(file, 'utf8')).not.toContain(latest.revision);
+});
+
+it('没有复用确认时，只允许带新密钥或清除密钥后切换', async () => {
   const { store, protect } = setup();
   const baseURL = 'https://provider.example/tenant/v1';
   const newBaseURL = 'https://provider.example/other-tenant/v1';
@@ -369,9 +401,9 @@ it('把明确填写的官方地址与留空视为同一密钥目的地', async (
 it('refuses to replace damaged storage or accept an invalid migration', async () => {
   const { store } = setup();
   await writeFile(legacyFile, `OPENAI_MODEL=model-a\nOPENAI_API_KEY=${key}\nIUI_REPAIR_MAX_REQUESTS=2.5`);
-  await expect(store.importSettings()).rejects.toThrow();
+  await expect(store.importSettings()).rejects.toMatchObject({ issue: { field: 'repairMaxRequests' } });
   await writeFile(legacyFile, `OPENAI_MODEL=model-a\nOPENAI_API_KEY=${key}\nOPENAI_BASE_URL=http://legacy-provider.example/v1`);
-  await expect(store.importSettings()).rejects.toThrow();
+  await expect(store.importSettings()).rejects.toMatchObject({ issue: { field: 'baseURL' } });
   await expect(access(file)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await store.readSettings()).toMatchObject({ canImport: true, hasApiKey: false });
   await mkdir(directory, { mode: 0o700 });

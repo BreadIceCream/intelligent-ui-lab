@@ -1,5 +1,6 @@
-export { defaultBaseURL, defaultModelSettings, maxRepairTargets, includesApiKey, isApiKey, isModelId, normalizeBaseURL, parseSettingsUpdate } from './settings';
-export type { ModelSettings, SettingsUpdate, PublicSettings } from './settings';
+export { defaultBaseURL, defaultModelSettings, maxRepairTargets, includesApiKey, invalidSettingsRequest, isApiKey, isModelId,
+  normalizeBaseURL, parseSettingsUpdate, validateSettingsTest, validateSettingsUpdate } from './settings';
+export type { KeyReuse, ModelSettings, SettingsIssue, SettingsTest, SettingsUpdate, PublicSettings } from './settings';
 export { defaultReasoningEffort, reasoningEfforts, isReasoningEffort, type ReasoningEffort } from './reasoning';
 export { componentMetadata, type ComponentField, type ComponentDefinition } from './component-metadata';
 export { componentGroups, componentTopics } from './component-groups';

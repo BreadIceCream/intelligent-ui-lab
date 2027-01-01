@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
 import { defaultBaseURL, defaultReasoningEffort, isApiKey, isModelId, maxRepairTargets, type ReasoningEffort, type SettingsUpdate } from '@iui/protocol';
-import { createSettingsStore, type SettingsStoreOptions } from './settings-store';
+import type { KeyReuse } from '@iui/protocol';
+import { createSettingsStore, mayUseStoredKey, SettingsInputError, type SettingsStoreOptions } from './settings-store';
 
 export { maxRepairTargets } from '@iui/protocol';
 
@@ -27,9 +28,7 @@ export type ModelConfig =
 function legacyInteger(raw: string | undefined) {
   const value = raw?.trim();
   if (!value) return undefined;
-  const number = Number(value);
-  if (!/^\d+$/u.test(value) || !Number.isSafeInteger(number) || number < 1) throw new Error('旧设置中的数值无效。');
-  return number;
+  return /^\d+$/u.test(value) ? Number(value) : NaN;
 }
 
 function importLegacy(source: string): SettingsUpdate {
@@ -38,7 +37,7 @@ function importLegacy(source: string): SettingsUpdate {
   const apiKey = values.OPENAI_API_KEY?.trim() || undefined;
   const repairModel = values.IUI_REPAIR_MODEL?.trim() || undefined;
   if (repairModel !== undefined && (!isModelId(repairModel) || repairModel === apiKey)) {
-    throw new Error('旧设置中的修复模型名称无效。');
+    throw new SettingsInputError({ field: 'repairModel', message: '旧设置中的修复模型 ID 无效，请检查旧配置。' });
   }
   const models = model ? [model] : [];
   if (model && repairModel && repairModel !== model) models.push(repairModel);
@@ -63,10 +62,10 @@ export function createModelConfigStore(options: SettingsStoreOptions) {
     readSettings: store.readSettings,
     saveSettings: store.saveSettings,
     importSettings: () => store.importSettings(importLegacy),
-    async readStoredApiKey(baseURL = defaultBaseURL) {
+    async readStoredApiKey(baseURL = defaultBaseURL, reuse?: KeyReuse) {
       try {
         const saved = await store.read();
-        if ((saved?.settings.baseURL ?? defaultBaseURL) !== baseURL) return undefined;
+        if (!mayUseStoredKey(saved, baseURL, reuse)) return undefined;
         const key = await store.readSecret(saved);
         return isApiKey(key) ? key : undefined;
       } catch {

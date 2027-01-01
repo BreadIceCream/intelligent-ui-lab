@@ -12,6 +12,7 @@ async function mockNetwork(page: Page, initial: Settings) {
   let settings = { ...initial, models: [...initial.models] };
   const settingsCalls: any[] = [], answers: any[] = [], blocked: string[] = [];
   let failTest = false;
+  let saveFailure: { error: string; field?: string; index?: number } | undefined;
   let answerFailure: string | undefined;
   let gate: Promise<void> | null = null;
   let release: (() => void) | undefined;
@@ -31,14 +32,19 @@ async function mockNetwork(page: Page, initial: Settings) {
         if (modelGate) await modelGate.promise;
         if (gate) await gate;
         try {
-          await route.fulfill({ status: failTest ? 400 : 200, json: failTest ? { error: '模拟连接失败' } : { ok: true } });
+          await route.fulfill({ status: failTest ? 401 : 200, json: failTest ? { field: 'apiKey', error: '密钥验证失败，请检查 API 密钥。' } : { ok: true } });
         } catch { /* 关闭或修改输入时，浏览器可以取消旧请求。 */ }
         finally { settledTests.push(body.model); }
         return;
       }
       if (body.action === 'save') {
+        if (saveFailure) {
+          const failure = saveFailure;
+          saveFailure = undefined;
+          return route.fulfill({ status: 400, json: failure });
+        }
         const { apiKey, ...value } = body.value;
-        settings = { ...value, canImport: settings.canImport, hasApiKey: apiKey === null ? false : settings.hasApiKey };
+        settings = { ...value, canImport: settings.canImport, hasApiKey: apiKey === undefined ? settings.hasApiKey : !!apiKey };
       }
       if (!['read', 'save', 'import'].includes(body.action)) return route.abort();
       return route.fulfill({ json: settings });
@@ -60,6 +66,7 @@ async function mockNetwork(page: Page, initial: Settings) {
   });
   return {
     settingsCalls, answers, blocked, settledTests, failTest: () => { failTest = true; },
+    failNextSave: (failure: { error: string; field?: string; index?: number }) => { saveFailure = failure; },
     failNextAnswer: (message: string) => { answerFailure = message; },
     holdTest: () => { gate = new Promise<void>(resolve => { release = resolve; }); },
     releaseTest: () => { release?.(); gate = null; release = undefined; },
@@ -127,7 +134,7 @@ test('默认离线可直接发送，七个场景有独立草稿，真实自定�
   await page.screenshot({ path: info.outputPath('offline.png') });
 });
 
-test('设置保存、测试失败、移除密钥和修复参数均由显式操作触发', async ({ page }, info) => {
+test('最新连接草稿可先测试再保存，直接覆盖原密钥并保留修复参数', async ({ page }, info) => {
   const network = await mockNetwork(page, configured);
   await page.goto('/');
   await openSettings(page);
@@ -149,14 +156,21 @@ test('设置保存、测试失败、移除密钥和修复参数均由显式操�
   await expect(dialog.getByRole('status')).toContainText('连接成功');
   network.failTest();
   await dialog.getByRole('button', { name: '测试连通' }).first().click();
-  await expect(dialog).toContainText('模拟连接失败');
+  await expect(dialog).toContainText('密钥验证失败，请检查 API 密钥。');
   await dialog.getByRole('switch', { name: '启用自动修复' }).check();
   await dialog.getByRole('radiogroup', { name: '修复模型 ID' }).getByRole('radio', { name: 'model-beta', exact: true }).check();
-  await dialog.getByRole('button', { name: '移除密钥' }).click();
+  await expect(dialog.getByRole('button', { name: /移除密钥|撤销移除/ })).toHaveCount(0);
+  await dialog.getByLabel('API 根地址').fill('https://provider.example/v2/');
+  await dialog.getByLabel('API 密钥').fill('synthetic-latest');
+  await dialog.getByRole('button', { name: '测试连通' }).first().click();
+  const draft = { baseURL: 'https://provider.example/v2', apiKey: 'synthetic-latest' };
+  await expect.poll(() => network.settingsCalls.filter(call => call.action === 'test').length).toBe(3);
+  expect(network.settingsCalls.filter(call => call.action === 'test').at(-1)).toEqual({ action: 'test', model: 'model-alpha', ...draft });
+  expect(network.settingsCalls.some(call => call.action === 'save')).toBe(false);
   await page.screenshot({ path: info.outputPath('settings.png') });
   await dialog.getByRole('button', { name: '保存设置' }).click();
   await expect.poll(() => network.settingsCalls.filter(call => call.action === 'save').length).toBe(1);
-  expect(network.settingsCalls.find(call => call.action === 'save').value).toMatchObject({ apiKey: null, repairEnabled: true, repairModel: 'model-beta' });
+  expect(network.settingsCalls.find(call => call.action === 'save').value).toMatchObject({ ...draft, repairEnabled: true, repairModel: 'model-beta' });
   expect(network.settingsCalls.find(call => call.action === 'save').value.models).toEqual(['model-alpha', 'model-beta', 'model-gamma']);
   expect(network.settingsCalls.find(call => call.action === 'save').value.maxOutputTokens).toBeUndefined();
   await expect(dialog).toBeHidden();
@@ -164,7 +178,47 @@ test('设置保存、测试失败、移除密钥和修复参数均由显式操�
   await expect(dialog.getByRole('textbox', { name: '模型 ID 3' })).toHaveValue('model-gamma');
   await expect(dialog.getByLabel('最大输出 Token', { exact: true })).toHaveValue('');
   await expect(dialog.getByRole('switch', { name: '启用自动修复' })).toBeChecked();
+  await expect(dialog.getByLabel('API 密钥')).toHaveValue('');
+  await expect(dialog.getByLabel('API 密钥')).toHaveAttribute('placeholder', '••••••••');
+  await expect(dialog.getByLabel('API 根地址')).toHaveValue(draft.baseURL);
   await expect(dialog.getByRole('button', { name: '移除密钥' })).toHaveCount(0);
+  expect(network.blocked).toEqual([]);
+});
+
+test('服务端保存错误定位非空模型，旧服务错误提示检查版本', async ({ page }) => {
+  const network = await mockNetwork(page, configured);
+  await page.goto('/');
+  await openSettings(page);
+  const dialog = page.getByRole('dialog', { name: '模型设置' });
+  const first = dialog.getByRole('textbox', { name: '模型 ID 1' });
+  const blank = dialog.getByRole('textbox', { name: '模型 ID 2' });
+  await blank.clear();
+  await dialog.getByRole('button', { name: '添加模型' }).click();
+  const second = dialog.getByRole('textbox', { name: '模型 ID 3' });
+  await second.fill('provider/model-draft');
+  const save = dialog.getByRole('button', { name: '保存设置' });
+
+  network.failNextSave({ error: '旧服务错误' });
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText(/版本/);
+  await expect(first).toHaveValue('model-alpha');
+  await expect(blank).toHaveValue('');
+  await expect(second).toHaveValue('provider/model-draft');
+
+  network.failNextSave({ error: '模型 ID 已在列表中，请删除或修改这一行。', field: 'models', index: 1 });
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('模型 ID 已在列表中，请删除或修改这一行。');
+  await expect(second).toBeFocused();
+  await expect(second).toHaveAttribute('aria-invalid', 'true');
+  await expect(first).toHaveValue('model-alpha');
+  await expect(blank).toHaveValue('');
+  await expect(second).toHaveValue('provider/model-draft');
+  expect(network.settingsCalls.filter(call => call.action === 'save').at(-1).value.models).toEqual(['model-alpha', 'provider/model-draft']);
+
+  await second.fill('provider/model-corrected');
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(network.settingsCalls.filter(call => call.action === 'save').at(-1).value.models).toEqual(['model-alpha', 'provider/model-corrected']);
   expect(network.blocked).toEqual([]);
 });
 

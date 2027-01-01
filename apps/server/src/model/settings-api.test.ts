@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
-import { defaultBaseURL, defaultModelSettings, parseModelRequest, parseSettingsUpdate } from '@iui/protocol';
+import { defaultBaseURL, defaultModelSettings, parseModelRequest, parseSettingsUpdate, validateSettingsTest, validateSettingsUpdate } from '@iui/protocol';
 import { createReplayMiddleware } from '../middleware';
 import { readSettings, readStoredApiKey, saveSettings } from './config';
 import { EndpointKeyRequiredError } from './settings-store';
@@ -130,18 +130,88 @@ it('切换地址保存时返回可修正的密钥提示且不触发网络请求'
   const reply = await write({ action: 'save', value: { ...defaultModelSettings(), models: ['vendor/model'],
     baseURL: ' HTTPS://Provider.Example:443/v1/ ', } });
   expect(reply.status).toBe(400);
-  expect(await reply.text()).toContain('重新填写或移除 API 密钥');
+  expect(await reply.text()).toContain('切换 API 根地址需要确认当前密钥');
   expect(saveSettings).toHaveBeenCalledWith({ ...defaultModelSettings(), models: ['vendor/model'],
     baseURL: 'https://provider.example/v1', });
   expect(remote).not.toHaveBeenCalled();
 });
-it.each([401, 403, 404, 429, 500])('拒绝时不返回上游内容或重试 %i', async status => {
+it.each([[401, 'apiKey'], [403, 'apiKey'], [404, 'model'], [429, 'request'], [500, 'baseURL']] as const)('拒绝时不返回上游内容或重试 %i', async (status, field) => {
   remote.mockImplementation(async () => Response.json({ error: { message: key } }, { status }));
   const reply = await write({ action: 'test', model: 'demo', apiKey: key });
   expect(reply.ok).toBe(false);
-  expect(await reply.text()).not.toContain(key);
+  const body = await reply.json();
+  expect(body).toMatchObject({ field, error: expect.any(String) });
+  expect(JSON.stringify(body)).not.toContain(key);
   expect(remote).toHaveBeenCalledOnce();
 });
+
+it('保存和试连返回共享字段与安全原因，未知字段提示检查版本', async () => {
+  const privateValue = 'private-field-canary';
+  const data = { ...defaultModelSettings(), models: ['demo', 'demo'], apiKey: key };
+  const cases = [
+    { input: { action: 'save', value: data }, expected: validateSettingsUpdate(data) },
+    { input: { action: 'save', value: { ...data, [privateValue]: key } }, expected: validateSettingsUpdate({ ...data, [privateValue]: key }) },
+    { input: { action: 'test', model: 'demo', baseURL: `https://provider.example/?q=${privateValue}`, apiKey: key }, expected:
+      validateSettingsTest({ action: 'test', model: 'demo', baseURL: `https://provider.example/?q=${privateValue}`, apiKey: key }) },
+  ];
+  for (const { input, expected } of cases) {
+    if (expected.ok) throw new Error('expected an invalid test fixture');
+    const reply = await write(input);
+    expect(reply.status).toBe(400);
+    const body = await reply.json();
+    const { message, ...location } = expected.issue;
+    expect(body).toEqual({ error: message, ...location });
+    expect(JSON.stringify(body)).not.toContain(privateValue);
+    expect(JSON.stringify(body)).not.toContain(key);
+  }
+  for (const input of [null, { action: privateValue }, { action: 'read', [privateValue]: key }]) {
+    const reply = await write(input);
+    expect(reply.status).toBe(400);
+    expect(await reply.json()).toEqual({ field: 'request', error: expect.stringContaining('版本') });
+  }
+  expect(readStoredApiKey).not.toHaveBeenCalled();
+  expect(saveSettings).not.toHaveBeenCalled();
+  expect(remote).not.toHaveBeenCalled();
+});
+
+it('复用确认失效时指向密钥，且不会把地址、版本标记或密钥写入响应', async () => {
+  const baseURL = 'https://private-confirmation.example/v1';
+  const reuseKey = { from: defaultBaseURL, to: baseURL, revision: 'a'.repeat(64) };
+  vi.mocked(readStoredApiKey).mockResolvedValue(undefined);
+  vi.mocked(saveSettings).mockRejectedValue(new EndpointKeyRequiredError(true));
+  for (const input of [{ action: 'test', model: 'demo', baseURL, reuseKey },
+    { action: 'save', value: { ...defaultModelSettings(), baseURL }, reuseKey }]) {
+    const reply = await write(input);
+    expect(reply.status).toBe(400);
+    const body = await reply.json();
+    expect(body).toEqual({ field: 'apiKey', error: expect.stringContaining('确认已失效') });
+    for (const raw of [baseURL, reuseKey.revision, key]) expect(JSON.stringify(body)).not.toContain(raw);
+  }
+  expect(remote).not.toHaveBeenCalled();
+});
+it('复用确认仅适用于对应的试连或保存，不能混用新密钥或更换目标', async () => {
+  const baseURL = 'https://provider.example/v1';
+  const reuseKey = { from: defaultBaseURL, to: baseURL, revision: 'a'.repeat(64) };
+  const test = { action: 'test', model: 'demo', baseURL, reuseKey };
+  const value = { ...defaultModelSettings(), models: ['demo'], baseURL };
+  for (const bad of [{ ...test, apiKey: key }, { ...test, baseURL: 'https://elsewhere.example/v1' },
+    { ...test, reuseKey: true }, { action: 'read', reuseKey },
+    { action: 'save', value: { ...value, apiKey: null }, reuseKey }]) {
+    expect((await write(bad)).status).toBe(400);
+  }
+  expect(readStoredApiKey).not.toHaveBeenCalled();
+  expect(remote).not.toHaveBeenCalled();
+  vi.mocked(readStoredApiKey).mockResolvedValue(key);
+  remote.mockResolvedValueOnce(Response.json({ object: 'model', id: 'demo' }));
+  expect(await (await write(test)).json()).toEqual({ ok: true });
+  expect(readStoredApiKey).toHaveBeenCalledWith(baseURL, reuseKey);
+  expect(saveSettings).not.toHaveBeenCalled();
+  expect(new Request(...remote.mock.calls[0]).url).toBe(baseURL + '/models/demo');
+  vi.mocked(saveSettings).mockResolvedValue({ ...value, hasApiKey: true, canImport: false });
+  expect((await write({ action: 'save', value, reuseKey })).status).toBe(200);
+  expect(saveSettings).toHaveBeenCalledWith(value, reuseKey);
+});
+
 it('拒绝非法模型、请求覆盖、密钥混入和无效限制', async () => {
   const base = { mode: 'live', question: 'test', protocol: 'cfg', answerId: 'local' };
   expect(parseModelRequest({ ...base, model: 'my-model' })).toEqual({ ...base, model: 'my-model' });

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { defaultModelSettings, type PublicSettings } from '@iui/protocol';
+import { defaultModelSettings, invalidSettingsRequest, type PublicSettings } from '@iui/protocol';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SettingsDialog } from './SettingsDialog';
+import { SettingsProvider, useSettings } from './context';
 
 type Props = ComponentProps<typeof SettingsDialog>;
 const nativeShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
@@ -21,6 +22,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   if (nativeShow) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', nativeShow);
   else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
   if (nativeClose) Object.defineProperty(HTMLDialogElement.prototype, 'close', nativeClose);
@@ -34,6 +36,7 @@ const radio = (name: string, option: string) => group(name).getByRole<HTMLInputE
 const choose = (name: string, option: string) => fireEvent.click(radio(name, option));
 const effortName = '修复推理强度';
 const initialEffort = '高 · high';
+const successfulConnection = '连接成功，可读取模型信息。生成能力需以实际响应为准。';
 const effortChoices = [['低 · low', 'low'], ['中 · medium', 'medium'], ['高 · high', 'high'],
   ['超高 · xhigh', 'xhigh'], ['最高 · max', 'max']] as const;
 const effortTrigger = () => screen.getByRole<HTMLButtonElement>('combobox', { name: effortName });
@@ -243,13 +246,13 @@ it('保留已保存密钥的占位而不回显，并仅在提交时发送替换�
   change('模型 ID 1', 'example-draft');
   fireEvent.click(button('测试连通'));
   await waitFor(() => expect(onTest).toHaveBeenLastCalledWith({ model: 'example-draft' }, expect.any(AbortSignal)));
-  expect(await screen.findByRole('status')).toHaveProperty('textContent', '连接成功，可读取模型信息。');
+  expect(await screen.findByRole('status')).toHaveProperty('textContent', successfulConnection);
   change('API 密钥', 'sk-unit-placeholder');
   fireEvent.click(button('测试连通'));
   await waitFor(() => expect(onTest).toHaveBeenLastCalledWith(
     { model: 'example-draft', apiKey: 'sk-unit-placeholder' }, expect.any(AbortSignal),
   ));
-  await screen.findByText('连接成功，可读取模型信息。');
+  await screen.findByText(successfulConnection);
   expect(onSave).not.toHaveBeenCalled();
 
   fireEvent.click(button('保存设置'));
@@ -264,28 +267,29 @@ it('自定义根地址需要相应密钥，可测试和保存带命名空间的�
   change('API 密钥', 'sk-old-draft');
   change('API 根地址', 'https://provider.example/v1/');
   change('模型 ID 1', 'provider/chat-model');
-  expect(input('API 密钥').value).toBe('');
-  expect(input('API 密钥').placeholder).toBe('输入 API 密钥');
-
+  expect(input('API 密钥').value).toBe('sk-old-draft');
+  const prompt = () => within(screen.getByRole('dialog', { name: '继续使用当前 API 密钥？' }));
   fireEvent.click(button('测试连通'));
   expect(onTest).not.toHaveBeenCalled();
-  expect(screen.getByRole('alert').textContent).toMatch(/新地址的 API 密钥/);
+  fireEvent.click(prompt().getByRole('button', { name: '取消' }));
+  expect(input('API 密钥').value).toBe('sk-old-draft');
   fireEvent.click(button('保存设置'));
   expect(onSave).not.toHaveBeenCalled();
-  expect(screen.getByRole('alert').textContent).toMatch(/移除原密钥/);
+  fireEvent.click(prompt().getByRole('button', { name: '重新填写' }));
+  expect(document.activeElement).toBe(input('API 密钥'));
 
   change('API 密钥', 'sk-new-draft');
   fireEvent.click(button('测试连通'));
   const connection = { model: 'provider/chat-model', baseURL: 'https://provider.example/v1', apiKey: 'sk-new-draft' };
   await waitFor(() => expect(onTest).toHaveBeenCalledWith(connection, expect.any(AbortSignal)));
-  await screen.findByText('连接成功，可读取模型信息。');
+  await screen.findByText(successfulConnection);
   fireEvent.click(button('保存设置'));
   await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(),
     models: [connection.model], baseURL: connection.baseURL, apiKey: connection.apiKey,
   }));
 });
 
-it('拒绝无效根地址，取消在途测试，移除旧密钥后可恢复官方地址', async () => {
+it('拒绝无效根地址，取消在途测试，填写新密钥后可恢复官方地址', async () => {
   const baseURL = 'https://provider.example/v1';
   const onTest = vi.fn<Props['onTest']>(() => new Promise(() => {}));
   const { onSave } = mount({ settings: settings({ baseURL, models: ['provider/chat-model'], hasApiKey: true }), onTest });
@@ -302,15 +306,17 @@ it('拒绝无效根地址，取消在途测试，移除旧密钥后可恢复官�
   fireEvent.click(button('保存设置'));
   expect(onSave).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(input('API 根地址'));
-  expect(screen.getByRole('alert').textContent).toMatch(/HTTPS 或本机回环 HTTP/);
+  expect(screen.getByRole('alert').textContent).toMatch(/不能包含查询参数或片段/);
+  expect(screen.getByRole('alert').textContent).not.toContain('key=invalid');
 
   change('API 根地址', '');
   fireEvent.click(button('保存设置'));
   expect(onSave).not.toHaveBeenCalled();
-  fireEvent.click(button('移除密钥'));
+  fireEvent.click(within(screen.getByRole('dialog', { name: '继续使用当前 API 密钥？' })).getByRole('button', { name: '取消' }));
+  change('API 密钥', 'synthetic-official-key');
   fireEvent.click(button('保存设置'));
   await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(),
-    models: ['provider/chat-model'], apiKey: null,
+    models: ['provider/chat-model'], apiKey: 'synthetic-official-key',
   }));
 });
 
@@ -322,14 +328,14 @@ it('显式填写官方根地址时仍可使用官方密钥', async () => {
   await waitFor(() => expect(onTest).toHaveBeenCalledWith(
     { model: 'example-main', baseURL: 'https://api.openai.com/v1' }, expect.any(AbortSignal),
   ));
-  await screen.findByText('连接成功，可读取模型信息。');
+  await screen.findByText(successfulConnection);
   fireEvent.click(button('保存设置'));
   await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(),
     models: ['example-main'], baseURL: 'https://api.openai.com/v1',
   }));
 });
 
-it('保存时区分省略和移除密钥，并拒绝使用正在移除的密钥测试', async () => {
+it('密钥留空保留原值，试连使用最新草稿，保存直接替换', async () => {
   const initial = settings({ models: ['example-main'], hasApiKey: true });
   const first = mount({ settings: initial });
   fireEvent.click(button('保存设置'));
@@ -338,18 +344,27 @@ it('保存时区分省略和移除密钥，并拒绝使用正在移除的密钥�
   cleanup();
 
   const { onSave, onTest, onClose } = mount({ settings: initial });
-  fireEvent.click(button('移除密钥'));
-  expect(input('API 密钥').readOnly).toBe(true);
-  expect(input('API 密钥').value).toBe('');
-  fireEvent.click(button('测试连通'));
-  expect(screen.getByRole('alert').textContent).toMatch(/撤销移除/);
-  expect(onTest).not.toHaveBeenCalled();
-  fireEvent.click(button('撤销移除'));
+  expect(screen.queryByRole('button', { name: /移除密钥|撤销移除/ })).toBeNull();
   expect(input('API 密钥').readOnly).toBe(false);
-  fireEvent.click(button('移除密钥'));
+  change('API 密钥', '   ');
+  fireEvent.click(button('测试连通'));
+  expect(onTest).not.toHaveBeenCalled();
+  expect(onSave).not.toHaveBeenCalled();
+  for (const version of ['v1', 'v2']) {
+    const baseURL = 'https://provider.example/' + version;
+    const apiKey = 'synthetic-' + version;
+    change('API 根地址', baseURL + '/');
+    change('API 密钥', apiKey);
+    fireEvent.click(button('测试连通'));
+    expect(onTest).toHaveBeenLastCalledWith({ model: 'example-main', baseURL, apiKey }, expect.any(AbortSignal));
+    await screen.findByText(successfulConnection);
+  }
+  expect(onSave).not.toHaveBeenCalled();
+  change('API 密钥', 'synthetic-final');
   fireEvent.click(button('保存设置'));
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-  expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(), models: ['example-main'], apiKey: null });
+  expect(onSave).toHaveBeenCalledWith({ ...defaultModelSettings(), models: ['example-main'],
+    baseURL: 'https://provider.example/v2', apiKey: 'synthetic-final' });
 });
 
 it('管理多个模型并校验重复模型和单批修复目标', async () => {
@@ -373,6 +388,8 @@ it('管理多个模型并校验重复模型和单批修复目标', async () => {
   change('每批修复目标', '4');
   fireEvent.click(button('保存设置'));
   expect(screen.getByRole('alert').textContent).toMatch(/1 至 3/);
+  expect(document.activeElement).toBe(input('每批修复目标'));
+  expect(input('每批修复目标').getAttribute('aria-invalid')).toBe('true');
   expect(onSave).not.toHaveBeenCalled();
   change('每批修复目标', '2');
   change('请求超时', '12000');
@@ -380,6 +397,59 @@ it('管理多个模型并校验重复模型和单批修复目标', async () => {
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   expect(onSave).toHaveBeenCalledWith({ models: ['example-alternate'], timeoutMs: 12000,
     repairEnabled: true, repairModel: 'example-alternate', repairReasoningEffort: 'high', repairMaxRequests: 3, repairMaxTargets: 2 });
+});
+
+it('共享校验将重复模型定位到提交列表跳过空行后的输入框', () => {
+  const { onSave } = mount({ settings: settings({ models: ['example-main'] }) });
+  fireEvent.click(button('添加模型'));
+  fireEvent.click(button('添加模型'));
+  change('模型 ID 3', 'example-main');
+  fireEvent.click(button('保存设置'));
+
+  expect(onSave).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toMatch(/模型 ID 已在列表中/);
+  expect(input('模型 ID 2').getAttribute('aria-invalid')).toBeNull();
+  expect(input('模型 ID 3').getAttribute('aria-invalid')).toBe('true');
+  expect(document.activeElement).toBe(input('模型 ID 3'));
+});
+
+it('API 错误定位到当前草稿，未知字段改用版本提示', async () => {
+  const replied = settings({ models: ['example-first', 'example-second'], hasApiKey: true });
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(replied))
+    .mockResolvedValueOnce(Response.json({ error: '模型 ID 已在列表中，请删除或修改这一行。', field: 'models', index: 1 }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ error: 'secret-value', field: 'secret-field' }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ error: '密钥验证失败，请检查 API 密钥。', field: 'apiKey' }, { status: 401 }));
+  vi.stubGlobal('fetch', fetch);
+  function Launcher() {
+    const { openSettings } = useSettings();
+    return <button type="button" onClick={openSettings}>设置</button>;
+  }
+  render(<SettingsProvider><Launcher /></SettingsProvider>);
+  fireEvent.click(button('设置'));
+  await screen.findByRole('dialog', { name: '模型设置' });
+
+  change('模型 ID 1', '');
+  fireEvent.click(button('添加模型'));
+  change('模型 ID 3', 'example-third');
+  change('API 密钥', 'sk-synthetic-draft');
+  fireEvent.click(button('保存设置'));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/模型 ID 已在列表中/);
+  expect(document.activeElement).toBe(input('模型 ID 3'));
+  expect(input('模型 ID 3').value).toBe('example-third');
+  expect(input('API 密钥').value).toBe('sk-synthetic-draft');
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body)).value.models).toEqual(['example-second', 'example-third']);
+
+  fireEvent.click(button('保存设置'));
+  expect(await screen.findByText(invalidSettingsRequest.message)).toBeTruthy();
+  expect(screen.queryByText(/secret-(value|field)/)).toBeNull();
+
+  const test = screen.getAllByRole('button', { name: '测试连通' })[2];
+  fireEvent.click(test);
+  await screen.findByRole('alert');
+  expect(screen.getByRole('alert').textContent).toMatch(/密钥验证失败/);
+  expect(document.activeElement).toBe(input('API 密钥'));
+  expect(test.dataset.state).toBe('error');
 });
 
 it('修复限选已添加模型，保留开关前的选择，切换模型后重新选择强度', async () => {

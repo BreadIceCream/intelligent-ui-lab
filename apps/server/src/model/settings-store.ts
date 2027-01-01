@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import type { KeyReuse } from '@iui/protocol';
 import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
-import { defaultBaseURL, defaultModelSettings, includesApiKey, isApiKey, isModelId, parseSettingsUpdate, type ModelSettings, type PublicSettings, type SettingsUpdate } from '@iui/protocol';
+import { defaultBaseURL, defaultModelSettings, isApiKey, isModelId, parseSettingsUpdate, validateSettingsUpdate,
+  type ModelSettings, type PublicSettings, type SettingsIssue, type SettingsUpdate } from '@iui/protocol';
 import { localProtection, type SecretProtection } from './dpapi';
 
 type StoredSettings = { version: 1; settings: ModelSettings; secret?: string };
@@ -19,10 +21,32 @@ const fileName = 'model-settings.json';
 const maxSettingsBytes = 64 * 1024;
 const posix = process.platform !== 'win32';
 
-export class EndpointKeyRequiredError extends Error {
-  constructor() {
-    super('切换 API 根地址后，请重新填写或移除 API 密钥。');
+export class SettingsInputError extends Error {
+  constructor(readonly issue: SettingsIssue) {
+    super(issue.message);
   }
+}
+
+export class EndpointKeyRequiredError extends SettingsInputError {
+  constructor(expired = false) {
+    super({ field: 'apiKey', message: expired
+      ? '复用密钥的确认已失效，请重新打开设置，再确认当前密钥与目标地址。'
+      : '切换 API 根地址需要确认当前密钥，也可以填写新密钥或移除密钥。' });
+  }
+}
+
+// 同一进程中稳定的版本标识，旧文件无需迁移。服务重启后需重新确认。
+const revisionKey = randomBytes(32);
+function keyRevision(saved: StoredSettings) {
+  return createHmac('sha256', revisionKey)
+    .update(JSON.stringify([saved.settings.baseURL ?? defaultBaseURL, saved.secret])).digest('hex');
+}
+
+export function mayUseStoredKey(saved: StoredSettings | undefined, target: string, reuse?: KeyReuse) {
+  if (!saved?.secret) return false;
+  const from = saved.settings.baseURL ?? defaultBaseURL;
+  if (!reuse) return from === target;
+  return reuse.from === from && reuse.to === target && from !== target && reuse.revision === keyRevision(saved);
 }
 
 async function statIfPresent(path: string) {
@@ -34,7 +58,8 @@ async function statIfPresent(path: string) {
 }
 
 function publicSettings(saved: StoredSettings | undefined, canImport: boolean): PublicSettings {
-  return { ...(saved?.settings ?? defaultModelSettings()), hasApiKey: Boolean(saved?.secret), canImport };
+  return { ...(saved?.settings ?? defaultModelSettings()), hasApiKey: Boolean(saved?.secret), canImport,
+    ...(saved?.secret && { keyRevision: keyRevision(saved) }) };
 }
 
 function readStoredSettings(raw: string): LoadedSettings {
@@ -131,17 +156,22 @@ export function createSettingsStore({ directory, legacyFile, protect = localProt
     return saved?.secret ? protect.unseal(saved.secret) : Promise.resolve(undefined);
   }
 
-  async function persist(value: SettingsUpdate, prior?: StoredSettings) {
-    const validated = parseSettingsUpdate(value);
-    if (!validated) throw new Error('模型设置格式无效。');
-    const { apiKey, ...settings } = validated;
+  async function persist(value: SettingsUpdate, prior?: StoredSettings, reuse?: KeyReuse) {
+    const validated = validateSettingsUpdate(value);
+    if (!validated.ok) throw new SettingsInputError(validated.issue);
+    const { apiKey, ...settings } = validated.value;
+    if (reuse && (apiKey !== undefined || !prior?.secret)) throw new EndpointKeyRequiredError(true);
     if (apiKey === undefined && prior?.secret) {
-      if ((settings.baseURL ?? defaultBaseURL) !== (prior.settings.baseURL ?? defaultBaseURL)) {
-        throw new EndpointKeyRequiredError();
+      if (!mayUseStoredKey(prior, settings.baseURL ?? defaultBaseURL, reuse)) {
+        throw new EndpointKeyRequiredError(reuse !== undefined);
       }
-      const key = await readSecret(prior);
-      if (!isApiKey(key) || includesApiKey(key, settings.models, settings.baseURL)) {
-        throw new Error('无法保留当前凭据，请检查模型名称或提供新的 API 密钥。');
+      const key = await readSecret(prior).catch(() => undefined);
+      if (!isApiKey(key)) {
+        throw new SettingsInputError({ field: 'apiKey', message: '无法保留当前凭据，请填写新的 API 密钥或移除旧密钥。' });
+      }
+      const check = validateSettingsUpdate({ ...settings, apiKey: key });
+      if (!check.ok) {
+        throw new SettingsInputError({ ...check.issue, message: `无法保留当前凭据。${check.issue.message}` });
       }
     }
     const secret = apiKey === undefined ? prior?.secret : apiKey === null ? undefined : await protect.seal(apiKey);
@@ -171,7 +201,7 @@ export function createSettingsStore({ directory, legacyFile, protect = localProt
       }
       return publicSettings(saved, !saved && await legacyAvailable());
     },
-    saveSettings: (value: SettingsUpdate) => update(async () => persist(value, await read())),
+    saveSettings: (value: SettingsUpdate, reuse?: KeyReuse) => update(async () => persist(value, await read(), reuse)),
     importSettings: (convert: (source: string) => SettingsUpdate) => update(async () => {
       if (await read() || !await legacyAvailable()) throw new Error('当前无可导入的旧设置。');
       return persist(convert(await readFile(legacyFile, 'utf8')));
