@@ -6,6 +6,10 @@
 
 开发和预览由 [Vite 插件](../apps/client/vite.config.ts)挂载同源 [Node 中间件](../apps/server/src/middleware.ts)。静态构建只提供客户端，部署时还需提供相应的 [HTTP 接口](../apps/server/README.md#http-接口)。一次生成从当前问题和选定的模型设置开始，回答之间没有对话历史或共享运行状态。
 
+开发模式下，[Vite 插件](../apps/client/replay-api.ts)按请求从服务端模块图加载中间件。入口或工作区依赖发生变化后，新请求使用更新的处理函数，在途响应、暂停会话和并发计数由同一监听服务保留。加载失败时返回 503，代码修复后可重试。构建预览在启动时加载一次。
+
+[模型实验](../apps/client/src/model/ModelPage.tsx)首次打开后持有当前回答的传输、沙箱和记录，站内切页通过 React Activity 暂停视图副作用，后台继续接收流。下一次有效提交替换会话。刷新页面或关闭标签页时释放资源，实验内容不会自动写入持久存储。
+
 | 入口 | 数据从哪里开始 |
 | --- | --- |
 | 首页和 `#model` | [模型实验](../apps/client/src/model/ModelPage.tsx)走 SDK、编译、SSE、执行和渲染全链路。离线模式用本地 SDK 传输替身 |
