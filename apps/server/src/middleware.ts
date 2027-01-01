@@ -78,10 +78,16 @@ function sendError(response: ServerResponse, status: number, message: string) {
 
 type ReplayOptions = AnswerOptions & { pauseTimeoutMs?: number };
 
-export function createReplayMiddleware({ pauseTimeoutMs = 120_000, ...answerOptions }: ReplayOptions = {}) {
-  const active = new Map<string, ReplaySession>();
-  let pendingBodies = 0;
-  let activeTests = 0;
+// 会话和并发配额属于监听服务。开发时替换处理函数不能重置这些数据。
+export function createReplayState() {
+  return { active: new Map<string, ReplaySession>(), pendingBodies: 0, activeTests: 0 };
+}
+
+export function createReplayMiddleware(
+  { pauseTimeoutMs = 120_000, ...answerOptions }: ReplayOptions = {},
+  state = createReplayState(),
+) {
+  const { active } = state;
 
   async function handle(request: IncomingMessage, response: ServerResponse, path: string) {
     if (request.method !== 'POST') {
@@ -98,21 +104,21 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000, ...answerOpti
         (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin'))) {
       throw new RequestError(403, '设置仅供本机同源页面使用。');
     }
-    if (pendingBodies >= maxPendingBodies) throw new RequestError(503, '请求过多，请稍后重试。');
+    if (state.pendingBodies >= maxPendingBodies) throw new RequestError(503, '请求过多，请稍后重试。');
 
     let input: unknown;
-    pendingBodies++;
+    state.pendingBodies++;
     try {
       input = await readJson(request, path === '/api/settings' ? 16384 : path === '/api/answer' ? 4096 : maxBodyBytes);
     } finally {
-      pendingBodies--;
+      state.pendingBodies--;
     }
     if (response.destroyed) return;
 
     if (path === '/api/settings') {
       const testing = !!input && typeof input === 'object' && 'action' in input && input.action === 'test';
-      if (testing && activeTests >= 3) throw new RequestError(429, '已有测试正在进行。');
-      if (testing) activeTests++;
+      if (testing && state.activeTests >= 3) throw new RequestError(429, '已有测试正在进行。');
+      if (testing) state.activeTests++;
       const controller = new AbortController();
       const abort = () => controller.abort();
       response.once('close', abort);
@@ -123,7 +129,7 @@ export function createReplayMiddleware({ pauseTimeoutMs = 120_000, ...answerOpti
           'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
         response.end(JSON.stringify(reply.body));
       } finally {
-        if (testing) activeTests--;
+        if (testing) state.activeTests--;
         response.off('close', abort);
       }
       return;
